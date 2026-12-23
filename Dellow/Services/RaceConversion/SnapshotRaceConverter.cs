@@ -15,9 +15,10 @@ namespace Dellow.Services.RaceConversion;
 /// <param name="WearerPath"> A snapshot of the character that gets the look, or null for a new face. </param>
 /// <param name="Parts"> What to convert. The rest stays as the wearer has it, or as the game shows it on a new face. </param>
 /// <param name="HairSlot"> The hairstyle of the new race that the hair replaces, or null to pick one automatically. </param>
+/// <param name="Refine"> Whether to fit hair, and gear between genders, with unmodded models as examples. </param>
 /// <param name="TailSlot"> The tail of the new race that the tail replaces, or null to pick one automatically. </param>
 public sealed record RaceConversionOptions(SubRace Clan, bool Female, string? WearerPath, RaceConversionParts Parts,
-    ushort? HairSlot = null, ushort? TailSlot = null);
+    ushort? HairSlot = null, ushort? TailSlot = null, bool Refine = true);
 
 [Flags]
 public enum RaceConversionParts
@@ -32,8 +33,9 @@ public enum RaceConversionParts
 
 /// <param name="ReshapedCount"> Models that were reshaped. </param>
 /// <param name="ReusedCount"> Gear that the game can fit to the new race on its own once it is told to. </param>
+/// <param name="RefinedCount"> Reshaped models that were also fitted with unmodded models as examples. </param>
 /// <param name="Problems"> The models that could not be converted, and why. </param>
-public sealed record RaceConversionResult(int MissingFileCount, int ReshapedCount, int ReusedCount,
+public sealed record RaceConversionResult(int MissingFileCount, int ReshapedCount, int ReusedCount, int RefinedCount,
     IReadOnlyList<string> Problems);
 
 /// <summary>
@@ -58,6 +60,9 @@ public sealed partial class SnapshotRaceConverter
     private readonly List<string> _problems = [];
     private int _reshapedCount;
     private int _reusedCount;
+    private int _refinedCount;
+    private bool _refine;
+    private readonly Dictionary<EquipSlot, ExampleFitter?> _gearFitters = [];
 
     private SnapshotRaceConverter(GameRaceData game, Look source, Look? wearer, SubRace clan, bool female,
         RaceConversionParts parts)
@@ -111,7 +116,7 @@ public sealed partial class SnapshotRaceConverter
             : await SnapshotMixer.ReadLookAsync(options.WearerPath).ConfigureAwait(false);
         var (clan, female) = wearer == null ? (options.Clan, options.Female) : GetClan(wearer.Design);
 
-        var converter = new SnapshotRaceConverter(game, source, wearer, clan, female, options.Parts);
+        var converter = new SnapshotRaceConverter(game, source, wearer, clan, female, options.Parts) { _refine = options.Refine };
         converter.ConvertGear(options.Parts, value => progress?.Invoke(value * convertPart));
         if (wearer == null || (options.Parts & RaceConversionParts.Outfit) != 0)
             converter.ConvertSkin();
@@ -132,7 +137,7 @@ public sealed partial class SnapshotRaceConverter
             wearer == null ? [source.Paths] : [source.Paths, wearer.Paths], converter._newFiles,
             value => progress?.Invoke(convertPart + value * (1f - convertPart)));
         return new RaceConversionResult(written.MissingFileCount, converter._reshapedCount, converter._reusedCount,
-            converter._problems);
+            converter._refinedCount, converter._problems);
     }
 
     /// <summary> Whether a race has a tail. The bones of the tail are part of its skeleton, so others cannot get one. </summary>
@@ -191,7 +196,9 @@ public sealed partial class SnapshotRaceConverter
 
     private void ShowGearModel(PrimaryId id, EquipSlot slot, GenderRace used, string path)
     {
-        if (used == GenderRace.MidlanderMale || used == _to.Fallback())
+        // The game can fit gear of male characters to female ones, but only with the bones.
+        var canRefine = IsFemale(used) == IsFemale(_from) && GetGearFitter(slot) != null;
+        if (!canRefine && (used == GenderRace.MidlanderMale || used == _to.Fallback()))
             ReuseGear(id, slot, used);
         else
             TryConvert(path, () => ReshapeGear(id, slot, used, path));
@@ -232,16 +239,25 @@ public sealed partial class SnapshotRaceConverter
     {
         // Gear that the old race shares with others has the shape of the race it was made for.
         var model = ReadModel(path);
-        var deformer = used == _from
-            ? _deformer
-            : new RacialModelDeformer(_game.ReadDeformers(), used, _to);
-        deformer.Apply(model, slot switch
+        var bone = GetDefaultBone(slot);
+        if (IsFemale(used) == IsFemale(_from) && GetGearFitter(slot) is { } fitter)
         {
-            EquipSlot.Head or EquipSlot.Ears => "j_kao",
-            EquipSlot.Neck => "j_kubi",
-            EquipSlot.Body => "j_sebo_b",
-            _ => "j_kosi"
-        });
+            // Both genders meet at the Midlanders, who have the most gear to learn from.
+            var deformers = _game.ReadDeformers();
+            var (from, to) = (GetMidlander(used), GetMidlander(_to));
+            new RacialModelDeformer(deformers, used, from).Apply(model, bone);
+            new RacialModelDeformer(deformers, from, to).Apply(model, bone, null, fitter);
+            new RacialModelDeformer(deformers, to, _to).Apply(model, bone);
+            ++_refinedCount;
+        }
+        else
+        {
+            var deformer = used == _from
+                ? _deformer
+                : new RacialModelDeformer(_game.ReadDeformers(), used, _to);
+            deformer.Apply(model, bone);
+        }
+
         AddModel(GamePaths.Mdl.Gear(id, _to, slot), model);
         if (_to != GenderRace.MidlanderMale)
             Set(new EqdpIdentifier(id, slot, _to), new EqdpEntryInternal(true, true));
@@ -251,10 +267,53 @@ public sealed partial class SnapshotRaceConverter
 
         // The unmodded skeleton of the same gear already has the right proportions, if the new race has it.
         var skeleton = GetEst(new EstIdentifier(id, type, used));
+        if (skeleton == EstEntry.Zero && (used == GenderRace.MidlanderMale || used == _to.Fallback()))
+            return;
+
         Set(new EstIdentifier(id, type, _to), skeleton);
         if (skeleton != EstEntry.Zero && !_game.FileExists(GamePaths.Sklb.Customization(_to, type.ToSuffix(), skeleton.AsId)))
             CopySkeleton(type, used, skeleton);
     }
+
+    private static string GetDefaultBone(EquipSlot slot)
+        => slot switch
+        {
+            EquipSlot.Head or EquipSlot.Ears => "j_kao",
+            EquipSlot.Neck => "j_kubi",
+            EquipSlot.Body => "j_sebo_b",
+            _ => "j_kosi"
+        };
+
+    /// <summary> Learns how gear changes between male and female characters. Null if the gender stays the same. </summary>
+    private ExampleFitter? GetGearFitter(EquipSlot slot)
+    {
+        const int lastExampleId = 600;
+        const int maximumExampleCount = 12;
+        // The examples are for adults, so they say nothing about Lalafell.
+        if (!_refine || IsFemale(_from) == IsFemale(_to) || IsLalafell(_from) || IsLalafell(_to)
+                     || slot is not (EquipSlot.Body or EquipSlot.Hands or EquipSlot.Legs or EquipSlot.Feet))
+            return null;
+
+        if (!_gearFitters.TryGetValue(slot, out var fitter))
+        {
+            var (from, to) = (GetMidlander(_from), GetMidlander(_to));
+            _gearFitters[slot] = fitter = CreateFitter(Enumerable.Range(1, lastExampleId)
+                    .Select(id => new PrimaryId((ushort)id))
+                    .Select(id => (GamePaths.Mdl.Gear(id, from, slot), GamePaths.Mdl.Gear(id, to, slot))),
+                new RacialModelDeformer(_game.ReadDeformers(), from, to), GetDefaultBone(slot), maximumExampleCount);
+        }
+
+        return fitter;
+    }
+
+    private static bool IsFemale(GenderRace race)
+        => race.Split().Item1 is Gender.Female or Gender.FemaleNpc;
+
+    private static bool IsLalafell(GenderRace race)
+        => race is GenderRace.LalafellMale or GenderRace.LalafellFemale;
+
+    private static GenderRace GetMidlander(GenderRace race)
+        => IsFemale(race) ? GenderRace.MidlanderFemale : GenderRace.MidlanderMale;
 
     /// <summary> Brings the modded bones and physics of gear along. </summary>
     private void CopyGearSkeleton(PrimaryId id, EquipSlot slot, GenderRace used)
@@ -315,9 +374,67 @@ public sealed partial class SnapshotRaceConverter
         foreach (var index in new[] { CustomizeIndex.Highlights, CustomizeIndex.HairColor, CustomizeIndex.HighlightsColor })
             if (sourceCustomize[index.ToString()] is { } color)
                 customize[index.ToString()] = color.DeepClone();
+        // The advanced colors replace the normal ones, so those of the wearer must not stay.
+        if (_design["Parameters"] is not JObject parameters)
+            _design["Parameters"] = parameters = [];
         foreach (var key in new[] { "HairDiffuse", "HairSpecular", "HairHighlight" })
-            if (_design["Parameters"] is JObject parameters && _source.Design["Parameters"]?[key] is { } color)
+        {
+            parameters.Remove(key);
+            if (_source.Design["Parameters"]?[key] is { } color)
                 parameters[key] = color.DeepClone();
+        }
+
+        KeepColor(clan, female, CustomizeIndex.HairColor, "HairDiffuse");
+    }
+
+    /// <summary>
+    /// The number of a color stands for another color on each clan, so this finds the one that looks like the original.
+    /// </summary>
+    /// <param name="parameterKey"> The advanced color that shows the original one if the clan has nothing like it. </param>
+    private void KeepColor(SubRace clan, bool female, CustomizeIndex index, string? parameterKey)
+    {
+        const float visibleDifference = 0.02f;
+        var sourceCustomize = (JObject)_source.Design["Customize"]!;
+        var number = ReadCustomize(sourceCustomize, index);
+        try
+        {
+            var (sourceClan, sourceFemale) = GetClan(_source.Design);
+            var isHair = index == CustomizeIndex.HairColor;
+            var sourceColors = _game.GetColors(sourceClan, sourceFemale, isHair);
+            if (number >= sourceColors.Length)
+                return;
+
+            var original = sourceColors[number];
+            var colors = _game.GetColors(clan, female, isHair);
+            var closest = Enumerable.Range(0, colors.Length)
+                .MinBy(i => (Vector3.Distance(colors[i], original), Math.Abs(i - number)));
+            WriteCustomize((JObject)_design["Customize"]!, index, (byte)closest);
+            if (parameterKey == null || Vector3.Distance(colors[closest], original) <= visibleDifference)
+                return;
+
+            // Looks also store the exact color, but only use it if it was changed. Not all of them have a valid one.
+            if (_design["Parameters"]?[parameterKey] is JObject exact && exact["Apply"]?.Value<bool>() == false
+                && IsColor(exact, original))
+                exact["Apply"] = true;
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"Could not compare the colors of {_from} and {_to}: {ex}");
+        }
+
+        return;
+
+        // The game works with squared colors, and it depends on the version which of the two is stored.
+        static bool IsColor(JObject value, Vector3 color)
+        {
+            if (value["Red"] is not { } red || value["Green"] is not { } green || value["Blue"] is not { } blue)
+                return false;
+
+            var stored = new Vector3(red.Value<float>(), green.Value<float>(), blue.Value<float>());
+            return Vector3.Distance(stored, color) < visibleDifference
+                   || Vector3.Distance(stored, color * color) < visibleDifference
+                   || Vector3.Distance(stored * stored, color) < visibleDifference;
+        }
     }
 
     private void ReshapeHair(PrimaryId sourceId, PrimaryId id, string path, bool hasWearer)
@@ -340,7 +457,10 @@ public sealed partial class SnapshotRaceConverter
         }
         else
         {
-            _deformer.Apply(model, "j_kao");
+            var fitter = _refine ? CreateHairFitter() : null;
+            _deformer.Apply(model, "j_kao", null, fitter);
+            if (fitter != null)
+                ++_refinedCount;
             AddModel(target, model);
         }
 
@@ -349,6 +469,40 @@ public sealed partial class SnapshotRaceConverter
         if (skeleton != EstEntry.Zero)
             CopySkeleton(EstType.Hair, race, skeleton);
         AddRaceConditions(slot => slot is HumanSlot.Hair, original => original == sourceId ? id : original);
+    }
+
+    /// <summary> The hairstyles that most races share show how hair has to change to fit the head of each race. </summary>
+    private ExampleFitter? CreateHairFitter()
+    {
+        const int firstSharedHairstyle = 101;
+        const int maximumExampleCount = 12;
+        return CreateFitter(Enumerable.Range(firstSharedHairstyle, 100).Select(id => new PrimaryId((ushort)id))
+            .Select(id => (GetHairModelPath(_from, id), GetHairModelPath(_to, id))), _deformer, "j_kao", maximumExampleCount);
+    }
+
+    /// <param name="examples"> The paths of models that the old and the new race have. Files that do not exist are skipped. </param>
+    private ExampleFitter? CreateFitter(IEnumerable<(string From, string To)> examples, RacialModelDeformer deformer,
+        string defaultBone, int maximumExampleCount)
+    {
+        try
+        {
+            return ExampleFitter.Create(examples
+                .Where(example => _game.FileExists(example.From) && _game.FileExists(example.To))
+                .Take(maximumExampleCount)
+                .Select(example =>
+                {
+                    var model = new MdlFile(_game.ReadFile(example.From)!);
+                    deformer.Apply(model, defaultBone);
+                    return (RacialModelDeformer.ReadVertices(model),
+                        RacialModelDeformer.ReadVertices(new MdlFile(_game.ReadFile(example.To)!)));
+                }));
+        }
+        catch (Exception ex)
+        {
+            // The models still fit about as well as the game would do it.
+            PluginLog.Warning($"Could not compare the unmodded models of {_from} and {_to}: {ex}");
+            return null;
+        }
     }
 
     /// <summary> Removes what the wearer's mods do to a hairstyle. </summary>
@@ -502,15 +656,20 @@ public sealed partial class SnapshotRaceConverter
     private PrimaryId FindSourceTail(SubRace clan)
     {
         var ids = GetTailIds(Math.Max((byte)1, ReadCustomize((JObject)_source.Design["Customize"]!, CustomizeIndex.TailShape)));
-        foreach (var id in ids)
-        {
-            var folder = GetFolder(_from, BodySlot.Tail, id);
-            if (_source.Files.Keys.Concat(_source.Swaps.Keys)
-                .Any(path => path.StartsWith(folder, StringComparison.OrdinalIgnoreCase)))
-                return id;
-        }
+        if (clan == SubRace.Xaela && _game.FileExists(GetTailModelPath(_from, ids[1])))
+            Array.Reverse(ids);
 
-        return clan == SubRace.Xaela && _game.FileExists(GetTailModelPath(_from, ids[1])) ? ids[1] : ids[0];
+        // Tails can share textures, so these say the least about which one is shown.
+        foreach (var part in new[] { "model/", "material/", "texture/" })
+            foreach (var id in ids)
+            {
+                var folder = GetFolder(_from, BodySlot.Tail, id) + part;
+                if (_source.Files.Keys.Concat(_source.Swaps.Keys)
+                    .Any(path => path.StartsWith(folder, StringComparison.OrdinalIgnoreCase)))
+                    return id;
+            }
+
+        return ids[0];
     }
 
     /// <summary> Hrothgar have one set of materials for all tails, with a variant for each. </summary>
@@ -719,6 +878,8 @@ public sealed partial class SnapshotRaceConverter
         // Every race has at least four faces and four tails or ears, but some have more.
         foreach (var index in new[] { CustomizeIndex.Face, CustomizeIndex.TailShape })
             WriteCustomize(customize, index, (byte)((Math.Max((byte)1, ReadCustomize(customize, index)) - 1) % 4 + 1));
+        KeepColor(clan, female, CustomizeIndex.SkinColor, null);
+        KeepColor(clan, female, CustomizeIndex.HairColor, "HairDiffuse");
     }
 
     private static byte ReadCustomize(JObject customize, CustomizeIndex index)

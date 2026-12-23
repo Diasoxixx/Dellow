@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798051089,
-    "Changelog": "PMP exports can bring back options that swap models or textures: from mods you have installed, with their real names, and from other saves of the same gear.",
+    "Changelog": "Converting to another race now keeps the hair and skin colors, because their numbers mean other colors on each clan. Hair is fitted to the new head, gear fits better between male and female, and the result can be loaded on the selected actor right away.",
     "DownloadCount": 38
   }
 ]

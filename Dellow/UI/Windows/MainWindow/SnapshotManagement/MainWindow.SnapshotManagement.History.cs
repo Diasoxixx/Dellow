@@ -316,10 +316,11 @@ public partial class MainWindow
         SnapshotLookPart part = SnapshotLookPart.All)
     {
         if (TryGetSelectedActor(out var actor) && _objIdxSelected != null && _selectedSnapshot != null)
-            LoadHistoryEntry(actor, _objIdxSelected.Value, _selectedSnapshot.FullName, entry, loadComponents, part);
+            LoadSnapshotOnto(actor, _objIdxSelected.Value, _selectedSnapshot.FullName, entry, loadComponents, part);
     }
 
-    private void LoadHistoryEntry(ICharacter actor, int objIdx, string snapshotPath, HistoryEntryBase entry,
+    /// <param name="entry"> The entry to load, or null for the newest state. </param>
+    private void LoadSnapshotOnto(ICharacter actor, int objIdx, string snapshotPath, HistoryEntryBase? entry,
         SnapshotLoadComponents loadComponents, SnapshotLookPart part)
     {
         _isSnapshotLoadInProgress = true;
