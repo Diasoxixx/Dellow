@@ -29,6 +29,7 @@ public sealed partial class Snappy
             }
         }
 
+        ConfigWindow.RunAutomaticBackupIfDue();
         WindowSystem.Draw();
         FileDialogManager.Draw();
     }

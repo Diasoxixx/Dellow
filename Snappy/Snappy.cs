@@ -68,6 +68,7 @@ public sealed partial class Snappy : IDalamudPlugin
 
         SnapshotIndexService.RefreshSnapshotIndex();
         RunInitialSnapshotMigration();
+        RunStorageCleanup();
 
         ConfigWindow = new ConfigWindow(this, Configuration, ActiveSnapshotManager, IpcManager);
         MainWindow = new MainWindow(this, ActorService, ActiveSnapshotManager, McdfManager, PcpManager, PmpManager,
@@ -138,6 +139,7 @@ public sealed partial class Snappy : IDalamudPlugin
         WindowSystem.RemoveAllWindows();
         Svc.Commands.RemoveHandler(CommandName);
         MainWindow.Dispose();
+        ConfigWindow.Dispose();
         GPoseService.Dispose();
         (SnapshotChangedItemService as IDisposable)?.Dispose();
         IpcManager.Dispose(); // Dispose IpcManager to clean up plugin tracking

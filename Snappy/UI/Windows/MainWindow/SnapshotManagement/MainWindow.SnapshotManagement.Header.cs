@@ -19,7 +19,7 @@ public partial class MainWindow
         }
         else
         {
-            var iconBarWidth = (ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X) * 4;
+            var iconBarWidth = (ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X) * 5;
             var comboWidth =
                 ImGui.GetContentRegionAvail().X - iconBarWidth - ImGui.GetStyle().ItemSpacing.X;
 
@@ -51,6 +51,9 @@ public partial class MainWindow
                 )
             )
                 _snappy.InvokeSnapshotsUpdated();
+
+            ImGui.SameLine();
+            DrawMixButton();
 
             ImGui.SameLine();
             if (

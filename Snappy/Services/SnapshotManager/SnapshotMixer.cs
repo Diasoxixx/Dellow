@@ -1,0 +1,251 @@
+using System.Text.RegularExpressions;
+using Newtonsoft.Json.Linq;
+using Penumbra.GameData.Enums;
+using Penumbra.Meta.Manipulations;
+using Snappy.Common;
+
+namespace Snappy.Services.SnapshotManager;
+
+public sealed record SnapshotMixResult(string SnapshotPath, int MissingFileCount);
+
+/// <summary>
+/// Combines the outfit of one snapshot with the character of another into a new snapshot. The newest state of both is
+/// used, and neither of them is changed.
+/// </summary>
+public static partial class SnapshotMixer
+{
+    // The parts of a Glamourer design that belong to the outfit. Materials are the advanced dyes of the equipment.
+    private static readonly string[] OutfitDesignKeys = ["Equipment", "Bonus", "Materials"];
+
+    private enum PathOwner
+    {
+        /// <summary> Gear and weapons. Only taken from the outfit. </summary>
+        Outfit,
+
+        /// <summary> Face, hair, vanilla skin, animations and the like. Only taken from the character. </summary>
+        Character,
+
+        /// <summary> Files that gear may need, such as custom body materials. The character takes priority. </summary>
+        Shared
+    }
+
+    private sealed record Look(
+        SnapshotPaths Paths,
+        JObject Design,
+        Dictionary<string, string> Files,
+        Dictionary<string, string> Swaps,
+        MetaDictionary Manipulations,
+        CustomizeHistoryEntry? CustomizePlus);
+
+    public static async Task<SnapshotMixResult> CreateAsync(string workingDirectory, string outfitPath,
+        string characterPath, string name)
+    {
+        var outfit = await ReadLookAsync(outfitPath).ConfigureAwait(false);
+        var character = await ReadLookAsync(characterPath).ConfigureAwait(false);
+        if (!GlamourerDesignUtil.TryEncodeDesignJson(MixDesigns(outfit.Design, character.Design), out var design))
+            throw new InvalidDataException("The combined Glamourer look could not be saved.");
+
+        var files = MixPaths(outfit.Files, character.Files, character.Swaps);
+        var swaps = MixPaths(outfit.Swaps, character.Swaps, character.Files);
+        var manipulations = MixManipulations(outfit.Manipulations, character.Manipulations);
+
+        var stagingPath = SnapshotStagingUtil.Create(workingDirectory);
+        try
+        {
+            var paths = SnapshotPaths.From(Path.Combine(stagingPath, name));
+            Directory.CreateDirectory(paths.FilesDirectory);
+            var missingFileCount = CopyFiles(files, outfit.Paths, character.Paths, paths);
+
+            // Without a source actor, saving either character later cannot update the mix by accident.
+            var info = SnapshotImportUtil.BuildSnapshotInfo(string.Empty, null,
+                manipulations.Count == 0 ? string.Empty : PenumbraMetaCodec.CompressV1(manipulations), files, swaps);
+
+            var description =
+                $"Outfit from {Path.GetFileName(outfitPath)}, character from {Path.GetFileName(characterPath)}";
+            var glamourerHistory = new GlamourerHistory();
+            glamourerHistory.Entries.Add(GlamourerHistoryEntry.Create(design, description, info.CurrentFileMapId,
+                character.CustomizePlus?.CustomizeData ?? string.Empty));
+            var customizeHistory = new CustomizeHistory();
+            if (character.CustomizePlus != null)
+                customizeHistory.Entries.Add(character.CustomizePlus);
+
+            if (!JsonUtil.SerializeAll(
+                    (glamourerHistory, paths.GlamourerHistoryFile),
+                    (customizeHistory, paths.CustomizeHistoryFile),
+                    (info, paths.SnapshotFile)))
+                throw new IOException("The new snapshot could not be written.");
+
+            var targetPath = Path.Combine(workingDirectory, name);
+            Directory.Move(paths.RootPath, targetPath);
+            return new SnapshotMixResult(targetPath, missingFileCount);
+        }
+        finally
+        {
+            Directory.Delete(stagingPath, true);
+        }
+    }
+
+    private static async Task<Look> ReadLookAsync(string snapshotPath)
+    {
+        var name = Path.GetFileName(snapshotPath);
+        var paths = SnapshotPaths.From(snapshotPath);
+        var info = await JsonUtil.DeserializeStateAsync<SnapshotInfo>(paths.SnapshotFile).ConfigureAwait(false)
+                   ?? throw new InvalidDataException($"'{name}' could not be read.");
+        var glamourerHistory = await JsonUtil.DeserializeStateAsync<GlamourerHistory>(paths.GlamourerHistoryFile)
+            .ConfigureAwait(false);
+        var customizeHistory = await JsonUtil.DeserializeStateAsync<CustomizeHistory>(paths.CustomizeHistoryFile)
+            .ConfigureAwait(false);
+
+        var entry = glamourerHistory?.Entries.LastOrDefault();
+        if (entry == null || !GlamourerDesignUtil.TryDecodeDesignJson(entry.GlamourerString, out var design)
+                          || design?["Equipment"] is not JObject || design["Customize"] is not JObject)
+            throw new InvalidDataException($"'{name}' has no complete Glamourer look.");
+
+        var fileMapId = entry.FileMapId ?? info.CurrentFileMapId;
+        if (!PenumbraMetaCodec.TryParse(FileMapUtil.ResolveManipulation(info, fileMapId), out var manipulations)
+            || manipulations == null)
+            throw new InvalidDataException($"The mod settings of '{name}' could not be read.");
+
+        return new Look(paths, design, FileMapUtil.ResolveFileMap(info, fileMapId),
+            FileMapUtil.ResolveFileSwaps(info, fileMapId), manipulations,
+            FindCustomizePlus(entry, customizeHistory));
+    }
+
+    private static CustomizeHistoryEntry? FindCustomizePlus(GlamourerHistoryEntry entry, CustomizeHistory? history)
+    {
+        // Entries from before Customize+ data was stored with the look do not know which profile belongs to them.
+        if (entry.CustomizeData == null)
+            return history?.Entries.LastOrDefault();
+        if (entry.CustomizeData.Length == 0)
+            return null;
+
+        return history?.Entries.LastOrDefault(item => item.CustomizeData == entry.CustomizeData)
+               ?? new CustomizeHistoryEntry
+               {
+                   Timestamp = entry.Timestamp,
+                   Description = entry.Description,
+                   CustomizeData = entry.CustomizeData
+               };
+    }
+
+    private static JObject MixDesigns(JObject outfit, JObject character)
+    {
+        var result = (JObject)character.DeepClone();
+        foreach (var key in OutfitDesignKeys)
+        {
+            result.Remove(key);
+            if (outfit[key] is { } value)
+                result[key] = value.DeepClone();
+        }
+
+        return result;
+    }
+
+    private static Dictionary<string, string> MixPaths(Dictionary<string, string> outfit,
+        Dictionary<string, string> character, Dictionary<string, string> otherCharacterPaths)
+    {
+        var result = character
+            .Where(item => GetOwner(item.Key) != PathOwner.Outfit)
+            .ToDictionary(StringComparer.OrdinalIgnoreCase);
+        foreach (var (gamePath, value) in outfit)
+        {
+            var owner = GetOwner(gamePath);
+            // A path is either replaced by a file or swapped, so the character may define it in the other map.
+            if (owner == PathOwner.Outfit
+                || (owner == PathOwner.Shared && !otherCharacterPaths.ContainsKey(gamePath)))
+                result.TryAdd(gamePath, value);
+        }
+
+        return result;
+    }
+
+    private static PathOwner GetOwner(string gamePath)
+    {
+        if (OutfitPathRegex().IsMatch(gamePath))
+            return PathOwner.Outfit;
+        if (HumanBodyPathRegex().IsMatch(gamePath))
+            return VanillaBodyFileRegex().IsMatch(gamePath) ? PathOwner.Character : PathOwner.Shared;
+        if (gamePath.StartsWith("chara/human/", StringComparison.OrdinalIgnoreCase)
+            || gamePath.StartsWith("chara/action/", StringComparison.OrdinalIgnoreCase))
+            return PathOwner.Character;
+
+        return gamePath.StartsWith("chara/", StringComparison.OrdinalIgnoreCase)
+               || gamePath.StartsWith("vfx/", StringComparison.OrdinalIgnoreCase)
+            ? PathOwner.Shared
+            : PathOwner.Character;
+    }
+
+    private static MetaDictionary MixManipulations(MetaDictionary outfit, MetaDictionary character)
+    {
+        var result = new MetaDictionary();
+        foreach (var (id, entry) in outfit.Imc)
+            result.TryAdd(id, entry);
+        foreach (var (id, entry) in outfit.Eqp)
+            result.TryAdd(id, entry);
+        foreach (var (id, entry) in outfit.Eqdp)
+            result.TryAdd(id, entry);
+        foreach (var (id, entry) in outfit.Gmp)
+            result.TryAdd(id, entry);
+        foreach (var (id, entry) in outfit.Atch)
+            result.TryAdd(id, entry);
+        foreach (var id in outfit.GlobalEqp)
+            result.TryAdd(id);
+
+        // Racial scaling belongs to the character.
+        foreach (var (id, entry) in character.Rsp)
+            result.TryAdd(id, entry);
+
+        foreach (var (look, isOutfit) in new[] { (outfit, true), (character, false) })
+        {
+            foreach (var (id, entry) in look.Est)
+                if (id.Slot is EstType.Body or EstType.Head == isOutfit)
+                    result.TryAdd(id, entry);
+            foreach (var (id, entry) in look.Shp)
+                if (BelongsTo(id.Slot, isOutfit))
+                    result.TryAdd(id, entry);
+            foreach (var (id, entry) in look.Atr)
+                if (BelongsTo(id.Slot, isOutfit))
+                    result.TryAdd(id, entry);
+        }
+
+        return result;
+
+        // Unknown means that it applies to all slots.
+        static bool BelongsTo(HumanSlot slot, bool isOutfit)
+            => slot == HumanSlot.Unknown || slot is HumanSlot.Hair or HumanSlot.Face or HumanSlot.Ear != isOutfit;
+    }
+
+    private static int CopyFiles(Dictionary<string, string> files, SnapshotPaths outfit, SnapshotPaths character,
+        SnapshotPaths target)
+    {
+        var missing = 0;
+        foreach (var (gamePath, hash) in files.ToArray())
+        {
+            // Files are named after their content, so it does not matter which snapshot a shared one comes from.
+            var source = outfit.FindAnyExistingHashedFilePath(hash) ?? character.FindAnyExistingHashedFilePath(hash);
+            if (source == null)
+            {
+                files.Remove(gamePath);
+                missing++;
+                continue;
+            }
+
+            if (target.FindAnyExistingHashedFilePath(hash) == null)
+                File.Copy(source, target.GetPreferredHashedFilePath(hash, gamePath));
+        }
+
+        return missing;
+    }
+
+    [GeneratedRegex(@"^chara/(equipment|accessory|weapon|monster|demihuman)/|^chara/human/c\d{4}/skeleton/(met|top)/",
+        RegexOptions.IgnoreCase)]
+    private static partial Regex OutfitPathRegex();
+
+    [GeneratedRegex(@"^chara/human/c\d{4}/obj/body/", RegexOptions.IgnoreCase)]
+    private static partial Regex HumanBodyPathRegex();
+
+    // Such as mt_c0201b0001_a.mtrl and c0201b0001_base.tex. Body mods use other suffixes for their own materials.
+    [GeneratedRegex(@"/(--)?(mt_)?c\d{4}b\d{4}(_a\.mtrl|(_a)?_(base|norm|mask|id|d|n|s|m)\.tex|_[a-z]{3}\.mdl)$",
+        RegexOptions.IgnoreCase)]
+    private static partial Regex VanillaBodyFileRegex();
+}

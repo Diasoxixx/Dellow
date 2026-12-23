@@ -54,6 +54,23 @@ public class SnapshotFileService : ISnapshotFileService
         }
     }
 
+    public IDisposable BlockChanges()
+    {
+        _snapshotMutationGate.Wait();
+        return new ChangeBlock(_snapshotMutationGate);
+    }
+
+    private sealed class ChangeBlock(SemaphoreSlim gate) : IDisposable
+    {
+        private int _released;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _released, 1) == 0)
+                gate.Release();
+        }
+    }
+
     private SnapshotCapture? CaptureSnapshotState(ICharacter character, bool isLocalPlayer)
     {
         if (!character.IsValid())

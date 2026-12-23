@@ -1,3 +1,4 @@
+using Snappy.Services.SnapshotManager;
 using ECommons.GameHelpers;
 
 namespace Snappy.UI.Windows;
@@ -122,6 +123,7 @@ public partial class MainWindow
                 var charToSnap = selectedActor;
                 var isLocalPlayer = Player.Object != null && charToSnap.Address == Player.Object.Address;
                 var actorDisplayName = GetActorDisplayName(charToSnap);
+                var picture = StartAutomaticPicture(charToSnap);
                 _isSnapshotCaptureInProgress = true;
                 Notify.Info($"Snapshotting {actorDisplayName} in the background...");
                 _snappy.ExecuteBackgroundTask(async () =>
@@ -129,6 +131,12 @@ public partial class MainWindow
                     try
                     {
                         var updatedSnapshotPath = await _snapshotFileService.UpdateSnapshotAsync(charToSnap, isLocalPlayer);
+                        if (picture != null && updatedSnapshotPath != null)
+                        {
+                            await SaveAutomaticPictureAsync(updatedSnapshotPath, picture).ConfigureAwait(false);
+                            picture = null;
+                        }
+
                         _snappy.QueueAction(() =>
                         {
                             _isSnapshotCaptureInProgress = false;
@@ -144,6 +152,11 @@ public partial class MainWindow
                             _isSnapshotCaptureInProgress = false;
                             Notify.Error($"Failed to snapshot {actorDisplayName}.\n{ex.Message}");
                         });
+                    }
+                    finally
+                    {
+                        if (picture != null)
+                            SnapshotPreviewService.Discard(picture);
                     }
                 });
             }

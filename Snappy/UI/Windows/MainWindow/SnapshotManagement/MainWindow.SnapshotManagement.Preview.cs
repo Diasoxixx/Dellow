@@ -1,3 +1,5 @@
+using Dalamud.Interface.Textures.TextureWraps;
+using Snappy.Common;
 using Snappy.Services.SnapshotManager;
 
 namespace Snappy.UI.Windows;
@@ -97,6 +99,47 @@ public partial class MainWindow
                 Notify.Success("Preview picture saved.");
             });
         });
+    }
+
+    /// <summary> Taken right away, because the character may look different once the snapshot is saved. </summary>
+    private Task<IDalamudTextureWrap>? StartAutomaticPicture(ICharacter character)
+    {
+        if (!_snappy.Configuration.TakePictureWhenSaving)
+            return null;
+
+        try
+        {
+            var picture = SnapshotPreviewService.TryCaptureCharacter(character);
+            if (picture == null)
+                PluginLog.Information("No preview picture was taken because the character is not on screen.");
+            return picture;
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"Failed to take the preview picture: {ex}");
+            return null;
+        }
+    }
+
+    private async Task SaveAutomaticPictureAsync(string snapshotPath, Task<IDalamudTextureWrap> picture)
+    {
+        if (!_snappy.Configuration.ReplacePictureWhenSaving
+            && File.Exists(SnapshotPaths.From(snapshotPath).PreviewFile))
+        {
+            SnapshotPreviewService.Discard(picture);
+            return;
+        }
+
+        try
+        {
+            await SnapshotPreviewService.SaveAsync(snapshotPath, picture).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // The snapshot itself was saved, so this must not look like a failed snapshot.
+            PluginLog.Error($"Failed to save the preview picture for '{snapshotPath}': {ex}");
+            Notify.Warning($"The snapshot was saved, but its preview picture was not.\n{ex.Message}");
+        }
     }
 
     private void RemoveSnapshotPreview(string snapshotPath)

@@ -11,6 +11,11 @@ public class Configuration
     public bool UsePenumbraIpcResourcePaths { get; set; }
     public bool IncludeVisibleTempCollectionActors { get; set; }
     public bool DeleteUniqueFilesWithGlamourerHistoryEntry { get; set; }
+    public bool TakePictureWhenSaving { get; set; } = true;
+    public bool ReplacePictureWhenSaving { get; set; }
+    public bool AutomaticBackups { get; set; }
+    public int AutomaticBackupCopies { get; set; } = 3;
+    public string AutomaticBackupDirectory { get; set; } = string.Empty;
     public SnapshotSortMode SnapshotSortMode { get; set; } = SnapshotSortMode.NameAscending;
 
     public bool IsValid()
