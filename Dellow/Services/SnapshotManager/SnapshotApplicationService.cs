@@ -1,5 +1,4 @@
 using ECommons.GameHelpers;
-using Glamourer.Api.Enums;
 using Dellow.Common;
 using Penumbra.GameData.Structs;
 using CharacterBase = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.CharacterBase;
@@ -204,7 +203,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
         var appliedGlamourerState = false;
         if (!string.IsNullOrEmpty(plan.GlamourerString))
         {
-            _ipcManager.ApplyGlamourerState(plan.GlamourerString, characterApplyTo, plan.GlamourerFlags);
+            _ipcManager.ApplyGlamourerState(plan.GlamourerString, characterApplyTo);
             appliedGlamourerState = true;
         }
 
@@ -281,11 +280,17 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
 
         var glamourerToApply = applyGlamourer ? glamourerOverride ?? glamourerHistory.Entries.LastOrDefault() : null;
         var glamourerString = glamourerToApply?.GlamourerString ?? string.Empty;
-        if (part != SnapshotLookPart.All && applyGlamourer
-                                         && !SnapshotMixer.TryGetPartialDesign(glamourerString, part, out glamourerString))
+        var currentGlamourerString = string.Empty;
+        if (part != SnapshotLookPart.All && applyGlamourer)
         {
-            errorMessage = "Could not load snapshot: This entry has no complete Glamourer look to take a part from.";
-            return false;
+            currentGlamourerString = GetCurrentGlamourerState(objIdx);
+            if (!SnapshotMixer.TryMixIntoCurrentDesign(glamourerString, currentGlamourerString, part,
+                    out glamourerString))
+            {
+                errorMessage =
+                    "Could not load snapshot: Glamourer has no complete look for this entry or for the character.";
+                return false;
+            }
         }
 
         string? customizeDataToApply = null;
@@ -372,7 +377,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
                     moddedPaths[gamePath] = swapPath;
 
         var outfitMayNotFit = part == SnapshotLookPart.Outfit
-                              && OutfitMayNotFit(objIdx, glamourerToApply!.GlamourerString, moddedPaths);
+                              && OutfitMayNotFit(glamourerToApply!.GlamourerString, currentGlamourerString, moddedPaths);
         if (applyFiles && part != SnapshotLookPart.All
                        && !TryKeepCurrentMods(objIdx, part, ref moddedPaths, ref resolvedManipulations))
         {
@@ -381,15 +386,9 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
         }
 
         var appliedGlamourerTimestamp = part == SnapshotLookPart.All ? glamourerToApply?.Timestamp : null;
-        var glamourerFlags = part switch
-        {
-            SnapshotLookPart.Outfit => ApplyFlag.Equipment | ApplyFlag.Lock,
-            SnapshotLookPart.Character => ApplyFlag.Customization | ApplyFlag.Lock,
-            _ => ApplyFlagEx.StateDefault
-        };
         string? appliedCustomizeTimestamp = applyCustomize ? customizeEntryApplied?.Timestamp : null;
 
-        plan = new SnapshotLoadPlan(glamourerString, glamourerFlags, customizeDataToApply, moddedPaths,
+        plan = new SnapshotLoadPlan(glamourerString, customizeDataToApply, moddedPaths,
             resolvedManipulations, applyFiles, customizePlusAvailable, missingFileCount, Path.GetFullPath(path),
             appliedGlamourerTimestamp, appliedCustomizeTimestamp,
             applyFiles && glamourerString.Length > 0 && part != SnapshotLookPart.Character, outfitMayNotFit);
@@ -435,7 +434,6 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
 
     private sealed record SnapshotLoadPlan(
         string GlamourerString,
-        ApplyFlag GlamourerFlags,
         string? CustomizeDataToApply,
         Dictionary<string, string> ModdedPaths,
         string ResolvedManipulations,
