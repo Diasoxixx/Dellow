@@ -26,8 +26,8 @@
     "DownloadLinkUpdate": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
-    "LastUpdate": 1797995404,
+    "LastUpdate": 1798026306,
     "Changelog": "The plugin is now called Dellow and opens with /dellow. Your settings and snapshots carry over.",
-    "DownloadCount": 2
+    "DownloadCount": 7
   }
 ]
