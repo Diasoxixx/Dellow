@@ -58,7 +58,7 @@ jobs:
         shell: pwsh
 
       - name: Build Plugin and Package
-        run: dotnet build Snappy/Snappy.csproj -c Release --nologo
+        run: dotnet build Dellow/Dellow.csproj -c Release --nologo
         shell: pwsh
 
       - name: Update repo.json
@@ -71,7 +71,7 @@ jobs:
           echo "Processing release for tag: $releaseTag (Pre-release: $isPrerelease)"
           
           # 1. Get Version
-          $version = (Select-Xml -Path Snappy/Snappy.csproj -XPath "/Project/PropertyGroup/Version").Node.InnerText
+          $version = (Select-Xml -Path Dellow/Dellow.csproj -XPath "/Project/PropertyGroup/Version").Node.InnerText
           echo "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           
           # 2. Load repo.json
@@ -161,5 +161,5 @@ jobs:
           name: ${{ github.event.repository.name }} ${{ github.event.inputs.tag }}
           body: ${{ steps.changelog.outputs.logs }}
           prerelease: ${{ github.event.inputs.prerelease }}
-          files: Snappy/bin/Release/Snappy/latest.zip
+          files: Dellow/bin/Release/Dellow/latest.zip
           make_latest: ${{ github.event.inputs.prerelease == 'false' }}
