@@ -14,6 +14,10 @@ public interface IIpcManager : IDisposable
     bool PenumbraSetTempMods(ICharacter character, int? idx, Dictionary<string, string> mods, string manips,
         out Guid collectionId);
     string GetGlamourerState(ICharacter c);
+
+    /// <summary> Returns an empty string if another plugin locked the state. </summary>
+    string GetUnlockedGlamourerState(ICharacter c);
+
     void ApplyGlamourerState(string? base64, ICharacter c, ApplyFlag flags = ApplyFlagEx.StateDefault);
     void UnlockGlamourerState(IGameObject c);
     void RevertGlamourerToAutomation(IGameObject c);

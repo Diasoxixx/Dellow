@@ -66,14 +66,15 @@ public sealed class GlamourerIpc : IpcSubscriber
             PluginLog.Warning($"Failed to revert to automation for object index {obj.ObjectIndex}. Result: {revertResult}");
     }
 
-    public string GetCharacterCustomization(ICharacter c)
+    public string GetCharacterCustomization(ICharacter c, bool includeLocked = true)
     {
         if (!IsReady()) return string.Empty;
 
         try
         {
             PluginLog.Debug($"Getting customization for {c.Name} / {c.ObjectIndex}");
-            var (code, base64) = _getStateBase64.Invoke(c.ObjectIndex, TryGetLockKey(c.ObjectIndex));
+            var (code, base64) = _getStateBase64.Invoke(c.ObjectIndex,
+                includeLocked ? TryGetLockKey(c.ObjectIndex) : 0);
             if (code == GlamourerApiEc.Success && !string.IsNullOrEmpty(base64))
                 return base64;
 

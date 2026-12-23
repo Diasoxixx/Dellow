@@ -347,6 +347,9 @@ public record ActiveSnapshot(
     bool HasGlamourerState
 )
 {
+    /// <summary> Whether the worn outfit may be copied to other actors. </summary>
+    public bool IsOutfitReadable { get; init; }
+
     public string? GlamourerSnapshotPath { get; init; }
     public string? GlamourerHistoryTimestamp { get; init; }
     public string? CustomizeSnapshotPath { get; init; }
