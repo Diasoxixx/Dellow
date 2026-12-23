@@ -9,18 +9,20 @@ using Penumbra.Meta.Manipulations;
 namespace Dellow.Services.RaceConversion;
 
 /// <summary> What the unmodded game knows about the models of each race. </summary>
-public sealed class GameRaceData(Func<string, byte[]?> readFile, Func<SubRace, bool, IReadOnlyCollection<ushort>> getHairstyles)
+public sealed class GameRaceData(Func<string, byte[]?> readFile, Func<SubRace, bool, IReadOnlyCollection<ushort>> getHairstyles,
+    Func<string, bool>? fileExists = null)
 {
     private readonly Dictionary<string, byte[]> _tables = [];
 
     public static GameRaceData FromGame()
-        => new(path => Svc.Data.FileExists(path) ? Svc.Data.GetFile(path)?.Data : null, ReadHairstyles);
+        => new(path => Svc.Data.FileExists(path) ? Svc.Data.GetFile(path)?.Data : null,
+            (clan, female) => ReadHairstyleIcons(clan, female).Keys.ToArray(), Svc.Data.FileExists);
 
     public byte[]? ReadFile(string gamePath)
         => readFile(gamePath);
 
     public bool FileExists(string gamePath)
-        => readFile(gamePath) != null;
+        => fileExists?.Invoke(gamePath) ?? readFile(gamePath) != null;
 
     public PbdFile ReadDeformers()
         => new(ReadTable(GamePaths.Pbd.Path));
@@ -85,9 +87,10 @@ public sealed class GameRaceData(Func<string, byte[]?> readFile, Func<SubRace, b
     private static ushort ReadUInt16(ReadOnlySpan<byte> data, int offset)
         => BinaryPrimitives.ReadUInt16LittleEndian(data[offset..]);
 
-    private static IReadOnlyCollection<ushort> ReadHairstyles(SubRace clan, bool female)
+    /// <summary> The hairstyles that can be picked for a clan, and their icons in the character creation. </summary>
+    public static IReadOnlyDictionary<ushort, uint> ReadHairstyleIcons(SubRace clan, bool female)
     {
-        var result = new SortedSet<ushort>();
+        var result = new SortedDictionary<ushort, uint>();
         var options = Svc.Data.GetExcelSheet<CharaMakeCustomize>();
         const uint hairstyleIndex = 6;
         foreach (var row in Svc.Data.GetExcelSheet<HairMakeType>())
@@ -102,7 +105,7 @@ public sealed class GameRaceData(Func<string, byte[]?> readFile, Func<SubRace, b
 
                 foreach (var id in menu.SubMenuParam.Take(menu.SubMenuNum))
                     if (options.GetRowOrDefault(id) is { FeatureID: > 0 } option)
-                        result.Add(option.FeatureID);
+                        result.TryAdd(option.FeatureID, option.Icon);
             }
         }
 
