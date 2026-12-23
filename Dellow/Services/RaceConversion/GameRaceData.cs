@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using Lumina.Excel.Sheets;
 using Penumbra.GameData.Data;
 using Penumbra.GameData.Enums;
@@ -74,6 +75,24 @@ public sealed class GameRaceData(Func<string, byte[]?> readFile, Func<SubRace, b
                 return new EstEntry(ReadUInt16(data, 4 + count * 4 + i * 2));
 
         return EstEntry.Zero;
+    }
+
+    /// <summary>
+    /// The hair or skin colors that the numbers in a look stand for, from 0 to 1. Each clan and gender has its own.
+    /// </summary>
+    public Vector3[] GetColors(SubRace clan, bool female, bool hair)
+    {
+        const int pickableColorCount = 192;
+        ref readonly var data = ref MemoryMarshal.AsRef<CmpData>(ReadTable("chara/xls/charamake/human.cmp"));
+        var gender = female ? Gender.Female : Gender.Male;
+        var result = new Vector3[pickableColorCount];
+        for (var i = 0; i < result.Length; ++i)
+        {
+            var color = hair ? data.GetHair(clan, gender)[i].Main : data.GetSkin(clan, gender, false)[i];
+            result[i] = new Vector3(color.R, color.G, color.B) / byte.MaxValue;
+        }
+
+        return result;
     }
 
     private byte[] ReadTable(string gamePath)

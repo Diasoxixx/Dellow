@@ -1,5 +1,6 @@
 using Dellow.Common;
 using Dellow.Services.RaceConversion;
+using Dellow.Services.SnapshotManager;
 using Dalamud.Interface.Textures;
 using Luna;
 using Penumbra.GameData.Enums;
@@ -24,6 +25,8 @@ public partial class MainWindow
     private bool _raceTail = true;
     private bool _raceGear = true;
     private bool _raceAccessories = true;
+    private bool _raceRefine = true;
+    private bool _raceLoad;
     private string _raceName = string.Empty;
     private (SubRace Clan, bool Female)? _raceWearer;
     private RaceSlots? _raceSlots;
@@ -90,9 +93,27 @@ public partial class MainWindow
         DrawRaceSlots(width);
 
         ImGui.Spacing();
+        ImGui.Checkbox("Refine the fit with the game's own models", ref _raceRefine);
+        Im.Tooltip.OnHover(
+            "Fits hair to the shape of the new head, and gear between male and female characters. Dellow compares models that the game has for both, and only uses this if it makes them match better. Turn it off if something looks distorted.");
+
+        ImGui.Spacing();
         Im.Text("Name of the new snapshot"u8);
         ImGui.SetNextItemWidth(width);
         Im.Input.Text("##RaceName", ref _raceName);
+
+        var canLoad = _isActorModifiable && TryGetSelectedActor(out _);
+        using (ImRaii.Disabled(!canLoad))
+        {
+            var load = _raceLoad && canLoad;
+            if (ImGui.Checkbox("Load it on the selected actor", ref load))
+                _raceLoad = load;
+        }
+
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip(canLoad
+                ? "Loads the converted snapshot as soon as it is ready."
+                : "Select an actor in GPose first.");
 
         ImGui.Spacing();
         using (ImRaii.TextWrapPos(ImGui.GetCursorPosX() + width))
@@ -322,13 +343,27 @@ public partial class MainWindow
         return GetNewSnapshotNameProblem(_raceName);
     }
 
+    private void LoadConvertedSnapshot(ICharacter actor, string? actorName, int objIdx, string snapshotPath)
+    {
+        var current = Svc.Objects[objIdx];
+        if (current?.Address != actor.Address || current.Name.TextValue != actorName)
+            Notify.Warning("The converted snapshot was not loaded, because the actor is no longer there.");
+        else if (_isSnapshotLoadInProgress)
+            Notify.Warning("The converted snapshot was not loaded, because another one is still loading.");
+        else
+            LoadSnapshotOnto(actor, objIdx, snapshotPath, null, SnapshotLoadComponents.All, SnapshotLookPart.All);
+    }
+
     private void ConvertRace(Snapshot source, string name)
     {
         var workingDirectory = _dellow.Configuration.WorkingDirectory;
         var slots = GetRaceSlots();
         var options = new RaceConversionOptions(_raceClan, _raceFemale,
             _raceUseWearer ? _raceWearerCombo.Selection!.Value.FullName : null, GetRaceParts(),
-            GetSelectedSlot(_raceHairSlot, slots?.Hairstyles), GetSelectedSlot(_raceTailSlot, slots?.Tails));
+            GetSelectedSlot(_raceHairSlot, slots?.Hairstyles), GetSelectedSlot(_raceTailSlot, slots?.Tails), _raceRefine);
+        var actor = _raceLoad && _isActorModifiable && TryGetSelectedActor(out var selected) ? selected : null;
+        var actorName = actor?.Name.TextValue;
+        var objIdx = _objIdxSelected;
         _raceConversionInProgress = true;
         _dellow.ExecuteTrackedTask("Converting race", async task =>
         {
@@ -340,7 +375,8 @@ public partial class MainWindow
                         source.FullName, name, options, task.Report).ConfigureAwait(false);
 
                 var summary =
-                    $"Created '{name}'. Reshaped {result.ReshapedCount} model(s), and {result.ReusedCount} more fit(s) without changes.";
+                    $"Created '{name}'. Reshaped {result.ReshapedCount} model(s), and {result.ReusedCount} more fit(s) without changes."
+                    + (result.RefinedCount > 0 ? $" Refined the fit of {result.RefinedCount}." : string.Empty);
                 var warnings = new List<string>();
                 if (result.Problems.Count > 0)
                     warnings.Add($"Could not convert:\n{string.Join('\n', result.Problems.Take(5))}"
@@ -352,6 +388,9 @@ public partial class MainWindow
                 else
                     Notify.Success(summary);
                 _dellow.InvokeSnapshotsUpdated();
+                if (actor != null && objIdx != null)
+                    _dellow.QueueAction(() => LoadConvertedSnapshot(actor, actorName, objIdx.Value,
+                        Path.Combine(workingDirectory, name)));
             }
             catch (Exception ex)
             {

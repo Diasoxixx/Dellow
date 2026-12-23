@@ -19,14 +19,16 @@ public sealed class RacialModelDeformer
     private sealed record Step(IReadOnlyDictionary<string, TransformMatrix> Matrices, bool Invert);
 
     private sealed record MeshData(MeshStruct Mesh, int Lod, MdlStructs.VertexElement[] Elements,
-        MdlStructs.VertexElement Position, Vector3[] Positions, List<(string Bone, float Weight)>[] Weights);
+        MdlStructs.VertexElement Position, Vector3[] Positions, Vector2[] Uvs,
+        List<(string Bone, float Weight)>[] Weights);
 
     private static readonly IReadOnlyDictionary<string, TransformMatrix> NoMatrices =
         new Dictionary<string, TransformMatrix>();
 
     private readonly List<Step> _steps = [];
 
-    public readonly record struct Vertex(Vector3 Position, IReadOnlyList<(string Bone, float Weight)> Weights)
+    public readonly record struct Vertex(Vector3 Position, Vector2 Uv,
+        IReadOnlyList<(string Bone, float Weight)> Weights)
     {
         public float GetWeight(string bone)
             => Weights.Where(item => item.Bone == bone).Sum(item => item.Weight);
@@ -48,10 +50,12 @@ public sealed class RacialModelDeformer
     /// <param name="model"> The model to change. </param>
     /// <param name="defaultBone"> The bone to follow for parts that are not connected to any bone the game can deform. </param>
     /// <param name="ownMatrices"> Bones that move in their own way instead of the one of the game. </param>
-    public void Apply(MdlFile model, string defaultBone, IReadOnlyDictionary<string, TransformMatrix>? ownMatrices = null)
+    /// <param name="fitter"> Moves the vertices after they were reshaped. </param>
+    public void Apply(MdlFile model, string defaultBone, IReadOnlyDictionary<string, TransformMatrix>? ownMatrices = null,
+        ExampleFitter? fitter = null)
     {
         ownMatrices ??= NoMatrices;
-        if (_steps.Count == 0 && ownMatrices.Count == 0)
+        if (_steps.Count == 0 && ownMatrices.Count == 0 && fitter == null)
             return;
 
         var meshes = ReadMeshes(model);
@@ -59,7 +63,7 @@ public sealed class RacialModelDeformer
         var bones = ResolveBones(meshes, defaultBone, ownMatrices);
         var bounds = new Bounds();
         foreach (var mesh in meshes)
-            DeformMesh(model, mesh, bones, defaultBone, ownMatrices, bounds);
+            DeformMesh(model, mesh, bones, defaultBone, ownMatrices, fitter, bounds);
 
         if (bounds.IsEmpty)
             return;
@@ -73,7 +77,7 @@ public sealed class RacialModelDeformer
     /// <summary> The vertices of the most detailed version of a model. </summary>
     public static IReadOnlyList<Vertex> ReadVertices(MdlFile model)
         => ReadMeshes(model).Where(mesh => mesh.Lod == 0)
-            .SelectMany(mesh => mesh.Positions.Zip(mesh.Weights, (position, weights) => new Vertex(position, weights)))
+            .SelectMany(mesh => mesh.Positions.Select((position, i) => new Vertex(position, mesh.Uvs[i], mesh.Weights[i])))
             .ToArray();
 
     private static List<MeshData> ReadMeshes(MdlFile model)
@@ -148,20 +152,35 @@ public sealed class RacialModelDeformer
         var positions = new Vector3[mesh.VertexCount];
         for (var i = 0; i < positions.Length; ++i)
             positions[i] = ReadVector(LocateElement(model, mesh, lod, position, i), position.Type).AsVector3();
-        return new MeshData(mesh, lod, elements, position, positions, ReadWeights(model, mesh, elements, lod));
+        return new MeshData(mesh, lod, elements, position, positions, ReadUvs(model, mesh, elements, lod),
+            ReadWeights(model, mesh, elements, lod));
     }
 
     private void DeformMesh(MdlFile model, MeshData data, Dictionary<string, string> bones, string defaultBone,
-        IReadOnlyDictionary<string, TransformMatrix> ownMatrices, Bounds bounds)
+        IReadOnlyDictionary<string, TransformMatrix> ownMatrices, ExampleFitter? fitter, Bounds bounds)
     {
-        var (mesh, lod, elements, position, positions, weights) = data;
+        var (mesh, lod, elements, position, positions, _, weights) = data;
         var directions = elements.Where(element => (MdlFile.VertexUsage)element.Usage
             is MdlFile.VertexUsage.Normal or MdlFile.VertexUsage.Tangent1 or MdlFile.VertexUsage.Tangent2).ToArray();
 
-        for (var i = 0; i < positions.Length; ++i)
+        // Fitting compares each vertex with thousands of points, which is too slow for detailed models on one core.
+        var results = new (Vector3 Position, TransformMatrix Matrix)[positions.Length];
+        Parallel.For(0, positions.Length, i =>
         {
             var matrix = Blend(weights[i], bones, defaultBone, ownMatrices);
             var moved = matrix * positions[i];
+            if (fitter != null)
+            {
+                moved = fitter.Move(moved, out var turn);
+                matrix = matrix.Append(turn);
+            }
+
+            results[i] = (moved, matrix);
+        });
+
+        for (var i = 0; i < positions.Length; ++i)
+        {
+            var (moved, matrix) = results[i];
             WriteVector(Locate(position, i), position.Type, new Vector4(moved, 1f), true);
             bounds.Add(moved);
 
@@ -174,10 +193,12 @@ public sealed class RacialModelDeformer
                     continue;
 
                 var direction = value.AsVector3();
-                if (direction.LengthSquared() < 1e-6f)
+                var isNormal = (MdlFile.VertexUsage)element.Usage == MdlFile.VertexUsage.Normal;
+                // Mods can also use tangents for other values, which are not directions.
+                if (direction.LengthSquared() < 1e-6f || (!isNormal && MathF.Abs(direction.Length() - 1f) > 0.1f))
                     continue;
 
-                var turned = (MdlFile.VertexUsage)element.Usage == MdlFile.VertexUsage.Normal
+                var turned = isNormal
                     ? TransformNormal(matrix, direction)
                     : matrix * new Vector4(direction, 0f);
                 if (turned.LengthSquared() > 1e-12f)
@@ -202,6 +223,28 @@ public sealed class RacialModelDeformer
             if (element.Usage == (byte)usage && element.UsageIndex == 0)
                 return element;
         return null;
+    }
+
+    /// <summary> The first texture coordinates, or zero if there are none. </summary>
+    private static Vector2[] ReadUvs(MdlFile model, MeshStruct mesh, MdlStructs.VertexElement[] elements, int lod)
+    {
+        var result = new Vector2[mesh.VertexCount];
+        if (Find(elements, MdlFile.VertexUsage.UV) is not { } element)
+            return result;
+
+        for (var i = 0; i < result.Length; ++i)
+        {
+            var data = LocateElement(model, mesh, lod, element, i);
+            result[i] = (MdlFile.VertexType)element.Type switch
+            {
+                MdlFile.VertexType.Single2 or MdlFile.VertexType.Single3 or MdlFile.VertexType.Single4
+                    => new Vector2(ReadSingle(data, 0), ReadSingle(data, 1)),
+                MdlFile.VertexType.Half2 or MdlFile.VertexType.Half4 => new Vector2(ReadHalf(data, 0), ReadHalf(data, 1)),
+                _ => default
+            };
+        }
+
+        return result;
     }
 
     private static List<(string Bone, float Weight)>[] ReadWeights(MdlFile model, MeshStruct mesh,
