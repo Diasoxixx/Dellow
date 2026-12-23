@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798058135,
-    "Changelog": "PMP exports have better options: parts are named after where they are on the body, weapons get options too, options of installed mods that depend on other options are kept, and files are smaller because unneeded and identical files are left out.",
+    "Changelog": "Converted hair and tails keep every texture on the right material. Fixes tails without their textures on Xaela, and looks converted onto another character where both use a texture with the same name.",
     "DownloadCount": 41
   }
 ]

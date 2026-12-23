@@ -45,11 +45,13 @@ public sealed record RaceConversionResult(int MissingFileCount, int ReshapedCoun
 public sealed partial class SnapshotRaceConverter
 {
     private const int MaximumTailCount = 8;
+    private const ushort SecondClanOffset = 100;
 
     private readonly GameRaceData _game;
     private readonly Look _source;
     private readonly GenderRace _from;
     private readonly GenderRace _to;
+    private readonly bool _hasWearer;
     private readonly RacialModelDeformer _deformer;
 
     private readonly JObject _design;
@@ -76,6 +78,7 @@ public sealed partial class SnapshotRaceConverter
                 "Both looks already have the same race and gender. Use mix and match to combine them.");
 
         _deformer = new RacialModelDeformer(game.ReadDeformers(), _from, _to);
+        _hasWearer = wearer != null;
         if (wearer == null)
         {
             _design = (JObject)source.Design.DeepClone();
@@ -555,6 +558,8 @@ public sealed partial class SnapshotRaceConverter
     {
         // The game replaces the start of the name for hairstyles that races share.
         const int minimumLength = 9;
+        if (IsFullPath(fileName))
+            return CopyMaterial(fileName, fileName, name => [name], materials);
         if (fileName.Length < minimumLength || fileName[0] != '/')
             return fileName;
 
@@ -577,14 +582,100 @@ public sealed partial class SnapshotRaceConverter
         if (Read(source) is not { } data)
             return newName;
 
-        foreach (var texture in new MtrlFile(data).Textures)
+        MtrlFile material;
+        try
         {
-            GamePaths.Tex.HandleDx11Path(texture, out var texturePath);
-            CopyPath(texturePath, texturePath);
-            CopyPath(texture.Path, texture.Path);
+            material = new MtrlFile(data);
+        }
+        catch (Exception ex)
+        {
+            // The game may still read it, so it stays as it is.
+            PluginLog.Warning($"Could not read the textures of '{source}': {ex}");
+            return newName;
+        }
+
+        ShowShader(material.ShaderPackage.Name);
+        var isChanged = false;
+        for (var i = 0; i < material.Textures.Length; ++i)
+        {
+            if (ShowTexture(material.Textures[i]) is not { } path)
+                continue;
+
+            material.Textures[i].Path = path;
+            material.Textures[i].DX11 = false;
+            isChanged = true;
+        }
+
+        if (isChanged)
+        {
+            var hash = AddNewFile(material.Write());
+            foreach (var target in getTargets(newName))
+            {
+                _files[target] = hash;
+                _swaps.Remove(target);
+            }
         }
 
         return newName;
+    }
+
+    /// <summary> Models name most materials relative to their own folder, but some mods use the full path. </summary>
+    private static bool IsFullPath(string materialName)
+        => materialName.StartsWith("chara/", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary> Makes sure that a material shows the same texture as on the source. </summary>
+    /// <returns> The path that the material has to use instead, or null if it can keep its own. </returns>
+    private string? ShowTexture(MtrlFile.Texture texture)
+    {
+        GamePaths.Tex.HandleDx11Path(texture, out var path);
+        if (!_hasWearer)
+        {
+            CopyPath(path, path);
+            CopyPath(texture.Path, texture.Path);
+            return null;
+        }
+
+        if (!IsAvailable(path))
+            path = texture.Path;
+        if (!IsAvailable(path))
+            return null;
+
+        // Mods and the game share textures between materials. If the wearer shows another one at the same path, both have
+        // to stay, because the other materials of the wearer may need theirs.
+        var isUsed = _files.ContainsKey(path) || _swaps.ContainsKey(path);
+        if (_source.Files.TryGetValue(path, out var hash))
+        {
+            if (_files.GetValueOrDefault(path) == hash)
+                return null;
+            if (!isUsed && !_game.FileExists(path))
+            {
+                _files[path] = hash;
+                return null;
+            }
+
+            path = $"chara/dellow/{hash[..Math.Min(hash.Length, 16)]}/{Path.GetFileName(path)}";
+            _files[path] = hash;
+            return path;
+        }
+
+        var original = _source.Swaps.GetValueOrDefault(path, path);
+        if (_swaps.GetValueOrDefault(path, path) == original && !_files.ContainsKey(path))
+            return null;
+
+        path = $"chara/dellow/{original}";
+        _swaps[path] = original;
+        return path;
+
+        bool IsAvailable(string value)
+            => IsModded(value) || _game.FileExists(value);
+    }
+
+    /// <summary> Brings a shader along that only exists in the mods of the source. </summary>
+    private void ShowShader(string name)
+    {
+        var path = $"shader/sm5/shpk/{name}";
+        if (_hasWearer && IsModded(path) && !_game.FileExists(path) && !_files.ContainsKey(path) && !_swaps.ContainsKey(path))
+            CopyPath(path, path);
     }
 
     private void ConvertTail(SubRace clan, bool female, bool hasWearer, ushort? slot)
@@ -621,19 +712,26 @@ public sealed partial class SnapshotRaceConverter
         var target = GetTailModelPath(_to, id);
         var model = ReadModel(path);
         if (hasWearer)
+        {
             RemoveFolder(GetFolder(_to, BodySlot.Tail, id));
+            if (HasSecondClanMaterials(_to, id))
+                RemoveFolder(GetFolder(_to, BodySlot.Tail, GetSecondClanId(id)));
+        }
 
         var materials = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < model.Materials.Length; ++i)
         {
             var fileName = model.Materials[i];
+            if (IsFullPath(fileName))
+                CopyMaterial(fileName, fileName, name => [name], materials);
             if (!fileName.StartsWith('/'))
                 continue;
 
-            var sources = GetTailMaterialPaths(_from, sourceId, fileName).ToArray();
-            var source = sources.FirstOrDefault(IsModded, sources[0]);
+            var source = FindTailMaterial(sourceId, fileName);
             var newName = TailMaterialRegex().Replace(fileName, $"/mt_c{_to.ToRaceCode()}t{id.Id:D4}_");
-            model.Materials[i] = CopyMaterial(source, newName, name => GetTailMaterialPaths(_to, id, name), materials);
+            model.Materials[i] = CopyMaterial(source, newName, name => HasSecondClanMaterials(_to, id)
+                ? [.. GetTailMaterialPaths(_to, id, name), GetSecondClanMaterialPath(_to, id, name)]
+                : GetTailMaterialPaths(_to, id, name), materials);
         }
 
         _deformer.Apply(model, "j_kosi", GetTailMatrices(sourceId, target));
@@ -651,7 +749,7 @@ public sealed partial class SnapshotRaceConverter
 
     /// <summary> The second clan of a race can have its own tails, with numbers above 100. </summary>
     private static PrimaryId[] GetTailIds(byte shape)
-        => [new PrimaryId(shape), new PrimaryId((ushort)(shape + 100))];
+        => [new PrimaryId(shape), new PrimaryId((ushort)(shape + SecondClanOffset))];
 
     private PrimaryId FindSourceTail(SubRace clan)
     {
@@ -670,6 +768,35 @@ public sealed partial class SnapshotRaceConverter
             }
 
         return ids[0];
+    }
+
+    private string FindTailMaterial(PrimaryId id, string fileName)
+    {
+        if (GetClan(_source.Design).Clan == SubRace.Xaela && HasSecondClanMaterials(_from, id))
+        {
+            var path = GetSecondClanMaterialPath(_from, id, fileName);
+            if (IsModded(path) || _game.FileExists(path))
+                return path;
+        }
+
+        var paths = GetTailMaterialPaths(_from, id, fileName).ToArray();
+        return paths.FirstOrDefault(IsModded, paths[0]);
+    }
+
+    /// <summary>
+    /// Raen and Xaela show the same tail models, but the game looks for the materials of Xaela at the tail number plus 100.
+    /// </summary>
+    private static bool HasSecondClanMaterials(GenderRace race, PrimaryId id)
+        => race is GenderRace.AuRaMale or GenderRace.AuRaFemale && id.Id <= SecondClanOffset;
+
+    private static PrimaryId GetSecondClanId(PrimaryId id)
+        => new((ushort)(id.Id + SecondClanOffset));
+
+    private static string GetSecondClanMaterialPath(GenderRace race, PrimaryId id, string fileName)
+    {
+        var secondId = GetSecondClanId(id);
+        var name = TailMaterialRegex().Replace(fileName, $"/mt_c{race.ToRaceCode()}t{secondId.Id:D4}_");
+        return GamePaths.Mtrl.Tail(race, secondId, name, new Variant(1), out _);
     }
 
     /// <summary> Hrothgar have one set of materials for all tails, with a variant for each. </summary>
@@ -789,12 +916,16 @@ public sealed partial class SnapshotRaceConverter
 
     private void AddModel(string gamePath, MdlFile model)
     {
-        var data = model.Write();
-        var hash = PluginUtil.GetFileHash(data);
-        _newFiles[hash] = data;
-        _files[gamePath] = hash;
+        _files[gamePath] = AddNewFile(model.Write());
         _swaps.Remove(gamePath);
         ++_reshapedCount;
+    }
+
+    private string AddNewFile(byte[] data)
+    {
+        var hash = PluginUtil.GetFileHash(data);
+        _newFiles[hash] = data;
+        return hash;
     }
 
     /// <summary> The bones and physics that a hairstyle or a piece of gear adds to the character. </summary>
