@@ -18,6 +18,17 @@ public class ActorService : IActorService
         _configuration = configuration;
     }
 
+    public string GetDisplayName(ICharacter actor)
+    {
+        if (PluginUtil.IsInGpose())
+        {
+            var brioName = _ipcManager.GetBrioActorName(actor);
+            if (!string.IsNullOrEmpty(brioName)) return brioName;
+        }
+
+        return actor.Name.TextValue;
+    }
+
     public List<ICharacter> GetSelectableActors()
     {
         if (PluginUtil.IsInGpose())

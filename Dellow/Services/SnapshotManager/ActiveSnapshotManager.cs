@@ -213,7 +213,12 @@ public class ActiveSnapshotManager : IActiveSnapshotManager
 
     private static bool IsMatchingByName(ActiveSnapshot snapshot, ICharacter character)
     {
-        return !string.IsNullOrEmpty(snapshot.CharacterName) && IsMatchingName(snapshot, character);
+        if (string.IsNullOrEmpty(snapshot.CharacterName) || !IsMatchingName(snapshot, character))
+            return false;
+
+        // Several characters in GPose can share a name. The snapshot stays with its own one while that is still there.
+        var owner = Svc.Objects[snapshot.ObjectIndex];
+        return owner == null || owner.Address == character.Address || !IsMatchingName(snapshot, owner);
     }
 
     private static bool IsMatchingName(ActiveSnapshot snapshot, IGameObject character)

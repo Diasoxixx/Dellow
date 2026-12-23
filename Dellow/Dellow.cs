@@ -77,7 +77,10 @@ public sealed partial class Dellow : IDalamudPlugin
             SnapshotChangedItemService, SnapshotApplicationService, SnapshotFileService, SnapshotIndexService,
             IpcManager);
         WindowSystem.AddWindow(ConfigWindow);
+        GroupSceneService = new GroupSceneService(Configuration, SnapshotApplicationService);
+        SceneWindow = new SceneWindow(this, MainWindow, ActorService, ActiveSnapshotManager, GroupSceneService);
         WindowSystem.AddWindow(MainWindow);
+        WindowSystem.AddWindow(SceneWindow);
 
         Svc.Commands.AddHandler(
             CommandName,
@@ -110,6 +113,7 @@ public sealed partial class Dellow : IDalamudPlugin
     public IPcpManager PcpManager { get; }
     public IPmpExportManager PmpManager { get; }
     public ISnapshotChangedItemService SnapshotChangedItemService { get; }
+    public GroupSceneService GroupSceneService { get; }
     public Luna.BaseFileSystem SnapshotFS { get; }
 
     public string Version =>
@@ -117,6 +121,7 @@ public sealed partial class Dellow : IDalamudPlugin
 
     internal ConfigWindow ConfigWindow { get; }
     internal MainWindow MainWindow { get; }
+    internal SceneWindow SceneWindow { get; }
 
     public void Dispose()
     {

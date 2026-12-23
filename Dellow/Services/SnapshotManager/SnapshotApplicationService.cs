@@ -28,7 +28,8 @@ public class SnapshotApplicationService : ISnapshotApplicationService
         string path,
         GlamourerHistoryEntry? glamourerOverride = null,
         CustomizeHistoryEntry? customizeOverride = null,
-        SnapshotLoadComponents loadComponents = SnapshotLoadComponents.All
+        SnapshotLoadComponents loadComponents = SnapshotLoadComponents.All,
+        bool notifySuccess = true
     )
     {
         var target = await Svc.Framework.RunOnFrameworkThread(() => FindLoadTarget(characterApplyTo, objIdx))
@@ -80,7 +81,8 @@ public class SnapshotApplicationService : ISnapshotApplicationService
         var snapshotName = Path.GetFileName(path);
         // Missing blobs are already omitted from the load plan and logged at Debug/Warning.
         // Do not toast about them — load success is enough (e.g. intentionally incomplete Mare captures).
-        Notify.Success($"Loaded snapshot '{snapshotName}' onto {target.Name}.");
+        if (notifySuccess)
+            Notify.Success($"Loaded snapshot '{snapshotName}' onto {target.Name}.");
 
         return true;
     }

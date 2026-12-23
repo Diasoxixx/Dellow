@@ -17,6 +17,7 @@ public class Configuration
     public int AutomaticBackupCopies { get; set; } = 3;
     public string AutomaticBackupDirectory { get; set; } = string.Empty;
     public SnapshotSortMode SnapshotSortMode { get; set; } = SnapshotSortMode.NameAscending;
+    public List<GroupScene> GroupScenes { get; set; } = new();
 
     public bool IsValid()
     {

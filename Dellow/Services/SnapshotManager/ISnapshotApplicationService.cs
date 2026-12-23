@@ -8,5 +8,5 @@ public interface ISnapshotApplicationService
     /// </summary>
     Task<bool> LoadSnapshotAsync(ICharacter characterApplyTo, int objIdx, string path,
         GlamourerHistoryEntry? glamourerOverride = null, CustomizeHistoryEntry? customizeOverride = null,
-        SnapshotLoadComponents loadComponents = SnapshotLoadComponents.All);
+        SnapshotLoadComponents loadComponents = SnapshotLoadComponents.All, bool notifySuccess = true);
 }
