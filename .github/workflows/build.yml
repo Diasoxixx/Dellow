@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "The tag to create and release (e.g., v0.3.0-alpha)"
+        description: "The tag to create and release (e.g., v0.6.0.0)"
         required: true
         type: string
       prerelease:
@@ -18,7 +18,7 @@ on:
         description: "Dalamud Branch to build against"
         required: true
         type: choice
-        default: 'stg'
+        default: 'stable'
         options:
           - stg
           - stable
