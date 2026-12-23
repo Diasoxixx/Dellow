@@ -1,3 +1,5 @@
+using Penumbra.GameData.Enums;
+
 namespace Dellow.Features.Pmp.ChangedItems;
 
 public interface ISnapshotChangedItemService
@@ -8,6 +10,8 @@ public interface ISnapshotChangedItemService
     Task<string> FilterManipulationsAsync(string base64Manipulations, IReadOnlySet<string> selectedItemKeys);
 
     Task<IReadOnlySet<string>> GetEquippedItemKeysAsync(string? glamourerBase64);
+
+    Task<IReadOnlyDictionary<EquipSlot, WornItem>> GetWornItemsAsync(string? glamourerBase64);
 
     Task<GlamourerCustomizationFilter?> GetCustomizationFilterAsync(string? glamourerBase64);
 

@@ -50,9 +50,10 @@ public partial class MainWindow
         DrawPmpSelectionToolbar();
         ImGui.Separator();
 
-        // Reserve footer for separator + export button without guessing oversized multiples of FrameHeight.
+        // Reserve footer for separator, toggle options and export button without guessing oversized multiples of FrameHeight.
         var footerHeight = UiHelpers.GetLabeledIconButtonHeight()
-                           + ImGui.GetStyle().ItemSpacing.Y * 3
+                           + ImGui.GetStyle().ItemSpacing.Y * 4
+                           + ImGui.GetFrameHeight()
                            + 1f * ImGuiHelpers.GlobalScale;
         var listHeight = Math.Max(0f, ImGui.GetContentRegionAvail().Y - footerHeight);
 
@@ -65,6 +66,7 @@ public partial class MainWindow
 
         ImGui.Separator();
         ImGui.Spacing();
+        DrawPmpToggleOptions();
         DrawPmpExportButton();
     }
 }

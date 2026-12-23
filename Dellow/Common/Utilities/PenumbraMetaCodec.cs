@@ -10,9 +10,15 @@ public static partial class PenumbraMetaCodec
 {
     public static List<JObject> ConvertToJObjects(string base64)
     {
-        var list = new List<JObject>();
         if (string.IsNullOrEmpty(base64) || !TryParse(base64, out var manips) || manips == null)
-            return list;
+            return [];
+
+        return ConvertToJObjects(manips);
+    }
+
+    public static List<JObject> ConvertToJObjects(MetaDictionary manips)
+    {
+        var list = new List<JObject>();
 
         void AddManips<TId, TEntry>(IReadOnlyDictionary<TId, TEntry> dict)
             where TId : unmanaged, IMetaIdentifier
