@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798034991,
-    "Changelog": "Load only part of a look: the arrow next to the Load button applies just the outfit, just the character or just the mods.",
+    "Changelog": "Group scenes: save which look goes on which character, and load the whole group in GPose with one click.",
     "DownloadCount": 13
   }
 ]

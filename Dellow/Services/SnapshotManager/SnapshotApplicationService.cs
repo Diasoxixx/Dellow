@@ -30,7 +30,8 @@ public class SnapshotApplicationService : ISnapshotApplicationService
         GlamourerHistoryEntry? glamourerOverride = null,
         CustomizeHistoryEntry? customizeOverride = null,
         SnapshotLoadComponents loadComponents = SnapshotLoadComponents.All,
-        SnapshotLookPart part = SnapshotLookPart.All
+        SnapshotLookPart part = SnapshotLookPart.All,
+        bool notifySuccess = true
     )
     {
         var target = await Svc.Framework.RunOnFrameworkThread(() => FindLoadTarget(characterApplyTo, objIdx))
@@ -89,7 +90,8 @@ public class SnapshotApplicationService : ISnapshotApplicationService
             _ when loadComponents == SnapshotLoadComponents.Files => "the mods of ",
             _ => string.Empty
         };
-        Notify.Success($"Loaded {loadedPart}snapshot '{snapshotName}' onto {target.Name}.");
+        if (notifySuccess)
+            Notify.Success($"Loaded {loadedPart}snapshot '{snapshotName}' onto {target.Name}.");
 
         return true;
     }

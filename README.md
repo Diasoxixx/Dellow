@@ -32,7 +32,8 @@ https://github.com/Diasoxixx/Dellow/raw/refs/heads/master/repo.json
 3. To load, enter GPose, select an actor, and choose a snapshot with the Load button. The arrow next to it loads only the outfit, only the character or only the mods. Everything else stays as it is, so you can combine parts of several snapshots on one actor. Modded gear fits best when both looks have the same race and gender.
 4. To add a preview picture, select a snapshot and press the camera button. You can take a picture of the game or choose an image file. Snapshots without a picture get one automatically when you save them, which you can turn off in Settings > Capture.
 5. To mix and match, press the shuffle button above the snapshot actions. It creates a new snapshot with the outfit of one snapshot and the character of another.
-6. Deleted snapshots stay in the recycle bin for 30 days. Restore them in Settings > Storage, where you can also back up all snapshots to one file or turn on weekly backups.
+6. To load a whole group at once, press the group button next to the shuffle button. Load the looks of your group in GPose and press **Save Current Looks**, or choose the characters and snapshots yourself. Next time, **Load** puts every look on the character with the same name.
+7. Deleted snapshots stay in the recycle bin for 30 days. Restore them in Settings > Storage, where you can also back up all snapshots to one file or turn on weekly backups.
 
 While Dellow is busy, a loading circle at the bottom of the main window shows what it is doing and for how long. The circle fills up when the progress is known, for example while saving, exporting or importing, and spins otherwise.
 

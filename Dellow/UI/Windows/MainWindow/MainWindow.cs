@@ -69,6 +69,13 @@ public partial class MainWindow : Window, IDisposable
     private SnapshotInfo? _selectedSnapshotInfo;
 
     private Luna.IFileSystemData<Snapshot>[] _snapshotList = Array.Empty<Luna.IFileSystemData<Snapshot>>();
+
+    internal IReadOnlyList<Luna.IFileSystemData<Snapshot>> Snapshots
+        => _snapshotList;
+
+    internal SnapshotPreviewCache PreviewCache
+        => _previewCache;
+
     private string _tempHistoryEntryName = string.Empty;
     private string _tempSnapshotName = string.Empty;
     private string _tempSourceActorName = string.Empty;

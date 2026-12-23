@@ -270,15 +270,7 @@ public partial class MainWindow
     }
 
     private string GetActorDisplayName(ICharacter actor)
-    {
-        if (PluginUtil.IsInGpose())
-        {
-            var brioName = _ipcManager.GetBrioActorName(actor);
-            if (!string.IsNullOrEmpty(brioName)) return brioName;
-        }
-
-        return actor.Name.TextValue;
-    }
+        => _actorService.GetDisplayName(actor);
 
     private string GetActorDisplayNameWithWorld(ICharacter actor)
     {

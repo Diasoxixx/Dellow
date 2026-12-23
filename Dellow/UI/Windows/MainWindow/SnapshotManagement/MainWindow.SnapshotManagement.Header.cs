@@ -19,7 +19,7 @@ public partial class MainWindow
         }
         else
         {
-            var iconBarWidth = (ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X) * 5;
+            var iconBarWidth = (ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X) * 6;
             var comboWidth =
                 ImGui.GetContentRegionAvail().X - iconBarWidth - ImGui.GetStyle().ItemSpacing.X;
 
@@ -54,6 +54,11 @@ public partial class MainWindow
 
             ImGui.SameLine();
             DrawMixButton();
+
+            ImGui.SameLine();
+            if (UiHelpers.IconButton(FontAwesomeIcon.Users,
+                    "Group scenes: load the looks of a whole group in GPose with one click."))
+                _dellow.SceneWindow.Toggle();
 
             ImGui.SameLine();
             if (
@@ -123,7 +128,18 @@ public partial class MainWindow
         _dellow.ExecuteTrackedTask("Renaming snapshot", async _ =>
         {
             await Task.Run(() => _snapshotFileService.RenameSnapshot(oldPath, newName));
-            _dellow.QueueAction(_dellow.InvokeSnapshotsUpdated);
+            _dellow.QueueAction(() =>
+            {
+                // The rename reports its own errors, so check whether it worked.
+                if (!Directory.Exists(oldPath)
+                    && Directory.Exists(Path.Combine(Path.GetDirectoryName(oldPath)!, newName)))
+                {
+                    _dellow.GroupSceneService.OnSnapshotRenamed(Path.GetFileName(oldPath), newName);
+                    _dellow.SceneWindow.OnSnapshotRenamed(Path.GetFileName(oldPath), newName);
+                }
+
+                _dellow.InvokeSnapshotsUpdated();
+            });
         });
 
         ClearSnapshotSelection();
