@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798042007,
-    "Changelog": "Loading or copying only an outfit no longer resets advanced skin and hair colors, and loading only a character keeps the advanced dyes of the gear.",
+    "Changelog": "Converting to another race now also works for tails (Miqo'te, Au Ra and Hrothgar), and you choose what to convert: hair, tail, gear or accessories.",
     "DownloadCount": 24
   }
 ]

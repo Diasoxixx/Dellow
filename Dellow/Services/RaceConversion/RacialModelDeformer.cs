@@ -21,7 +21,16 @@ public sealed class RacialModelDeformer
     private sealed record MeshData(MeshStruct Mesh, int Lod, MdlStructs.VertexElement[] Elements,
         MdlStructs.VertexElement Position, Vector3[] Positions, List<(string Bone, float Weight)>[] Weights);
 
+    private static readonly IReadOnlyDictionary<string, TransformMatrix> NoMatrices =
+        new Dictionary<string, TransformMatrix>();
+
     private readonly List<Step> _steps = [];
+
+    public readonly record struct Vertex(Vector3 Position, IReadOnlyList<(string Bone, float Weight)> Weights)
+    {
+        public float GetWeight(string bone)
+            => Weights.Where(item => item.Bone == bone).Sum(item => item.Weight);
+    }
 
     public RacialModelDeformer(PbdFile deformers, GenderRace from, GenderRace to)
     {
@@ -38,11 +47,37 @@ public sealed class RacialModelDeformer
     /// <summary> Changes the shape of the model in place. </summary>
     /// <param name="model"> The model to change. </param>
     /// <param name="defaultBone"> The bone to follow for parts that are not connected to any bone the game can deform. </param>
-    public void Apply(MdlFile model, string defaultBone)
+    /// <param name="ownMatrices"> Bones that move in their own way instead of the one of the game. </param>
+    public void Apply(MdlFile model, string defaultBone, IReadOnlyDictionary<string, TransformMatrix>? ownMatrices = null)
     {
-        if (_steps.Count == 0)
+        ownMatrices ??= NoMatrices;
+        if (_steps.Count == 0 && ownMatrices.Count == 0)
             return;
 
+        var meshes = ReadMeshes(model);
+        // Shared by all meshes, so that parts that belong together do not come apart.
+        var bones = ResolveBones(meshes, defaultBone, ownMatrices);
+        var bounds = new Bounds();
+        foreach (var mesh in meshes)
+            DeformMesh(model, mesh, bones, defaultBone, ownMatrices, bounds);
+
+        if (bounds.IsEmpty)
+            return;
+
+        // Only ever made larger, since models may leave room for shapes and physics on purpose.
+        bounds.Extend(ref model.BoundingBoxes);
+        bounds.Extend(ref model.ModelBoundingBoxes);
+        model.Radius = Math.Max(model.Radius, bounds.Radius);
+    }
+
+    /// <summary> The vertices of the most detailed version of a model. </summary>
+    public static IReadOnlyList<Vertex> ReadVertices(MdlFile model)
+        => ReadMeshes(model).Where(mesh => mesh.Lod == 0)
+            .SelectMany(mesh => mesh.Positions.Zip(mesh.Weights, (position, weights) => new Vertex(position, weights)))
+            .ToArray();
+
+    private static List<MeshData> ReadMeshes(MdlFile model)
+    {
         var meshes = new List<MeshData>();
         var handled = new HashSet<uint>();
         for (var i = 0; i < model.Meshes.Length; ++i)
@@ -53,19 +88,7 @@ public sealed class RacialModelDeformer
                 meshes.Add(ReadMesh(model, i, lod));
         }
 
-        // Shared by all meshes, so that parts that belong together do not come apart.
-        var bones = ResolveBones(meshes, defaultBone);
-        var bounds = new Bounds();
-        foreach (var mesh in meshes)
-            DeformMesh(model, mesh, bones, defaultBone, bounds);
-
-        if (bounds.IsEmpty)
-            return;
-
-        // Only ever made larger, since models may leave room for shapes and physics on purpose.
-        bounds.Extend(ref model.BoundingBoxes);
-        bounds.Extend(ref model.ModelBoundingBoxes);
-        model.Radius = Math.Max(model.Radius, bounds.Radius);
+        return meshes;
     }
 
     private static List<GenderRace> GetPathToRoot(PbdFile deformers, GenderRace race)
@@ -129,7 +152,7 @@ public sealed class RacialModelDeformer
     }
 
     private void DeformMesh(MdlFile model, MeshData data, Dictionary<string, string> bones, string defaultBone,
-        Bounds bounds)
+        IReadOnlyDictionary<string, TransformMatrix> ownMatrices, Bounds bounds)
     {
         var (mesh, lod, elements, position, positions, weights) = data;
         var directions = elements.Where(element => (MdlFile.VertexUsage)element.Usage
@@ -137,7 +160,7 @@ public sealed class RacialModelDeformer
 
         for (var i = 0; i < positions.Length; ++i)
         {
-            var matrix = Blend(weights[i], bones, defaultBone);
+            var matrix = Blend(weights[i], bones, defaultBone, ownMatrices);
             var moved = matrix * positions[i];
             WriteVector(Locate(position, i), position.Type, new Vector4(moved, 1f), true);
             bounds.Add(moved);
@@ -216,7 +239,8 @@ public sealed class RacialModelDeformer
     /// The game has no matrices for the extra bones of hair, skirts and body mods. It moves them with the closest parent
     /// that has one. Parents are not part of the model, so this uses the bone that the extra one shares most vertices with.
     /// </summary>
-    private Dictionary<string, string> ResolveBones(IReadOnlyList<MeshData> meshes, string defaultBone)
+    private Dictionary<string, string> ResolveBones(IReadOnlyList<MeshData> meshes, string defaultBone,
+        IReadOnlyDictionary<string, TransformMatrix> ownMatrices)
     {
         var positions = meshes.SelectMany(mesh => mesh.Positions).ToArray();
         var weights = meshes.SelectMany(mesh => mesh.Weights).ToArray();
@@ -231,7 +255,8 @@ public sealed class RacialModelDeformer
                         others[other] = others.GetValueOrDefault(other) + Math.Min(weight, otherWeight);
             }
 
-        var result = shared.Keys.Where(IsKnown).ToDictionary(bone => bone, bone => bone);
+        var result = shared.Keys.Where(bone => ownMatrices.ContainsKey(bone) || IsKnown(bone))
+            .ToDictionary(bone => bone, bone => bone);
         var open = shared.Keys.Where(bone => !result.ContainsKey(bone)).ToHashSet();
         while (open.Count > 0)
         {
@@ -267,6 +292,35 @@ public sealed class RacialModelDeformer
 
     private bool IsKnown(string bone)
         => _steps.All(step => step.Matrices.ContainsKey(bone));
+
+    private TransformMatrix Blend(List<(string Bone, float Weight)> weights, Dictionary<string, string> bones,
+        string defaultBone, IReadOnlyDictionary<string, TransformMatrix> ownMatrices)
+    {
+        if (ownMatrices.Count == 0)
+            return Blend(weights, bones, defaultBone);
+
+        var own = TransformMatrix.Zero;
+        var ownWeight = 0f;
+        var others = new List<(string Bone, float Weight)>();
+        foreach (var item in weights)
+            if (ownMatrices.TryGetValue(bones[item.Bone], out var matrix))
+            {
+                own += matrix * item.Weight;
+                ownWeight += item.Weight;
+            }
+            else
+            {
+                others.Add(item);
+            }
+
+        if (ownWeight == 0f)
+            return Blend(weights, bones, defaultBone);
+
+        var otherWeight = others.Sum(item => item.Weight);
+        if (otherWeight > 0f)
+            own += Blend(others, bones, defaultBone) * otherWeight;
+        return own * (1f / (ownWeight + otherWeight));
+    }
 
     private TransformMatrix Blend(List<(string Bone, float Weight)> weights, Dictionary<string, string> bones,
         string defaultBone)
