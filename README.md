@@ -19,7 +19,7 @@ For other Mare forks, enable `Use Penumbra/Customize+/Glamourer (fallback)` in S
 
 ## Installation
 
-Add this custom repo to Dalamud, then install Dellow from the plugin installer and open it with `/dellow`:
+Add this custom repo to Dalamud, then install Dellow from the plugin installer and open it with `/dellow` or `/dell`:
 
 ```text
 https://github.com/Diasoxixx/Dellow/raw/refs/heads/master/repo.json

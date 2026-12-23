@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798059535,
-    "Changelog": "The PMP export has a checkbox for each kind of item, such as actions, emotes and monsters, to select or deselect all of them at once.",
+    "Changelog": "You can now open Dellow with /dell as well as /dellow.",
     "DownloadCount": 45
   }
 ]
