@@ -1,0 +1,198 @@
+using Dellow.Common;
+using Newtonsoft.Json.Linq;
+using Penumbra.GameData.Enums;
+using Penumbra.GameData.Structs;
+
+namespace Dellow.Features.Pmp;
+
+/// <summary>
+/// Looks for other versions of the exported gear in all snapshots, and makes them available as options. Every save only has
+/// the files that were in use, but someone may have used other options of the same mod in another one.
+/// </summary>
+public sealed class SavedVersionOptions(PmpExportPlan plan, IReadOnlyDictionary<EquipSlot, WornItem> worn)
+{
+    private const int MaximumVersionCount = 24;
+
+    private sealed record Save(string Name, SnapshotPaths Paths, bool IsExported, Dictionary<string, string> Files);
+
+    private sealed record Item(PrimaryId Id, EquipSlot Slot, Dictionary<string, string> Files)
+    {
+        public readonly List<(string Name, Dictionary<string, string> Files)> Versions = [];
+    }
+
+    /// <summary> Adds the options and returns how many versions were found. </summary>
+    /// <param name="snapshotPath"> The exported snapshot. </param>
+    /// <param name="workingDirectory"> The folder with all snapshots. </param>
+    public async Task<int> AddAsync(string snapshotPath, string workingDirectory)
+    {
+        var exportedPaths = SnapshotPaths.From(snapshotPath);
+        var items = FindItems(plan.Files, exportedPaths.FilesDirectory);
+        // Files that several items share cannot belong to the options of one of them.
+        var shared = items.Values.SelectMany(files => files).GroupBy(path => path, StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var used = items.Values.SelectMany(files => files).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var claimed = plan.ClaimedPaths.Select(InstalledModOptions.ParseGear).ToHashSet();
+        shared.UnionWith(plan.ClaimedPaths);
+
+        var exported = items.Where(item => !claimed.Contains(item.Key))
+            .Select(item => new Item(item.Key.Id, item.Key.Slot, item.Value.Where(path => !shared.Contains(path))
+                .ToDictionary(path => path, path => plan.Files[path], StringComparer.OrdinalIgnoreCase)))
+            .Where(item => item.Files.Count > 0).ToArray();
+        if (exported.Length == 0)
+            return 0;
+
+        var folders = Directory.Exists(workingDirectory)
+            ? Directory.EnumerateDirectories(workingDirectory).Where(path => !IsSameFolder(path, snapshotPath)).Order()
+            : Enumerable.Empty<string>();
+        foreach (var folder in folders.Prepend(snapshotPath))
+        {
+            try
+            {
+                foreach (var save in await ReadSavesAsync(folder, folder == snapshotPath).ConfigureAwait(false))
+                    foreach (var item in exported)
+                        FindVersion(item, save, shared, used);
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Warning($"[PMP] Skipped the saves of '{Path.GetFileName(folder)}': {ex.Message}");
+            }
+        }
+
+        foreach (var item in exported.Where(item => item.Versions.Count > 0))
+            AddGroup(item);
+        return exported.Sum(item => item.Versions.Count);
+    }
+
+    private static void FindVersion(Item item, Save save, HashSet<string> shared, HashSet<string> used)
+    {
+        if (item.Versions.Count >= MaximumVersionCount)
+            return;
+
+        var ownPaths = save.Files.Keys.Where(path => InstalledModOptions.ParseGear(path) == (item.Id, item.Slot)).ToArray();
+        if (ownPaths.Length == 0
+            || (ownPaths.All(path => IsSame(item.Files, path, save.Files[path]))
+                && item.Files.All(file => IsSame(save.Files, file.Key, file.Value))))
+            return;
+
+        // Another mod for the same item would not have any file in common.
+        if (!save.IsExported && !item.Files.Any(file => IsSame(save.Files, file.Key, file.Value)))
+            return;
+
+        // Only what the item can use, since reading all models of all saves would take long.
+        var candidates = save.Files.Where(file => item.Files.ContainsKey(file.Key)
+                                                  || (!used.Contains(file.Key) && !IsCharacterFile(file.Key)
+                                                                               && (InstalledModOptions.ParseGear(file.Key) is not { } gear
+                                                                                   || gear == (item.Id, item.Slot))))
+            .ToDictionary(file => file.Key, file => file.Value, StringComparer.OrdinalIgnoreCase);
+        if (!FindItems(candidates, save.Paths.FilesDirectory).TryGetValue((item.Id, item.Slot), out var paths))
+            return;
+
+        var files = paths.Where(path => !shared.Contains(path))
+            .Where(path => File.Exists(save.Paths.ResolveHashedFilePath(candidates[path], path)))
+            .ToDictionary(path => path, path => candidates[path], StringComparer.OrdinalIgnoreCase);
+        var hasModel = files.Keys.Any(IsModel);
+        if (files.Count == 0 || hasModel != item.Files.Keys.Any(IsModel) || IsSameVersion(files, item.Files))
+            return;
+
+        var filePaths = files.ToDictionary(file => file.Key, file => save.Paths.ResolveHashedFilePath(file.Value, file.Key),
+            StringComparer.OrdinalIgnoreCase);
+        if (item.Versions.All(version => !IsSameVersion(version.Files, filePaths, Path.GetFileNameWithoutExtension)))
+            item.Versions.Add((save.Name, filePaths));
+        return;
+
+        static bool IsSame(Dictionary<string, string> files, string path, string hash)
+            => files.TryGetValue(path, out var other) && string.Equals(other, hash, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void AddGroup(Item item)
+    {
+        var current = item.Files.ToDictionary(file => file.Key, file => plan.GetSnapshotFile(file.Value, file.Key),
+            StringComparer.OrdinalIgnoreCase);
+        var options = new JArray(CreateOption("As exported", current));
+        foreach (var (name, files) in item.Versions)
+            options.Add(CreateOption(name, files));
+
+        // No version may show files of another one.
+        foreach (var path in item.Versions.SelectMany(version => version.Files.Keys).Concat(current.Keys))
+        {
+            plan.Files.Remove(path);
+            plan.ClaimedPaths.Add(path);
+        }
+
+        plan.Groups.Add(new JObject
+        {
+            ["Version"] = 0,
+            ["Name"] = $"{PmpToggleBuilder.GetItemName(worn, item.Id, item.Slot)} - Saved Versions",
+            ["Description"] = "Other versions of this item that Dellow found in your snapshots.",
+            ["Priority"] = 0,
+            ["Type"] = "Single",
+            ["DefaultSettings"] = 0,
+            ["Options"] = options
+        });
+        return;
+
+        static JObject CreateOption(string name, Dictionary<string, string> files)
+            => new()
+            {
+                ["Name"] = name,
+                ["Description"] = string.Empty,
+                ["Files"] = new JObject(files.Select(file => new JProperty(file.Key, file.Value))),
+                ["FileSwaps"] = new JObject(),
+                ["Manipulations"] = new JArray()
+            };
+    }
+
+    /// <summary> All items, with the files that belong to them and everything that these use. </summary>
+    private static Dictionary<(PrimaryId Id, EquipSlot Slot), HashSet<string>> FindItems(
+        IReadOnlyDictionary<string, string> files, string filesDirectory)
+    {
+        var graph = PmpFileDependencyGraph.Build(files, filesDirectory);
+        return files.Keys.Select(path => (Path: path, Item: InstalledModOptions.ParseGear(path)))
+            .Where(file => file.Item != null).GroupBy(file => file.Item!.Value, file => file.Path)
+            .ToDictionary(group => group.Key, group => graph.ExpandDependencies(group)
+                .Where(path => files.ContainsKey(path) && !IsCharacterFile(path)).ToHashSet(StringComparer.OrdinalIgnoreCase));
+    }
+
+    private static async Task<List<Save>> ReadSavesAsync(string folder, bool isExported)
+    {
+        var paths = SnapshotPaths.From(folder);
+        if (!File.Exists(paths.SnapshotFile)
+            || await JsonUtil.DeserializeStateAsync<SnapshotInfo>(paths.SnapshotFile).ConfigureAwait(false) is not { } info)
+            return [];
+
+        var history = File.Exists(paths.GlamourerHistoryFile)
+            ? await JsonUtil.DeserializeStateAsync<GlamourerHistory>(paths.GlamourerHistoryFile).ConfigureAwait(false)
+            : null;
+        var prefix = isExported ? string.Empty : $"{Path.GetFileName(folder)} - ";
+        var result = new List<Save>();
+        foreach (var map in (info.FileMaps ?? []).AsEnumerable().Reverse())
+        {
+            var description = history?.Entries.LastOrDefault(entry
+                => string.Equals(entry.FileMapId, map.Id, StringComparison.OrdinalIgnoreCase))?.Description;
+            if (string.IsNullOrWhiteSpace(description))
+                description = $"Save from {map.Timestamp}";
+            result.Add(new Save(prefix + description, paths, isExported, FileMapUtil.ResolveFileMap(info, map.Id)));
+        }
+
+        if (result.Count == 0)
+            result.Add(new Save($"{prefix}Save from {info.LastUpdate}", paths, isExported, FileMapUtil.ResolveFileMap(info, null)));
+        return result;
+    }
+
+    private static bool IsSameVersion(Dictionary<string, string> left, Dictionary<string, string> right,
+        Func<string, string?>? getKey = null)
+        => left.Count == right.Count && left.All(file => right.TryGetValue(file.Key, out var other)
+                                                         && string.Equals(getKey?.Invoke(file.Value) ?? file.Value,
+                                                             getKey?.Invoke(other) ?? other, StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsModel(string path)
+        => path.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsCharacterFile(string path)
+        => path.StartsWith("chara/human/", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsSameFolder(string left, string right)
+        => string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(left)),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(right)), StringComparison.OrdinalIgnoreCase);
+}

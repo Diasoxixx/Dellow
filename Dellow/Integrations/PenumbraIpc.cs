@@ -18,6 +18,7 @@ public sealed class PenumbraIpc : IpcSubscriber
     private readonly GetCollections _getCollections;
     private readonly GetMetaManipulations _getMeta;
     private readonly GetGameObjectResourcePaths _getResourcePaths;
+    private readonly GetModDirectory _getModDirectory;
     private readonly RedrawObject _redraw;
     private DateTime _collectionCacheStamp = DateTime.MinValue;
     private HashSet<Guid> _persistentCollectionIds = [];
@@ -25,6 +26,7 @@ public sealed class PenumbraIpc : IpcSubscriber
     public PenumbraIpc() : base("Penumbra")
     {
         _getMeta = new GetMetaManipulations(Svc.PluginInterface);
+        _getModDirectory = new GetModDirectory(Svc.PluginInterface);
         _redraw = new RedrawObject(Svc.PluginInterface);
         _addTempMod = new AddTemporaryMod(Svc.PluginInterface);
         _createTempCollection = new CreateTemporaryCollection(Svc.PluginInterface);
@@ -148,6 +150,12 @@ public sealed class PenumbraIpc : IpcSubscriber
     public void Redraw(int objIdx)
     {
         if (IsReady()) _redraw.Invoke(objIdx);
+    }
+
+    /// <summary> Where Penumbra keeps the installed mods. Empty if Penumbra is not available. </summary>
+    public string GetModDirectory()
+    {
+        return IsReady() ? _getModDirectory.Invoke() : string.Empty;
     }
 
     public string GetMetaManipulations(int objIdx)

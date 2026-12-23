@@ -70,6 +70,30 @@ public partial class MainWindow
 
     private void DrawPmpToggleOptions()
     {
+        var useInstalledMods = _dellow.Configuration.UseInstalledModsInPmp;
+        if (Im.Checkbox("Options of installed mods", ref useInstalledMods))
+        {
+            _dellow.Configuration.UseInstalledModsInPmp = useInstalledMods;
+            _dellow.Configuration.Save();
+        }
+
+        Im.Tooltip.OnHover(
+            "If you have a mod of this look installed, all its options for the exported items are added with their real names.\n"
+            + "This includes options that swap models or textures, and can make the file a lot larger.\n"
+            + "Ask the creators of the mods before you share the file.");
+
+        ImGui.SameLine();
+        var useOtherSaves = _dellow.Configuration.UseOtherSavesInPmp;
+        if (Im.Checkbox("Versions from other saves", ref useOtherSaves))
+        {
+            _dellow.Configuration.UseOtherSavesInPmp = useOtherSaves;
+            _dellow.Configuration.Save();
+        }
+
+        Im.Tooltip.OnHover(
+            "Looks through all your snapshots for the same gear with other options, and adds what it finds.\n"
+            + "Save a character again after a change to collect more versions.");
+
         var rebuildToggles = _dellow.Configuration.RebuildTogglesInPmp;
         if (Im.Checkbox("Recreate toggles", ref rebuildToggles))
         {
@@ -79,7 +103,7 @@ public partial class MainWindow
 
         Im.Tooltip.OnHover(
             "Adds options to the mod that show and hide the parts of each piece of gear, also those that were hidden.\n"
-            + "Options that swap whole files or textures cannot be recreated, since a snapshot only has the files that were in use.");
+            + "Options that swap whole files can only come from installed mods or from other saves.");
 
         ImGui.SameLine();
         using var disabled = ImRaii.Disabled(!rebuildToggles);

@@ -5,8 +5,8 @@ using Dellow.Features.Pmp.Models;
 using Dellow.Features.Packaging;
 using Dellow.Features.Pmp.ChangedItems;
 using Dellow.Services.RaceConversion;
-using Newtonsoft.Json.Linq;
 using Penumbra.GameData.Enums;
+using Penumbra.Meta.Manipulations;
 
 namespace Dellow.Features.Pmp;
 
@@ -14,12 +14,15 @@ public class PmpExportManager : IPmpExportManager
 {
     private readonly Configuration _configuration;
     private readonly ISnapshotChangedItemService _changedItemService;
+    private readonly Func<string> _getModDirectory;
     private int _isExporting;
 
-    public PmpExportManager(Configuration configuration, ISnapshotChangedItemService changedItemService)
+    public PmpExportManager(Configuration configuration, ISnapshotChangedItemService changedItemService,
+        Func<string> getModDirectory)
     {
         _configuration = configuration;
         _changedItemService = changedItemService;
+        _getModDirectory = getModDirectory;
     }
 
     public bool IsExporting => Volatile.Read(ref _isExporting) != 0;
@@ -75,9 +78,8 @@ public class PmpExportManager : IPmpExportManager
                 .Where(kvp => !resolvedFileSwaps.ContainsKey(kvp.Key))
                 .ToDictionary(kvp => kvp.Key, kvp => kvp.Value, StringComparer.OrdinalIgnoreCase);
 
-            var (manipulations, groups) = await BuildTogglesAsync(resolvedManipulations,
-                FileMapUtil.ResolveManipulation(snapshotInfo, fileMapId ?? snapshotInfo.CurrentFileMapId),
-                effectiveFileMap, paths.FilesDirectory, glamourer);
+            var plan = await CreatePlanAsync(snapshotPath, effectiveFileMap, resolvedFileSwaps, resolvedManipulations,
+                FileMapUtil.ResolveManipulation(snapshotInfo, fileMapId ?? snapshotInfo.CurrentFileMapId), glamourer);
 
             using (var fileStream = new FileStream(temporaryOutput, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             using (var archive = new ZipArchive(fileStream, ZipArchiveMode.Create))
@@ -87,18 +89,14 @@ public class PmpExportManager : IPmpExportManager
 
                 var modData = new PmpDefaultMod
                 {
-                    Manipulations = manipulations,
-                    FileSwaps = new Dictionary<string, string>(resolvedFileSwaps, StringComparer.OrdinalIgnoreCase)
+                    Manipulations = PenumbraMetaCodec.ConvertToJObjects(plan.Manipulations),
+                    FileSwaps = plan.Swaps
                 };
                 ModPackageBuilder.AddSnapshotFiles(archive, snapshotInfo, paths.FilesDirectory, modData.Files,
-                    effectiveFileMap, useReadableArchivePaths, progress);
+                    plan.Files, useReadableArchivePaths, progress);
 
+                plan.WriteOptions(archive, modData.Files);
                 ArchiveUtil.WriteJsonEntry(archive, "default_mod.json", modData);
-                foreach (var (index, group) in groups.Index())
-                {
-                    var groupName = PathSanitizer.SanitizeFileSystemName(group["Name"]!.ToString(), "group").ToLowerInvariant();
-                    ArchiveUtil.WriteJsonEntry(archive, $"group_{index + 1:D3}_{groupName}.json", group);
-                }
             }
 
             AtomicFileUtil.Complete(temporaryOutput, pmpOutputPath);
@@ -118,35 +116,54 @@ public class PmpExportManager : IPmpExportManager
         }
     }
 
-    /// <summary> Splits what the mods had changed into what the mod always changes, and options to show and hide parts. </summary>
+    /// <summary> Decides what the mod always changes, and what becomes an option. </summary>
     /// <param name="exported"> The changes to export. </param>
     /// <param name="original"> All changes of the snapshot, which may be more if only some items are exported. </param>
-    private async Task<(List<JObject> Manipulations, List<JObject> Groups)> BuildTogglesAsync(string exported,
-        string original, IReadOnlyDictionary<string, string> fileMap, string filesDirectory, string? glamourer)
+    private async Task<PmpExportPlan> CreatePlanAsync(string snapshotPath, IReadOnlyDictionary<string, string> files,
+        IReadOnlyDictionary<string, string> swaps, string exported, string original, string? glamourer)
     {
+        if (!PenumbraMetaCodec.TryParse(exported, out var manipulations) || manipulations == null)
+            manipulations = new MetaDictionary();
+        if (!PenumbraMetaCodec.TryParse(original, out var state) || state == null)
+            state = manipulations.Clone();
+
+        var filesDirectory = SnapshotPaths.From(snapshotPath).FilesDirectory;
+        var plan = new PmpExportPlan(files, swaps, manipulations, filesDirectory);
         try
         {
-            if (!PenumbraMetaCodec.TryParse(exported, out var defaults) || defaults == null
-                || !PenumbraMetaCodec.TryParse(original, out var state) || state == null)
-                throw new InvalidDataException("The changes of the mods could not be read.");
-
             var race = SnapshotRaceConverter.TryGetRace(glamourer ?? string.Empty, out var clan, out var female)
                 ? SnapshotRaceConverter.GetGenderRace(clan, female)
                 : GenderRace.Unknown;
-            var builder = new PmpToggleBuilder(state, race, await _changedItemService.GetWornItemsAsync(glamourer),
+            var worn = await _changedItemService.GetWornItemsAsync(glamourer);
+            var builder = new PmpToggleBuilder(state, race, worn,
                 path => Svc.Data.FileExists(path) ? Svc.Data.GetFile(path)?.Data : null);
-            builder.AddUsedShapesAndAttributes(fileMap, filesDirectory, defaults);
-            var groups = _configuration.RebuildTogglesInPmp
-                ? builder.Build(fileMap, filesDirectory, defaults, _configuration.ShowHiddenPartsInPmp)
-                : [];
-            return (PenumbraMetaCodec.ConvertToJObjects(defaults), groups);
+            var modelNames = builder.AddUsedShapesAndAttributes(plan);
+
+            if (_configuration.UseInstalledModsInPmp)
+            {
+                var mods = new InstalledModOptions(plan, state).Add(_getModDirectory(), modelNames);
+                if (mods.Count > 0)
+                    Notify.Info($"Added the options of installed mods: {string.Join(", ", mods)}");
+            }
+
+            if (_configuration.UseOtherSavesInPmp)
+            {
+                var count = await new SavedVersionOptions(plan, worn).AddAsync(snapshotPath, _configuration.WorkingDirectory);
+                if (count > 0)
+                    Notify.Info($"Added {count} other version(s) of the exported gear from your snapshots.");
+            }
+
+            if (_configuration.RebuildTogglesInPmp)
+                builder.AddTo(plan, _configuration.ShowHiddenPartsInPmp);
+            return plan;
         }
         catch (Exception ex)
         {
             PluginLog.Error($"[PMP] Failed to recreate the options: {ex}");
-            Notify.Warning("The options to show and hide parts could not be recreated. The export does not have them.");
-            return (ModPackageBuilder.BuildManipulations(exported), []);
+            Notify.Warning("The options of the mods could not be recreated. The export does not have them.");
+            return new PmpExportPlan(files, swaps,
+                PenumbraMetaCodec.TryParse(exported, out var unchanged) && unchanged != null ? unchanged : new MetaDictionary(),
+                filesDirectory);
         }
     }
-
 }

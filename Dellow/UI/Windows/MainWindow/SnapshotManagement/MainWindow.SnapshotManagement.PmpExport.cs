@@ -52,8 +52,8 @@ public partial class MainWindow
 
         // Reserve footer for separator, toggle options and export button without guessing oversized multiples of FrameHeight.
         var footerHeight = UiHelpers.GetLabeledIconButtonHeight()
-                           + ImGui.GetStyle().ItemSpacing.Y * 4
-                           + ImGui.GetFrameHeight()
+                           + ImGui.GetStyle().ItemSpacing.Y * 5
+                           + ImGui.GetFrameHeight() * 2
                            + 1f * ImGuiHelpers.GlobalScale;
         var listHeight = Math.Max(0f, ImGui.GetContentRegionAvail().Y - footerHeight);
 

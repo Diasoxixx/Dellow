@@ -37,6 +37,11 @@ public class IpcManager : IIpcManager, IDisposable
         _penumbra.Redraw(objIdx);
     }
 
+    public string PenumbraGetModDirectory()
+    {
+        return _penumbra.GetModDirectory();
+    }
+
     public string GetMetaManipulations(int objIdx)
     {
         return _penumbra.GetMetaManipulations(objIdx);

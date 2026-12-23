@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798049725,
-    "Changelog": "PMP exports now have toggles for the parts of each piece of gear, including parts that were hidden when the snapshot was saved.",
+    "Changelog": "PMP exports can bring back options that swap models or textures: from mods you have installed, with their real names, and from other saves of the same gear.",
     "DownloadCount": 35
   }
 ]
