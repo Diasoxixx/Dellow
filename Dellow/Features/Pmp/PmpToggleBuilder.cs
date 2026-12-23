@@ -1,7 +1,5 @@
-using System.Text.RegularExpressions;
 using Newtonsoft.Json.Linq;
 using Penumbra.Collections.Cache;
-using Penumbra.GameData.Data;
 using Penumbra.GameData.Enums;
 using Penumbra.GameData.Files;
 using Penumbra.GameData.Structs;
@@ -14,7 +12,8 @@ namespace Dellow.Features.Pmp;
 /// <param name="Id"> The model of the item. </param>
 /// <param name="Variant"> The variant of the model that the item uses. </param>
 /// <param name="Name"> The name of the item. </param>
-public readonly record struct WornItem(PrimaryId Id, Variant Variant, string Name);
+/// <param name="Body"> The second number of the model of weapons, otherwise zero. </param>
+public readonly record struct WornItem(PrimaryId Id, Variant Variant, string Name, SecondaryId Body = default);
 
 /// <summary>
 /// Recreates the options of a mod that show and hide parts of a model. A snapshot has the whole model, and separately the
@@ -25,7 +24,7 @@ public readonly record struct WornItem(PrimaryId Id, Variant Variant, string Nam
 /// <param name="race"> The race of the character, or unknown. </param>
 /// <param name="worn"> The items that the character wore, as far as they are known. </param>
 /// <param name="readGameFile"> Reads a file of the unmodded game. </param>
-public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace race,
+public sealed class PmpToggleBuilder(MetaDictionary state, GenderRace race,
     IReadOnlyDictionary<EquipSlot, WornItem> worn, Func<string, byte[]?> readGameFile)
 {
     private const string AttributePrefix = "atrx_";
@@ -35,10 +34,16 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
     /// <summary> What all models of an item have in common, since there may be one for each race. </summary>
     private sealed class ItemParts
     {
-        // The materials of each part, to help with telling the parts apart.
-        public readonly SortedDictionary<int, SortedSet<string>> Variants = [];
-        public readonly SortedDictionary<string, SortedSet<string>> Attributes = new(StringComparer.Ordinal);
+        public readonly SortedDictionary<int, Part> Variants = [];
+        public readonly SortedDictionary<string, Part> Attributes = new(StringComparer.Ordinal);
         public readonly SortedSet<string> Shapes = new(StringComparer.Ordinal);
+    }
+
+    /// <summary> What helps with telling the parts apart. </summary>
+    private sealed class Part
+    {
+        public readonly SortedSet<string> Materials = new(StringComparer.OrdinalIgnoreCase);
+        public readonly PartLocator Location = new();
     }
 
     /// <summary>
@@ -49,23 +54,27 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
     {
         var defaults = plan.Manipulations;
         var claimedVariants = plan.ClaimedManipulations.OfType<ImcIdentifier>()
-            .Select(identifier => (identifier.PrimaryId, identifier.EquipSlot)).ToHashSet();
+            .Select(GearModel.From).ToHashSet();
         var claimedAttributes = plan.ClaimedManipulations.OfType<AtrIdentifier>()
             .Select(identifier => identifier.Attribute.ToString()).ToHashSet();
         var claimedShapes = plan.ClaimedManipulations.OfType<ShpIdentifier>()
             .Select(identifier => identifier.Shape.ToString()).ToHashSet();
-        foreach (var ((id, slot), parts) in ReadGear(plan.GetModels()))
+        foreach (var (gear, parts) in ReadGear(plan.GetModels()))
         {
-            if (claimedVariants.Contains((id, slot)))
+            if (claimedVariants.Contains(gear))
                 parts.Variants.Clear();
             foreach (var attribute in claimedAttributes)
                 parts.Attributes.Remove(attribute);
             parts.Shapes.ExceptWith(claimedShapes);
 
-            var name = GetItemName(worn, id, slot);
-            AddGroup(CreateVariantGroup(name, id, slot, parts, showAll));
-            AddGroup(CreateAttributeGroup(name, id, slot, parts, defaults, showAll));
-            AddGroup(CreateShapeGroup(name, id, slot, parts, defaults));
+            var name = gear.GetName(worn);
+            AddGroup(CreateVariantGroup(name, gear, parts, showAll));
+            // Penumbra has custom attributes and shapes only for what is worn on the body.
+            if (gear.IsWeapon)
+                continue;
+
+            AddGroup(CreateAttributeGroup(name, gear.Id, gear.Slot, parts, defaults, showAll));
+            AddGroup(CreateShapeGroup(name, gear.Id, gear.Slot, parts, defaults));
         }
 
         return;
@@ -76,11 +85,6 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
                 plan.Groups.Add(group);
         }
     }
-
-    public static string GetItemName(IReadOnlyDictionary<EquipSlot, WornItem> worn, PrimaryId id, EquipSlot slot)
-        => worn.TryGetValue(slot, out var item) && item.Id == id
-            ? $"{GetSlotName(slot)} - {item.Name}"
-            : $"{GetSlotName(slot)} - {(slot.IsAccessory() ? 'a' : 'e')}{id.Id:D4}";
 
     /// <summary>
     /// Adds the changes to custom attributes and shapes that the exported models depend on. They do not belong to any item, so
@@ -125,22 +129,16 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
         }
     }
 
-    private static SortedDictionary<(PrimaryId Id, EquipSlot Slot), ItemParts> ReadGear(
-        IEnumerable<(string GamePath, string FilePath)> models)
+    private static SortedDictionary<GearModel, ItemParts> ReadGear(IEnumerable<(string GamePath, string FilePath)> models)
     {
-        var result = new SortedDictionary<(PrimaryId Id, EquipSlot Slot), ItemParts>(
-            Comparer<(PrimaryId Id, EquipSlot Slot)>.Create((left, right)
-                => (left.Slot, left.Id.Id).CompareTo((right.Slot, right.Id.Id))));
-        foreach (var (gamePath, model) in ReadModels(models.Where(model => GearModelRegex().IsMatch(model.GamePath))))
+        var result = new SortedDictionary<GearModel, ItemParts>(Comparer<GearModel>.Create((left, right)
+            => (left.IsWeapon, left.Slot, left.Id.Id, left.Body.Id).CompareTo((right.IsWeapon, right.Slot, right.Id.Id, right.Body.Id))));
+        foreach (var (gamePath, model) in ReadModels(models.Where(model => GearModel.Parse(model.GamePath) != null)))
         {
-            var match = GearModelRegex().Match(gamePath);
-            if (!Names.SuffixToEquipSlot.TryGetValue(match.Groups["slot"].Value.ToLowerInvariant(), out var slot))
-                continue;
-
-            var id = new PrimaryId(ushort.Parse(match.Groups["id"].Value, CultureInfo.InvariantCulture));
-            if (!result.TryGetValue((id, slot), out var parts))
-                result[(id, slot)] = parts = new ItemParts();
-            ReadParts(model, slot, parts);
+            var gear = GearModel.Parse(gamePath)!.Value.GetPartOwner();
+            if (!result.TryGetValue(gear, out var parts))
+                result[gear] = parts = new ItemParts();
+            ReadParts(model, gear.Slot, parts);
         }
 
         return result;
@@ -148,8 +146,8 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
 
     private static void ReadParts(MdlFile model, EquipSlot slot, ItemParts parts)
     {
-        var variantPrefix = GetVariantPrefix(slot);
-        foreach (var mesh in model.Meshes)
+        var variantPrefixes = GetVariantPrefixes(slot);
+        foreach (var (meshIndex, mesh) in model.Meshes.Index())
         {
             var material = mesh.MaterialIndex < model.Materials.Length
                 ? Path.GetFileNameWithoutExtension(model.Materials[mesh.MaterialIndex])
@@ -165,11 +163,23 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
                         continue;
 
                     var attribute = model.Attributes[i];
-                    if (attribute.Length == variantPrefix.Length + 1 && attribute.StartsWith(variantPrefix, StringComparison.Ordinal)
-                                                                     && attribute[^1] - 'a' is >= 0 and < ImcEntry.NumAttributes)
-                        AddMaterial(parts.Variants, attribute[^1] - 'a', material);
+                    if (variantPrefixes.Any(prefix => attribute.Length == prefix.Length + 1
+                                                      && attribute.StartsWith(prefix, StringComparison.Ordinal))
+                        && attribute[^1] - 'a' is >= 0 and < ImcEntry.NumAttributes)
+                        AddPart(parts.Variants, attribute[^1] - 'a');
                     else if (IsCustomName(attribute, AttributePrefix))
-                        AddMaterial(parts.Attributes, attribute, material);
+                        AddPart(parts.Attributes, attribute);
+                }
+
+                continue;
+
+                void AddPart<TKey>(SortedDictionary<TKey, Part> known, TKey key) where TKey : notnull
+                {
+                    if (!known.TryGetValue(key, out var part))
+                        known[key] = part = new Part();
+                    if (material.Length > 0)
+                        part.Materials.Add(material);
+                    part.Location.Add(model, meshIndex, subMesh);
                 }
             }
         }
@@ -177,32 +187,20 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
         foreach (var shape in model.Shapes)
             if (IsCustomName(shape.ShapeName, ShapePrefix) && !IsConnector(shape.ShapeName))
                 parts.Shapes.Add(shape.ShapeName);
-        return;
-
-        static void AddMaterial<TKey>(SortedDictionary<TKey, SortedSet<string>> materials, TKey key, string material)
-            where TKey : notnull
-        {
-            if (!materials.TryGetValue(key, out var used))
-                materials[key] = used = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (material.Length > 0)
-                used.Add(material);
-        }
     }
 
     /// <summary> The parts that belong to a variant of the item. This is what most mods use for their options. </summary>
-    private JObject? CreateVariantGroup(string name, PrimaryId id, EquipSlot slot, ItemParts parts, bool showAll)
+    private JObject? CreateVariantGroup(string name, GearModel gear, ItemParts parts, bool showAll)
     {
         if (parts.Variants.Count == 0)
             return null;
 
         var changed = state.Imc
-            .Where(change => change.Key.ObjectType is ObjectType.Equipment or ObjectType.Accessory
-                             && change.Key.PrimaryId == id && change.Key.EquipSlot == slot)
+            .Where(change => GearModel.From(change.Key) == gear)
             .ToDictionary(change => change.Key.Variant, change => change.Value);
-        var gameFile = readGameFile(new ImcIdentifier(slot, id, (Variant)1).GamePathString());
-        var variant = worn.TryGetValue(slot, out var item) && item.Id == id
-            ? item.Variant
-            : changed.Keys.Where(key => key.Id > 0).OrderBy(key => key.Id).FirstOrDefault((Variant)1);
+        var gameFile = readGameFile(gear.ToImc((Variant)1).GamePathString());
+        var variant = gear.FindWorn(worn)?.Variant
+                      ?? changed.Keys.Where(key => key.Id > 0).OrderBy(key => key.Id).FirstOrDefault((Variant)1);
         if (GetEntry(variant) is not { } entry)
             return null;
 
@@ -224,20 +222,20 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
         var options = new JArray();
         var defaultSettings = 0ul;
         var toggled = 0;
-        foreach (var (index, materials) in parts.Variants)
+        foreach (var (index, part) in parts.Variants)
         {
             var mask = 1 << index;
             var visible = (entry.AttributeMask & mask) != 0;
             if (visible || showAll)
                 defaultSettings |= 1ul << options.Count;
             toggled |= mask;
-            var option = CreateOption($"Part {(char)('A' + index)}", visible, materials);
+            var option = CreateOption($"Part {(char)('A' + index)}", visible, part);
             option["AttributeMask"] = mask;
             options.Add(option);
         }
 
         // The options turn parts on, so the group itself must not show them.
-        var identifier = new ImcIdentifier(slot, id, variant);
+        var identifier = gear.ToImc(variant);
         var serialized = MetaDictionary.Serialize(identifier,
             entry with { AttributeMask = (ushort)(entry.AttributeMask & ~toggled) })["Manipulation"]!;
         var group = CreateGroup($"{name} - Parts", "Imc", defaultSettings, options);
@@ -255,7 +253,7 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
             if (gameFile == null)
                 return null;
 
-            var value = ImcFile.GetEntry(gameFile, slot, key, out var exists);
+            var value = ImcFile.GetEntry(gameFile, gear.Slot, key, out var exists);
             return exists ? value : null;
         }
 
@@ -269,7 +267,7 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
     {
         var options = new JArray();
         var defaultSettings = 0ul;
-        foreach (var (attribute, materials) in parts.Attributes.Take(MaximumOptionCount))
+        foreach (var (attribute, part) in parts.Attributes.Take(MaximumOptionCount))
         {
             if (!ShapeAttributeString.TryRead(attribute, out var key))
                 continue;
@@ -287,7 +285,7 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
                                                                           && GetModelSlots(slot).Contains(identifier.Slot)).ToArray())
                 defaults.Remove(identifier);
 
-            var option = CreateOption(GetReadableName(attribute, AttributePrefix), visible, materials);
+            var option = CreateOption(GetReadableName(attribute, AttributePrefix), visible, part);
             var manipulations = new JArray();
             foreach (var modelSlot in GetModelSlots(slot))
             {
@@ -372,13 +370,16 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
             ["Options"] = options
         };
 
-    private static JObject CreateOption(string name, bool visible, IReadOnlyCollection<string> materials)
+    private static JObject CreateOption(string name, bool visible, Part part)
     {
+        var location = part.Location.GetName();
         var description = visible
             ? "This part was visible when the snapshot was saved."
             : "This part was hidden when the snapshot was saved.";
-        if (materials.Count > 0)
-            description += $"\nMaterials: {string.Join(", ", materials)}";
+        if (part.Materials.Count > 0)
+            description += $"\nMaterials: {string.Join(", ", part.Materials)}";
+        if (location != null)
+            name = $"{name} - {location}";
         return new JObject
         {
             ["Name"] = visible ? name : $"{name} (was hidden)",
@@ -411,29 +412,18 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
     private static HumanSlot[] GetModelSlots(EquipSlot slot)
         => slot == EquipSlot.Head ? [HumanSlot.Head, HumanSlot.Glasses] : [slot.ToHumanSlot()];
 
-    private static string GetSlotName(EquipSlot slot)
+    private static string[] GetVariantPrefixes(EquipSlot slot)
         => slot switch
         {
-            EquipSlot.RFinger => "Right Ring",
-            EquipSlot.LFinger => "Left Ring",
-            _ => slot.ToString()
+            EquipSlot.Head => ["atr_mv_"],
+            EquipSlot.Body => ["atr_tv_"],
+            EquipSlot.Hands => ["atr_gv_"],
+            EquipSlot.Legs => ["atr_dv_"],
+            EquipSlot.Feet => ["atr_sv_"],
+            EquipSlot.Ears => ["atr_ev_"],
+            EquipSlot.Neck => ["atr_nv_"],
+            EquipSlot.Wrists => ["atr_wv_"],
+            EquipSlot.Unknown => ["atr_parts_", "atr_bv_"],
+            _ => ["atr_rv_"]
         };
-
-    private static string GetVariantPrefix(EquipSlot slot)
-        => slot switch
-        {
-            EquipSlot.Head => "atr_mv_",
-            EquipSlot.Body => "atr_tv_",
-            EquipSlot.Hands => "atr_gv_",
-            EquipSlot.Legs => "atr_dv_",
-            EquipSlot.Feet => "atr_sv_",
-            EquipSlot.Ears => "atr_ev_",
-            EquipSlot.Neck => "atr_nv_",
-            EquipSlot.Wrists => "atr_wv_",
-            _ => "atr_rv_"
-        };
-
-    [GeneratedRegex(@"^chara/(equipment/e|accessory/a)(?<id>\d{4})/model/c\d{4}[ea]\k<id>_(?<slot>[a-z]{3})\.mdl$",
-        RegexOptions.IgnoreCase)]
-    private static partial Regex GearModelRegex();
 }

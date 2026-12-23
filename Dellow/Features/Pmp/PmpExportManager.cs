@@ -84,9 +84,6 @@ public class PmpExportManager : IPmpExportManager
             using (var fileStream = new FileStream(temporaryOutput, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             using (var archive = new ZipArchive(fileStream, ZipArchiveMode.Create))
             {
-                var metadata = ModMetadataBuilder.BuildSnapshotMetadata(snapshotName);
-                ArchiveUtil.WriteJsonEntry(archive, "meta.json", metadata);
-
                 var modData = new PmpDefaultMod
                 {
                     Manipulations = PenumbraMetaCodec.ConvertToJObjects(plan.Manipulations),
@@ -95,8 +92,7 @@ public class PmpExportManager : IPmpExportManager
                 ModPackageBuilder.AddSnapshotFiles(archive, snapshotInfo, paths.FilesDirectory, modData.Files,
                     plan.Files, useReadableArchivePaths, progress);
 
-                plan.WriteOptions(archive, modData.Files);
-                ArchiveUtil.WriteJsonEntry(archive, "default_mod.json", modData);
+                plan.Write(archive, ModMetadataBuilder.BuildSnapshotMetadata(snapshotName), modData);
             }
 
             AtomicFileUtil.Complete(temporaryOutput, pmpOutputPath);
@@ -141,7 +137,7 @@ public class PmpExportManager : IPmpExportManager
 
             if (_configuration.UseInstalledModsInPmp)
             {
-                var mods = new InstalledModOptions(plan, state).Add(_getModDirectory(), modelNames);
+                var mods = new InstalledModOptions(plan, state, modelNames).Add(_getModDirectory());
                 if (mods.Count > 0)
                     Notify.Info($"Added the options of installed mods: {string.Join(", ", mods)}");
             }

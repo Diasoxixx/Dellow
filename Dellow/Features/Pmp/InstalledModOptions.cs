@@ -1,8 +1,7 @@
 using System.Collections;
-using System.Text.RegularExpressions;
 using Newtonsoft.Json.Linq;
 using Penumbra.GameData.Data;
-using Penumbra.GameData.Enums;
+using Penumbra.GameData.Files;
 using Penumbra.GameData.Structs;
 using Penumbra.Meta.Manipulations;
 
@@ -15,25 +14,66 @@ namespace Dellow.Features.Pmp;
 /// </summary>
 /// <param name="plan"> The export to add the options to. </param>
 /// <param name="state"> Everything the mods had changed when the snapshot was saved. </param>
-public sealed partial class InstalledModOptions(PmpExportPlan plan, MetaDictionary state)
+/// <param name="modelNames"> The custom attributes and shapes of the exported models. </param>
+public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state, IReadOnlySet<string> modelNames)
 {
     private sealed record Mod(string Name, string Directory, JObject Default, List<JObject> Groups);
 
-    /// <param name="Settings"> The settings in the format of Penumbra. </param>
-    /// <param name="Active"> The active parts of the group, those that win first. </param>
-    private sealed record GroupState(JObject Group, ulong Settings, IReadOnlyList<JObject> Active);
+    /// <summary> A group with the settings that belong to the look of the snapshot. </summary>
+    private sealed class GroupState(JObject group, ulong settings, HashSet<Guid> references)
+    {
+        public JObject Group { get; } = group;
+
+        public string Type { get; } = group["Type"]?.ToString() ?? string.Empty;
+
+        public int Priority { get; } = group["Priority"]?.Value<int>() ?? 0;
+
+        /// <summary> The options of other groups that this one depends on. </summary>
+        public HashSet<Guid> References { get; } = references;
+
+        public JObject[] Options { get; } = ModConditions.GetOptions(group).ToArray();
+
+        public JObject[] Containers { get; } = PmpExportPlan.GetContainers(group).ToArray();
+
+        /// <summary> The settings in the format of Penumbra. </summary>
+        public ulong Settings { get; set; } = settings;
+
+        public bool IsSingle
+            => Type is not ("Multi" or "Imc" or "Combining");
+
+        public bool IsEnabled(int option)
+            => IsSingle ? Settings == (ulong)option : (Settings & (1ul << option)) != 0;
+
+        public void Enable(int option)
+            => Settings = IsSingle ? (ulong)option : Settings | (1ul << option);
+    }
+
+    /// <summary> What some settings lead to. </summary>
+    private sealed class Look
+    {
+        public readonly Dictionary<string, GroupState> Paths = new(StringComparer.OrdinalIgnoreCase);
+        public readonly HashSet<IMetaIdentifier> Changes = [];
+
+        /// <summary> A group that does not lead to the look of the snapshot. </summary>
+        public GroupState? Mismatch;
+
+        /// <summary> How close the look is to the snapshot. </summary>
+        public int Score;
+    }
 
     private readonly Dictionary<IMetaIdentifier, object> _state = Flatten(state);
     private readonly Dictionary<string, string> _files = new(plan.Files, StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _swaps = new(plan.Swaps, StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<(string FilePath, string Hash), bool> _comparisons = [];
-    private readonly HashSet<(PrimaryId Id, EquipSlot Slot)> _gear = plan.Files.Keys.Concat(plan.Swaps.Keys)
-        .Select(ParseGear).OfType<(PrimaryId, EquipSlot)>().ToHashSet();
+    private readonly Dictionary<JObject, Dictionary<IMetaIdentifier, object>> _manipulations = [];
+    private readonly Dictionary<JObject, (string GamePath, bool? Matches)[]> _paths = [];
+    private readonly Dictionary<JObject, string[]> _defaultMatches = [];
+    private readonly HashSet<GearModel> _gear = plan.Files.Keys.Concat(plan.Swaps.Keys)
+        .Select(GearModel.Parse).OfType<GearModel>().SelectMany(gear => new[] { gear, gear.GetPartOwner() }).ToHashSet();
 
     /// <summary> Adds the options and returns the names of the mods that they are from. </summary>
     /// <param name="modDirectory"> Where Penumbra keeps the installed mods. </param>
-    /// <param name="modelNames"> The custom attributes and shapes of the exported models. </param>
-    public List<string> Add(string modDirectory, IReadOnlySet<string> modelNames)
+    public List<string> Add(string modDirectory)
     {
         var result = new List<string>();
         if (!Directory.Exists(modDirectory))
@@ -65,7 +105,7 @@ public sealed partial class InstalledModOptions(PmpExportPlan plan, MetaDictiona
         {
             try
             {
-                if (AddMod(mod, modelNames))
+                if (AddMod(mod))
                     result.Add(mod.Name);
             }
             catch (Exception ex)
@@ -77,19 +117,28 @@ public sealed partial class InstalledModOptions(PmpExportPlan plan, MetaDictiona
         return result;
     }
 
-    private bool AddMod(Mod mod, IReadOnlySet<string> modelNames)
+    private bool AddMod(Mod mod)
     {
         var defaults = ReadManipulations(mod.Default);
-        var groups = mod.Groups.Where(group => IsRelevant(group, modelNames) && !IsClaimed(group))
-            .Select(FindSettings).OfType<GroupState>().ToList();
+        var groups = FindGroups(mod);
+        FindDependentSettings(groups, mod);
 
         // Leaves out one group after the other until the rest looks like the snapshot.
-        Dictionary<string, GroupState> paths;
-        Dictionary<IMetaIdentifier, GroupState> changes;
-        while (FindMismatch(groups, out paths, out changes) is { } mismatch)
+        Look look;
+        while (true)
         {
-            PluginLog.Debug($"[PMP] Left out '{mismatch.Group["Name"]}' of '{mod.Name}', since its settings are unclear.");
-            groups.Remove(mismatch);
+            look = GetLook(groups, mod);
+            if (look.Mismatch is { } mismatch)
+            {
+                PluginLog.Debug($"[PMP] Left out '{mismatch.Group["Name"]}' of '{mod.Name}', since its settings are unclear.");
+                groups.Remove(mismatch);
+                RemoveUnresolved(groups);
+            }
+            // Groups that only control others are of no use without them.
+            else if (groups.RemoveAll(state => !IsRelevant(state.Group) && !IsReferenced(state, groups)) == 0)
+            {
+                break;
+            }
         }
 
         if (groups.Count == 0)
@@ -102,7 +151,7 @@ public sealed partial class InstalledModOptions(PmpExportPlan plan, MetaDictiona
         var defaultSwaps = PmpExportPlan.GetPaths(mod.Default, "FileSwaps")
             .DistinctBy(file => file.GamePath, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(file => file.GamePath, file => file.Target, StringComparer.OrdinalIgnoreCase);
-        foreach (var path in paths.Keys)
+        foreach (var path in look.Paths.Keys)
         {
             plan.Files.Remove(path);
             plan.Swaps.Remove(path);
@@ -112,13 +161,15 @@ public sealed partial class InstalledModOptions(PmpExportPlan plan, MetaDictiona
                 plan.Swaps[path] = swap;
         }
 
-        foreach (var identifier in changes.Keys)
+        foreach (var identifier in look.Changes)
         {
             plan.Manipulations.Remove(identifier);
             if (defaults.TryGetValue(identifier, out var entry))
                 AddManipulation(plan.Manipulations, identifier, entry);
         }
 
+        var ids = groups.SelectMany(state => state.Options.Prepend(state.Group)).Select(item => ModConditions.GetId(item))
+            .OfType<Guid>().Distinct().ToDictionary(id => id, _ => Guid.NewGuid());
         foreach (var state in groups)
         {
             foreach (var container in PmpExportPlan.GetContainers(state.Group))
@@ -129,89 +180,260 @@ public sealed partial class InstalledModOptions(PmpExportPlan plan, MetaDictiona
 
             if (ReadImcIdentifier(state.Group) is { } identifier)
                 plan.ClaimedManipulations.Add(identifier);
-            plan.Groups.Add(CreateGroup(state, mod));
+            plan.Groups.Add(CreateGroup(state, mod, ids));
         }
 
         return true;
     }
 
-    private static JObject CreateGroup(GroupState state, Mod mod)
+    private static JObject CreateGroup(GroupState state, Mod mod, IReadOnlyDictionary<Guid, Guid> ids)
     {
         var group = (JObject)state.Group.DeepClone();
         group["DefaultSettings"] = state.Settings;
-        // The identifiers would refer to the original mod.
-        group.Remove("Id");
         group.Remove("Page");
-        foreach (var option in (group["Options"] as JArray ?? []).OfType<JObject>())
-            option.Remove("Id");
+        ModConditions.ReplaceIds(group, ids);
         var description = group["Description"]?.ToString();
         group["Description"] = string.IsNullOrWhiteSpace(description) ? $"From {mod.Name}." : $"{description}\n\nFrom {mod.Name}.";
         return group;
     }
 
-    /// <summary> Finds a group that does not lead to the look of the snapshot, and otherwise what is set by which group. </summary>
-    private GroupState? FindMismatch(IReadOnlyList<GroupState> groups, out Dictionary<string, GroupState> paths,
-        out Dictionary<IMetaIdentifier, GroupState> changes)
+    /// <summary> Finds the groups for the exported files, and those that they depend on, with the settings that fit best on their own. </summary>
+    private List<GroupState> FindGroups(Mod mod)
     {
-        paths = new Dictionary<string, GroupState>(StringComparer.OrdinalIgnoreCase);
-        changes = [];
-        // Penumbra lets the highest priority win, and the last one of those with the same priority.
-        foreach (var group in groups.Reverse().OrderByDescending(group => group.Group["Priority"]?.Value<int>() ?? 0))
+        var used = mod.Groups.Where(group => IsRelevant(group)).ToHashSet();
+        var pending = new Queue<JObject>(used);
+        while (pending.TryDequeue(out var group))
+            foreach (var controller in mod.Groups.Where(other => HasAny(other, ModConditions.GetReferences(group) ?? [])))
+                if (used.Add(controller))
+                    pending.Enqueue(controller);
+
+        var references = used.SelectMany(group => ModConditions.GetReferences(group) ?? []).ToHashSet();
+        var result = new List<GroupState>();
+        // The order matters, since the last one of several groups wins.
+        foreach (var group in mod.Groups.Where(group => used.Contains(group) && !IsClaimed(group)))
         {
-            foreach (var container in group.Active)
+            if (ModConditions.GetReferences(group) is not { } own)
+                continue;
+
+            var isDependent = own.Count > 0 || HasAny(group, references);
+            if (FindSettings(group, isDependent) is { } settings)
+                result.Add(new GroupState(group, settings, own));
+        }
+
+        RemoveUnresolved(result);
+        return result;
+
+        static bool HasAny(JObject group, HashSet<Guid> ids)
+            => ids.Count > 0 && ModConditions.GetOptions(group).Any(option => ModConditions.GetId(option) is { } id && ids.Contains(id));
+    }
+
+    /// <summary> Penumbra rejects the whole mod if a condition refers to an option that does not exist. </summary>
+    private static void RemoveUnresolved(List<GroupState> groups)
+    {
+        HashSet<Guid> ids;
+        do
+        {
+            ids = groups.SelectMany(state => state.Options).Select(option => ModConditions.GetId(option)).OfType<Guid>().ToHashSet();
+        } while (groups.RemoveAll(state => !state.References.IsSubsetOf(ids)) > 0);
+    }
+
+    private static bool IsReferenced(GroupState state, IEnumerable<GroupState> groups)
+        => state.Options.Any(option => ModConditions.GetId(option) is { } id && groups.Any(other => other.References.Contains(id)));
+
+    /// <summary>
+    /// The settings of groups that depend on each other cannot be told from their own files alone. This changes them step by
+    /// step as long as that gets closer to the snapshot.
+    /// </summary>
+    private void FindDependentSettings(IReadOnlyList<GroupState> groups, Mod mod)
+    {
+        const int maximumRounds = 8;
+        const int maximumTries = 5000;
+        var dependent = groups.Where(state => state.References.Count > 0 || IsReferenced(state, groups)).ToArray();
+        if (dependent.Length == 0)
+            return;
+
+        var tries = 0;
+        var best = GetLook(groups, mod).Score;
+        for (var round = 0; round < maximumRounds; ++round)
+        {
+            var previous = best;
+            foreach (var state in dependent)
+            {
+                foreach (var settings in GetOtherSettings(state).ToArray())
+                    Try(() => state.Settings = settings);
+
+                // Some need several other options at once.
+                foreach (var condition in state.Options.Prepend(state.Group).Select(item => item["Condition"]).OfType<JObject>())
+                    Try(() => EnableAll(ModConditions.GetRequired(condition).ToHashSet()));
+            }
+
+            if (best == previous)
+                return;
+        }
+
+        return;
+
+        void Try(Action change)
+        {
+            if (++tries > maximumTries)
+                return;
+
+            var original = dependent.Select(state => state.Settings).ToArray();
+            change();
+            var score = GetLook(groups, mod).Score;
+            if (score > best)
+            {
+                best = score;
+                return;
+            }
+
+            foreach (var (state, settings) in dependent.Zip(original))
+                state.Settings = settings;
+        }
+
+        void EnableAll(HashSet<Guid> ids)
+        {
+            foreach (var state in dependent)
+                foreach (var (index, option) in state.Options.Index())
+                    if (ModConditions.GetId(option) is { } id && ids.Contains(id))
+                        state.Enable(index);
+        }
+    }
+
+    private static IEnumerable<ulong> GetOtherSettings(GroupState state)
+        => state.IsSingle
+            ? Enumerable.Range(0, state.Options.Length).Select(index => (ulong)index)
+            : Enumerable.Range(0, state.Options.Length).Select(index => state.Settings ^ (1ul << index));
+
+    /// <summary> Compares what the settings of all groups lead to with the snapshot. </summary>
+    private Look GetLook(IReadOnlyList<GroupState> groups, Mod mod)
+    {
+        const int mismatchScore = -10000;
+        var enabled = groups.SelectMany(state => state.Options.Where((_, index) => state.IsEnabled(index)))
+            .Select(option => ModConditions.GetId(option)).OfType<Guid>().ToHashSet();
+        var look = new Look();
+        // Penumbra lets the highest priority win, and the last one of those with the same priority.
+        foreach (var state in groups.Reverse().OrderByDescending(state => state.Priority))
+        {
+            if (!ModConditions.Evaluate(state.Group["Condition"], enabled))
+                continue;
+
+            if (state.Type == "Imc")
+                Count(state, HasSameParts(state, enabled));
+            foreach (var container in GetActive(state, enabled))
             {
                 foreach (var (path, matches) in ComparePaths(container))
-                    if (paths.TryAdd(path, group) && matches == false)
-                        return group;
+                    if (look.Paths.TryAdd(path, state))
+                        Count(state, matches);
                 foreach (var (identifier, entry) in ReadManipulations(container))
-                    if (changes.TryAdd(identifier, group) && _state.TryGetValue(identifier, out var current) && !current.Equals(entry))
-                        return group;
+                    if (look.Changes.Add(identifier))
+                        {
+                        var matches = CompareChange(identifier, entry);
+                        Count(state, matches);
+                        // Settings that change something that the snapshot does not have are less likely.
+                        if (matches == null)
+                            --look.Score;
+                    }
             }
         }
 
-        return null;
+        look.Score += GetDefaultMatches(mod).Count(path => !look.Paths.ContainsKey(path));
+        return look;
+
+        void Count(GroupState state, bool? matches)
+        {
+            if (matches == false)
+                look.Mismatch ??= state;
+            look.Score += matches switch
+            {
+                true => 1,
+                false => mismatchScore,
+                _ => 0
+            };
+        }
     }
 
-    private GroupState? FindSettings(JObject group)
+    /// <summary> The active parts of a group, those that win first. </summary>
+    private static IEnumerable<JObject> GetActive(GroupState state, HashSet<Guid> enabled)
     {
+        var active = state.Options.Index()
+            .Where(item => state.IsEnabled(item.Index) && ModConditions.Evaluate(item.Item["Condition"], enabled)).ToArray();
+        return state.Type switch
+        {
+            "Imc" => [],
+            "Combining" => state.Containers.Skip(active.Aggregate(0, (index, item) => index | (1 << item.Index))).Take(1),
+            _ => active.Select(item => item.Item).OrderByDescending(option => option["Priority"]?.Value<int>() ?? 0)
+        };
+    }
+
+    /// <summary> Whether a group shows the same parts of the model as the snapshot, or null if it does not do anything. </summary>
+    private bool? HasSameParts(GroupState state, HashSet<Guid> enabled)
+    {
+        var mask = state.Group["DefaultEntry"]?["AttributeMask"]?.Value<int>() ?? 0;
+        foreach (var (index, option) in state.Options.Index())
+        {
+            if (!state.IsEnabled(index) || !ModConditions.Evaluate(option["Condition"], enabled))
+                continue;
+            if (option["IsDisableSubMod"]?.Value<bool>() == true)
+                return null;
+
+            mask ^= option["AttributeMask"]?.Value<int>() ?? 0;
+        }
+
+        return FindCurrentEntry(state.Group)?.AttributeMask == mask;
+    }
+
+    /// <param name="group"> The group. </param>
+    /// <param name="isDependent"> Whether something depends on the group or the other way around, so that it does not have to fit on its own. </param>
+    private ulong? FindSettings(JObject group, bool isDependent)
+    {
+        var defaults = group["DefaultSettings"]?.Value<ulong>() ?? 0ul;
         var containers = PmpExportPlan.GetContainers(group).ToArray();
         switch (group["Type"]?.ToString())
         {
             case "Imc":
-                return FindImcSettings(group);
+                return FindImcSettings(group) ?? (isDependent && FindCurrentEntry(group) != null ? defaults : null);
             case "Multi":
-            {
-                var active = containers.Index().Where(item => Compare(item.Item) is { Mismatches: 0, Matches: > 0 } result
-                                                              && result.Matches >= result.Unknown).ToArray();
-                return new GroupState(group, active.Aggregate(0ul, (settings, item) => settings | (1ul << item.Index)),
-                    active.OrderByDescending(item => item.Item["Priority"]?.Value<int>() ?? 0).Select(item => item.Item).ToArray());
-            }
+                return containers.Index().Where(item => Compare(item.Item) switch
+                {
+                    (0, 0, 0) => isDependent && (defaults & (1ul << item.Index)) != 0,
+                    var (matches, mismatches, unknown) => mismatches == 0 && matches > 0 && matches >= unknown
+                }).Aggregate(0ul, (settings, item) => settings | (1ul << item.Index));
             default:
             {
-                var best = containers.Index().Select(item => (item.Index, item.Item, Result: Compare(item.Item)))
+                var best = containers.Index().Select(item => (item.Index, Result: Compare(item.Item)))
                     .Where(item => item.Result.Mismatches == 0)
                     .OrderByDescending(item => item.Result.Matches).ThenBy(item => item.Result.Unknown)
-                    .Cast<(int Index, JObject Container, (int Matches, int Mismatches, int Unknown) Result)?>().FirstOrDefault();
-                return best == null ? null : new GroupState(group, (ulong)best.Value.Index, [best.Value.Container]);
+                    .Cast<(int Index, (int Matches, int Mismatches, int Unknown) Result)?>().FirstOrDefault();
+                if (!isDependent || best is { Result.Matches: > 0 } || containers.Length == 0)
+                    return (ulong?)best?.Index;
+
+                // Without any files to tell the options apart, the one that the mod starts with is the best guess.
+                var original = (int)Math.Min(defaults, (ulong)containers.Length - 1);
+                return best is { } other && Compare(containers[original]) is var result
+                                         && (result.Mismatches > 0 || result.Unknown > other.Result.Unknown)
+                    ? (ulong)other.Index
+                    : (ulong)original;
             }
         }
     }
 
-    private GroupState? FindImcSettings(JObject group)
+    private ImcEntry? FindCurrentEntry(JObject group)
+        => ReadImcIdentifier(group) is not { } identifier
+            ? null
+            : state.Imc.TryGetValue(identifier, out var exact)
+                ? exact
+                : state.Imc.Where(change => (change.Key with { Variant = identifier.Variant }) == identifier)
+                    .Select(change => (ImcEntry?)change.Value).FirstOrDefault();
+
+    private ulong? FindImcSettings(JObject group)
     {
-        if (ReadImcIdentifier(group) is not { } identifier || group["DefaultEntry"] is not JObject defaultEntry)
+        if (FindCurrentEntry(group) is not { } current || group["DefaultEntry"] is not JObject defaultEntry)
             return null;
 
-        var current = state.Imc.TryGetValue(identifier, out var exact)
-            ? exact
-            : state.Imc.Where(change => (change.Key with { Variant = identifier.Variant }) == identifier)
-                .Select(change => (ImcEntry?)change.Value).FirstOrDefault();
-        if (current == null)
-            return null;
-
-        var difference = current.Value.AttributeMask ^ (defaultEntry["AttributeMask"]?.Value<int>() ?? 0);
+        var difference = current.AttributeMask ^ (defaultEntry["AttributeMask"]?.Value<int>() ?? 0);
         var settings = 0ul;
-        foreach (var (index, option) in (group["Options"] as JArray ?? []).OfType<JObject>().Index())
+        foreach (var (index, option) in ModConditions.GetOptions(group).Index())
         {
             var mask = option["AttributeMask"]?.Value<int>() ?? 0;
             if (mask == 0 || (difference & mask) == 0)
@@ -223,7 +445,7 @@ public sealed partial class InstalledModOptions(PmpExportPlan plan, MetaDictiona
             difference &= ~mask;
         }
 
-        return difference == 0 ? new GroupState(group, settings, []) : null;
+        return difference == 0 ? settings : null;
     }
 
     private (int Matches, int Mismatches, int Unknown) Compare(JObject container)
@@ -232,7 +454,7 @@ public sealed partial class InstalledModOptions(PmpExportPlan plan, MetaDictiona
         foreach (var (_, result) in ComparePaths(container))
             Count(result);
         foreach (var (identifier, entry) in ReadManipulations(container))
-            Count(_state.TryGetValue(identifier, out var current) ? current.Equals(entry) : null);
+            Count(CompareChange(identifier, entry));
         return (matches, mismatches, unknown);
 
         void Count(bool? result)
@@ -246,8 +468,32 @@ public sealed partial class InstalledModOptions(PmpExportPlan plan, MetaDictiona
         }
     }
 
+    /// <summary> Whether a change is part of the snapshot, or null if that is not known. </summary>
+    private bool? CompareChange(IMetaIdentifier identifier, object entry)
+        => _state.TryGetValue(identifier, out var current)
+            ? current.Equals(entry)
+            // The snapshot has all custom attributes and shapes that were set, so this one was not.
+            : identifier is AtrIdentifier or ShpIdentifier && IsExported(identifier)
+                ? false
+                : null;
+
+    private (string GamePath, bool? Matches)[] ComparePaths(JObject container)
+    {
+        if (!_paths.TryGetValue(container, out var result))
+            _paths[container] = result = FindPaths(container).ToArray();
+        return result;
+    }
+
+    private string[] GetDefaultMatches(Mod mod)
+    {
+        if (!_defaultMatches.TryGetValue(mod.Default, out var result))
+            _defaultMatches[mod.Default] = result = ComparePaths(mod.Default).Where(file => file.Matches == true)
+                .Select(file => file.GamePath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        return result;
+    }
+
     /// <summary> Whether the files are the same as in the snapshot, or null if they are not exported. </summary>
-    private IEnumerable<(string GamePath, bool? Matches)> ComparePaths(JObject container)
+    private IEnumerable<(string GamePath, bool? Matches)> FindPaths(JObject container)
     {
         foreach (var (path, file) in PmpExportPlan.GetPaths(container, "Files"))
             yield return (path, _files.ContainsKey(path) ? IsSnapshotFile(path, file) : _swaps.ContainsKey(path) ? false : null);
@@ -261,57 +507,43 @@ public sealed partial class InstalledModOptions(PmpExportPlan plan, MetaDictiona
     {
         var hash = _files[gamePath];
         if (!_comparisons.TryGetValue((filePath, hash), out var result))
-            _comparisons[(filePath, hash)] = result = HaveSameContent(filePath, plan.GetSnapshotFile(hash, gamePath));
+            _comparisons[(filePath, hash)] = result = FileContent.IsSame(filePath, plan.GetSnapshotFile(hash, gamePath));
         return result;
     }
 
-    private static bool HaveSameContent(string left, string right)
+    /// <summary> Whether a group has an influence on what is exported. </summary>
+    private bool IsRelevant(JObject group)
     {
-        var (leftInfo, rightInfo) = (new FileInfo(left), new FileInfo(right));
-        if (!leftInfo.Exists || !rightInfo.Exists || leftInfo.Length != rightInfo.Length)
-            return false;
-
-        using var leftStream = leftInfo.OpenRead();
-        using var rightStream = rightInfo.OpenRead();
-        var (leftBuffer, rightBuffer) = (new byte[81920], new byte[81920]);
-        while (true)
-        {
-            var count = leftStream.ReadAtLeast(leftBuffer, leftBuffer.Length, false);
-            if (rightStream.ReadAtLeast(rightBuffer, rightBuffer.Length, false) != count
-                || !leftBuffer.AsSpan(0, count).SequenceEqual(rightBuffer.AsSpan(0, count)))
-                return false;
-            if (count < leftBuffer.Length)
-                return true;
-        }
-    }
-
-    /// <summary> Whether a group has an influence on what is exported, with settings that do not depend on other groups. </summary>
-    private bool IsRelevant(JObject group, IReadOnlySet<string> modelNames)
-    {
-        var options = (group["Options"] as JArray ?? []).OfType<JObject>().ToArray();
-        if (options.Length == 0 || options.Prepend(group).Any(item => HasValue(item, "Condition") || HasValue(item, "ParentSetting")))
+        if (!ModConditions.GetOptions(group).Any())
             return false;
 
         if (ReadImcIdentifier(group) is { } imc)
-            return _gear.Contains((imc.PrimaryId, imc.EquipSlot));
+            return IsExportedGear(imc) == true;
 
         return PmpExportPlan.GetContainers(group).Any(container
             => GetAllPaths(container).Any(path => _files.ContainsKey(path) || _swaps.ContainsKey(path))
                || ReadManipulations(container).Keys.Any(IsExported));
+    }
 
-        bool IsExported(IMetaIdentifier identifier)
-            => identifier switch
-            {
-                AtrIdentifier attribute => modelNames.Contains(attribute.Attribute.ToString()),
-                ShpIdentifier shape => modelNames.Contains(shape.Shape.ToString()),
-                ImcIdentifier change => _gear.Contains((change.PrimaryId, change.EquipSlot)),
-                EqdpIdentifier change => _gear.Contains((change.SetId, change.Slot)),
-                EqpIdentifier change => _gear.Contains((change.SetId, change.Slot)),
-                _ => false
-            };
+    private bool IsExported(IMetaIdentifier identifier)
+        => identifier switch
+        {
+            AtrIdentifier attribute => modelNames.Contains(attribute.Attribute.ToString()),
+            ShpIdentifier shape => modelNames.Contains(shape.Shape.ToString()),
+            _ => IsExportedGear(identifier) == true
+        };
 
-        static bool HasValue(JObject item, string name)
-            => item[name] is { Type: not JTokenType.Null };
+    /// <summary> Whether a change belongs to an exported item, or null if it does not belong to a certain item. </summary>
+    private bool? IsExportedGear(IMetaIdentifier identifier)
+    {
+        GearModel? gear = identifier switch
+        {
+            ImcIdentifier change => GearModel.From(change),
+            EqdpIdentifier change => new GearModel(change.SetId, change.Slot),
+            EqpIdentifier change => new GearModel(change.SetId, change.Slot),
+            _ => null
+        };
+        return gear is { } item ? _gear.Contains(item) : null;
     }
 
     private bool IsClaimed(JObject group)
@@ -335,7 +567,6 @@ public sealed partial class InstalledModOptions(PmpExportPlan plan, MetaDictiona
         if (!File.Exists(metaFile))
             return null;
 
-        const int singleFileVersion = 4;
         var meta = JObject.Parse(File.ReadAllText(metaFile));
         // Exports of Dellow would only lead back to the same incomplete options.
         if (meta["Author"]?.ToString() == Packaging.ModMetadataBuilder.ExportAuthor)
@@ -343,7 +574,7 @@ public sealed partial class InstalledModOptions(PmpExportPlan plan, MetaDictiona
 
         JObject? defaults;
         List<JObject> groups;
-        if (meta["FileVersion"]?.Value<int>() >= singleFileVersion)
+        if (meta["FileVersion"]?.Value<int>() >= PmpExportPlan.SingleFileVersion)
         {
             defaults = meta["DefaultData"] as JObject;
             groups = (meta["Groups"] as JArray ?? []).OfType<JObject>().ToList();
@@ -363,6 +594,7 @@ public sealed partial class InstalledModOptions(PmpExportPlan plan, MetaDictiona
 
         foreach (var container in containers)
             UseFullPaths(container, directory);
+        RemoveOtherGear(containers);
         return new Mod(meta["Name"]?.ToString() ?? Path.GetFileName(directory), directory, defaults, groups);
     }
 
@@ -382,10 +614,75 @@ public sealed partial class InstalledModOptions(PmpExportPlan plan, MetaDictiona
         }
     }
 
-    private static Dictionary<IMetaIdentifier, object> ReadManipulations(JObject container)
-        => container["Manipulations"] is JArray { Count: > 0 } manipulations
-            ? Flatten(manipulations.ToObject<MetaDictionary>()!)
-            : [];
+    /// <summary> Mods for a whole outfit often have options that change all of its items at once. Only the exported ones are needed. </summary>
+    private void RemoveOtherGear(IReadOnlyList<JObject> containers)
+    {
+        var others = containers.SelectMany(container => new[] { container["Files"], container["FileSwaps"] }).OfType<JObject>()
+            .SelectMany(files => files.Properties()).Where(file => IsOtherGear(GamePathUtil.Normalize(file.Name))).ToArray();
+        // Models may use materials that are named after another item, and materials such textures.
+        Remove(".mdl", []);
+        Remove(".mtrl", ReadAll(".mdl", ReadMaterials));
+        Remove(".tex", ReadAll(".mtrl", ReadTextures));
+
+        foreach (var manipulation in containers.Select(container => container["Manipulations"]).OfType<JArray>()
+                     .SelectMany(manipulations => manipulations.OfType<JObject>()).ToArray())
+            if (manipulation["Type"]?.ToString() is "Imc" or "Eqp" or "Eqdp"
+                && Flatten(new JArray(manipulation.DeepClone()).ToObject<MetaDictionary>()!).Keys.Any(change => IsExportedGear(change) == false))
+                manipulation.Remove();
+        return;
+
+        bool IsOtherGear(string path)
+            => GearModel.Parse(path) is { } gear && !_gear.Contains(gear) && !_files.ContainsKey(path) && !_swaps.ContainsKey(path);
+
+        // Models only name the file of a material.
+        void Remove(string extension, IEnumerable<string> used)
+        {
+            var files = others.Where(file => file.Name.EndsWith(extension, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (files.Length == 0)
+                return;
+
+            var names = used.Select(Path.GetFileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in files.Where(file => !names.Contains(Path.GetFileName(GamePathUtil.Normalize(file.Name)))))
+                file.Remove();
+        }
+
+        // Only runs if there is something to remove.
+        IEnumerable<string> ReadAll(string extension, Func<byte[], IEnumerable<string>> read)
+            => _files.Select(file => (GamePath: file.Key, FilePath: plan.GetSnapshotFile(file.Value, file.Key)))
+                .Concat(containers.SelectMany(container => PmpExportPlan.GetPaths(container, "Files"))
+                    .Select(file => (file.GamePath, FilePath: file.Target)))
+                .Where(file => file.GamePath.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+                .Select(file => file.FilePath).Distinct().SelectMany(path => ReadNames(path, read));
+    }
+
+    private static IEnumerable<string> ReadMaterials(byte[] model)
+        => new MdlFile(model).Materials;
+
+    private static IEnumerable<string> ReadTextures(byte[] material)
+        => new MtrlFile(material).Textures.SelectMany(texture
+            => GamePaths.Tex.HandleDx11Path(texture, out var path) ? new[] { path, texture.Path } : [texture.Path]);
+
+    private static IEnumerable<string> ReadNames(string filePath, Func<byte[], IEnumerable<string>> read)
+    {
+        try
+        {
+            return read(File.ReadAllBytes(filePath)).ToArray();
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Verbose($"[PMP] Could not read what '{filePath}' uses: {ex.Message}");
+            return [];
+        }
+    }
+
+    private Dictionary<IMetaIdentifier, object> ReadManipulations(JObject container)
+    {
+        if (!_manipulations.TryGetValue(container, out var result))
+            _manipulations[container] = result = container["Manipulations"] is JArray { Count: > 0 } manipulations
+                ? Flatten(manipulations.ToObject<MetaDictionary>()!)
+                : [];
+        return result;
+    }
 
     private static Dictionary<IMetaIdentifier, object> Flatten(MetaDictionary manipulations)
     {
@@ -418,18 +715,4 @@ public sealed partial class InstalledModOptions(PmpExportPlan plan, MetaDictiona
             case GlobalEqpManipulation id: target.TryAdd(id); break;
         }
     }
-
-    /// <summary> The item that a model, material or texture is named after. </summary>
-    internal static (PrimaryId Id, EquipSlot Slot)? ParseGear(string gamePath)
-    {
-        var match = GearFileRegex().Match(gamePath);
-        return match.Success && Names.SuffixToEquipSlot.TryGetValue(match.Groups["slot"].Value.ToLowerInvariant(), out var slot)
-            ? (new PrimaryId(ushort.Parse(match.Groups["id"].Value, CultureInfo.InvariantCulture)), slot)
-            : null;
-    }
-
-    [GeneratedRegex(
-        @"^chara/(equipment/e|accessory/a)(?<id>\d{4})/(model|material|texture)/(.*/)?[^/]*c\d{4}[ea]\k<id>_(?<slot>[a-z]{3})[_.][^/]*$",
-        RegexOptions.IgnoreCase)]
-    private static partial Regex GearFileRegex();
 }
