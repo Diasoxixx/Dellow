@@ -7,18 +7,23 @@ using GameObject = FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject;
 
 namespace Dellow.Services.SnapshotManager;
 
-public class SnapshotApplicationService : ISnapshotApplicationService
+public partial class SnapshotApplicationService : ISnapshotApplicationService
 {
     private readonly IActiveSnapshotManager _activeSnapshotManager;
+    private readonly Configuration _configuration;
     private readonly IIpcManager _ipcManager;
+    private readonly MareSnapshotDataBuilder _mareSnapshotDataBuilder;
     // Changed characters are normally back within a second or two. The look is applied either way.
     private static readonly TimeSpan RedrawTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan RedrawCheckInterval = TimeSpan.FromMilliseconds(100);
 
     private const string EmptyCustomizePlusProfileJson = "{\"Bones\":{}}";
 
-    public SnapshotApplicationService(IIpcManager ipcManager, IActiveSnapshotManager activeSnapshotManager)
+    public SnapshotApplicationService(IIpcManager ipcManager, IActiveSnapshotManager activeSnapshotManager,
+        Configuration configuration)
     {
+        _configuration = configuration;
+        _mareSnapshotDataBuilder = new MareSnapshotDataBuilder(ipcManager);
         _ipcManager = ipcManager;
         _activeSnapshotManager = activeSnapshotManager;
     }
@@ -59,26 +64,8 @@ public class SnapshotApplicationService : ISnapshotApplicationService
             return false;
         }
 
-        var applied = await Svc.Framework.RunOnFrameworkThread(() =>
-        {
-            // The character may have left, or GPose may have ended, while the files were checked.
-            if (FindLoadTarget(characterApplyTo, objIdx) is not { } current || current.Name != target.Name
-                || current.IsInGpose != target.IsInGpose)
-            {
-                Notify.Error("Could not load snapshot: The character is no longer there.");
-                return false;
-            }
-
-            if (ApplyLoadPlan(characterApplyTo, objIdx, current.IsOnLocalPlayer, plan))
-                return true;
-
-            Notify.Error("Could not load snapshot: Penumbra rejected the temporary collection.");
+        if (!await ApplyLoadPlanAsync(characterApplyTo, objIdx, target, plan, "load snapshot").ConfigureAwait(false))
             return false;
-        }).ConfigureAwait(false);
-        if (!applied)
-            return false;
-
-        await WaitForRedrawAsync(objIdx, characterApplyTo.Address).ConfigureAwait(false);
 
         var snapshotName = Path.GetFileName(path);
         // Missing blobs are already omitted from the load plan and logged at Debug/Warning.
@@ -93,6 +80,35 @@ public class SnapshotApplicationService : ISnapshotApplicationService
         if (notifySuccess)
             Notify.Success($"Loaded {loadedPart}snapshot '{snapshotName}' onto {target.Name}.");
 
+        if (plan.OutfitMayNotFit)
+            NotifyOutfitMayNotFit(target.Name);
+
+        return true;
+    }
+
+    private async Task<bool> ApplyLoadPlanAsync(ICharacter characterApplyTo, int objIdx, LoadTarget target,
+        SnapshotLoadPlan plan, string action)
+    {
+        var applied = await Svc.Framework.RunOnFrameworkThread(() =>
+        {
+            // The character may have left, or GPose may have ended, while the files were checked.
+            if (FindLoadTarget(characterApplyTo, objIdx) is not { } current || current.Name != target.Name
+                || current.IsInGpose != target.IsInGpose)
+            {
+                Notify.Error($"Could not {action}: The character is no longer there.");
+                return false;
+            }
+
+            if (ApplyLoadPlan(characterApplyTo, objIdx, current.IsOnLocalPlayer, plan))
+                return true;
+
+            Notify.Error($"Could not {action}: Penumbra rejected the temporary collection.");
+            return false;
+        }).ConfigureAwait(false);
+        if (!applied)
+            return false;
+
+        await WaitForRedrawAsync(objIdx, characterApplyTo.Address).ConfigureAwait(false);
         return true;
     }
 
@@ -136,6 +152,7 @@ public class SnapshotApplicationService : ISnapshotApplicationService
     private bool ApplyLoadPlan(ICharacter characterApplyTo, int objIdx, bool isOnLocalPlayer, SnapshotLoadPlan plan)
     {
         var existingSnapshot = _activeSnapshotManager.GetSnapshotForCharacter(characterApplyTo);
+        var isOutfitReadable = plan.ReplacesOutfit || GetOutfitAccess(characterApplyTo) != OutfitAccess.None;
         var penumbraCollectionId = existingSnapshot?.PenumbraCollectionId;
         if (plan.ApplyFiles)
         {
@@ -210,6 +227,7 @@ public class SnapshotApplicationService : ISnapshotApplicationService
             isOnLocalPlayer, characterApplyTo.Name.TextValue, isGlamourerLocked, penumbraCollectionId,
             hasGlamourerState)
         {
+            IsOutfitReadable = isOutfitReadable,
             GlamourerSnapshotPath = changedLook
                 ? plan.AppliedGlamourerTimestamp != null ? plan.SnapshotPath : null
                 : existingSnapshot?.GlamourerSnapshotPath,
@@ -353,6 +371,8 @@ public class SnapshotApplicationService : ISnapshotApplicationService
                 if (!string.IsNullOrWhiteSpace(gamePath) && !string.IsNullOrWhiteSpace(swapPath))
                     moddedPaths[gamePath] = swapPath;
 
+        var outfitMayNotFit = part == SnapshotLookPart.Outfit
+                              && OutfitMayNotFit(objIdx, glamourerToApply!.GlamourerString, moddedPaths);
         if (applyFiles && part != SnapshotLookPart.All
                        && !TryKeepCurrentMods(objIdx, part, ref moddedPaths, ref resolvedManipulations))
         {
@@ -371,7 +391,8 @@ public class SnapshotApplicationService : ISnapshotApplicationService
 
         plan = new SnapshotLoadPlan(glamourerString, glamourerFlags, customizeDataToApply, moddedPaths,
             resolvedManipulations, applyFiles, customizePlusAvailable, missingFileCount, Path.GetFullPath(path),
-            appliedGlamourerTimestamp, appliedCustomizeTimestamp);
+            appliedGlamourerTimestamp, appliedCustomizeTimestamp,
+            applyFiles && glamourerString.Length > 0 && part != SnapshotLookPart.Character, outfitMayNotFit);
         return true;
     }
 
@@ -423,7 +444,9 @@ public class SnapshotApplicationService : ISnapshotApplicationService
         int MissingFileCount,
         string SnapshotPath,
         string? AppliedGlamourerTimestamp,
-        string? AppliedCustomizeTimestamp);
+        string? AppliedCustomizeTimestamp,
+        bool ReplacesOutfit,
+        bool OutfitMayNotFit);
 
     private static CustomizeHistoryEntry? FindClosestCustomizeEntry(IReadOnlyList<CustomizeHistoryEntry> entries,
         GlamourerHistoryEntry glamourerEntry)

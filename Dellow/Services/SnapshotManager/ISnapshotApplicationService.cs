@@ -10,4 +10,9 @@ public interface ISnapshotApplicationService
         GlamourerHistoryEntry? glamourerOverride = null, CustomizeHistoryEntry? customizeOverride = null,
         SnapshotLoadComponents loadComponents = SnapshotLoadComponents.All,
         SnapshotLookPart part = SnapshotLookPart.All, bool notifySuccess = true);
+
+    /// <summary>
+    /// Puts the current outfit of one actor onto another one, without saving it. Can be called from any thread.
+    /// </summary>
+    Task<bool> CopyOutfitAsync(ICharacter source, string sourceName, ICharacter target, string targetName);
 }

@@ -75,6 +75,11 @@ public class IpcManager : IIpcManager, IDisposable
         return _glamourer.GetCharacterCustomization(c);
     }
 
+    public string GetUnlockedGlamourerState(ICharacter c)
+    {
+        return _glamourer.GetCharacterCustomization(c, false);
+    }
+
     public void ApplyGlamourerState(string? base64, ICharacter c, ApplyFlag flags = ApplyFlagEx.StateDefault)
     {
         _glamourer.ApplyState(base64, c, flags);

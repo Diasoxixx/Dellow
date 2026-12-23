@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798037238,
-    "Changelog": "Group scenes set up the whole group: they find the actors in GPose, spawn missing ones with Brio, give everyone a look and move overlapping actors apart.",
+    "Changelog": "Copy an outfit in GPose: select the actor that wears it, press Copy Outfit To... and choose your character or another actor.",
     "DownloadCount": 19
   }
 ]

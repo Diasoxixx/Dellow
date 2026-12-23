@@ -106,7 +106,11 @@ public partial class MainWindow
         var saveButtonSize = new Vector2(saveButtonWidth, 0);
 
         var saveButtonTopLeft = ImGui.GetCursorScreenPos();
-        if (
+        if (PluginUtil.IsInGpose() && _snapshotSaveTask == null)
+        {
+            DrawCopyOutfitButton(saveButtonSize);
+        }
+        else if (
             UiHelpers.ButtonEx(
                 buttonText,
                 tooltipText,

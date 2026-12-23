@@ -90,6 +90,33 @@ public static partial class SnapshotMixer
         Dictionary<string, string> character)
         => MixPaths(outfit, character, []);
 
+    public static bool HasOutfitMods(Dictionary<string, string> paths)
+        => paths.Keys.Any(path => GetOwner(path) == PathOwner.Outfit);
+
+    /// <summary>
+    /// Whether the characters of two Glamourer states use different gear models. Clans only matter for Hyur, because
+    /// Midlanders and Highlanders have their own. False if one of the states cannot be read.
+    /// </summary>
+    public static bool UseDifferentGearModels(string glamourerString, string otherGlamourerString)
+    {
+        return GetBody(glamourerString) is { } body && GetBody(otherGlamourerString) is { } other && body != other;
+
+        static (int Race, int Gender, int Clan)? GetBody(string value)
+        {
+            if (!GlamourerDesignUtil.TryDecodeDesignJson(value, out var design)
+                || design?["Customize"] is not JObject customize
+                || GetValue(customize, "Race") is not { } race || GetValue(customize, "Gender") is not { } gender
+                || GetValue(customize, "Clan") is not { } clan)
+                return null;
+
+            const int hyur = 1;
+            return (race, gender, race == hyur ? clan : 0);
+        }
+
+        static int? GetValue(JObject customize, string key)
+            => (customize[key] as JObject)?["Value"]?.Value<int>();
+    }
+
     public static bool TryMixManipulations(string outfit, string character, out string mixed)
     {
         mixed = string.Empty;

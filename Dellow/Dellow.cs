@@ -59,7 +59,8 @@ public sealed partial class Dellow : IDalamudPlugin
         ActiveSnapshotManager = new ActiveSnapshotManager(IpcManager, Configuration);
         GPoseService = new GPoseService(ActiveSnapshotManager);
         SnapshotFileService = new SnapshotFileService(Configuration, IpcManager, SnapshotIndexService);
-        SnapshotApplicationService = new SnapshotApplicationService(IpcManager, ActiveSnapshotManager);
+        SnapshotApplicationService = new SnapshotApplicationService(IpcManager, ActiveSnapshotManager,
+            Configuration);
 
         McdfManager = new McdfManager(Configuration, SnapshotFileService, () => QueueAction(InvokeSnapshotsUpdated));
         PcpManager = new PcpManager(Configuration, SnapshotFileService, () => QueueAction(InvokeSnapshotsUpdated));
