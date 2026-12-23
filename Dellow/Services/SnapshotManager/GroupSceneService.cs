@@ -15,7 +15,7 @@ public sealed class GroupSceneService(
     Configuration configuration,
     ISnapshotApplicationService snapshotApplicationService,
     ActorSpreader actorSpreader,
-    IIpcManager ipcManager,
+    ActorSpawner actorSpawner,
     IActorService actorService)
 {
     /// <summary>
@@ -132,21 +132,11 @@ public sealed class GroupSceneService(
 
     private async Task<GroupSceneActor?> SpawnActorAsync()
     {
-        var actor = await Svc.Framework.RunOnFrameworkThread(() =>
-        {
-            if (ipcManager.SpawnBrioActor() is not { } spawned
-                || CharacterFactory.Convert(Svc.Objects[spawned.ObjectIndex]) is not { } character)
-                return null;
+        if (await actorSpawner.SpawnAsync().ConfigureAwait(false) is not { } character)
+            return null;
 
-            return new GroupSceneActor(character, character.ObjectIndex, actorService.GetDisplayName(character), true,
-                false);
-        }).ConfigureAwait(false);
-
-        // Changes that are made before the actor is shown would get lost.
-        if (actor != null)
-            await SnapshotApplicationService.WaitForRedrawAsync(actor.ObjectIndex, actor.Character.Address)
-                .ConfigureAwait(false);
-        return actor;
+        return await Svc.Framework.RunOnFrameworkThread(() => new GroupSceneActor(character, character.ObjectIndex,
+            actorService.GetDisplayName(character), true, false)).ConfigureAwait(false);
     }
 
     /// <summary> Returns what went wrong, or null if the look was loaded. </summary>

@@ -190,6 +190,14 @@ public partial class MainWindow
         if (_isSnapshotLoadInProgress)
             loadTooltip = "Another entry is being loaded...";
         var loadDisabled = !_isActorModifiable || _isSnapshotLoadInProgress;
+        // Without a selected actor, the entry is loaded onto a new one.
+        var spawnsActor = entry is GlamourerHistoryEntry && _objIdxSelected == null && _selectedActorAddress == null
+                          && !_isSnapshotLoadInProgress && PluginUtil.IsInGpose();
+        var spawnDisabled = !_dellow.ActorSpawner.IsAvailable;
+        if (spawnsActor)
+            loadTooltip = spawnDisabled
+                ? $"Select an actor first.\n{ActorSpawner.UnavailableMessage}"
+                : "Spawn an actor with Brio and load this entry onto it.\nSelect an actor to load it onto that one instead.";
         var loadClicked = false;
         if (isApplied)
         {
@@ -199,10 +207,13 @@ public partial class MainWindow
         }
         else
         {
-            loadClicked = UiHelpers.IconButton(FontAwesomeIcon.Download, loadTooltip, default, loadDisabled);
+            loadClicked = UiHelpers.IconButton(FontAwesomeIcon.Download, loadTooltip, default,
+                spawnsActor ? spawnDisabled : loadDisabled);
         }
 
-        if (loadClicked)
+        if (loadClicked && spawnsActor)
+            LoadHistoryEntryOntoNewActor(entry);
+        else if (loadClicked)
             LoadHistoryEntryOntoSelectedActor(entry, entry is CustomizeHistoryEntry
                 ? SnapshotLoadComponents.CustomizePlus
                 : SnapshotLoadComponents.All);
@@ -318,17 +329,49 @@ public partial class MainWindow
             LoadHistoryEntry(actor, _objIdxSelected.Value, _selectedSnapshot.FullName, entry, loadComponents, part);
     }
 
+    private void LoadHistoryEntryOntoNewActor(HistoryEntryBase entry)
+    {
+        if (_selectedSnapshot == null)
+            return;
+
+        var snapshotPath = _selectedSnapshot.FullName;
+        RunSnapshotLoad(snapshotPath, async () =>
+        {
+            if (await _dellow.ActorSpawner.SpawnAsync().ConfigureAwait(false) is not { } actor)
+            {
+                Notify.Error("Brio could not spawn an actor.");
+                return;
+            }
+
+            var objIdx = await Svc.Framework.RunOnFrameworkThread(() => (int)actor.ObjectIndex).ConfigureAwait(false);
+            _dellow.QueueAction(() =>
+            {
+                // Selected, so that the next look goes onto the same actor.
+                _objIdxSelected = objIdx;
+                _selectedActorAddress = actor.Address;
+                _actorCacheDirty = true;
+                UpdateSelectedActorStateIfNeeded(true);
+            });
+            await _snapshotApplicationService.LoadSnapshotAsync(actor, objIdx, snapshotPath,
+                entry as GlamourerHistoryEntry).ConfigureAwait(false);
+            if (_dellow.Configuration.SpreadOutSceneActors)
+                await Svc.Framework.RunOnFrameworkThread(_dellow.ActorSpreader.SpreadOut).ConfigureAwait(false);
+        });
+    }
+
     private void LoadHistoryEntry(ICharacter actor, int objIdx, string snapshotPath, HistoryEntryBase entry,
         SnapshotLoadComponents loadComponents, SnapshotLookPart part)
+        => RunSnapshotLoad(snapshotPath, () => _snapshotApplicationService.LoadSnapshotAsync(actor, objIdx, snapshotPath,
+            entry as GlamourerHistoryEntry, entry as CustomizeHistoryEntry, loadComponents, part));
+
+    private void RunSnapshotLoad(string snapshotPath, Func<Task> load)
     {
         _isSnapshotLoadInProgress = true;
         _dellow.ExecuteTrackedTask("Loading snapshot", async _ =>
         {
             try
             {
-                await _snapshotApplicationService.LoadSnapshotAsync(actor, objIdx, snapshotPath,
-                    entry as GlamourerHistoryEntry, entry as CustomizeHistoryEntry, loadComponents, part)
-                    .ConfigureAwait(false);
+                await load().ConfigureAwait(false);
             }
             catch (Exception ex)
             {
