@@ -14,7 +14,8 @@ public static class ModPackageBuilder
         string sourceFilesDirectory,
         Dictionary<string, string> filesDictionary,
         IReadOnlyDictionary<string, string>? resolvedFileMap = null,
-        bool useReadableArchivePaths = false)
+        bool useReadableArchivePaths = false,
+        Action<float>? progress = null)
         => ModpackExportUtil.AddSnapshotFilesToArchive(archive, snapshotInfo, sourceFilesDirectory, filesDictionary,
-            resolvedFileMap, useReadableArchivePaths);
+            resolvedFileMap, useReadableArchivePaths, progress);
 }

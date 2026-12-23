@@ -54,6 +54,7 @@ internal static class MainWindowBottomBar
         var isRevertDisabled = !activeSnapshotManager.HasActiveSnapshots;
 
         var buttonPosX = ImGui.GetWindowContentRegionMax().X - revertButtonSize.X;
+        DrawRunningTasks(dellow, ImGui.GetWindowPos().X + buttonPosX - itemSpacing);
         ImGui.SetCursorPosX(buttonPosX);
 
         using var d = ImRaii.Disabled(isRevertDisabled);
@@ -64,5 +65,30 @@ internal static class MainWindowBottomBar
                 ? "No snapshots are currently active."
                 : "Revert all currently applied snapshots."
         );
+    }
+
+    private static void DrawRunningTasks(Dellow dellow, float rightEdge)
+    {
+        var tasks = dellow.RunningTasks.Where(task => task.IsVisible).ToArray();
+        if (tasks.Length == 0)
+            return;
+
+        // Cut off instead of drawn over the button when the window is narrow.
+        var topLeft = ImGui.GetCursorScreenPos();
+        ImGui.PushClipRect(topLeft, new Vector2(rightEdge, topLeft.Y + ImGui.GetFrameHeight()), true);
+        using (ImRaii.Group())
+        {
+            UiHelpers.DrawRunningTask(tasks[0]);
+            if (tasks.Length > 1)
+            {
+                ImGui.SameLine();
+                Im.Text($"+{tasks.Length - 1} more");
+            }
+        }
+
+        ImGui.PopClipRect();
+        if (tasks.Length > 1)
+            Im.Tooltip.OnHover(string.Join('\n', tasks.Select(task => $"{task.Label} {task.Status}")));
+        ImGui.SameLine();
     }
 }

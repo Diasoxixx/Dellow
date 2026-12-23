@@ -1,6 +1,8 @@
 using ECommons.GameHelpers;
 using Dellow.Common;
 using Penumbra.GameData.Structs;
+using CharacterBase = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.CharacterBase;
+using GameObject = FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject;
 
 namespace Dellow.Services.SnapshotManager;
 
@@ -8,6 +10,10 @@ public class SnapshotApplicationService : ISnapshotApplicationService
 {
     private readonly IActiveSnapshotManager _activeSnapshotManager;
     private readonly IIpcManager _ipcManager;
+    // Changed characters are normally back within a second or two. The look is applied either way.
+    private static readonly TimeSpan RedrawTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan RedrawCheckInterval = TimeSpan.FromMilliseconds(100);
+
     private const string EmptyCustomizePlusProfileJson = "{\"Bones\":{}}";
 
     public SnapshotApplicationService(IIpcManager ipcManager, IActiveSnapshotManager activeSnapshotManager)
@@ -16,7 +22,7 @@ public class SnapshotApplicationService : ISnapshotApplicationService
         _activeSnapshotManager = activeSnapshotManager;
     }
 
-    public bool LoadSnapshot(
+    public async Task<bool> LoadSnapshotAsync(
         ICharacter characterApplyTo,
         int objIdx,
         string path,
@@ -25,21 +31,19 @@ public class SnapshotApplicationService : ISnapshotApplicationService
         SnapshotLoadComponents loadComponents = SnapshotLoadComponents.All
     )
     {
-        if (!characterApplyTo.IsValid())
+        var target = await Svc.Framework.RunOnFrameworkThread(() => FindLoadTarget(characterApplyTo, objIdx))
+            .ConfigureAwait(false);
+        if (target == null)
         {
             Notify.Error("Invalid character selected for snapshot loading.");
             return false;
         }
 
-        var localPlayer = Player.Object;
-        var isOnLocalPlayer = (localPlayer != null && characterApplyTo.ObjectIndex == localPlayer.ObjectIndex) ||
-                              characterApplyTo.ObjectIndex == ObjectIndex.GPosePlayer.Index;
-
         SnapshotLoadPlan plan;
         try
         {
-            if (!TryBuildLoadPlan(path, glamourerOverride, customizeOverride, loadComponents, out plan,
-                    out var errorMessage))
+            if (!TryBuildLoadPlan(path, glamourerOverride, customizeOverride, loadComponents,
+                    target.IsCustomizePlusAvailable, out plan, out var errorMessage))
             {
                 Notify.Error(errorMessage);
                 return false;
@@ -52,18 +56,69 @@ public class SnapshotApplicationService : ISnapshotApplicationService
             return false;
         }
 
-        if (!ApplyLoadPlan(characterApplyTo, objIdx, isOnLocalPlayer, plan))
+        var applied = await Svc.Framework.RunOnFrameworkThread(() =>
         {
+            // The character may have left, or GPose may have ended, while the files were checked.
+            if (FindLoadTarget(characterApplyTo, objIdx) is not { } current || current.Name != target.Name
+                || current.IsInGpose != target.IsInGpose)
+            {
+                Notify.Error("Could not load snapshot: The character is no longer there.");
+                return false;
+            }
+
+            if (ApplyLoadPlan(characterApplyTo, objIdx, current.IsOnLocalPlayer, plan))
+                return true;
+
             Notify.Error("Could not load snapshot: Penumbra rejected the temporary collection.");
             return false;
-        }
+        }).ConfigureAwait(false);
+        if (!applied)
+            return false;
+
+        await WaitForRedrawAsync(objIdx, characterApplyTo.Address).ConfigureAwait(false);
 
         var snapshotName = Path.GetFileName(path);
         // Missing blobs are already omitted from the load plan and logged at Debug/Warning.
         // Do not toast about them — load success is enough (e.g. intentionally incomplete Mare captures).
-        Notify.Success($"Loaded snapshot '{snapshotName}' onto {characterApplyTo.Name.TextValue}.");
+        Notify.Success($"Loaded snapshot '{snapshotName}' onto {target.Name}.");
 
         return true;
+    }
+
+    /// <summary> Returns null if the character is not in the game anymore. Only for the main thread. </summary>
+    private LoadTarget? FindLoadTarget(ICharacter character, int objIdx)
+    {
+        // Compared with the object table first, because the memory of a character that left may not be read.
+        if (Svc.Objects[objIdx]?.Address != character.Address || !character.IsValid())
+            return null;
+
+        var localPlayer = Player.Object;
+        var isOnLocalPlayer = (localPlayer != null && character.ObjectIndex == localPlayer.ObjectIndex) ||
+                              character.ObjectIndex == ObjectIndex.GPosePlayer.Index;
+        return new LoadTarget(character.Name.TextValue, isOnLocalPlayer, PluginUtil.IsInGpose(),
+            _ipcManager.IsCustomizePlusAvailable());
+    }
+
+    private static async Task WaitForRedrawAsync(int objIdx, nint address)
+    {
+        var deadline = DateTime.UtcNow + RedrawTimeout;
+        do
+        {
+            await Task.Delay(RedrawCheckInterval).ConfigureAwait(false);
+        } while (DateTime.UtcNow < deadline
+                 && await Svc.Framework.RunOnFrameworkThread(() => IsBeingDrawn(objIdx, address))
+                     .ConfigureAwait(false));
+    }
+
+    private static unsafe bool IsBeingDrawn(int objIdx, nint address)
+    {
+        if (address == nint.Zero || Svc.Objects[objIdx]?.Address != address)
+            return false;
+
+        var gameObject = (GameObject*)address;
+        var drawObject = (CharacterBase*)gameObject->DrawObject;
+        return drawObject == null || gameObject->RenderFlags != 0 || drawObject->HasModelInSlotLoaded != 0
+               || drawObject->HasModelFilesInSlotLoaded != 0;
     }
 
     private bool ApplyLoadPlan(ICharacter characterApplyTo, int objIdx, bool isOnLocalPlayer, SnapshotLoadPlan plan)
@@ -166,6 +221,7 @@ public class SnapshotApplicationService : ISnapshotApplicationService
         GlamourerHistoryEntry? glamourerOverride,
         CustomizeHistoryEntry? customizeOverride,
         SnapshotLoadComponents loadComponents,
+        bool isCustomizePlusAvailable,
         out SnapshotLoadPlan plan,
         out string errorMessage)
     {
@@ -234,7 +290,7 @@ public class SnapshotApplicationService : ISnapshotApplicationService
             resolvedManipulations = FileMapUtil.ResolveManipulation(snapshotInfo, mapIdToUse);
         }
 
-        var customizePlusAvailable = applyCustomize && _ipcManager.IsCustomizePlusAvailable();
+        var customizePlusAvailable = applyCustomize && isCustomizePlusAvailable;
         var hasAnyData = applyFiles
                          || (applyGlamourer && glamourerToApply != null &&
                              !string.IsNullOrEmpty(glamourerToApply.GlamourerString))
@@ -286,6 +342,8 @@ public class SnapshotApplicationService : ISnapshotApplicationService
             appliedGlamourerTimestamp, appliedCustomizeTimestamp);
         return true;
     }
+
+    private sealed record LoadTarget(string Name, bool IsOnLocalPlayer, bool IsInGpose, bool IsCustomizePlusAvailable);
 
     private sealed record SnapshotLoadPlan(
         GlamourerHistoryEntry? GlamourerToApply,

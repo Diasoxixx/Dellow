@@ -30,7 +30,7 @@ public partial class MainWindow
 
         if (_pmpIsBuilding)
         {
-            Im.Text("Building item list..."u8);
+            UiHelpers.DrawLoadingText("Building item list...");
             return;
         }
 

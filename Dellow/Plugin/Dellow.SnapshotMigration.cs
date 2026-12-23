@@ -47,15 +47,15 @@ public sealed partial class Dellow
 
     private void RunInitialSnapshotMigration()
     {
-        ExecuteBackgroundTask(() => PerformMigrationAsync(false));
+        ExecuteTrackedTask("Checking for old snapshots", task => PerformMigrationAsync(false, task.Report));
     }
 
     public void ManuallyRunMigration()
     {
-        ExecuteBackgroundTask(() => PerformMigrationAsync(true));
+        ExecuteTrackedTask("Checking for old snapshots", task => PerformMigrationAsync(true, task.Report));
     }
 
-    private async Task PerformMigrationAsync(bool isManual)
+    private async Task PerformMigrationAsync(bool isManual, Action<float> progress)
     {
         if (!Configuration.IsValid())
         {
@@ -72,7 +72,7 @@ public sealed partial class Dellow
         }
 
         var updatedCount = await UpdateUnversionedSnapshotsAsync(toUpdate);
-        var (migrationSuccess, migratedCount) = await BackupAndMigrateOldSnapshots(toMigrate, isManual);
+        var (migrationSuccess, migratedCount) = await BackupAndMigrateOldSnapshots(toMigrate, isManual, progress);
 
         var summary = new List<string>();
         if (updatedCount > 0) summary.Add($"Updated {updatedCount} snapshot(s)");
@@ -143,7 +143,7 @@ public sealed partial class Dellow
     }
 
     private async Task<(bool success, int migratedCount)> BackupAndMigrateOldSnapshots(
-        IReadOnlyCollection<string> dirsToMigrate, bool isManual)
+        IReadOnlyCollection<string> dirsToMigrate, bool isManual, Action<float> progress)
     {
         if (!dirsToMigrate.Any()) return (true, 0);
 
@@ -152,11 +152,11 @@ public sealed partial class Dellow
             : $"Old snapshots detected. Starting migration for {dirsToMigrate.Count} directorie(s)...";
         Notify.Info(notification);
 
-        var backupSuccess = await CreateMigrationBackup(dirsToMigrate);
+        var backupSuccess = await CreateMigrationBackup(dirsToMigrate, progress);
         if (!backupSuccess) return (false, 0);
 
         var migratedCount = 0;
-        foreach (var dir in dirsToMigrate)
+        foreach (var dir in dirsToMigrate.WithProgress(progress, 0.5f))
         {
             if (await SnapshotMigrator.MigrateAsync(dir))
                 migratedCount++;
@@ -166,7 +166,7 @@ public sealed partial class Dellow
         return (true, migratedCount);
     }
 
-    private async Task<bool> CreateMigrationBackup(IReadOnlyCollection<string> dirsToBackup)
+    private async Task<bool> CreateMigrationBackup(IReadOnlyCollection<string> dirsToBackup, Action<float> progress)
     {
         var backupFileName = $"Dellow_Backup_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.zip";
         var finalBackupPath = Path.Combine(Configuration.WorkingDirectory, backupFileName);
@@ -179,7 +179,7 @@ public sealed partial class Dellow
             await Task.Run(() =>
             {
                 using var archive = ZipFile.Open(tempZipPath, ZipArchiveMode.Create);
-                foreach (var dirPath in dirsToBackup)
+                foreach (var dirPath in dirsToBackup.WithProgress(progress, 0f, 0.5f))
                 {
                     var dirInfo = new DirectoryInfo(dirPath);
                     if (!dirInfo.Exists) continue;

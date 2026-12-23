@@ -120,7 +120,7 @@ public partial class MainWindow
         var oldPath = _selectedSnapshot.FullName;
         var newName = _tempSnapshotName;
 
-        _dellow.ExecuteBackgroundTask(async () =>
+        _dellow.ExecuteTrackedTask("Renaming snapshot", async _ =>
         {
             await Task.Run(() => _snapshotFileService.RenameSnapshot(oldPath, newName));
             _dellow.QueueAction(_dellow.InvokeSnapshotsUpdated);
@@ -175,15 +175,15 @@ public partial class MainWindow
 
                         var ext = Path.GetExtension(selected).ToLowerInvariant();
                         if (ext == ".pcp")
-                            _dellow.ExecuteBackgroundTask(() =>
+                            _dellow.ExecuteTrackedTask("Importing PCP", task =>
                             {
-                                _pcpManager.ImportPcp(selected);
+                                _pcpManager.ImportPcp(selected, task.Report);
                                 return Task.CompletedTask;
                             });
                         else if (ext == ".mcdf")
-                            _dellow.ExecuteBackgroundTask(() =>
+                            _dellow.ExecuteTrackedTask("Importing MCDF", task =>
                             {
-                                _mcdfManager.ImportMcdf(selected);
+                                _mcdfManager.ImportMcdf(selected, task.Report);
                                 return Task.CompletedTask;
                             });
                         else

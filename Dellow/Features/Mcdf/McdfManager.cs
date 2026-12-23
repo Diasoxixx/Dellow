@@ -21,7 +21,7 @@ public class McdfManager : IMcdfManager
         _snapshotsUpdatedCallback = snapshotsUpdatedCallback;
     }
 
-    public void ImportMcdf(string filePath)
+    public void ImportMcdf(string filePath, Action<float>? progress = null)
     {
         if (!SnapshotImportUtil.TryAcquireImportLock(out var importLease))
         {
@@ -50,7 +50,7 @@ public class McdfManager : IMcdfManager
             var paths = SnapshotPaths.From(createdSnapshotPath);
             Directory.CreateDirectory(paths.FilesDirectory);
 
-            var gamePathToHashMap = ExtractAndHashMapFiles(charaFile, reader, paths.FilesDirectory);
+            var gamePathToHashMap = ExtractAndHashMapFiles(charaFile, reader, paths.FilesDirectory, progress);
             if (reader.BaseStream.ReadByte() != -1)
                 throw new InvalidDataException("MCDF contains undeclared trailing file data.");
 
@@ -86,7 +86,7 @@ public class McdfManager : IMcdfManager
     }
 
     public async Task ExportMcdf(string snapshotPath, string outputPath, GlamourerHistoryEntry? selectedGlamourer,
-        CustomizeHistoryEntry? selectedCustomize)
+        CustomizeHistoryEntry? selectedCustomize, Action<float>? progress = null)
     {
         string? temporaryOutput = null;
         try
@@ -132,7 +132,7 @@ public class McdfManager : IMcdfManager
             {
                 header.WriteToStream(writer);
                 writer.Flush();
-                foreach (var file in files)
+                foreach (var file in files.WithProgress(progress))
                     CopyFileExactly(file.Path, file.Data.Length, lz4Stream);
             }
 
@@ -197,11 +197,11 @@ public class McdfManager : IMcdfManager
     }
 
     private static Dictionary<string, string> ExtractAndHashMapFiles(McdfHeader charaFileHeader, BinaryReader reader,
-        string filesDir)
+        string filesDir, Action<float>? progress)
     {
         var gamePathToHash = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var buffer = new byte[CopyBufferSize];
-        foreach (var fileData in charaFileHeader.CharaFileData.Files ?? [])
+        foreach (var fileData in (charaFileHeader.CharaFileData.Files ?? []).WithProgress(progress))
         {
             if (fileData.Length < 0)
                 throw new InvalidDataException($"MCDF file entry has invalid length {fileData.Length}.");

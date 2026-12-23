@@ -2,7 +2,8 @@ namespace Dellow.Services.SnapshotManager;
 
 public sealed class PenumbraCollectionSnapshotDataBuilder
 {
-    public SnapshotData Build(SnapshotLiveState state, IReadOnlyDictionary<string, string> collectionFiles)
+    public SnapshotData Build(SnapshotLiveState state, IReadOnlyDictionary<string, string> collectionFiles,
+        Action<float>? progress = null)
     {
         PluginLog.Debug($"Building snapshot from Penumbra collection cache for: {state.CharacterName}");
 
@@ -11,7 +12,7 @@ public sealed class PenumbraCollectionSnapshotDataBuilder
         var resolvedPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var hashCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var (gamePath, filePath) in collectionFiles)
+        foreach (var (gamePath, filePath) in collectionFiles.WithProgress(progress))
         {
             if (string.IsNullOrWhiteSpace(filePath))
                 continue;

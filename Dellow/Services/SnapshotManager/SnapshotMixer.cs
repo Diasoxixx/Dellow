@@ -38,7 +38,7 @@ public static partial class SnapshotMixer
         CustomizeHistoryEntry? CustomizePlus);
 
     public static async Task<SnapshotMixResult> CreateAsync(string workingDirectory, string outfitPath,
-        string characterPath, string name)
+        string characterPath, string name, Action<float>? progress = null)
     {
         var outfit = await ReadLookAsync(outfitPath).ConfigureAwait(false);
         var character = await ReadLookAsync(characterPath).ConfigureAwait(false);
@@ -54,7 +54,7 @@ public static partial class SnapshotMixer
         {
             var paths = SnapshotPaths.From(Path.Combine(stagingPath, name));
             Directory.CreateDirectory(paths.FilesDirectory);
-            var missingFileCount = CopyFiles(files, outfit.Paths, character.Paths, paths);
+            var missingFileCount = CopyFiles(files, outfit.Paths, character.Paths, paths, progress);
 
             // Without a source actor, saving either character later cannot update the mix by accident.
             var info = SnapshotImportUtil.BuildSnapshotInfo(string.Empty, null,
@@ -216,10 +216,10 @@ public static partial class SnapshotMixer
     }
 
     private static int CopyFiles(Dictionary<string, string> files, SnapshotPaths outfit, SnapshotPaths character,
-        SnapshotPaths target)
+        SnapshotPaths target, Action<float>? progress)
     {
         var missing = 0;
-        foreach (var (gamePath, hash) in files.ToArray())
+        foreach (var (gamePath, hash) in files.ToArray().WithProgress(progress))
         {
             // Files are named after their content, so it does not matter which snapshot a shared one comes from.
             var source = outfit.FindAnyExistingHashedFilePath(hash) ?? character.FindAnyExistingHashedFilePath(hash);

@@ -18,13 +18,14 @@ public class PmpExportManager : IPmpExportManager
 
     public bool IsExporting => Volatile.Read(ref _isExporting) != 0;
 
-    public Task SnapshotToPMPAsync(string snapshotPath, string? outputPath = null, string? fileMapId = null)
-        => SnapshotToPMPAsync(snapshotPath, outputPath, fileMapId, null, null, null, false);
+    public Task SnapshotToPMPAsync(string snapshotPath, string? outputPath = null, string? fileMapId = null,
+        Action<float>? progress = null)
+        => SnapshotToPMPAsync(snapshotPath, outputPath, fileMapId, null, null, null, false, progress);
 
     public async Task SnapshotToPMPAsync(string snapshotPath, string? outputPath, string? fileMapId,
         IReadOnlyDictionary<string, string>? fileMapOverride,
         IReadOnlyDictionary<string, string>? fileSwapOverride, string? manipulationOverride,
-        bool useReadableArchivePaths = false)
+        bool useReadableArchivePaths = false, Action<float>? progress = null)
     {
         if (Interlocked.CompareExchange(ref _isExporting, 1, 0) != 0)
         {
@@ -80,7 +81,7 @@ public class PmpExportManager : IPmpExportManager
                     FileSwaps = new Dictionary<string, string>(resolvedFileSwaps, StringComparer.OrdinalIgnoreCase)
                 };
                 ModPackageBuilder.AddSnapshotFiles(archive, snapshotInfo, paths.FilesDirectory, modData.Files,
-                    effectiveFileMap, useReadableArchivePaths);
+                    effectiveFileMap, useReadableArchivePaths, progress);
 
                 ArchiveUtil.WriteJsonEntry(archive, "default_mod.json", modData);
             }

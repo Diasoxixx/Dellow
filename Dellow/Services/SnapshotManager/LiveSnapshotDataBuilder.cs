@@ -2,7 +2,8 @@ namespace Dellow.Services.SnapshotManager;
 
 public sealed class LiveSnapshotDataBuilder
 {
-    public SnapshotData Build(SnapshotLiveState state, IReadOnlyDictionary<string, HashSet<string>> resourcePaths)
+    public SnapshotData Build(SnapshotLiveState state, IReadOnlyDictionary<string, HashSet<string>> resourcePaths,
+        Action<float>? progress = null)
     {
         PluginLog.Debug($"Building snapshot from live data for: {state.CharacterName}");
         var newFileReplacements = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -10,7 +11,7 @@ public sealed class LiveSnapshotDataBuilder
         var resolvedPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var hashCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var (resolvedPath, gamePaths) in resourcePaths)
+        foreach (var (resolvedPath, gamePaths) in resourcePaths.WithProgress(progress))
         {
             if (!File.Exists(resolvedPath))
             {

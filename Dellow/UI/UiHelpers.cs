@@ -1,4 +1,5 @@
 using Dalamud.Interface.Textures.TextureWraps;
+using Dellow.Services;
 using Luna;
 
 namespace Dellow.UI;
@@ -164,6 +165,44 @@ public static class UiHelpers
         if (text.Length > 0)
             Im.Text(text);
     }
+
+    /// <summary> Draws a circle that fills up with the progress, or that spins while the progress is unknown. </summary>
+    public static void DrawLoadingCircle(Vector2 topLeft, float size, float? progress)
+    {
+        const float fullTurn = MathF.PI * 2f;
+        const float spinningArc = fullTurn * 0.3f;
+        const float turnsPerSecond = 0.9f;
+
+        var thickness = Math.Max(2f, size * 0.14f);
+        var radius = (size - thickness) / 2f;
+        var center = topLeft + new Vector2(size / 2f);
+        var drawList = ImGui.GetWindowDrawList();
+        drawList.AddCircle(center, radius, ImGui.GetColorU32(ImGuiCol.Text, 0.2f), 32, thickness);
+
+        var start = -MathF.PI / 2f;
+        if (progress == null)
+            start += (float)(ImGui.GetTime() * turnsPerSecond % 1d) * fullTurn;
+        var length = progress is { } value ? value * fullTurn : spinningArc;
+        if (length <= 0f)
+            return;
+
+        drawList.PathArcTo(center, radius, start, start + length, 32);
+        drawList.PathStroke(ImGui.GetColorU32(ImGuiCol.CheckMark), ImDrawFlags.None, thickness);
+    }
+
+    /// <summary> Draws a loading circle with a text next to it, aligned to buttons and inputs on the same line. </summary>
+    public static void DrawLoadingText(string text, float? progress = null)
+    {
+        var size = ImGui.GetTextLineHeight();
+        DrawLoadingCircle(ImGui.GetCursorScreenPos() + new Vector2(0, ImGui.GetStyle().FramePadding.Y), size, progress);
+        ImGui.Dummy(new Vector2(size, ImGui.GetFrameHeight()));
+        ImGui.SameLine();
+        ImGui.AlignTextToFramePadding();
+        Im.Text(text);
+    }
+
+    public static void DrawRunningTask(RunningTask task)
+        => DrawLoadingText($"{task.Label} {task.Status}", task.Progress);
 
     public static void DrawStatusIcon(FontAwesomeIcon icon, Vector4 color)
     {

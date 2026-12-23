@@ -34,6 +34,8 @@ https://github.com/Diasoxixx/Dellow/raw/refs/heads/master/repo.json
 5. To mix and match, press the shuffle button above the snapshot actions. It creates a new snapshot with the outfit of one snapshot and the character of another.
 6. Deleted snapshots stay in the recycle bin for 30 days. Restore them in Settings > Storage, where you can also back up all snapshots to one file or turn on weekly backups.
 
+While Dellow is busy, a loading circle at the bottom of the main window shows what it is doing and for how long. The circle fills up when the progress is known, for example while saving, exporting or importing, and spins otherwise.
+
 Loading is tested primarily with actors spawned by [Brio](https://github.com/AsgardXIV/Brio). Other actor types may behave differently.
 
 ## Known issues

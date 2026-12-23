@@ -1,4 +1,5 @@
 using Dalamud.Game.ClientState.Objects.SubKinds;
+using Dellow.Services;
 using ECommons.ExcelServices;
 using ECommons.GameHelpers;
 
@@ -28,7 +29,7 @@ public partial class MainWindow
     private bool _isActorLockedByDellow;
     private bool _isActorModifiable;
     private bool _isActorSnapshottable;
-    private bool _isSnapshotCaptureInProgress;
+    private RunningTask? _snapshotSaveTask;
     private bool _snapshotExistsForActor;
     private int? _objIdxSelected;
     private nint? _selectedActorAddress;
@@ -307,8 +308,8 @@ public partial class MainWindow
 
     private (string Text, string Tooltip, bool IsDisabled) GetSnapshotButtonState()
     {
-        if (_isSnapshotCaptureInProgress)
-            return ("Saving Snapshot...", "A snapshot is already being saved.", true);
+        if (_snapshotSaveTask != null)
+            return ($"Saving {_snapshotSaveTask.Status}", "A snapshot is already being saved.", true);
 
         if (!TryGetSelectedActor(out var actor))
             return ("Save Snapshot", "Select an actor to save or update its snapshot.", true);

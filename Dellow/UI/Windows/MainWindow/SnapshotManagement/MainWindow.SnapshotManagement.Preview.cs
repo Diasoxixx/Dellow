@@ -72,7 +72,7 @@ public partial class MainWindow
     private void SaveSnapshotPreview(string snapshotPath, Task save)
     {
         _previewSaveInProgress = true;
-        _dellow.ExecuteBackgroundTask(async () =>
+        _dellow.ExecuteTrackedTask("Saving picture", async _ =>
         {
             string? error = null;
             try

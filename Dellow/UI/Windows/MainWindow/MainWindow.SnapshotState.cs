@@ -187,7 +187,8 @@ public partial class MainWindow
         if (string.IsNullOrEmpty(snapshotPath))
             return;
 
-        _dellow.ExecuteBackgroundTask(() => LoadHistoryForSelectedSnapshotAsync(snapshotPath, loadVersion));
+        _dellow.ExecuteTrackedTask("Reading snapshot",
+            _ => LoadHistoryForSelectedSnapshotAsync(snapshotPath, loadVersion));
     }
 
     private void ResetSelectedSnapshotHistory()

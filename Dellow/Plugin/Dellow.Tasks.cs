@@ -1,10 +1,18 @@
 using System.Threading;
+using Dellow.Services;
 
 namespace Dellow;
 
 public sealed partial class Dellow
 {
+    private readonly object _runningTasksLock = new();
+    private volatile RunningTask[] _runningTasks = [];
+
     public event Action? SnapshotsUpdated;
+
+    /// <summary> Everything that is shown with a loading circle, oldest first. </summary>
+    public IReadOnlyList<RunningTask> RunningTasks
+        => _runningTasks;
 
     public void QueueAction(Action action)
     {
@@ -37,9 +45,32 @@ public sealed partial class Dellow
         });
     }
 
+    /// <summary> Like <see cref="ExecuteBackgroundTask"/>, but shows a loading circle until the task is finished. </summary>
+    public RunningTask ExecuteTrackedTask(string label, Func<RunningTask, Task> task)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        var runningTask = new RunningTask(label);
+        lock (_runningTasksLock)
+            _runningTasks = [.. _runningTasks, runningTask];
+
+        ExecuteBackgroundTask(async () =>
+        {
+            try
+            {
+                await task(runningTask).ConfigureAwait(false);
+            }
+            finally
+            {
+                lock (_runningTasksLock)
+                    _runningTasks = _runningTasks.Where(other => other != runningTask).ToArray();
+            }
+        });
+        return runningTask;
+    }
+
     public void InvokeSnapshotsUpdated()
     {
-        ExecuteBackgroundTask(async () =>
+        ExecuteTrackedTask("Refreshing snapshots", async _ =>
         {
             await _snapshotRefreshGate.WaitAsync();
             try

@@ -19,7 +19,7 @@ internal sealed class PcpImportService
         _snapshotsUpdatedCallback = snapshotsUpdatedCallback;
     }
 
-    public void ImportPcp(string filePath)
+    public void ImportPcp(string filePath, Action<float>? progress)
     {
         if (!SnapshotImportUtil.TryAcquireImportLock(out var importLease))
         {
@@ -53,7 +53,7 @@ internal sealed class PcpImportService
             var paths = SnapshotPaths.From(snapshotPath);
             Directory.CreateDirectory(paths.FilesDirectory);
 
-            var gamePathToHashMap = ExtractFiles(archive, paths.FilesDirectory, modData);
+            var gamePathToHashMap = ExtractFiles(archive, paths.FilesDirectory, modData, progress);
 
             var snapshotInfo = CreateSnapshotInfo(characterData, gamePathToHashMap, modData);
 
@@ -200,12 +200,13 @@ internal sealed class PcpImportService
         return history;
     }
 
-    private static Dictionary<string, string> ExtractFiles(ZipArchive archive, string filesDir, PcpModData modData)
+    private static Dictionary<string, string> ExtractFiles(ZipArchive archive, string filesDir, PcpModData modData,
+        Action<float>? progress)
     {
         var gamePathToHashMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var archivePathToHash = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var (rawGamePath, rawArchivePath) in modData.Files ?? [])
+        foreach (var (rawGamePath, rawArchivePath) in (modData.Files ?? []).WithProgress(progress))
         {
             var gamePath = GamePathUtil.Normalize(rawGamePath);
             if (string.IsNullOrWhiteSpace(gamePath))

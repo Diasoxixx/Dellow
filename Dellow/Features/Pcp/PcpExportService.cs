@@ -13,7 +13,8 @@ internal sealed class PcpExportService
         GlamourerHistoryEntry? selectedGlamourer,
         CustomizeHistoryEntry? selectedCustomize,
         string? playerNameOverride,
-        int? homeWorldIdOverride)
+        int? homeWorldIdOverride,
+        Action<float>? progress)
     {
         string? temporaryOutput = null;
         try
@@ -108,7 +109,7 @@ internal sealed class PcpExportService
                     FileSwaps = new Dictionary<string, string>(resolvedFileSwaps, StringComparer.OrdinalIgnoreCase)
                 };
                 ModPackageBuilder.AddSnapshotFiles(archive, snapshotInfo, paths.FilesDirectory, modData.Files,
-                    resolvedFileMap);
+                    resolvedFileMap, progress: progress);
                 ArchiveUtil.WriteJsonEntry(archive, "default_mod.json", modData);
             }
 
