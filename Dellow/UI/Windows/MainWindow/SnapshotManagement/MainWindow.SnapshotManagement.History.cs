@@ -28,6 +28,22 @@ public partial class MainWindow
         (HistorySortMode.DateOldestFirst, FontAwesomeIcon.SortAmountUpAlt, "Date (oldest first)")
     ];
 
+    private const string LoadPartPopupId = "LoadPartPopup";
+
+    private static readonly (string Label, string Tooltip, SnapshotLoadComponents Components, SnapshotLookPart Part)[]
+        LoadParts =
+        [
+            ("Outfit only",
+                "Gear, accessories and weapons with their mods.\nKeeps the current face, hair, body and Customize+.",
+                SnapshotLoadComponents.Files | SnapshotLoadComponents.Glamourer, SnapshotLookPart.Outfit),
+            ("Character only",
+                "Face, hair, body and Customize+ with their mods.\nKeeps the current outfit and weapons.",
+                SnapshotLoadComponents.All, SnapshotLookPart.Character),
+            ("Mods only",
+                "Replaces all current mods with the ones of this entry.\nKeeps the current gear, appearance and Customize+.",
+                SnapshotLoadComponents.Files, SnapshotLookPart.All)
+        ];
+
     private readonly List<int> _historyOrder = new();
 
     private void DrawHistorySortTabButton()
@@ -94,7 +110,7 @@ public partial class MainWindow
 
         var spacingX = 6f * ImGuiHelpers.GlobalScale;
         var buttonSize = ImGui.GetFrameHeight();
-        const int buttonCount = 5;
+        var buttonCount = GetHistoryButtonCount<T>();
         var controlsWidth = buttonCount * buttonSize + (buttonCount - 1) * spacingX
                             + ImGui.GetStyle().CellPadding.X * 2
                             + 8f * ImGuiHelpers.GlobalScale;
@@ -158,7 +174,7 @@ public partial class MainWindow
         using var id = ImRaii.PushId(entry.GetHashCode());
         var spacingX = 6f * ImGuiHelpers.GlobalScale;
         var buttonSize = ImGui.GetFrameHeight();
-        const int buttonCount = 5;
+        var buttonCount = GetHistoryButtonCount<T>();
         var totalWidth = buttonCount * buttonSize + (buttonCount - 1) * spacingX;
 
         using var style = ImRaii.PushStyle(ImGuiStyleVar.ItemSpacing, new Vector2(spacingX, 0));
@@ -187,18 +203,19 @@ public partial class MainWindow
         }
 
         if (loadClicked)
-        {
-            var selectedSnapshot = _selectedSnapshot;
-            if (TryGetSelectedActor(out var selectedActor) && _objIdxSelected != null && selectedSnapshot != null)
-            {
-                var loadComponents = entry is CustomizeHistoryEntry
-                    ? SnapshotLoadComponents.CustomizePlus
-                    : SnapshotLoadComponents.All;
-                LoadHistoryEntry(selectedActor, _objIdxSelected.Value, selectedSnapshot.FullName, entry,
-                    loadComponents);
-            }
-        }
+            LoadHistoryEntryOntoSelectedActor(entry, entry is CustomizeHistoryEntry
+                ? SnapshotLoadComponents.CustomizePlus
+                : SnapshotLoadComponents.All);
         ImGui.SameLine();
+
+        if (entry is GlamourerHistoryEntry)
+        {
+            if (UiHelpers.IconButton(FontAwesomeIcon.CaretDown, "Load only a part of this entry", default,
+                    loadDisabled))
+                ImGui.OpenPopup(LoadPartPopupId);
+            DrawLoadPartPopup(entry, loadDisabled);
+            ImGui.SameLine();
+        }
 
         if (
             UiHelpers.IconButton(
@@ -272,8 +289,37 @@ public partial class MainWindow
             _historyEntryToDelete = entry;
     }
 
+    private void DrawLoadPartPopup(HistoryEntryBase entry, bool disabled)
+    {
+        // The row uses no vertical spacing, which would squeeze the menu.
+        using var style = ImRaii.PushStyle(ImGuiStyleVar.ItemSpacing, new Vector2(8f, 6f) * ImGuiHelpers.GlobalScale);
+        using var popup = ImRaii.Popup(LoadPartPopupId);
+        if (!popup)
+            return;
+
+        using var _ = ImRaii.Disabled(disabled);
+        foreach (var (label, tooltip, loadComponents, part) in LoadParts)
+        {
+            if (ImGui.Selectable(label))
+                LoadHistoryEntryOntoSelectedActor(entry, loadComponents, part);
+            Im.Tooltip.OnHover(tooltip);
+        }
+    }
+
+    // Glamourer entries have an additional button to load only a part of them.
+    private static int GetHistoryButtonCount<T>()
+        where T : HistoryEntryBase
+        => typeof(T) == typeof(GlamourerHistoryEntry) ? 6 : 5;
+
+    private void LoadHistoryEntryOntoSelectedActor(HistoryEntryBase entry, SnapshotLoadComponents loadComponents,
+        SnapshotLookPart part = SnapshotLookPart.All)
+    {
+        if (TryGetSelectedActor(out var actor) && _objIdxSelected != null && _selectedSnapshot != null)
+            LoadHistoryEntry(actor, _objIdxSelected.Value, _selectedSnapshot.FullName, entry, loadComponents, part);
+    }
+
     private void LoadHistoryEntry(ICharacter actor, int objIdx, string snapshotPath, HistoryEntryBase entry,
-        SnapshotLoadComponents loadComponents)
+        SnapshotLoadComponents loadComponents, SnapshotLookPart part)
     {
         _isSnapshotLoadInProgress = true;
         _dellow.ExecuteTrackedTask("Loading snapshot", async _ =>
@@ -281,7 +327,7 @@ public partial class MainWindow
             try
             {
                 await _snapshotApplicationService.LoadSnapshotAsync(actor, objIdx, snapshotPath,
-                    entry as GlamourerHistoryEntry, entry as CustomizeHistoryEntry, loadComponents)
+                    entry as GlamourerHistoryEntry, entry as CustomizeHistoryEntry, loadComponents, part)
                     .ConfigureAwait(false);
             }
             catch (Exception ex)

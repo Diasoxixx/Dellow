@@ -85,6 +85,37 @@ public static partial class SnapshotMixer
         }
     }
 
+    /// <summary> Combines the files and swaps of two looks, each given as one map from game path to its replacement. </summary>
+    public static Dictionary<string, string> MixModdedPaths(Dictionary<string, string> outfit,
+        Dictionary<string, string> character)
+        => MixPaths(outfit, character, []);
+
+    public static bool TryMixManipulations(string outfit, string character, out string mixed)
+    {
+        mixed = string.Empty;
+        if (!PenumbraMetaCodec.TryParse(outfit, out var outfitManipulations) || outfitManipulations == null
+            || !PenumbraMetaCodec.TryParse(character, out var characterManipulations) || characterManipulations == null)
+            return false;
+
+        var result = MixManipulations(outfitManipulations, characterManipulations);
+        if (result.Count > 0)
+            mixed = PenumbraMetaCodec.CompressV1(result);
+        return true;
+    }
+
+    /// <summary> Removes what Glamourer should not touch when only one part of the design is applied. </summary>
+    public static bool TryGetPartialDesign(string glamourerString, SnapshotLookPart part, out string partialDesign)
+    {
+        partialDesign = string.Empty;
+        if (!GlamourerDesignUtil.TryDecodeDesignJson(glamourerString, out var design)
+            || design?["Equipment"] is not JObject || design["Customize"] is not JObject)
+            return false;
+
+        // The equipment and customizations themselves have to stay in the design and are excluded with apply flags.
+        design.Remove(part == SnapshotLookPart.Outfit ? "Parameters" : "Materials");
+        return GlamourerDesignUtil.TryEncodeDesignJson(design, out partialDesign);
+    }
+
     private static async Task<Look> ReadLookAsync(string snapshotPath)
     {
         var name = Path.GetFileName(snapshotPath);
