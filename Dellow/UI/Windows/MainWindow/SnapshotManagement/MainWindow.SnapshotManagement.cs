@@ -56,6 +56,12 @@ public partial class MainWindow
             }
         }
 
+        using (var tab = Im.TabBar.BeginItem("Mods"u8))
+        {
+            if (tab)
+                DrawModsTab();
+        }
+
         using (var tab = Im.TabBar.BeginItem("PMP Export"u8))
         {
             if (tab)
