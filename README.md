@@ -33,10 +33,10 @@ For other Mare forks, enable `Use Penumbra/Customize+/Glamourer (fallback)` in S
 
 ## Installation
 
-Add this custom repo to Dalamud:
+This is Dellow, a fork of [Snappy](https://github.com/BeSlightly/Snappy). Add this custom repo to Dalamud, and remove the original Snappy first, because both use the same plugin ID:
 
 ```text
-https://github.com/BeSlightly/Snappy/raw/refs/heads/master/repo.json
+https://github.com/Diasoxixx/Dellow/raw/refs/heads/master/repo.json
 ```
 
 

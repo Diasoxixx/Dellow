@@ -1,11 +1,11 @@
 [
   {
     "Author": "Eqbot, ViviAshe, astrodoobs, BeSlightly",
-    "Name": "Snappy",
+    "Name": "Snappy (Dellow)",
     "InternalName": "Snappy",
-    "AssemblyVersion": "0.5.2.13",
+    "AssemblyVersion": "0.6.0.0",
     "Description": "Want to export your character and mods exactly as-is in a single collection *without* Mare? This plugin saves and loads your character's current appearance, and allows you to share modded characters without relying on MCDF.",
-    "RepoUrl": "https://github.com/BeSlightly/Snappy",
+    "RepoUrl": "https://github.com/Diasoxixx/Dellow",
     "ApplicableVersion": "any",
     "Tags": [
       "utility",
@@ -23,13 +23,13 @@
     "Punchline": "Plugin to save current appearance and applied mods of a character",
     "AcceptsFeedback": false,
     "IsTestingExclusive": "False",
-    "DownloadLinkInstall": "https://github.com/BeSlightly/Snappy/releases/download/v0.5.2.13/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/BeSlightly/Snappy/releases/download/v0.5.2.13/latest.zip",
-    "DownloadLinkTesting": "https://github.com/BeSlightly/Snappy/releases/download/v0.5.2.12/latest.zip",
-    "IconUrl": "https://raw.githubusercontent.com/BeSlightly/Snappy/refs/heads/master/snappy.png",
-    "LastUpdate": 1795731761,
-    "Changelog": "Fix PlayerSync capture",
-    "DownloadCount": 12296,
-    "TestingAssemblyVersion": "0.5.2.13"
+    "DownloadLinkInstall": "https://github.com/Diasoxixx/Dellow/releases/download/v0.6.0.0/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/Diasoxixx/Dellow/releases/download/v0.6.0.0/latest.zip",
+    "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.6.0.0/latest.zip",
+    "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/snappy.png",
+    "LastUpdate": 1797994029,
+    "Changelog": "First Dellow release, based on Snappy 0.5.2.13",
+    "DownloadCount": 0,
+    "TestingAssemblyVersion": "0.6.0.0"
   }
 ]
