@@ -6,7 +6,7 @@ using Snappy.Services.SnapshotManager;
 
 namespace Snappy.UI.Windows;
 
-public sealed class ConfigWindow : Window
+public sealed partial class ConfigWindow : Window, IDisposable
 {
     private readonly IActiveSnapshotManager _activeSnapshotManager;
     private readonly Configuration _configuration;
@@ -29,6 +29,13 @@ public sealed class ConfigWindow : Window
         _configuration = configuration;
         _activeSnapshotManager = activeSnapshotManager;
         _ipcManager = ipcManager;
+        _snappy.SnapshotsUpdated += OnSnapshotsUpdated;
+    }
+
+    public void Dispose()
+    {
+        _storageCancellation.Cancel();
+        _snappy.SnapshotsUpdated -= OnSnapshotsUpdated;
     }
 
     public override void Draw()
@@ -47,6 +54,12 @@ public sealed class ConfigWindow : Window
         {
             if (tab)
                 DrawCaptureTab();
+        }
+
+        using (var tab = Im.TabBar.BeginItem("Storage"u8))
+        {
+            if (tab)
+                DrawStorageTab();
         }
 
         using (var tab = Im.TabBar.BeginItem("Integrations"u8))
@@ -132,6 +145,12 @@ public sealed class ConfigWindow : Window
 
     private void DrawCaptureTab()
     {
+        DrawPictureSettings();
+
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
+
         using (var grey = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudGrey))
         {
             Im.TextWrapped(
@@ -173,6 +192,36 @@ public sealed class ConfigWindow : Window
 
                 Im.Tooltip.OnHover(
                     "Adds players that currently have a temporary Penumbra collection to the actor list.");
+            }
+        }
+    }
+
+    private void DrawPictureSettings()
+    {
+        var takePicture = _configuration.TakePictureWhenSaving;
+        if (Im.Checkbox("Take a preview picture when saving", ref takePicture))
+        {
+            _configuration.TakePictureWhenSaving = takePicture;
+            _configuration.Save();
+        }
+
+        Im.Tooltip.OnHover(
+            "Takes a picture of the character when you save a snapshot that has no picture yet.\n"
+            + "Plugin windows are left out, but the game's own UI is not. The character has to be on screen.");
+
+        using (Im.Indent())
+        {
+            using (var d = ImRaii.Disabled(!takePicture))
+            {
+                var replacePicture = _configuration.ReplacePictureWhenSaving;
+                if (Im.Checkbox("Replace existing pictures", ref replacePicture))
+                {
+                    _configuration.ReplacePictureWhenSaving = replacePicture;
+                    _configuration.Save();
+                }
+
+                Im.Tooltip.OnHover(
+                    "Takes a new picture on every update, also when you chose the current picture yourself.");
             }
         }
     }

@@ -105,6 +105,9 @@ public partial class MainWindow : Window, IDisposable
         _snapshotCombo = new SnapshotCombo(() => _snapshotList, _previewCache);
         _snapshotCombo.SelectionChanged += OnSnapshotSelectionChanged;
 
+        _mixOutfitCombo = new SnapshotCombo(() => _snapshotList, _previewCache);
+        _mixCharacterCombo = new SnapshotCombo(() => _snapshotList, _previewCache);
+
         _pcpGlamourerCombo = new HistoryEntryCombo<GlamourerHistoryEntry>(
             () => _glamourerHistory.Entries, "Use latest entry");
         _pcpCustomizeCombo = new HistoryEntryCombo<CustomizeHistoryEntry>(

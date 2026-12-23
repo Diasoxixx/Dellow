@@ -28,7 +28,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.6.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/snappy.png",
     "LastUpdate": 1797994763,
-    "Changelog": "Added preview pictures for snapshots",
+    "Changelog": "Added mix and match, a recycle bin, backups and automatic preview pictures",
     "DownloadCount": 0,
     "TestingAssemblyVersion": "0.6.0.0"
   }

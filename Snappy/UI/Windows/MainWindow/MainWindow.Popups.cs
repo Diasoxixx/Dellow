@@ -7,6 +7,8 @@ public partial class MainWindow
 {
     private void HandlePopups()
     {
+        DrawMixPopup();
+
         if (_historyEntryToDelete != null)
         {
             ImGui.OpenPopup("Delete History Entry");
@@ -128,23 +130,23 @@ public partial class MainWindow
             if (modal)
             {
                 Im.Text(
-                    $"Are you sure you want to permanently delete the snapshot '{_selectedSnapshot?.Name}'?\nThis will delete the entire folder and its contents.\nThis action cannot be undone."
+                    $"Move the snapshot '{_selectedSnapshot?.Name}' to the recycle bin?\nYou can restore it for {SnapshotRecycleBin.RetentionDays} days in Settings > Storage.\nIt keeps using disk space until then."
                 );
                 ImGui.Separator();
-                if (Im.Button("Yes, Delete Snapshot", new Vector2(180, 0)))
+                if (Im.Button("Move to Recycle Bin", new Vector2(180, 0)))
                 {
                     try
                     {
                         var deletedSnapshotName = _selectedSnapshot!.Name;
-                        Directory.Delete(_selectedSnapshot!.FullName, true);
+                        SnapshotRecycleBin.MoveToBin(_selectedSnapshot!.FullName, DateTime.UtcNow);
                         ClearSnapshotSelection();
                         _snappy.InvokeSnapshotsUpdated();
-                        Notify.Success($"Snapshot '{deletedSnapshotName}' deleted successfully.");
+                        Notify.Success($"Snapshot '{deletedSnapshotName}' moved to the recycle bin.");
                     }
                     catch (Exception e)
                     {
-                        Notify.Error($"Could not delete snapshot directory\n{e.Message}");
-                        PluginLog.Error($"Could not delete snapshot directory: {e}");
+                        Notify.Error($"Could not move the snapshot to the recycle bin.\n{e.Message}");
+                        PluginLog.Error($"Could not move the snapshot to the recycle bin: {e}");
                     }
 
                     ImGui.CloseCurrentPopup();

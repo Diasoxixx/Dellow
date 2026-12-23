@@ -1,0 +1,179 @@
+using System.IO.Compression;
+using System.Threading;
+using Snappy.Common;
+
+namespace Snappy.Services.SnapshotManager;
+
+public sealed record SnapshotRestoreResult(int RestoredCount, IReadOnlyList<string> SkippedNames);
+
+/// <summary>
+/// Writes all snapshots to one zip file, with a folder per snapshot, and restores them from it.
+/// </summary>
+public static class SnapshotBackupService
+{
+    private const string AutomaticPrefix = "Snappy Auto Backup ";
+    private const string TimestampFormat = "yyyy-MM-dd HHmmss'Z'";
+    private static readonly TimeSpan AutomaticInterval = TimeSpan.FromDays(7);
+
+    /// <summary>
+    /// Returns the number of snapshots in the backup. Changes are blocked for one snapshot at a time, so that saving
+    /// never has to wait for the whole backup.
+    /// </summary>
+    public static int Create(string workingDirectory, string outputPath, Func<IDisposable> blockChanges,
+        Action<float>? progress = null, CancellationToken cancellation = default)
+    {
+        var fullOutputPath = Path.GetFullPath(outputPath);
+        var temporaryPath = AtomicFileUtil.CreateTemporaryOutputPath(fullOutputPath);
+        var snapshots = EnumerateSnapshots(workingDirectory).ToArray();
+        if (snapshots.Length == 0)
+            throw new InvalidOperationException("There are no snapshots to back up.");
+
+        var totalBytes = Math.Max(1L, snapshots.SelectMany(EnumerateFiles).Sum(file => file.Length));
+        var writtenBytes = 0L;
+        var count = 0;
+        try
+        {
+            using (var archive = ZipFile.Open(temporaryPath, ZipArchiveMode.Create))
+            {
+                foreach (var snapshot in snapshots)
+                {
+                    using var block = blockChanges();
+                    // It may have been deleted or renamed while the previous ones were written.
+                    if (!Directory.Exists(snapshot))
+                        continue;
+
+                    foreach (var file in EnumerateFiles(snapshot))
+                    {
+                        cancellation.ThrowIfCancellationRequested();
+                        var entryName = Path.GetRelativePath(workingDirectory, file.FullName).Replace('\\', '/');
+                        archive.CreateEntryFromFile(file.FullName, entryName, CompressionLevel.Fastest);
+                        writtenBytes += file.Length;
+                        progress?.Invoke(Math.Min(1f, writtenBytes / (float)totalBytes));
+                    }
+
+                    count++;
+                }
+            }
+
+            AtomicFileUtil.Complete(temporaryPath, fullOutputPath);
+        }
+        finally
+        {
+            AtomicFileUtil.TryDelete(temporaryPath);
+        }
+
+        return count;
+
+        // The backup may be saved inside a snapshot folder, but must not include itself.
+        IEnumerable<FileInfo> EnumerateFiles(string snapshot)
+            => new DirectoryInfo(snapshot).EnumerateFiles("*", SearchOption.AllDirectories)
+                .Where(file => !string.Equals(file.FullName, fullOutputPath, StringComparison.OrdinalIgnoreCase)
+                               && !string.Equals(file.FullName, temporaryPath, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary> Adds the snapshots from a backup. Snapshots whose name already exists are left alone. </summary>
+    public static SnapshotRestoreResult Restore(string workingDirectory, string backupPath,
+        Func<IDisposable> blockChanges, Action<float>? progress = null, CancellationToken cancellation = default)
+    {
+        using var archive = ZipFile.OpenRead(backupPath);
+        var snapshots = archive.Entries
+            .Select(entry => (Entry: entry, Parts: entry.FullName.Replace('\\', '/').Split('/')))
+            .Where(item => item.Parts.Length > 1 && item.Entry.Name.Length > 0)
+            .GroupBy(item => item.Parts[0], StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Any(item => item.Parts.Length == 2
+                                              && string.Equals(item.Parts[1], Constants.SnapshotFileName,
+                                                  StringComparison.OrdinalIgnoreCase)))
+            .ToArray();
+        if (snapshots.Length == 0)
+            throw new InvalidDataException("This file does not contain any snapshots.");
+
+        foreach (var part in snapshots.SelectMany(group => group).SelectMany(item => item.Parts))
+            if (part != PathSanitizer.SanitizeFileSystemName(part, string.Empty))
+                throw new InvalidDataException($"The backup contains an invalid file name: '{part}'.");
+
+        var skippedNames = snapshots.Select(group => group.Key).Where(Exists).ToList();
+        var toRestore = snapshots.Where(group => !skippedNames.Contains(group.Key)).ToArray();
+        var totalBytes = Math.Max(1L, toRestore.SelectMany(group => group).Sum(item => item.Entry.Length));
+        var extractedBytes = 0L;
+        var restoredCount = 0;
+
+        var stagingPath = SnapshotStagingUtil.Create(workingDirectory);
+        try
+        {
+            foreach (var group in toRestore)
+            foreach (var item in group)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                // The group key is used because the same folder may be written in different cases.
+                var targetPath = Path.Combine([stagingPath, group.Key, .. item.Parts.Skip(1)]);
+                Directory.CreateDirectory(Path.GetDirectoryName(targetPath)!);
+                item.Entry.ExtractToFile(targetPath);
+                extractedBytes += item.Entry.Length;
+                progress?.Invoke(extractedBytes / (float)totalBytes);
+            }
+
+            using var block = blockChanges();
+            foreach (var group in toRestore)
+            {
+                // Extracting takes a while, so the name may have been taken in the meantime.
+                if (Exists(group.Key))
+                {
+                    skippedNames.Add(group.Key);
+                    continue;
+                }
+
+                Directory.Move(Path.Combine(stagingPath, group.Key), Path.Combine(workingDirectory, group.Key));
+                restoredCount++;
+            }
+        }
+        finally
+        {
+            Directory.Delete(stagingPath, true);
+        }
+
+        return new SnapshotRestoreResult(restoredCount, skippedNames);
+
+        bool Exists(string name)
+            => Directory.Exists(Path.Combine(workingDirectory, name));
+    }
+
+    public static bool IsAutomaticBackupDue(string workingDirectory, string backupDirectory, DateTime nowUtc)
+        => EnumerateSnapshots(workingDirectory).Any()
+           && !EnumerateAutomaticBackups(backupDirectory).Any(backup =>
+               nowUtc - backup.CreatedUtc < AutomaticInterval);
+
+    public static string GetAutomaticBackupPath(string backupDirectory, DateTime nowUtc)
+        => Path.Combine(backupDirectory,
+            $"{AutomaticPrefix}{nowUtc.ToString(TimestampFormat, CultureInfo.InvariantCulture)}.zip");
+
+    /// <summary> Deletes the oldest automatic backups. Backups that were made by hand are never touched. </summary>
+    public static void DeleteOldAutomaticBackups(string backupDirectory, int copiesToKeep, DateTime nowUtc)
+    {
+        foreach (var (path, _) in EnumerateAutomaticBackups(backupDirectory)
+                     .OrderByDescending(backup => backup.CreatedUtc)
+                     .Skip(Math.Max(1, copiesToKeep))
+                     .ToArray())
+            File.Delete(path);
+
+        // Unfinished files stay behind when the game closes during a backup.
+        foreach (var path in Directory.GetFiles(backupDirectory, $".{AutomaticPrefix}*.tmp"))
+            if (nowUtc - File.GetLastWriteTimeUtc(path) > TimeSpan.FromDays(1))
+                File.Delete(path);
+    }
+
+    private static IEnumerable<string> EnumerateSnapshots(string workingDirectory)
+        => Directory.EnumerateDirectories(workingDirectory)
+            .Where(path => File.Exists(SnapshotPaths.From(path).SnapshotFile));
+
+    private static IEnumerable<(string Path, DateTime CreatedUtc)> EnumerateAutomaticBackups(string backupDirectory)
+    {
+        if (!Directory.Exists(backupDirectory))
+            yield break;
+
+        foreach (var path in Directory.EnumerateFiles(backupDirectory, AutomaticPrefix + "*.zip"))
+            if (DateTime.TryParseExact(Path.GetFileNameWithoutExtension(path)[AutomaticPrefix.Length..],
+                    TimestampFormat, CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var createdUtc))
+                yield return (path, createdUtc);
+    }
+}

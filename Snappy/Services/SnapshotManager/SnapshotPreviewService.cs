@@ -11,6 +11,10 @@ public static class SnapshotPreviewService
 {
     private const int MaxPreviewSize = 512;
 
+    // Tall enough for every playable race; smaller characters get more space around them.
+    private const float CharacterHeight = 2.2f;
+    private const float CharacterMargin = 1.15f;
+
     // GUID_ContainerFormatPng from the Windows Imaging Component.
     private static readonly Guid PngContainerGuid = new("1b7cfaf4-713f-473c-bbcd-6137425faeaf");
 
@@ -19,9 +23,44 @@ public static class SnapshotPreviewService
     /// </summary>
     public static async Task SaveFromGameScreenAsync(string snapshotPath)
     {
+        var (uv0, uv1) = GetCenteredSquareUv(ImGui.GetMainViewport().Size);
+        await SaveAsync(snapshotPath, CaptureGameScreenAsync(uv0, uv1)).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Captures the square around a character, without plugin windows. Returns null if the character is not on
+    /// screen. Must be called on the main thread, and the result must be passed to <see cref="SaveAsync"/> or
+    /// <see cref="Discard"/>.
+    /// </summary>
+    public static Task<IDalamudTextureWrap>? TryCaptureCharacter(ICharacter character)
+    {
         var viewport = ImGui.GetMainViewport();
-        var (uv0, uv1) = GetCenteredSquareUv(viewport.Size);
-        var capture = Svc.Texture.CreateFromImGuiViewportAsync(
+        var feet = character.Position;
+        var middle = feet + new Vector3(0, CharacterHeight / 2f, 0);
+        var top = feet + new Vector3(0, CharacterHeight, 0);
+        if (!Svc.GameGui.WorldToScreen(middle, out var middleOnScreen, out var inView) || !inView
+            || !Svc.GameGui.WorldToScreen(feet, out var feetOnScreen, out _)
+            || !Svc.GameGui.WorldToScreen(top, out var topOnScreen, out _))
+            return null;
+
+        var (uv0, uv1) = GetSquareUvAround(middleOnScreen - viewport.Pos,
+            Vector2.Distance(feetOnScreen, topOnScreen) * CharacterMargin, viewport.Size);
+        return CaptureGameScreenAsync(uv0, uv1);
+    }
+
+    public static void Discard(Task<IDalamudTextureWrap> capture)
+        => capture.ContinueWith(static task =>
+        {
+            if (task.IsCompletedSuccessfully)
+                task.Result.Dispose();
+            else
+                _ = task.Exception; // Observed, because nobody needs the picture anymore.
+        }, TaskScheduler.Default);
+
+    private static Task<IDalamudTextureWrap> CaptureGameScreenAsync(Vector2 uv0, Vector2 uv1)
+    {
+        var viewport = ImGui.GetMainViewport();
+        return Svc.Texture.CreateFromImGuiViewportAsync(
             new ImGuiViewportTextureArgs
             {
                 ViewportId = viewport.ID,
@@ -30,7 +69,6 @@ public static class SnapshotPreviewService
                 Uv1 = uv1
             },
             "Snappy.PreviewCapture");
-        await SaveAsync(snapshotPath, capture).ConfigureAwait(false);
     }
 
     public static async Task SaveFromImageFileAsync(string snapshotPath, string imagePath)
@@ -43,7 +81,7 @@ public static class SnapshotPreviewService
     public static void Delete(string snapshotPath)
         => File.Delete(SnapshotPaths.From(snapshotPath).PreviewFile);
 
-    private static async Task SaveAsync(string snapshotPath, Task<IDalamudTextureWrap> source)
+    public static async Task SaveAsync(string snapshotPath, Task<IDalamudTextureWrap> source)
     {
         var texture = await source.ConfigureAwait(false);
         try
@@ -102,6 +140,18 @@ public static class SnapshotPreviewService
 
         var margin = (Vector2.One - new Vector2(Math.Min(size.X, size.Y)) / size) / 2f;
         return (margin, Vector2.One - margin);
+    }
+
+    internal static (Vector2 Uv0, Vector2 Uv1) GetSquareUvAround(Vector2 center, float length, Vector2 size)
+    {
+        if (size.X <= 0 || size.Y <= 0)
+            return (Vector2.Zero, Vector2.One);
+
+        // Moved inwards instead of cut off when the character is close to an edge.
+        var maximum = Math.Min(size.X, size.Y);
+        var square = new Vector2(Math.Clamp(length, Math.Min(64f, maximum), maximum));
+        var topLeft = Vector2.Clamp(center - square / 2f, Vector2.Zero, size - square);
+        return (topLeft / size, (topLeft + square) / size);
     }
 
     internal static (int Width, int Height) FitWithin(int width, int height, int maximum)

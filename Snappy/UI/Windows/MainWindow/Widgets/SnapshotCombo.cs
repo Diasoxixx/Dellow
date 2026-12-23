@@ -19,6 +19,9 @@ internal sealed class SnapshotCombo : SimpleFilterCombo<IFileSystemData<Snapshot
 
     public event Action<IFileSystemData<Snapshot>?, IFileSystemData<Snapshot>?>? SelectionChanged;
 
+    public IFileSystemData<Snapshot>? Selection
+        => _selection;
+
     public void SetSelection(IFileSystemData<Snapshot>? selection)
     {
         if (ReferenceEquals(_selection, selection))
