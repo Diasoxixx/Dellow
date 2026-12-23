@@ -1,3 +1,5 @@
+using Glamourer.Api.Enums;
+
 namespace Dellow.Services;
 
 public interface IIpcManager : IDisposable
@@ -12,7 +14,7 @@ public interface IIpcManager : IDisposable
     bool PenumbraSetTempMods(ICharacter character, int? idx, Dictionary<string, string> mods, string manips,
         out Guid collectionId);
     string GetGlamourerState(ICharacter c);
-    void ApplyGlamourerState(string? base64, ICharacter c);
+    void ApplyGlamourerState(string? base64, ICharacter c, ApplyFlag flags = ApplyFlagEx.StateDefault);
     void UnlockGlamourerState(IGameObject c);
     void RevertGlamourerToAutomation(IGameObject c);
     bool IsCustomizePlusAvailable();

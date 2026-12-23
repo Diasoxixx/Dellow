@@ -31,14 +31,14 @@ public sealed class GlamourerIpc : IpcSubscriber
         _unlockState = new UnlockState(Svc.PluginInterface);
     }
 
-    public void ApplyState(string? base64, ICharacter obj)
+    public void ApplyState(string? base64, ICharacter obj, ApplyFlag flags = ApplyFlagEx.StateDefault)
     {
         if (!IsReady() || string.IsNullOrEmpty(base64)) return;
 
         try
         {
             PluginLog.Verbose($"Glamourer applying state with lock key {Constants.GlamourerLockKey:X} for {obj.Address:X}");
-            _apply.Invoke(base64, obj.ObjectIndex, Constants.GlamourerLockKey);
+            _apply.Invoke(base64, obj.ObjectIndex, Constants.GlamourerLockKey, flags);
         }
         catch (Exception ex)
         {

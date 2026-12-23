@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798027618,
-    "Changelog": "Loading circles now show what Dellow is doing, how far along it is and how long it has been running.",
+    "Changelog": "Load only part of a look: the arrow next to the Load button applies just the outfit, just the character or just the mods.",
     "DownloadCount": 10
   }
 ]
