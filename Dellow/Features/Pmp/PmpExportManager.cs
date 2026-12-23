@@ -43,6 +43,7 @@ public class PmpExportManager : IPmpExportManager
         }
 
         string? temporaryOutput = null;
+        var temporaryDirectory = Path.Combine(Path.GetTempPath(), $"Dellow-{Guid.NewGuid():N}");
         try
         {
             PluginLog.Debug($"Operating on {snapshotPath}");
@@ -83,7 +84,8 @@ public class PmpExportManager : IPmpExportManager
                 .Where(path => !effectiveFileMap.ContainsKey(path) && !resolvedFileSwaps.ContainsKey(path));
 
             var plan = await CreatePlanAsync(snapshotPath, effectiveFileMap, resolvedFileSwaps, resolvedManipulations,
-                FileMapUtil.ResolveManipulation(snapshotInfo, fileMapId ?? snapshotInfo.CurrentFileMapId), glamourer, excludedPaths);
+                FileMapUtil.ResolveManipulation(snapshotInfo, fileMapId ?? snapshotInfo.CurrentFileMapId), glamourer, excludedPaths,
+                temporaryDirectory);
 
             using (var fileStream = new FileStream(temporaryOutput, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             using (var archive = new ZipArchive(fileStream, ZipArchiveMode.Create))
@@ -112,7 +114,21 @@ public class PmpExportManager : IPmpExportManager
         {
             if (temporaryOutput != null)
                 AtomicFileUtil.TryDelete(temporaryOutput);
+            DeleteTemporaryDirectory(temporaryDirectory);
             Volatile.Write(ref _isExporting, 0);
+        }
+    }
+
+    private static void DeleteTemporaryDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+                Directory.Delete(path, true);
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"[PMP] Could not delete the temporary folder '{path}': {ex.Message}");
         }
     }
 
@@ -120,9 +136,10 @@ public class PmpExportManager : IPmpExportManager
     /// <param name="exported"> The changes to export. </param>
     /// <param name="original"> All changes of the snapshot, which may be more if only some items are exported. </param>
     /// <param name="excludedPaths"> The files of the snapshot that are not exported. </param>
+    /// <param name="temporaryDirectory"> A folder for changed models, which is deleted after the export. </param>
     private async Task<PmpExportPlan> CreatePlanAsync(string snapshotPath, IReadOnlyDictionary<string, string> files,
         IReadOnlyDictionary<string, string> swaps, string exported, string original, string? glamourer,
-        IEnumerable<string> excludedPaths)
+        IEnumerable<string> excludedPaths, string temporaryDirectory)
     {
         if (!PenumbraMetaCodec.TryParse(exported, out var manipulations) || manipulations == null)
             manipulations = new MetaDictionary();
@@ -155,6 +172,9 @@ public class PmpExportManager : IPmpExportManager
                 if (count > 0)
                     Notify.Info($"Added {count} other version(s) of the exported gear from your snapshots.");
             }
+
+            if (_configuration is { RebuildTogglesInPmp: true, SplitPiecesInPmp: true })
+                new ModelPieceMarker(temporaryDirectory).Mark(plan);
 
             if (_configuration.RebuildTogglesInPmp)
                 builder.AddTo(plan, _configuration.ShowHiddenPartsInPmp);

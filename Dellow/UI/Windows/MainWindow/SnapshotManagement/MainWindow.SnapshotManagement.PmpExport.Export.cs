@@ -117,6 +117,17 @@ public partial class MainWindow
         Im.Tooltip.OnHover(
             "Turns on every part when the mod is installed, instead of only those that were visible in the snapshot.\n"
             + "Parts that are alternatives to each other can overlap until you turn one of them off in Penumbra.");
+
+        var splitPieces = _dellow.Configuration.SplitPiecesInPmp;
+        if (Im.Checkbox("Toggles for every piece", ref splitPieces))
+        {
+            _dellow.Configuration.SplitPiecesInPmp = splitPieces;
+            _dellow.Configuration.Save();
+        }
+
+        Im.Tooltip.OnHover(
+            "Also adds options for pieces that the mod has no toggle for, such as a belt or a choker.\n"
+            + "This only works for pieces that are separate in the model, and it changes the exported copy of the model.");
     }
 
     private void SetAllPmpSelections(bool selected)
