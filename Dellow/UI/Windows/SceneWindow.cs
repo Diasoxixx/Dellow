@@ -1,3 +1,4 @@
+using Dalamud.Interface.Colors;
 using Dalamud.Interface.Windowing;
 using Dellow.Services;
 using Dellow.Services.SnapshotManager;
@@ -20,7 +21,7 @@ public sealed partial class SceneWindow : Window
 
     private readonly ActorSpreader _actorSpreader;
     private readonly ISnapshotIndexService _snapshotIndexService;
-    private readonly IIpcManager _ipcManager;
+    private readonly ActorSpawner _actorSpawner;
 
     private readonly List<GroupSceneActor> _actors = [];
     private readonly List<(int ActorIndex, GroupSceneEntry Entry)> _currentLooks = [];
@@ -31,7 +32,7 @@ public sealed partial class SceneWindow : Window
 
     internal SceneWindow(Dellow dellow, MainWindow mainWindow, IActorService actorService,
         IActiveSnapshotManager activeSnapshotManager, GroupSceneService sceneService,
-        ActorSpreader actorSpreader, ISnapshotIndexService snapshotIndexService, IIpcManager ipcManager)
+        ActorSpreader actorSpreader, ISnapshotIndexService snapshotIndexService, ActorSpawner actorSpawner)
         : base("Dellow Group Scenes")
     {
         SizeConstraints = new WindowSizeConstraints
@@ -47,7 +48,7 @@ public sealed partial class SceneWindow : Window
         _sceneService = sceneService;
         _actorSpreader = actorSpreader;
         _snapshotIndexService = snapshotIndexService;
-        _ipcManager = ipcManager;
+        _actorSpawner = actorSpawner;
     }
 
     private bool SpawnsMissingActors
@@ -76,7 +77,7 @@ public sealed partial class SceneWindow : Window
 
         _nextCharacterRefreshTick = now + CharacterRefreshIntervalMs;
         _inGpose = PluginUtil.IsInGpose();
-        _canSpawn = _ipcManager.CanSpawnBrioActors();
+        _canSpawn = _actorSpawner.IsAvailable;
         _actors.Clear();
         _currentLooks.Clear();
         foreach (var character in _actorService.GetSelectableActors())
@@ -85,6 +86,9 @@ public sealed partial class SceneWindow : Window
             var name = _actorService.GetDisplayName(character);
             var isSelf = character.ObjectIndex == ObjectIndex.GPosePlayer.Index
                          || character.Address == Player.Object?.Address;
+            // Spawned copies can share the name of the own character, which would then get their look.
+            if (!isSelf && name == Player.Object?.Name.TextValue)
+                name = string.Empty;
             _actors.Add(new GroupSceneActor(character, character.ObjectIndex, name,
                 _actorService.IsPerson(character), isSelf));
 
@@ -142,8 +146,12 @@ public sealed partial class SceneWindow : Window
         Im.Tooltip.OnHover(
             "Spawns an actor for every look that nobody is there for. Needs Brio.\nYour own character only gets a look if the scene names it. Without this, it is used last.");
 
+        if (spawnMissing && _inGpose && !_canSpawn)
+            using (ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudYellow))
+                Im.TextWrapped(ActorSpawner.UnavailableMessage);
+
         var spreadOut = _dellow.Configuration.SpreadOutSceneActors;
-        if (ImGui.Checkbox("Spread out overlapping actors after loading a scene", ref spreadOut))
+        if (ImGui.Checkbox("Spread out overlapping actors after loading or spawning", ref spreadOut))
         {
             _dellow.Configuration.SpreadOutSceneActors = spreadOut;
             _dellow.Configuration.Save();
@@ -237,15 +245,19 @@ public sealed partial class SceneWindow : Window
         if (!_inGpose)
             return [new GroupSceneEntry()];
 
-        // Everyone gets the snapshot that is loaded or, failing that, the one that was saved from them.
-        return _actors.Where(actor => actor.IsPerson).Select(actor =>
-            _currentLooks.Find(look => look.ActorIndex == actor.ObjectIndex).Entry ?? new GroupSceneEntry
+        // Everyone gets the snapshot that is loaded or, failing that, the one that was saved from them. The own character
+        // is always there, so it is only added if it has a look. Otherwise it would take the place of a new actor.
+        var entries = _actors.Where(actor => actor.IsPerson
+                                             && (!actor.IsSelf
+                                                 || _currentLooks.Exists(look => look.ActorIndex == actor.ObjectIndex)))
+            .Select(actor => _currentLooks.Find(look => look.ActorIndex == actor.ObjectIndex).Entry ?? new GroupSceneEntry
             {
                 CharacterName = actor.Name,
                 SnapshotName = _snapshotIndexService.FindSnapshotPathForActor(actor.Character) is { } path
                     ? Path.GetFileName(path)
                     : string.Empty
-            });
+            }).ToArray();
+        return entries.Length > 0 ? entries : [new GroupSceneEntry()];
     }
 
     private void SpreadOut()

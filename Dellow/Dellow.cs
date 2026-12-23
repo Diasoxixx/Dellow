@@ -58,6 +58,7 @@ public sealed partial class Dellow : IDalamudPlugin
         SnapshotIndexService = new SnapshotIndexService(Configuration);
         ActiveSnapshotManager = new ActiveSnapshotManager(IpcManager, Configuration);
         GPoseService = new GPoseService(ActiveSnapshotManager);
+        ActorSpawner = new ActorSpawner(IpcManager);
         SnapshotFileService = new SnapshotFileService(Configuration, IpcManager, SnapshotIndexService);
         SnapshotApplicationService = new SnapshotApplicationService(IpcManager, ActiveSnapshotManager);
 
@@ -77,11 +78,11 @@ public sealed partial class Dellow : IDalamudPlugin
             SnapshotChangedItemService, SnapshotApplicationService, SnapshotFileService, SnapshotIndexService,
             IpcManager);
         WindowSystem.AddWindow(ConfigWindow);
-        var actorSpreader = new ActorSpreader(IpcManager, ActorService);
-        GroupSceneService = new GroupSceneService(Configuration, SnapshotApplicationService, actorSpreader,
-            IpcManager, ActorService);
+        ActorSpreader = new ActorSpreader(IpcManager, ActorService);
+        GroupSceneService = new GroupSceneService(Configuration, SnapshotApplicationService, ActorSpreader,
+            ActorSpawner, ActorService);
         SceneWindow = new SceneWindow(this, MainWindow, ActorService, ActiveSnapshotManager, GroupSceneService,
-            actorSpreader, SnapshotIndexService, IpcManager);
+            ActorSpreader, SnapshotIndexService, ActorSpawner);
         WindowSystem.AddWindow(MainWindow);
         WindowSystem.AddWindow(SceneWindow);
 
@@ -116,6 +117,8 @@ public sealed partial class Dellow : IDalamudPlugin
     public IPcpManager PcpManager { get; }
     public IPmpExportManager PmpManager { get; }
     public ISnapshotChangedItemService SnapshotChangedItemService { get; }
+    public ActorSpawner ActorSpawner { get; }
+    public ActorSpreader ActorSpreader { get; }
     public GroupSceneService GroupSceneService { get; }
     public Luna.BaseFileSystem SnapshotFS { get; }
 
