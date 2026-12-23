@@ -29,7 +29,7 @@ public static partial class SnapshotMixer
         Shared
     }
 
-    private sealed record Look(
+    internal sealed record Look(
         SnapshotPaths Paths,
         JObject Design,
         Dictionary<string, string> Files,
@@ -49,25 +49,38 @@ public static partial class SnapshotMixer
         var swaps = MixPaths(outfit.Swaps, character.Swaps, character.Files);
         var manipulations = MixManipulations(outfit.Manipulations, character.Manipulations);
 
+        var description =
+            $"Outfit from {Path.GetFileName(outfitPath)}, character from {Path.GetFileName(characterPath)}";
+        return WriteSnapshot(workingDirectory, name, description, design, files, swaps, manipulations,
+            character.CustomizePlus, [outfit.Paths, character.Paths],
+            new Dictionary<string, byte[]>(), progress);
+    }
+
+    /// <summary> Creates a snapshot from parts of others. </summary>
+    /// <param name="files"> The content hash for each game path. Loses the ones that are in none of the sources. </param>
+    /// <param name="newFiles"> Files that are in none of the sources, by their content hash. </param>
+    internal static SnapshotMixResult WriteSnapshot(string workingDirectory, string name, string description,
+        string design, Dictionary<string, string> files, Dictionary<string, string> swaps, MetaDictionary manipulations,
+        CustomizeHistoryEntry? customizePlus, IReadOnlyList<SnapshotPaths> sources,
+        IReadOnlyDictionary<string, byte[]> newFiles, Action<float>? progress)
+    {
         var stagingPath = SnapshotStagingUtil.Create(workingDirectory);
         try
         {
             var paths = SnapshotPaths.From(Path.Combine(stagingPath, name));
             Directory.CreateDirectory(paths.FilesDirectory);
-            var missingFileCount = CopyFiles(files, outfit.Paths, character.Paths, paths, progress);
+            var missingFileCount = CopyFiles(files, sources, newFiles, paths, progress);
 
             // Without a source actor, saving either character later cannot update the mix by accident.
             var info = SnapshotImportUtil.BuildSnapshotInfo(string.Empty, null,
                 manipulations.Count == 0 ? string.Empty : PenumbraMetaCodec.CompressV1(manipulations), files, swaps);
 
-            var description =
-                $"Outfit from {Path.GetFileName(outfitPath)}, character from {Path.GetFileName(characterPath)}";
             var glamourerHistory = new GlamourerHistory();
             glamourerHistory.Entries.Add(GlamourerHistoryEntry.Create(design, description, info.CurrentFileMapId,
-                character.CustomizePlus?.CustomizeData ?? string.Empty));
+                customizePlus?.CustomizeData ?? string.Empty));
             var customizeHistory = new CustomizeHistory();
-            if (character.CustomizePlus != null)
-                customizeHistory.Entries.Add(character.CustomizePlus);
+            if (customizePlus != null)
+                customizeHistory.Entries.Add(customizePlus);
 
             if (!JsonUtil.SerializeAll(
                     (glamourerHistory, paths.GlamourerHistoryFile),
@@ -143,7 +156,7 @@ public static partial class SnapshotMixer
         return GlamourerDesignUtil.TryEncodeDesignJson(design, out partialDesign);
     }
 
-    private static async Task<Look> ReadLookAsync(string snapshotPath)
+    internal static async Task<Look> ReadLookAsync(string snapshotPath)
     {
         var name = Path.GetFileName(snapshotPath);
         var paths = SnapshotPaths.From(snapshotPath);
@@ -186,7 +199,7 @@ public static partial class SnapshotMixer
                };
     }
 
-    private static JObject MixDesigns(JObject outfit, JObject character)
+    internal static JObject MixDesigns(JObject outfit, JObject character)
     {
         var result = (JObject)character.DeepClone();
         foreach (var key in OutfitDesignKeys)
@@ -199,7 +212,7 @@ public static partial class SnapshotMixer
         return result;
     }
 
-    private static Dictionary<string, string> MixPaths(Dictionary<string, string> outfit,
+    internal static Dictionary<string, string> MixPaths(Dictionary<string, string> outfit,
         Dictionary<string, string> character, Dictionary<string, string> otherCharacterPaths)
     {
         var result = character
@@ -233,7 +246,7 @@ public static partial class SnapshotMixer
             : PathOwner.Character;
     }
 
-    private static MetaDictionary MixManipulations(MetaDictionary outfit, MetaDictionary character)
+    internal static MetaDictionary MixManipulations(MetaDictionary outfit, MetaDictionary character)
     {
         var result = new MetaDictionary();
         foreach (var (id, entry) in outfit.Imc)
@@ -273,14 +286,22 @@ public static partial class SnapshotMixer
             => slot == HumanSlot.Unknown || slot is HumanSlot.Hair or HumanSlot.Face or HumanSlot.Ear != isOutfit;
     }
 
-    private static int CopyFiles(Dictionary<string, string> files, SnapshotPaths outfit, SnapshotPaths character,
-        SnapshotPaths target, Action<float>? progress)
+    private static int CopyFiles(Dictionary<string, string> files, IReadOnlyList<SnapshotPaths> sources,
+        IReadOnlyDictionary<string, byte[]> newFiles, SnapshotPaths target, Action<float>? progress)
     {
         var missing = 0;
         foreach (var (gamePath, hash) in files.ToArray().WithProgress(progress))
         {
+            if (newFiles.TryGetValue(hash, out var content))
+            {
+                if (target.FindAnyExistingHashedFilePath(hash) == null)
+                    File.WriteAllBytes(target.GetPreferredHashedFilePath(hash, gamePath), content);
+                continue;
+            }
+
             // Files are named after their content, so it does not matter which snapshot a shared one comes from.
-            var source = outfit.FindAnyExistingHashedFilePath(hash) ?? character.FindAnyExistingHashedFilePath(hash);
+            var source = sources.Select(paths => paths.FindAnyExistingHashedFilePath(hash))
+                .FirstOrDefault(path => path != null);
             if (source == null)
             {
                 files.Remove(gamePath);
@@ -305,5 +326,5 @@ public static partial class SnapshotMixer
     // Such as mt_c0201b0001_a.mtrl and c0201b0001_base.tex. Body mods use other suffixes for their own materials.
     [GeneratedRegex(@"/(--)?(mt_)?c\d{4}b\d{4}(_a\.mtrl|(_a)?_(base|norm|mask|id|d|n|s|m)\.tex|_[a-z]{3}\.mdl)$",
         RegexOptions.IgnoreCase)]
-    private static partial Regex VanillaBodyFileRegex();
+    internal static partial Regex VanillaBodyFileRegex();
 }

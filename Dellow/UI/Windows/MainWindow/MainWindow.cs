@@ -115,6 +115,7 @@ public partial class MainWindow : Window, IDisposable
 
         _mixOutfitCombo = new SnapshotCombo(() => _snapshotList, _previewCache);
         _mixCharacterCombo = new SnapshotCombo(() => _snapshotList, _previewCache);
+        _raceWearerCombo = new SnapshotCombo(() => _snapshotList, _previewCache);
 
         _pcpGlamourerCombo = new HistoryEntryCombo<GlamourerHistoryEntry>(
             () => _glamourerHistory.Entries, "Use latest entry");
