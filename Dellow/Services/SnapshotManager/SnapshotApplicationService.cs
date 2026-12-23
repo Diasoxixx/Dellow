@@ -110,16 +110,8 @@ public class SnapshotApplicationService : ISnapshotApplicationService
             _ipcManager.IsCustomizePlusAvailable());
     }
 
-    /// <summary> For actors that were just spawned. Can be called from any thread. </summary>
-    internal static async Task WaitForRedrawAsync(ICharacter character)
-    {
-        var (objIdx, address) = await Svc.Framework
-            .RunOnFrameworkThread(() => ((int)character.ObjectIndex, character.Address)).ConfigureAwait(false);
-        await WaitForRedrawAsync(objIdx, address).ConfigureAwait(false);
-    }
-
     /// <summary> Waits until the game shows the character, but not longer than a few seconds. </summary>
-    private static async Task WaitForRedrawAsync(int objIdx, nint address)
+    internal static async Task WaitForRedrawAsync(int objIdx, nint address)
     {
         var deadline = DateTime.UtcNow + RedrawTimeout;
         do
