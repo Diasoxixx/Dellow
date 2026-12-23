@@ -22,7 +22,6 @@ public static class PluginUtil
 
     public static bool IsInGpose()
     {
-        // The own character can be missing in GPose, because Brio can remove it.
-        return Svc.Objects[ObjectIndex.GPosePlayer.Index] != null || Svc.ClientState.IsGPosing;
+        return Svc.Objects[ObjectIndex.GPosePlayer.Index] != null;
     }
 }

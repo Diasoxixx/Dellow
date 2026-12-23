@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798037238,
-    "Changelog": "Loading a look in GPose without a selected actor now spawns one with Brio. New group scenes spawn an actor for every look instead of using your own character.",
+    "Changelog": "Group scenes set up the whole group: they find the actors in GPose, spawn missing ones with Brio, give everyone a look and move overlapping actors apart.",
     "DownloadCount": 19
   }
 ]
