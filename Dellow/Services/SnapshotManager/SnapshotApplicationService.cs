@@ -1,4 +1,5 @@
 using ECommons.GameHelpers;
+using Glamourer.Api.Enums;
 using Dellow.Common;
 using Penumbra.GameData.Structs;
 using CharacterBase = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.CharacterBase;
@@ -29,6 +30,7 @@ public class SnapshotApplicationService : ISnapshotApplicationService
         GlamourerHistoryEntry? glamourerOverride = null,
         CustomizeHistoryEntry? customizeOverride = null,
         SnapshotLoadComponents loadComponents = SnapshotLoadComponents.All,
+        SnapshotLookPart part = SnapshotLookPart.All,
         bool notifySuccess = true
     )
     {
@@ -43,7 +45,7 @@ public class SnapshotApplicationService : ISnapshotApplicationService
         SnapshotLoadPlan plan;
         try
         {
-            if (!TryBuildLoadPlan(path, glamourerOverride, customizeOverride, loadComponents,
+            if (!TryBuildLoadPlan(path, objIdx, glamourerOverride, customizeOverride, loadComponents, part,
                     target.IsCustomizePlusAvailable, out plan, out var errorMessage))
             {
                 Notify.Error(errorMessage);
@@ -81,8 +83,15 @@ public class SnapshotApplicationService : ISnapshotApplicationService
         var snapshotName = Path.GetFileName(path);
         // Missing blobs are already omitted from the load plan and logged at Debug/Warning.
         // Do not toast about them — load success is enough (e.g. intentionally incomplete Mare captures).
+        var loadedPart = part switch
+        {
+            SnapshotLookPart.Outfit => "the outfit of ",
+            SnapshotLookPart.Character => "the character of ",
+            _ when loadComponents == SnapshotLoadComponents.Files => "the mods of ",
+            _ => string.Empty
+        };
         if (notifySuccess)
-            Notify.Success($"Loaded snapshot '{snapshotName}' onto {target.Name}.");
+            Notify.Success($"Loaded {loadedPart}snapshot '{snapshotName}' onto {target.Name}.");
 
         return true;
     }
@@ -175,10 +184,9 @@ public class SnapshotApplicationService : ISnapshotApplicationService
         }
 
         var appliedGlamourerState = false;
-        if (plan.ApplyGlamourer && plan.GlamourerToApply != null
-                                && !string.IsNullOrEmpty(plan.GlamourerToApply.GlamourerString))
+        if (!string.IsNullOrEmpty(plan.GlamourerString))
         {
-            _ipcManager.ApplyGlamourerState(plan.GlamourerToApply.GlamourerString, characterApplyTo);
+            _ipcManager.ApplyGlamourerState(plan.GlamourerString, characterApplyTo, plan.GlamourerFlags);
             appliedGlamourerState = true;
         }
 
@@ -194,16 +202,17 @@ public class SnapshotApplicationService : ISnapshotApplicationService
             ? cplusProfileId
             : existingSnapshot?.CustomizePlusProfileId;
 
-        var appliedGlamourer = plan.AppliedGlamourerTimestamp != null;
+        // After loading only a part, the character matches neither the previous nor the new entry.
+        var changedLook = plan.ApplyFiles || appliedGlamourerState;
         var appliedCustomizeTracked = plan.CustomizePlusAvailable && plan.AppliedCustomizeTimestamp != null;
         _activeSnapshotManager.AddSnapshot(new ActiveSnapshot(characterApplyTo.ObjectIndex, finalCplusProfileId,
             isOnLocalPlayer, characterApplyTo.Name.TextValue, isGlamourerLocked, penumbraCollectionId,
             hasGlamourerState)
         {
-            GlamourerSnapshotPath = appliedGlamourer
-                ? plan.SnapshotPath
+            GlamourerSnapshotPath = changedLook
+                ? plan.AppliedGlamourerTimestamp != null ? plan.SnapshotPath : null
                 : existingSnapshot?.GlamourerSnapshotPath,
-            GlamourerHistoryTimestamp = appliedGlamourer
+            GlamourerHistoryTimestamp = changedLook
                 ? plan.AppliedGlamourerTimestamp
                 : existingSnapshot?.GlamourerHistoryTimestamp,
             CustomizeSnapshotPath = plan.CustomizePlusAvailable
@@ -220,9 +229,11 @@ public class SnapshotApplicationService : ISnapshotApplicationService
 
     private bool TryBuildLoadPlan(
         string path,
+        int objIdx,
         GlamourerHistoryEntry? glamourerOverride,
         CustomizeHistoryEntry? customizeOverride,
         SnapshotLoadComponents loadComponents,
+        SnapshotLookPart part,
         bool isCustomizePlusAvailable,
         out SnapshotLoadPlan plan,
         out string errorMessage)
@@ -250,6 +261,14 @@ public class SnapshotApplicationService : ISnapshotApplicationService
         var applyCustomize = loadComponents.HasFlag(SnapshotLoadComponents.CustomizePlus);
 
         var glamourerToApply = applyGlamourer ? glamourerOverride ?? glamourerHistory.Entries.LastOrDefault() : null;
+        var glamourerString = glamourerToApply?.GlamourerString ?? string.Empty;
+        if (part != SnapshotLookPart.All && applyGlamourer
+                                         && !SnapshotMixer.TryGetPartialDesign(glamourerString, part, out glamourerString))
+        {
+            errorMessage = "Could not load snapshot: This entry has no complete Glamourer look to take a part from.";
+            return false;
+        }
+
         string? customizeDataToApply = null;
         CustomizeHistoryEntry? customizeEntryApplied = null;
         if (applyCustomize)
@@ -286,7 +305,7 @@ public class SnapshotApplicationService : ISnapshotApplicationService
         var resolvedManipulations = string.Empty;
         if (applyFiles)
         {
-            var mapIdToUse = glamourerToApply?.FileMapId ?? snapshotInfo.CurrentFileMapId;
+            var mapIdToUse = (glamourerToApply ?? glamourerOverride)?.FileMapId ?? snapshotInfo.CurrentFileMapId;
             resolvedFileMap = FileMapUtil.ResolveFileMap(snapshotInfo, mapIdToUse);
             resolvedFileSwaps = FileMapUtil.ResolveFileSwaps(snapshotInfo, mapIdToUse);
             resolvedManipulations = FileMapUtil.ResolveManipulation(snapshotInfo, mapIdToUse);
@@ -294,8 +313,7 @@ public class SnapshotApplicationService : ISnapshotApplicationService
 
         var customizePlusAvailable = applyCustomize && isCustomizePlusAvailable;
         var hasAnyData = applyFiles
-                         || (applyGlamourer && glamourerToApply != null &&
-                             !string.IsNullOrEmpty(glamourerToApply.GlamourerString))
+                         || !string.IsNullOrEmpty(glamourerString)
                          || customizePlusAvailable;
         if (!hasAnyData)
         {
@@ -334,26 +352,72 @@ public class SnapshotApplicationService : ISnapshotApplicationService
                 if (!string.IsNullOrWhiteSpace(gamePath) && !string.IsNullOrWhiteSpace(swapPath))
                     moddedPaths[gamePath] = swapPath;
 
-        string? appliedGlamourerTimestamp = applyGlamourer && glamourerToApply != null
-            ? glamourerToApply.Timestamp
-            : null;
+        if (applyFiles && part != SnapshotLookPart.All
+                       && !TryKeepCurrentMods(objIdx, part, ref moddedPaths, ref resolvedManipulations))
+        {
+            errorMessage = "Could not load snapshot: The mod settings could not be combined with the current ones.";
+            return false;
+        }
+
+        var appliedGlamourerTimestamp = part == SnapshotLookPart.All ? glamourerToApply?.Timestamp : null;
+        var glamourerFlags = part switch
+        {
+            SnapshotLookPart.Outfit => ApplyFlag.Equipment | ApplyFlag.Lock,
+            SnapshotLookPart.Character => ApplyFlag.Customization | ApplyFlag.Lock,
+            _ => ApplyFlagEx.StateDefault
+        };
         string? appliedCustomizeTimestamp = applyCustomize ? customizeEntryApplied?.Timestamp : null;
 
-        plan = new SnapshotLoadPlan(glamourerToApply, customizeDataToApply, moddedPaths, resolvedManipulations,
-            applyFiles, applyGlamourer, customizePlusAvailable, missingFileCount, Path.GetFullPath(path),
+        plan = new SnapshotLoadPlan(glamourerString, glamourerFlags, customizeDataToApply, moddedPaths,
+            resolvedManipulations, applyFiles, customizePlusAvailable, missingFileCount, Path.GetFullPath(path),
             appliedGlamourerTimestamp, appliedCustomizeTimestamp);
         return true;
+    }
+
+    /// <summary>
+    /// Loading replaces all mods of the character, so the current ones of the other part are carried over. They come
+    /// from the previously loaded snapshot if there is one, which allows combining parts of several snapshots.
+    /// </summary>
+    private bool TryKeepCurrentMods(int objIdx, SnapshotLookPart part, ref Dictionary<string, string> moddedPaths,
+        ref string manipulations)
+    {
+        var (currentPaths, currentManipulations) = Svc.Framework.RunOnFrameworkThread(() =>
+            (GetCurrentModdedPaths(objIdx), _ipcManager.GetMetaManipulations(objIdx))).GetAwaiter().GetResult();
+
+        var isOutfit = part == SnapshotLookPart.Outfit;
+        moddedPaths = isOutfit
+            ? SnapshotMixer.MixModdedPaths(moddedPaths, currentPaths)
+            : SnapshotMixer.MixModdedPaths(currentPaths, moddedPaths);
+        return isOutfit
+            ? SnapshotMixer.TryMixManipulations(manipulations, currentManipulations, out manipulations)
+            : SnapshotMixer.TryMixManipulations(currentManipulations, manipulations, out manipulations);
+    }
+
+    private Dictionary<string, string> GetCurrentModdedPaths(int objIdx)
+    {
+        var collectionFiles = _ipcManager.PenumbraGetCollectionResolvedFiles(objIdx);
+        if (collectionFiles.Count > 0)
+            return collectionFiles;
+
+        // The collection cannot always be read. The files that the character is using right now are the next best.
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (resolvedPath, gamePaths) in _ipcManager.PenumbraGetGameObjectResourcePaths(objIdx))
+            foreach (var gamePath in gamePaths)
+                if (!string.Equals(gamePath, resolvedPath.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase))
+                    result[gamePath] = resolvedPath;
+
+        return result;
     }
 
     private sealed record LoadTarget(string Name, bool IsOnLocalPlayer, bool IsInGpose, bool IsCustomizePlusAvailable);
 
     private sealed record SnapshotLoadPlan(
-        GlamourerHistoryEntry? GlamourerToApply,
+        string GlamourerString,
+        ApplyFlag GlamourerFlags,
         string? CustomizeDataToApply,
         Dictionary<string, string> ModdedPaths,
         string ResolvedManipulations,
         bool ApplyFiles,
-        bool ApplyGlamourer,
         bool CustomizePlusAvailable,
         int MissingFileCount,
         string SnapshotPath,
