@@ -1,3 +1,4 @@
+using Dalamud.Interface.Textures.TextureWraps;
 using Luna;
 
 namespace Snappy.UI;
@@ -145,6 +146,23 @@ public static class UiHelpers
         }
 
         return changed;
+    }
+
+    /// <summary> Draws an image centered in the given area, keeping its aspect ratio. </summary>
+    public static void DrawImageFitted(IDalamudTextureWrap texture, Vector2 topLeft, Vector2 area)
+    {
+        var size = texture.Size * Math.Min(area.X / texture.Width, area.Y / texture.Height);
+        var start = topLeft + (area - size) / 2f;
+        ImGui.GetWindowDrawList().AddImage(texture.Handle, start, start + size);
+    }
+
+    public static void DrawImageTooltip(IDalamudTextureWrap texture, string text = "")
+    {
+        var maximum = 320f * ImGuiHelpers.GlobalScale;
+        using var tooltip = ImRaii.Tooltip();
+        ImGui.Image(texture.Handle, texture.Size * (maximum / Math.Max(texture.Width, texture.Height)));
+        if (text.Length > 0)
+            Im.Text(text);
     }
 
     public static void DrawStatusIcon(FontAwesomeIcon icon, Vector4 color)

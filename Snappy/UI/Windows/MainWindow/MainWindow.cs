@@ -102,7 +102,7 @@ public partial class MainWindow : Window, IDisposable
         _snapshotFileService = snapshotFileService;
         _snapshotIndexService = snapshotIndexService;
         _ipcManager = ipcManager;
-        _snapshotCombo = new SnapshotCombo(() => _snapshotList);
+        _snapshotCombo = new SnapshotCombo(() => _snapshotList, _previewCache);
         _snapshotCombo.SelectionChanged += OnSnapshotSelectionChanged;
 
         _pcpGlamourerCombo = new HistoryEntryCombo<GlamourerHistoryEntry>(
@@ -140,6 +140,7 @@ public partial class MainWindow : Window, IDisposable
     {
         Svc.Framework.Update -= OnFrameworkUpdate;
         _pmpCategoryIcons.Dispose();
+        _previewCache.Dispose();
         _snappy.GPoseService.GPoseExited -= ClearActorSelection;
         _snappy.SnapshotsUpdated -= OnSnapshotsChanged;
     }

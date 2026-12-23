@@ -48,6 +48,7 @@ https://github.com/Diasoxixx/Dellow/raw/refs/heads/master/repo.json
 1. Set a working directory in the bottom-left corner of the main window.
 2. To save, select an actor and press the save button. If a snapshot is selected, saving appends a new state to it.
 3. To load, enter GPose, select an actor, and choose a snapshot with the Load button.
+4. To add a preview picture, select a snapshot and press the camera button. You can take a picture of the game or choose an image file.
 
 Loading is tested primarily with actors spawned by [Brio](https://github.com/AsgardXIV/Brio). Other actor types may behave differently.
 
