@@ -1,10 +1,20 @@
 using System.Reflection;
+using Dalamud.Plugin.Ipc;
 using Dellow.Services;
 
 namespace Dellow.Integrations;
 
 public sealed class BrioIpc : IpcSubscriber
 {
+    // Signatures from the Brio.API package, version 3.
+    private readonly ICallGateSubscriber<IGameObject, (Vector3?, Quaternion?, Vector3?)> _getModelTransform =
+        Svc.PluginInterface.GetIpcSubscriber<IGameObject, (Vector3?, Quaternion?, Vector3?)>(
+            "Brio.GetModelTransform.V3");
+    private readonly ICallGateSubscriber<IGameObject, Vector3?, Quaternion?, Vector3?, bool, bool> _setModelTransform =
+        Svc.PluginInterface.GetIpcSubscriber<IGameObject, Vector3?, Quaternion?, Vector3?, bool, bool>(
+            "Brio.SetModelTransform.V3");
+    private readonly ICallGateSubscriber<ulong, bool, bool, IGameObject?> _spawnActor =
+        Svc.PluginInterface.GetIpcSubscriber<ulong, bool, bool, IGameObject?>("Brio.SpawnActor.V3");
     private FieldInfo? _brioActorEntityRawNameField;
     private Type? _brioActorEntityType;
     private ConstructorInfo? _brioEntityIdConstructor;
@@ -49,6 +59,44 @@ public sealed class BrioIpc : IpcSubscriber
         {
             PluginLog.Verbose($"Error during Brio GetActorName reflection: {ex.Message}");
             return null;
+        }
+    }
+
+    public bool CanSpawnActors
+        => _spawnActor.HasFunction;
+
+    /// <summary> Spawns an actor in GPose at the position of the own character. It takes a moment until it is shown. </summary>
+    public IGameObject? SpawnActor()
+    {
+        // Brio's SpawnFlags.Default, which copies the position. Dalamud converts the number to the enum.
+        const ulong defaultFlags = 4;
+        if (!IsReady()) return null;
+
+        try
+        {
+            return _spawnActor.InvokeFunc(defaultFlags, false, false);
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"[Brio IPC] Could not spawn an actor: {ex}");
+            return null;
+        }
+    }
+
+    /// <summary> Moves the shown model of an actor in GPose. The rotation and scale stay as they are. </summary>
+    public bool MoveActor(IGameObject actor, Vector3 offset)
+    {
+        if (!IsReady()) return false;
+
+        try
+        {
+            var (position, _, _) = _getModelTransform.InvokeFunc(actor);
+            return position != null && _setModelTransform.InvokeFunc(actor, position + offset, null, null, false);
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"[Brio IPC] Could not move the actor at index {actor.ObjectIndex}: {ex.Message}");
+            return false;
         }
     }
 

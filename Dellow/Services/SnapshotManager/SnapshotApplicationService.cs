@@ -110,7 +110,8 @@ public class SnapshotApplicationService : ISnapshotApplicationService
             _ipcManager.IsCustomizePlusAvailable());
     }
 
-    private static async Task WaitForRedrawAsync(int objIdx, nint address)
+    /// <summary> Waits until the game shows the character, but not longer than a few seconds. </summary>
+    internal static async Task WaitForRedrawAsync(int objIdx, nint address)
     {
         var deadline = DateTime.UtcNow + RedrawTimeout;
         do

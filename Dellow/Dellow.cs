@@ -77,8 +77,11 @@ public sealed partial class Dellow : IDalamudPlugin
             SnapshotChangedItemService, SnapshotApplicationService, SnapshotFileService, SnapshotIndexService,
             IpcManager);
         WindowSystem.AddWindow(ConfigWindow);
-        GroupSceneService = new GroupSceneService(Configuration, SnapshotApplicationService);
-        SceneWindow = new SceneWindow(this, MainWindow, ActorService, ActiveSnapshotManager, GroupSceneService);
+        var actorSpreader = new ActorSpreader(IpcManager, ActorService);
+        GroupSceneService = new GroupSceneService(Configuration, SnapshotApplicationService, actorSpreader,
+            IpcManager, ActorService);
+        SceneWindow = new SceneWindow(this, MainWindow, ActorService, ActiveSnapshotManager, GroupSceneService,
+            actorSpreader, SnapshotIndexService, IpcManager);
         WindowSystem.AddWindow(MainWindow);
         WindowSystem.AddWindow(SceneWindow);
 

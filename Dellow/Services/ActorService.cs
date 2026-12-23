@@ -2,6 +2,8 @@ using Dalamud.Game.ClientState.Objects.SubKinds;
 using ECommons.GameFunctions;
 using ECommons.GameHelpers;
 using Penumbra.GameData.Structs;
+using CharacterBase = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.CharacterBase;
+using GameObject = FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject;
 
 namespace Dellow.Services;
 
@@ -27,6 +29,15 @@ public class ActorService : IActorService
         }
 
         return actor.Name.TextValue;
+    }
+
+    public unsafe bool IsPerson(ICharacter actor)
+    {
+        var model = (CharacterBase*)((GameObject*)actor.Address)->DrawObject;
+        // There is no model for a moment while the actor is redrawn.
+        return model == null
+            ? actor is IPlayerCharacter
+            : model->GetModelType() == CharacterBase.ModelType.Human;
     }
 
     public List<ICharacter> GetSelectableActors()

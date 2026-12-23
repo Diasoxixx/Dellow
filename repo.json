@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798035180,
-    "Changelog": "Group scenes: save which look goes on which character, and load the whole group in GPose with one click.",
+    "Changelog": "Group scenes set up the whole group: they find the actors in GPose, spawn missing ones with Brio, give everyone a look and move overlapping actors apart.",
     "DownloadCount": 13
   }
 ]

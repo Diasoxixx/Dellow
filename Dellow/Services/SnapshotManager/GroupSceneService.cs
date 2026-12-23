@@ -2,32 +2,60 @@ using Dellow.Common;
 
 namespace Dellow.Services.SnapshotManager;
 
-public sealed record GroupSceneTarget(GroupSceneEntry Entry, ICharacter Character, int ObjectIndex);
+public sealed record GroupSceneActor(ICharacter Character, int ObjectIndex, string Name, bool IsPerson, bool IsSelf)
+{
+    public string Label => Name.Length > 0 ? Name : $"Actor {ObjectIndex}";
+}
+
+/// <summary> A look and the actor that gets it. Without an actor, a new one is spawned. </summary>
+public sealed record GroupSceneTarget(GroupSceneEntry Entry, GroupSceneActor? Actor);
 
 /// <summary> Loads the snapshots of a group scene onto the characters in GPose, one after the other. </summary>
-public sealed class GroupSceneService(Configuration configuration, ISnapshotApplicationService snapshotApplicationService)
+public sealed class GroupSceneService(
+    Configuration configuration,
+    ISnapshotApplicationService snapshotApplicationService,
+    ActorSpreader actorSpreader,
+    IIpcManager ipcManager,
+    IActorService actorService)
 {
     /// <summary>
-    /// Finds the character for every entry and returns its position in <paramref name="presentNames"/>, or null if
-    /// it is not there. Several characters with the same name are used in order, and none is used twice.
+    /// Finds an actor for every entry and returns its position in <paramref name="actors"/>, or null if there are not
+    /// enough. Actors with the right name are used first. The other entries get the people that are left, in order.
+    /// With <paramref name="useSelf"/> that includes the own character, but last. No actor is used twice.
     /// </summary>
-    public static int?[] MatchCharacters(IReadOnlyList<GroupSceneEntry> entries, IReadOnlyList<string> presentNames)
+    public static int?[] MatchActors(IReadOnlyList<GroupSceneEntry> entries, IReadOnlyList<GroupSceneActor> actors,
+        bool useSelf)
     {
         var result = new int?[entries.Count];
-        var used = new bool[presentNames.Count];
+        var used = new bool[actors.Count];
         for (var i = 0; i < entries.Count; i++)
-        for (var j = 0; j < presentNames.Count; j++)
         {
-            if (used[j] || !string.Equals(entries[i].CharacterName.Trim(), presentNames[j].Trim(),
-                    StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            used[j] = true;
-            result[i] = j;
-            break;
+            var name = entries[i].CharacterName.Trim();
+            if (name.Length > 0)
+                Assign(i, Enumerable.Range(0, actors.Count).Where(j =>
+                    string.Equals(name, actors[j].Name.Trim(), StringComparison.OrdinalIgnoreCase)));
         }
 
+        for (var i = 0; i < entries.Count; i++)
+            if (result[i] == null)
+                Assign(i, Enumerable.Range(0, actors.Count)
+                    .Where(j => actors[j].IsPerson && (useSelf || !actors[j].IsSelf))
+                    .OrderBy(j => actors[j].IsSelf ? 1 : 0));
+
         return result;
+
+        void Assign(int entry, IEnumerable<int> candidates)
+        {
+            foreach (var actor in candidates)
+            {
+                if (used[actor])
+                    continue;
+
+                used[actor] = true;
+                result[entry] = actor;
+                return;
+            }
+        }
     }
 
     /// <summary> Keeps the scenes working when a snapshot gets a new name. Only for the main thread. </summary>
@@ -46,12 +74,12 @@ public sealed class GroupSceneService(Configuration configuration, ISnapshotAppl
     }
 
     public async Task LoadAsync(string sceneName, IReadOnlyList<GroupSceneTarget> targets,
-        IReadOnlyList<string> absentNames, Action<float> progress)
+        IReadOnlyList<string> unusedSnapshots, Action<float> progress)
     {
         var workingDirectory = configuration.WorkingDirectory;
         var problems = new List<string>();
-        if (absentNames.Count > 0)
-            problems.Add($"Not here: {string.Join(", ", absentNames)}.");
+        if (unusedSnapshots.Count > 0)
+            problems.Add($"Not enough actors for: {string.Join(", ", unusedSnapshots)}.");
 
         var loaded = 0;
         for (var i = 0; i < targets.Count; i++)
@@ -66,20 +94,35 @@ public sealed class GroupSceneService(Configuration configuration, ISnapshotAppl
             var target = targets[i];
             try
             {
-                var problem = await LoadTargetAsync(workingDirectory, target).ConfigureAwait(false);
+                target = target with { Actor = target.Actor ?? await SpawnActorAsync().ConfigureAwait(false) };
+                if (target.Actor == null)
+                {
+                    problems.Add($"{target.Entry.SnapshotName}: Brio could not spawn an actor.");
+                    continue;
+                }
+
+                var problem = await LoadTargetAsync(workingDirectory, target.Entry, target.Actor).ConfigureAwait(false);
                 if (problem == null)
                     loaded++;
                 else
-                    problems.Add($"{target.Entry.CharacterName}: {problem}");
+                    problems.Add($"{target.Actor.Label}: {problem}");
             }
             catch (Exception ex)
             {
-                problems.Add($"{target.Entry.CharacterName}: {ex.Message}");
+                problems.Add($"{target.Entry.SnapshotName}: {ex.Message}");
                 PluginLog.Error($"Failed to load '{target.Entry.SnapshotName}' for scene '{sceneName}': {ex}");
             }
         }
 
-        var total = targets.Count + absentNames.Count;
+        if (configuration.SpreadOutSceneActors)
+        {
+            // Last, because every loaded look redraws its actor.
+            var result = await Svc.Framework.RunOnFrameworkThread(actorSpreader.SpreadOut).ConfigureAwait(false);
+            if (result.Failed > 0)
+                problems.Add($"{result.Failed} overlapping actor(s) could not be moved. This needs an up to date Brio.");
+        }
+
+        var total = targets.Count + unusedSnapshots.Count;
         if (problems.Count == 0)
             Notify.Success($"Loaded scene '{sceneName}' onto {total} character(s).");
         else
@@ -87,10 +130,29 @@ public sealed class GroupSceneService(Configuration configuration, ISnapshotAppl
                 $"Loaded scene '{sceneName}' onto {loaded} of {total} character(s).\n{string.Join('\n', problems)}");
     }
 
-    /// <summary> Returns what went wrong, or null if the look was loaded. </summary>
-    private async Task<string?> LoadTargetAsync(string workingDirectory, GroupSceneTarget target)
+    private async Task<GroupSceneActor?> SpawnActorAsync()
     {
-        var entry = target.Entry;
+        var actor = await Svc.Framework.RunOnFrameworkThread(() =>
+        {
+            if (ipcManager.SpawnBrioActor() is not { } spawned
+                || CharacterFactory.Convert(Svc.Objects[spawned.ObjectIndex]) is not { } character)
+                return null;
+
+            return new GroupSceneActor(character, character.ObjectIndex, actorService.GetDisplayName(character), true,
+                false);
+        }).ConfigureAwait(false);
+
+        // Changes that are made before the actor is shown would get lost.
+        if (actor != null)
+            await SnapshotApplicationService.WaitForRedrawAsync(actor.ObjectIndex, actor.Character.Address)
+                .ConfigureAwait(false);
+        return actor;
+    }
+
+    /// <summary> Returns what went wrong, or null if the look was loaded. </summary>
+    private async Task<string?> LoadTargetAsync(string workingDirectory, GroupSceneEntry entry,
+        GroupSceneActor actor)
+    {
         var paths = SnapshotPaths.From(Path.Combine(workingDirectory, entry.SnapshotName));
         if (entry.SnapshotName.Length == 0 || !File.Exists(paths.SnapshotFile))
             return $"The snapshot '{entry.SnapshotName}' does not exist anymore.";
@@ -105,7 +167,7 @@ public sealed class GroupSceneService(Configuration configuration, ISnapshotAppl
                 return $"The chosen look was deleted from '{entry.SnapshotName}'.";
         }
 
-        return await snapshotApplicationService.LoadSnapshotAsync(target.Character, target.ObjectIndex,
+        return await snapshotApplicationService.LoadSnapshotAsync(actor.Character, actor.ObjectIndex,
             paths.RootPath, look, notifySuccess: false).ConfigureAwait(false)
             ? null
             : "The look could not be loaded.";

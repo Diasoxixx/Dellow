@@ -9,6 +9,7 @@ public sealed class GroupScene
 
 public sealed record GroupSceneEntry
 {
+    /// <summary> The preferred character. If it is empty or not there, anyone without a look gets this one. </summary>
     public string CharacterName { get; set; } = string.Empty;
 
     /// <summary> The folder name of the snapshot in the working directory. </summary>
