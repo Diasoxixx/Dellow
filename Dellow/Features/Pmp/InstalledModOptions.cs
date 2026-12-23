@@ -594,6 +594,7 @@ public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state
 
         foreach (var container in containers)
             UseFullPaths(container, directory);
+        RemoveExcluded(containers);
         RemoveOtherGear(containers);
         return new Mod(meta["Name"]?.ToString() ?? Path.GetFileName(directory), directory, defaults, groups);
     }
@@ -612,6 +613,24 @@ public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state
             else
                 file.Remove();
         }
+    }
+
+    /// <summary> The options must not bring back what someone chose not to export, such as emotes. </summary>
+    private void RemoveExcluded(IEnumerable<JObject> containers)
+    {
+        var hasAnimations = _files.Keys.Concat(_swaps.Keys).Any(IsAnimation);
+        foreach (var file in containers.SelectMany(container => new[] { container["Files"], container["FileSwaps"] }).OfType<JObject>()
+                     .SelectMany(files => files.Properties()).ToArray())
+        {
+            var path = GamePathUtil.Normalize(file.Name);
+            if (plan.ExcludedPaths.Contains(path) || (!hasAnimations && IsAnimation(path)))
+                file.Remove();
+        }
+
+        return;
+
+        static bool IsAnimation(string path)
+            => path.EndsWith(".pap", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".tmb", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary> Mods for a whole outfit often have options that change all of its items at once. Only the exported ones are needed. </summary>

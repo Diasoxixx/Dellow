@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798058947,
-    "Changelog": "Converted hair and tails keep every texture on the right material. Fixes tails without their textures on Xaela, and looks converted onto another character where both use a texture with the same name.",
+    "Changelog": "The PMP export has a checkbox for each kind of item, such as actions, emotes and monsters, to select or deselect all of them at once.",
     "DownloadCount": 45
   }
 ]

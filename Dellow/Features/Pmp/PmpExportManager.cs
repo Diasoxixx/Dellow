@@ -78,8 +78,12 @@ public class PmpExportManager : IPmpExportManager
                 .Where(kvp => !resolvedFileSwaps.ContainsKey(kvp.Key))
                 .ToDictionary(kvp => kvp.Key, kvp => kvp.Value, StringComparer.OrdinalIgnoreCase);
 
+            var excludedPaths = FileMapUtil.ResolveFileMap(snapshotInfo, fileMapId ?? snapshotInfo.CurrentFileMapId).Keys
+                .Concat(FileMapUtil.ResolveFileSwaps(snapshotInfo, fileMapId ?? snapshotInfo.CurrentFileMapId).Keys)
+                .Where(path => !effectiveFileMap.ContainsKey(path) && !resolvedFileSwaps.ContainsKey(path));
+
             var plan = await CreatePlanAsync(snapshotPath, effectiveFileMap, resolvedFileSwaps, resolvedManipulations,
-                FileMapUtil.ResolveManipulation(snapshotInfo, fileMapId ?? snapshotInfo.CurrentFileMapId), glamourer);
+                FileMapUtil.ResolveManipulation(snapshotInfo, fileMapId ?? snapshotInfo.CurrentFileMapId), glamourer, excludedPaths);
 
             using (var fileStream = new FileStream(temporaryOutput, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             using (var archive = new ZipArchive(fileStream, ZipArchiveMode.Create))
@@ -115,8 +119,10 @@ public class PmpExportManager : IPmpExportManager
     /// <summary> Decides what the mod always changes, and what becomes an option. </summary>
     /// <param name="exported"> The changes to export. </param>
     /// <param name="original"> All changes of the snapshot, which may be more if only some items are exported. </param>
+    /// <param name="excludedPaths"> The files of the snapshot that are not exported. </param>
     private async Task<PmpExportPlan> CreatePlanAsync(string snapshotPath, IReadOnlyDictionary<string, string> files,
-        IReadOnlyDictionary<string, string> swaps, string exported, string original, string? glamourer)
+        IReadOnlyDictionary<string, string> swaps, string exported, string original, string? glamourer,
+        IEnumerable<string> excludedPaths)
     {
         if (!PenumbraMetaCodec.TryParse(exported, out var manipulations) || manipulations == null)
             manipulations = new MetaDictionary();
@@ -125,6 +131,7 @@ public class PmpExportManager : IPmpExportManager
 
         var filesDirectory = SnapshotPaths.From(snapshotPath).FilesDirectory;
         var plan = new PmpExportPlan(files, swaps, manipulations, filesDirectory);
+        plan.ExcludedPaths.UnionWith(excludedPaths.Select(GamePathUtil.Normalize));
         try
         {
             var race = SnapshotRaceConverter.TryGetRace(glamourer ?? string.Empty, out var clan, out var female)
