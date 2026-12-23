@@ -1,6 +1,8 @@
 using Dalamud.Interface.Windowing;
 using Dellow.Services;
 using Dellow.Services.SnapshotManager;
+using ECommons.GameHelpers;
+using Penumbra.GameData.Structs;
 
 namespace Dellow.UI.Windows;
 
@@ -16,15 +18,20 @@ public sealed partial class SceneWindow : Window
     private readonly IActiveSnapshotManager _activeSnapshotManager;
     private readonly GroupSceneService _sceneService;
 
-    private readonly List<(ICharacter Character, int ObjectIndex)> _characters = [];
-    private readonly List<string> _characterNames = [];
-    private readonly List<GroupSceneEntry> _currentLooks = [];
+    private readonly ActorSpreader _actorSpreader;
+    private readonly ISnapshotIndexService _snapshotIndexService;
+    private readonly IIpcManager _ipcManager;
+
+    private readonly List<GroupSceneActor> _actors = [];
+    private readonly List<(int ActorIndex, GroupSceneEntry Entry)> _currentLooks = [];
     private long _nextCharacterRefreshTick;
     private bool _inGpose;
+    private bool _canSpawn;
     private RunningTask? _loadTask;
 
     internal SceneWindow(Dellow dellow, MainWindow mainWindow, IActorService actorService,
-        IActiveSnapshotManager activeSnapshotManager, GroupSceneService sceneService)
+        IActiveSnapshotManager activeSnapshotManager, GroupSceneService sceneService,
+        ActorSpreader actorSpreader, ISnapshotIndexService snapshotIndexService, IIpcManager ipcManager)
         : base("Dellow Group Scenes")
     {
         SizeConstraints = new WindowSizeConstraints
@@ -38,7 +45,13 @@ public sealed partial class SceneWindow : Window
         _actorService = actorService;
         _activeSnapshotManager = activeSnapshotManager;
         _sceneService = sceneService;
+        _actorSpreader = actorSpreader;
+        _snapshotIndexService = snapshotIndexService;
+        _ipcManager = ipcManager;
     }
+
+    private bool SpawnsMissingActors
+        => _canSpawn && _dellow.Configuration.SpawnMissingSceneActors;
 
     private List<GroupScene> Scenes
         => _dellow.Configuration.GroupScenes;
@@ -63,26 +76,26 @@ public sealed partial class SceneWindow : Window
 
         _nextCharacterRefreshTick = now + CharacterRefreshIntervalMs;
         _inGpose = PluginUtil.IsInGpose();
-        _characters.Clear();
-        _characterNames.Clear();
+        _canSpawn = _ipcManager.CanSpawnBrioActors();
+        _actors.Clear();
         _currentLooks.Clear();
         foreach (var character in _actorService.GetSelectableActors())
         {
+            // Spawned actors do not always have a name.
             var name = _actorService.GetDisplayName(character);
-            if (string.IsNullOrEmpty(name))
-                continue;
-
-            _characters.Add((character, character.ObjectIndex));
-            _characterNames.Add(name);
+            var isSelf = character.ObjectIndex == ObjectIndex.GPosePlayer.Index
+                         || character.Address == Player.Object?.Address;
+            _actors.Add(new GroupSceneActor(character, character.ObjectIndex, name,
+                _actorService.IsPerson(character), isSelf));
 
             var active = _activeSnapshotManager.GetSnapshotForCharacter(character);
             if (active?.GlamourerSnapshotPath is { } path && IsInWorkingDirectory(path))
-                _currentLooks.Add(new GroupSceneEntry
+                _currentLooks.Add((character.ObjectIndex, new GroupSceneEntry
                 {
                     CharacterName = name,
                     SnapshotName = Path.GetFileName(path),
                     LookTimestamp = active.GlamourerHistoryTimestamp
-                });
+                }));
         }
     }
 
@@ -95,8 +108,8 @@ public sealed partial class SceneWindow : Window
     private void DrawSceneList()
     {
         if (Im.Button("New Scene"))
-            _draft = new SceneDraft(null, string.Empty, []);
-        Im.Tooltip.OnHover("Choose the characters and their snapshots yourself.");
+            _draft = new SceneDraft(null, string.Empty, CreateNewEntries());
+        Im.Tooltip.OnHover("Choose the snapshots yourself. In GPose, everyone who is there is added with their snapshot.");
 
         ImGui.SameLine();
         if (UiHelpers.ButtonEx("Save Current Looks",
@@ -104,7 +117,14 @@ public sealed partial class SceneWindow : Window
                     ? "Load a snapshot onto at least one character first."
                     : $"Make a scene from the snapshots that are loaded right now ({_currentLooks.Count} character(s)).",
                 default, _currentLooks.Count == 0))
-            _draft = new SceneDraft(null, string.Empty, _currentLooks);
+            _draft = new SceneDraft(null, string.Empty, _currentLooks.Select(look => look.Entry));
+
+        ImGui.SameLine();
+        if (UiHelpers.ButtonEx("Spread Out Now",
+                _inGpose ? "Move actors that stand inside each other next to each other. Needs Brio."
+                    : "Enter GPose to move actors.",
+                default, !_inGpose || _loadTask != null))
+            SpreadOut();
 
         if (_loadTask != null)
         {
@@ -112,11 +132,30 @@ public sealed partial class SceneWindow : Window
             UiHelpers.DrawRunningTask(_loadTask);
         }
 
+        var spawnMissing = _dellow.Configuration.SpawnMissingSceneActors;
+        if (ImGui.Checkbox("Spawn missing actors when loading a scene", ref spawnMissing))
+        {
+            _dellow.Configuration.SpawnMissingSceneActors = spawnMissing;
+            _dellow.Configuration.Save();
+        }
+
+        Im.Tooltip.OnHover(
+            "Spawns an actor for every look that nobody is there for. Needs Brio.\nYour own character only gets a look if the scene names it. Without this, it is used last.");
+
+        var spreadOut = _dellow.Configuration.SpreadOutSceneActors;
+        if (ImGui.Checkbox("Spread out overlapping actors after loading a scene", ref spreadOut))
+        {
+            _dellow.Configuration.SpreadOutSceneActors = spreadOut;
+            _dellow.Configuration.Save();
+        }
+
+        Im.Tooltip.OnHover("Actors that already stand apart stay where you put them. Needs Brio.");
+
         ImGui.Separator();
         if (Scenes.Count == 0)
         {
             Im.TextWrapped(
-                "A scene remembers which snapshot goes on which character. Load the looks of your group in GPose and press 'Save Current Looks'. Next time, one click loads them all.");
+                "A scene remembers the looks of a group. Load the looks of your group in GPose and press 'Save Current Looks'. Next time, one click spawns the group and gives everyone their look.");
             return;
         }
 
@@ -142,7 +181,7 @@ public sealed partial class SceneWindow : Window
 
     private void DrawSceneRow(GroupScene scene)
     {
-        var matches = GroupSceneService.MatchCharacters(scene.Entries, _characterNames);
+        var matches = GroupSceneService.MatchActors(scene.Entries, _actors, !SpawnsMissingActors);
         var presentCount = matches.Count(match => match != null);
 
         ImGui.TableNextRow();
@@ -152,14 +191,17 @@ public sealed partial class SceneWindow : Window
 
         ImGui.TableNextColumn();
         ImGui.AlignTextToFramePadding();
-        Im.Text($"{presentCount} of {scene.Entries.Count} here");
-        Im.Tooltip.OnHover(string.Join('\n', scene.Entries.Select((entry, i) =>
-            $"{entry.CharacterName}: {entry.SnapshotName}{(matches[i] == null ? " (not here)" : string.Empty)}")));
+        Im.Text(_inGpose
+            ? $"{presentCount} of {scene.Entries.Count} looks have an actor"
+            : $"{scene.Entries.Count} look(s)");
+        Im.Tooltip.OnHover(string.Join('\n', scene.Entries.Select((entry, i) => !_inGpose
+            ? entry.SnapshotName
+            : $"{entry.SnapshotName}: {(matches[i] is { } index ? _actors[index].Label : SpawnsMissingActors ? "will be spawned" : "no actor left")}")));
 
         ImGui.TableNextColumn();
         var problem = !_inGpose ? "Enter GPose to load a scene."
             : _loadTask != null ? "A scene is already being loaded."
-            : presentCount == 0 ? "None of the characters in this scene are here."
+            : presentCount == 0 && !SpawnsMissingActors ? "There is nobody to load the looks onto."
             : null;
         if (UiHelpers.ButtonEx("Load", problem ?? "Load all looks of this scene.",
                 new Vector2(80f * ImGuiHelpers.GlobalScale, 0), problem != null))
@@ -190,23 +232,52 @@ public sealed partial class SceneWindow : Window
             ImGui.CloseCurrentPopup();
     }
 
+    private IEnumerable<GroupSceneEntry> CreateNewEntries()
+    {
+        if (!_inGpose)
+            return [new GroupSceneEntry()];
+
+        // Everyone gets the snapshot that is loaded or, failing that, the one that was saved from them.
+        return _actors.Where(actor => actor.IsPerson).Select(actor =>
+            _currentLooks.Find(look => look.ActorIndex == actor.ObjectIndex).Entry ?? new GroupSceneEntry
+            {
+                CharacterName = actor.Name,
+                SnapshotName = _snapshotIndexService.FindSnapshotPathForActor(actor.Character) is { } path
+                    ? Path.GetFileName(path)
+                    : string.Empty
+            });
+    }
+
+    private void SpreadOut()
+    {
+        var result = _actorSpreader.SpreadOut();
+        if (result.Failed > 0)
+            Notify.Error($"{result.Failed} actor(s) could not be moved. This needs an up to date Brio.");
+        else if (result.Moved == 0)
+            Notify.Info("Nobody is standing inside someone else.");
+        else
+            Notify.Success($"Moved {result.Moved} actor(s).");
+    }
+
     private void LoadScene(GroupScene scene)
     {
         // The list may be a moment old, and object slots get reused.
         _nextCharacterRefreshTick = 0;
         RefreshCharactersIfNeeded();
 
-        var matches = GroupSceneService.MatchCharacters(scene.Entries, _characterNames);
+        var matches = GroupSceneService.MatchActors(scene.Entries, _actors, !SpawnsMissingActors);
         var targets = new List<GroupSceneTarget>();
-        var absentNames = new List<string>();
+        var unusedSnapshots = new List<string>();
         for (var i = 0; i < matches.Length; i++)
         {
             // Copied, so that editing the scene does not change what is being loaded.
             var entry = scene.Entries[i] with { };
             if (matches[i] is { } index)
-                targets.Add(new GroupSceneTarget(entry, _characters[index].Character, _characters[index].ObjectIndex));
+                targets.Add(new GroupSceneTarget(entry, _actors[index]));
+            else if (SpawnsMissingActors)
+                targets.Add(new GroupSceneTarget(entry, null));
             else
-                absentNames.Add(entry.CharacterName);
+                unusedSnapshots.Add(entry.SnapshotName);
         }
 
         var sceneName = scene.Name;
@@ -214,7 +285,7 @@ public sealed partial class SceneWindow : Window
         {
             try
             {
-                await _sceneService.LoadAsync(sceneName, targets, absentNames, task.Report).ConfigureAwait(false);
+                await _sceneService.LoadAsync(sceneName, targets, unusedSnapshots, task.Report).ConfigureAwait(false);
             }
             finally
             {

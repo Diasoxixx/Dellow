@@ -125,6 +125,21 @@ public class IpcManager : IIpcManager, IDisposable
         return _brio.GetActorName(actor);
     }
 
+    public bool CanSpawnBrioActors()
+    {
+        return _brio.CanSpawnActors;
+    }
+
+    public IGameObject? SpawnBrioActor()
+    {
+        return _brio.SpawnActor();
+    }
+
+    public bool MoveBrioActor(IGameObject actor, Vector3 offset)
+    {
+        return _brio.MoveActor(actor, offset);
+    }
+
     // Mare passthroughs
     public void SetUiOpen(bool isOpen)
     {

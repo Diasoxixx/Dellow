@@ -36,6 +36,13 @@ public sealed partial class SceneWindow
             SaveDraft(draft);
 
         ImGui.SameLine();
+        var loadProblem = problem ?? (!_inGpose ? "Enter GPose to load the scene."
+            : _loadTask != null ? "A scene is already being loaded." : null);
+        if (UiHelpers.ButtonEx("Save and Load", loadProblem ?? "Save this scene and load it right away.",
+                new Vector2(120f * ImGuiHelpers.GlobalScale, 0), loadProblem != null))
+            LoadScene(SaveDraft(draft));
+
+        ImGui.SameLine();
         if (Im.Button("Cancel", new Vector2(120f * ImGuiHelpers.GlobalScale, 0)))
             _draft = null;
     }
@@ -83,24 +90,24 @@ public sealed partial class SceneWindow
     {
         var buttonWidth = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X;
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - buttonWidth);
-        Im.Input.Text("##Character", ref row.CharacterName, "Character name...");
-        Im.Tooltip.OnHover("The name as shown in the Actors list, without the part in brackets.");
+        Im.Input.Text("##Character", ref row.CharacterName, "Anyone");
+        Im.Tooltip.OnHover("Optional. If this actor is there, it gets the look. Otherwise anyone who is left or a new actor gets it.");
 
         ImGui.SameLine();
-        if (UiHelpers.IconButton(FontAwesomeIcon.User, "Pick a character who is here"))
+        if (UiHelpers.IconButton(FontAwesomeIcon.User, "Pick someone who is here"))
             ImGui.OpenPopup(CharacterPopupId);
 
         using var popup = ImRaii.Popup(CharacterPopupId);
         if (!popup)
             return;
 
-        if (_characterNames.Count == 0)
-            Im.Text("Nobody is here."u8);
-        for (var i = 0; i < _characterNames.Count; i++)
+        if (ImGui.Selectable("Anyone", row.CharacterName.Length == 0))
+            row.CharacterName = string.Empty;
+        foreach (var actor in _actors.Where(actor => actor.Name.Length > 0))
         {
-            using var id = ImRaii.PushId(i);
-            if (ImGui.Selectable(_characterNames[i], _characterNames[i] == row.CharacterName))
-                row.CharacterName = _characterNames[i];
+            using var id = ImRaii.PushId(actor.ObjectIndex);
+            if (ImGui.Selectable(actor.Name, actor.Name == row.CharacterName))
+                row.CharacterName = actor.Name;
         }
     }
 
@@ -179,12 +186,12 @@ public sealed partial class SceneWindow
             return "A scene with this name already exists.";
         if (draft.Rows.Count == 0)
             return "Add at least one character.";
-        return draft.Rows.Exists(row => row.SnapshotName.Length == 0 || string.IsNullOrWhiteSpace(row.CharacterName))
-            ? "Every character needs a name and a snapshot."
+        return draft.Rows.Exists(row => row.SnapshotName.Length == 0)
+            ? "Choose a snapshot in every row, or remove the row."
             : null;
     }
 
-    private void SaveDraft(SceneDraft draft)
+    private GroupScene SaveDraft(SceneDraft draft)
     {
         var scene = draft.Scene;
         if (scene == null)
@@ -203,6 +210,7 @@ public sealed partial class SceneWindow
         Scenes.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
         _dellow.Configuration.Save();
         _draft = null;
+        return scene;
     }
 
     /// <summary> Keeps an open editor working when a snapshot gets a new name. </summary>

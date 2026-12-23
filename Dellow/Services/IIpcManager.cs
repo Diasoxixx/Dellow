@@ -23,6 +23,9 @@ public interface IIpcManager : IDisposable
     void RevertCustomizePlusScale(Guid profileId);
     void ClearCustomizePlusTemporaryProfile(int objIdx);
     string? GetBrioActorName(IGameObject actor);
+    bool CanSpawnBrioActors();
+    IGameObject? SpawnBrioActor();
+    bool MoveBrioActor(IGameObject actor, Vector3 offset);
     void SetUiOpen(bool isOpen);
     List<ICharacter> GetMarePairedPlayers();
     object? GetCharacterDataFromMare(ICharacter character);
