@@ -1,0 +1,97 @@
+using System.Buffers.Binary;
+using Lumina.Data.Files;
+using TerraFX.Interop.DirectX;
+
+namespace Dellow.Services.ModelViewer;
+
+/// <summary> A texture of the game or a mod, in the form in which the graphics card reads it. </summary>
+/// <param name="Levels"> The same picture in sizes that get smaller by half each time. </param>
+public sealed record ViewerTexture(int Width, int Height, DXGI_FORMAT Format, IReadOnlyList<ViewerTexture.Level> Levels)
+{
+    private const int HeaderSize = 80;
+    private const int BlockSize = 4;
+    // A piece fills a window at most, so larger pictures would only take up memory.
+    private const int MaximumSize = 2048;
+
+    /// <param name="RowSize"> The bytes in a row of pixels, or of blocks for compressed formats. </param>
+    public readonly record struct Level(ReadOnlyMemory<byte> Data, int RowSize);
+
+    public static ViewerTexture Parse(byte[] data)
+    {
+        if (data.Length < HeaderSize)
+            throw new InvalidDataException("The texture is incomplete.");
+
+        var format = GetFormat((TexFile.TextureFormat)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4)));
+        var (unitSize, isCompressed) = GetUnit(format);
+        int width = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(8));
+        int height = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(10));
+        var levelCount = Math.Max(1, data[14] & 0x7F);
+        if (width == 0 || height == 0)
+            throw new InvalidDataException("The texture has no size.");
+
+        // The sizes follow from the format. The offsets in the header are wrong in some mods.
+        var levels = new List<(int Width, int Height, Level Level)>();
+        var offset = HeaderSize;
+        for (var i = 0; i < levelCount; ++i)
+        {
+            var (levelWidth, levelHeight) = (Math.Max(1, width >> i), Math.Max(1, height >> i));
+            var rowSize = (isCompressed ? GetBlockCount(levelWidth) : levelWidth) * unitSize;
+            var size = rowSize * (isCompressed ? GetBlockCount(levelHeight) : levelHeight);
+            if (size > data.Length - offset)
+                break;
+
+            levels.Add((levelWidth, levelHeight, new Level(data.AsMemory(offset, size), rowSize)));
+            offset += size;
+            if (levelWidth == 1 && levelHeight == 1)
+                break;
+        }
+
+        if (levels.Count == 0)
+            throw new InvalidDataException("The texture is incomplete.");
+
+        var first = 0;
+        while (first + 1 < levels.Count && Math.Max(levels[first].Width, levels[first].Height) > MaximumSize
+                                        && (!isCompressed || (levels[first + 1].Width % BlockSize == 0
+                                                              && levels[first + 1].Height % BlockSize == 0)))
+            ++first;
+        return new ViewerTexture(levels[first].Width, levels[first].Height, format,
+            levels.Skip(first).Select(item => item.Level).ToArray());
+    }
+
+    private static int GetBlockCount(int size)
+        => (size + BlockSize - 1) / BlockSize;
+
+    private static DXGI_FORMAT GetFormat(TexFile.TextureFormat format)
+        => format switch
+        {
+            TexFile.TextureFormat.L8 => DXGI_FORMAT.DXGI_FORMAT_R8_UNORM,
+            TexFile.TextureFormat.A8 => DXGI_FORMAT.DXGI_FORMAT_A8_UNORM,
+            TexFile.TextureFormat.B4G4R4A4 => DXGI_FORMAT.DXGI_FORMAT_B4G4R4A4_UNORM,
+            TexFile.TextureFormat.B5G5R5A1 => DXGI_FORMAT.DXGI_FORMAT_B5G5R5A1_UNORM,
+            TexFile.TextureFormat.B8G8R8A8 => DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM,
+            TexFile.TextureFormat.B8G8R8X8 => DXGI_FORMAT.DXGI_FORMAT_B8G8R8X8_UNORM,
+            TexFile.TextureFormat.R16G16B16A16F => DXGI_FORMAT.DXGI_FORMAT_R16G16B16A16_FLOAT,
+            TexFile.TextureFormat.R32G32B32A32F => DXGI_FORMAT.DXGI_FORMAT_R32G32B32A32_FLOAT,
+            TexFile.TextureFormat.BC1 => DXGI_FORMAT.DXGI_FORMAT_BC1_UNORM,
+            TexFile.TextureFormat.BC2 => DXGI_FORMAT.DXGI_FORMAT_BC2_UNORM,
+            TexFile.TextureFormat.BC3 => DXGI_FORMAT.DXGI_FORMAT_BC3_UNORM,
+            TexFile.TextureFormat.BC4 => DXGI_FORMAT.DXGI_FORMAT_BC4_UNORM,
+            TexFile.TextureFormat.BC5 => DXGI_FORMAT.DXGI_FORMAT_BC5_UNORM,
+            TexFile.TextureFormat.BC7 => DXGI_FORMAT.DXGI_FORMAT_BC7_UNORM,
+            _ => throw new InvalidDataException($"The texture has an unknown format ({format}).")
+        };
+
+    /// <summary> The bytes of a pixel, or of a block of 4 by 4 pixels for compressed formats. </summary>
+    private static (int Size, bool IsCompressed) GetUnit(DXGI_FORMAT format)
+        => format switch
+        {
+            DXGI_FORMAT.DXGI_FORMAT_R8_UNORM or DXGI_FORMAT.DXGI_FORMAT_A8_UNORM => (1, false),
+            DXGI_FORMAT.DXGI_FORMAT_B4G4R4A4_UNORM or DXGI_FORMAT.DXGI_FORMAT_B5G5R5A1_UNORM => (2, false),
+            DXGI_FORMAT.DXGI_FORMAT_R16G16B16A16_FLOAT => (8, false),
+            DXGI_FORMAT.DXGI_FORMAT_R32G32B32A32_FLOAT => (16, false),
+            DXGI_FORMAT.DXGI_FORMAT_BC1_UNORM or DXGI_FORMAT.DXGI_FORMAT_BC4_UNORM => (8, true),
+            DXGI_FORMAT.DXGI_FORMAT_BC2_UNORM or DXGI_FORMAT.DXGI_FORMAT_BC3_UNORM or DXGI_FORMAT.DXGI_FORMAT_BC5_UNORM
+                or DXGI_FORMAT.DXGI_FORMAT_BC7_UNORM => (16, true),
+            _ => (4, false)
+        };
+}

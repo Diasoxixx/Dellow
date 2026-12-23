@@ -49,6 +49,7 @@ public sealed partial class SnapshotRaceConverter
 
     private readonly GameRaceData _game;
     private readonly Look _source;
+    private readonly LookFiles _sourceFiles;
     private readonly GenderRace _from;
     private readonly GenderRace _to;
     private readonly RacialModelDeformer _deformer;
@@ -70,6 +71,7 @@ public sealed partial class SnapshotRaceConverter
     {
         _game = game;
         _source = source;
+        _sourceFiles = new LookFiles(game, source);
         _from = GetGenderRace(source.Design);
         _to = GetGenderRace(clan, female);
         if (_from == _to)
@@ -180,12 +182,7 @@ public sealed partial class SnapshotRaceConverter
 
     /// <summary> The race whose model is shown, following the rules of the game and the settings of the mods. </summary>
     private GenderRace FindGearRace(GenderRace race, PrimaryId id, EquipSlot slot)
-    {
-        foreach (var candidate in new[] { race, race.Fallback() })
-            if (candidate != GenderRace.MidlanderMale && GetEqdp(new EqdpIdentifier(id, slot, candidate)).Model)
-                return candidate;
-        return GenderRace.MidlanderMale;
-    }
+        => _sourceFiles.FindGearRace(race, id, slot);
 
     private void ConvertGearModel(PrimaryId id, EquipSlot slot, GenderRace used, GenderRace next, string path)
     {
@@ -880,17 +877,13 @@ public sealed partial class SnapshotRaceConverter
     }
 
     private bool IsModded(string gamePath)
-        => _source.Files.ContainsKey(gamePath) || _source.Swaps.ContainsKey(gamePath);
+        => _sourceFiles.IsModded(gamePath);
 
     private byte[]? Read(string gamePath)
-    {
-        if (_source.Files.TryGetValue(gamePath, out var hash))
-            return _source.Paths.FindAnyExistingHashedFilePath(hash) is { } path ? File.ReadAllBytes(path) : null;
-        return _game.ReadFile(_source.Swaps.GetValueOrDefault(gamePath, gamePath));
-    }
+        => _sourceFiles.Read(gamePath);
 
     private EqdpEntryInternal GetEqdp(EqdpIdentifier identifier)
-        => _source.Manipulations.TryGetValue(identifier, out var entry) ? entry : _game.GetEqdp(identifier);
+        => _sourceFiles.GetEqdp(identifier);
 
     private EstEntry GetEst(EstIdentifier identifier)
         => _source.Manipulations.TryGetValue(identifier, out var entry) ? entry : _game.GetEst(identifier);
@@ -922,7 +915,7 @@ public sealed partial class SnapshotRaceConverter
         KeepColor(clan, female, CustomizeIndex.HairColor, "HairDiffuse");
     }
 
-    private static byte ReadCustomize(JObject customize, CustomizeIndex index)
+    internal static byte ReadCustomize(JObject customize, CustomizeIndex index)
         => customize[index.ToString()]?["Value"]?.Value<byte>() ?? 0;
 
     private static void WriteCustomize(JObject customize, CustomizeIndex index, byte value)
@@ -944,13 +937,13 @@ public sealed partial class SnapshotRaceConverter
         return GetGenderRace(clan, female) != GenderRace.Unknown;
     }
 
-    private static (SubRace Clan, bool Female) GetClan(JObject design)
+    internal static (SubRace Clan, bool Female) GetClan(JObject design)
     {
         var customize = (JObject)design["Customize"]!;
         return ((SubRace)ReadCustomize(customize, CustomizeIndex.Clan), ReadCustomize(customize, CustomizeIndex.Gender) == 1);
     }
 
-    private static GenderRace GetGenderRace(JObject design)
+    internal static GenderRace GetGenderRace(JObject design)
     {
         var (clan, female) = GetClan(design);
         var result = GetGenderRace(clan, female);
@@ -998,5 +991,5 @@ public sealed partial class SnapshotRaceConverter
     [GeneratedRegex(
         @"^chara/human/c(?<race>\d{4})/obj/body/b(?<body>\d{4})/material/(?<folder>(v\d{4}/)?)mt_c\k<race>b\k<body>_(?<suffix>.+)\.mtrl$",
         RegexOptions.IgnoreCase)]
-    private static partial Regex SkinMaterialRegex();
+    internal static partial Regex SkinMaterialRegex();
 }

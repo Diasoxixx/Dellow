@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798067205,
-    "Changelog": "New Mods tab: see which mod each piece of a look is from, who made it, and open its page. Saving your own character now also stores the names of the mods.",
+    "Changelog": "New 3D viewer: turn and zoom a piece of gear from a snapshot in a window, with its textures and dyes, without loading it.",
     "DownloadCount": 61
   }
 ]

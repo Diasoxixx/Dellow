@@ -212,12 +212,12 @@ public sealed class RacialModelDeformer
             => LocateElement(model, mesh, lod, element, vertex);
     }
 
-    private static Span<byte> LocateElement(MdlFile model, MeshStruct mesh, int lod,
+    internal static Span<byte> LocateElement(MdlFile model, MeshStruct mesh, int lod,
         MdlStructs.VertexElement element, int vertex)
         => model.RemainingData.AsSpan(checked((int)(model.VertexOffset[lod] + mesh.VertexBufferOffset(element.Stream))
                                               + vertex * mesh.VertexBufferStride(element.Stream) + element.Offset));
 
-    private static MdlStructs.VertexElement? Find(MdlStructs.VertexElement[] elements, MdlFile.VertexUsage usage)
+    internal static MdlStructs.VertexElement? Find(MdlStructs.VertexElement[] elements, MdlFile.VertexUsage usage)
     {
         foreach (var element in elements)
             if (element.Usage == (byte)usage && element.UsageIndex == 0)
@@ -226,7 +226,7 @@ public sealed class RacialModelDeformer
     }
 
     /// <summary> The first texture coordinates, or zero if there are none. </summary>
-    private static Vector2[] ReadUvs(MdlFile model, MeshStruct mesh, MdlStructs.VertexElement[] elements, int lod)
+    internal static Vector2[] ReadUvs(MdlFile model, MeshStruct mesh, MdlStructs.VertexElement[] elements, int lod)
     {
         var result = new Vector2[mesh.VertexCount];
         if (Find(elements, MdlFile.VertexUsage.UV) is not { } element)
@@ -397,7 +397,7 @@ public sealed class RacialModelDeformer
            + Vector3.Cross(matrix.ZColumn, matrix.XColumn) * normal.Y
            + Vector3.Cross(matrix.XColumn, matrix.YColumn) * normal.Z;
 
-    private static bool TryReadDirection(ReadOnlySpan<byte> data, byte type, out Vector4 value)
+    internal static bool TryReadDirection(ReadOnlySpan<byte> data, byte type, out Vector4 value)
     {
         value = default;
         if ((MdlFile.VertexType)type is not (MdlFile.VertexType.Single3 or MdlFile.VertexType.Single4
@@ -408,7 +408,7 @@ public sealed class RacialModelDeformer
         return true;
     }
 
-    private static Vector4 ReadVector(ReadOnlySpan<byte> data, byte type)
+    internal static Vector4 ReadVector(ReadOnlySpan<byte> data, byte type)
         => (MdlFile.VertexType)type switch
         {
             MdlFile.VertexType.Single3 => new Vector4(ReadSingle(data, 0), ReadSingle(data, 1), ReadSingle(data, 2), 0f),

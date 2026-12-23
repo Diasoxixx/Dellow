@@ -66,6 +66,10 @@ public partial class MainWindow : Window, IDisposable
     private bool _openDeleteSnapshotPopup;
     private bool _openRenameActorPopup;
     private Snapshot? _selectedSnapshot;
+
+    internal Snapshot? SelectedSnapshot
+        => _selectedSnapshot;
+
     private SnapshotInfo? _selectedSnapshotInfo;
 
     private Luna.IFileSystemData<Snapshot>[] _snapshotList = Array.Empty<Luna.IFileSystemData<Snapshot>>();

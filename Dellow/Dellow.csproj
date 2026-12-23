@@ -3,7 +3,7 @@
   <!-- Plugin manifest -->
   <PropertyGroup>
     <Name>Dellow</Name>
-    <Version>0.27.0.0</Version>
+    <Version>0.28.0.0</Version>
     <Author>Diasoxixx, Eqbot, Vivi, astrodoobs, BeSlightly</Author>
     <RepoUrl>https://github.com/Diasoxixx/Dellow</RepoUrl>
     <IconUrl>https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png</IconUrl>
@@ -23,6 +23,15 @@
     <ProjectReference Include="..\Glamourer.Api\Glamourer.Api.csproj" />
     <ProjectReference Include="..\Penumbra\Penumbra.GameData\Penumbra.GameData.csproj" />
     <ProjectReference Include="..\Penumbra\Penumbra\Penumbra.csproj" />
+  </ItemGroup>
+
+  <!-- Direct3D for the 3D viewer. Comes with Dalamud. -->
+  <ItemGroup>
+    <Reference Include="TerraFX.Interop.Windows">
+      <HintPath>$(DalamudLibPath)TerraFX.Interop.Windows.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <EmbeddedResource Include="Services\ModelViewer\ModelViewer.hlsl" LogicalName="ModelViewer.hlsl" />
   </ItemGroup>
 
   <!-- NuGet -->
