@@ -28,7 +28,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.6.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/snappy.png",
     "LastUpdate": 1797994390,
-    "Changelog": "First Dellow release, based on Snappy 0.5.2.13",
+    "Changelog": "Added preview pictures for snapshots",
     "DownloadCount": 0,
     "TestingAssemblyVersion": "0.6.0.0"
   }
