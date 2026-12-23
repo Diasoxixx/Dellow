@@ -21,6 +21,7 @@ namespace Dellow;
 public sealed partial class Dellow : IDalamudPlugin
 {
     private const string CommandName = "/dellow";
+    private const string ShortCommandName = "/dell";
     private readonly ConcurrentQueue<Action> _mainThreadActions = new();
     private readonly SemaphoreSlim _snapshotRefreshGate = new(1, 1);
     private readonly Luna.ImSharpDalamudContext _imSharpContext;
@@ -90,6 +91,10 @@ public sealed partial class Dellow : IDalamudPlugin
             CommandName,
             new CommandInfo(OnCommand) { HelpMessage = "Opens main Dellow interface" }
         );
+        Svc.Commands.AddHandler(
+            ShortCommandName,
+            new CommandInfo(OnCommand) { HelpMessage = $"Short for {CommandName}" }
+        );
 
         Svc.PluginInterface.UiBuilder.Draw += DrawUI;
         Svc.PluginInterface.UiBuilder.OpenConfigUi += DrawConfigUI;
@@ -149,6 +154,7 @@ public sealed partial class Dellow : IDalamudPlugin
 
         WindowSystem.RemoveAllWindows();
         Svc.Commands.RemoveHandler(CommandName);
+        Svc.Commands.RemoveHandler(ShortCommandName);
         MainWindow.Dispose();
         ConfigWindow.Dispose();
         GPoseService.Dispose();
