@@ -11,13 +11,24 @@ namespace Dellow.Services.RaceConversion;
 
 /// <summary> What the unmodded game knows about the models of each race. </summary>
 public sealed class GameRaceData(Func<string, byte[]?> readFile, Func<SubRace, bool, IReadOnlyCollection<ushort>> getHairstyles,
-    Func<string, bool>? fileExists = null)
+    Func<string, bool>? fileExists = null, Func<ushort, GameRaceData.Glasses?>? getGlasses = null)
 {
     private readonly Dictionary<string, byte[]> _tables = [];
 
     public static GameRaceData FromGame()
         => new(path => Svc.Data.FileExists(path) ? Svc.Data.GetFile(path)?.Data : null,
-            (clan, female) => ReadHairstyleIcons(clan, female).Keys.ToArray(), Svc.Data.FileExists);
+            (clan, female) => ReadHairstyleIcons(clan, female).Keys.ToArray(), Svc.Data.FileExists, ReadGlasses);
+
+    /// <summary> The model of a pair of glasses, or null if there is none with this number. </summary>
+    public Glasses? GetGlasses(ushort id)
+        => getGlasses?.Invoke(id);
+
+    public sealed record Glasses(PrimaryId Id, Variant Variant, string Name);
+
+    private static Glasses? ReadGlasses(ushort id)
+        => Svc.Data.GetExcelSheet<Lumina.Excel.Sheets.Glasses>().GetRowOrDefault(id) is { } row
+            ? new Glasses(new PrimaryId((ushort)row.Model), new Variant((byte)(row.Model >> 16)), row.Name.ExtractText())
+            : null;
 
     public byte[]? ReadFile(string gamePath)
         => readFile(gamePath);
@@ -53,6 +64,24 @@ public sealed class GameRaceData(Func<string, byte[]?> readFile, Func<SubRace, b
 
         var entry = ReadUInt16(data, headerSize + (blockCount + offset + identifier.SetId.Id % blockSize) * 2);
         return new EqdpEntryInternal((EqdpEntry)entry, identifier.Slot);
+    }
+
+    /// <summary> How a piece of gear affects what is shown of the other pieces and of the character. </summary>
+    public EqpEntry GetEqp(PrimaryId id)
+    {
+        ReadOnlySpan<byte> data = ReadTable("chara/xls/equipmentparameter/equipmentparameter.eqp");
+
+        // Blocks where all entries are the default are left out. The first entry says which ones are there.
+        const int blockSize = 160;
+        const int blockCount = 64;
+        var number = Math.Max((int)id.Id, 1);
+        var block = number / blockSize;
+        var usedBlocks = BinaryPrimitives.ReadUInt64LittleEndian(data);
+        if (block >= blockCount || (usedBlocks & (1ul << block)) == 0)
+            return Eqp.DefaultEntry;
+
+        var index = BitOperations.PopCount(usedBlocks & ((1ul << block) - 1)) * blockSize + number % blockSize;
+        return (EqpEntry)BinaryPrimitives.ReadUInt64LittleEndian(data[(index * sizeof(ulong))..]);
     }
 
     /// <summary> The extra skeleton that a race uses for a hairstyle or a piece of gear. </summary>
@@ -94,6 +123,29 @@ public sealed class GameRaceData(Func<string, byte[]?> readFile, Func<SubRace, b
 
         return result;
     }
+
+    /// <summary>
+    /// The colors that are the same for all clans, from 0 to 1. Lipstick and face paint have dark ones, followed by as
+    /// many light ones that cover less.
+    /// </summary>
+    public SharedColors GetSharedColors()
+    {
+        ref readonly var colors = ref MemoryMarshal.AsRef<CmpData>(ReadTable("chara/xls/charamake/human.cmp")).Parameters;
+        return new SharedColors(Convert(colors.Eyes), Convert(colors.HairHighlights), Convert(colors.Features),
+            [.. Convert(colors.LipsDark), .. Convert(colors.LipsLight)],
+            [.. Convert(colors.FacePaintDark), .. Convert(colors.FacePaintLight)]);
+
+        static Vector3[] Convert(ReadOnlySpan<ImSharp.Rgba32> colors)
+        {
+            var result = new Vector3[colors.Length];
+            for (var i = 0; i < result.Length; ++i)
+                result[i] = new Vector3(colors[i].R, colors[i].G, colors[i].B) / byte.MaxValue;
+            return result;
+        }
+    }
+
+    public sealed record SharedColors(Vector3[] Eyes, Vector3[] Highlights, Vector3[] Features, Vector3[] Lips,
+        Vector3[] FacePaint);
 
     private byte[] ReadTable(string gamePath)
     {

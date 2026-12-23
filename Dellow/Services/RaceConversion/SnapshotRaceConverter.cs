@@ -276,7 +276,7 @@ public sealed partial class SnapshotRaceConverter
             CopySkeleton(type, used, skeleton);
     }
 
-    private static string GetDefaultBone(EquipSlot slot)
+    internal static string GetDefaultBone(EquipSlot slot)
         => slot switch
         {
             EquipSlot.Head or EquipSlot.Ears => "j_kao",
@@ -696,13 +696,13 @@ public sealed partial class SnapshotRaceConverter
     /// <summary>
     /// Raen and Xaela show the same tail models, but the game looks for the materials of Xaela at the tail number plus 100.
     /// </summary>
-    private static bool HasSecondClanMaterials(GenderRace race, PrimaryId id)
+    internal static bool HasSecondClanMaterials(GenderRace race, PrimaryId id)
         => race is GenderRace.AuRaMale or GenderRace.AuRaFemale && id.Id <= SecondClanOffset;
 
     private static PrimaryId GetSecondClanId(PrimaryId id)
         => new((ushort)(id.Id + SecondClanOffset));
 
-    private static string GetSecondClanMaterialPath(GenderRace race, PrimaryId id, string fileName)
+    internal static string GetSecondClanMaterialPath(GenderRace race, PrimaryId id, string fileName)
     {
         var secondId = GetSecondClanId(id);
         var name = TailMaterialRegex().Replace(fileName, $"/mt_c{race.ToRaceCode()}t{secondId.Id:D4}_");
@@ -710,7 +710,7 @@ public sealed partial class SnapshotRaceConverter
     }
 
     /// <summary> Hrothgar have one set of materials for all tails, with a variant for each. </summary>
-    private static IEnumerable<string> GetTailMaterialPaths(GenderRace race, PrimaryId id, string fileName)
+    internal static IEnumerable<string> GetTailMaterialPaths(GenderRace race, PrimaryId id, string fileName)
         => Enumerable.Range(1, race is GenderRace.HrothgarMale or GenderRace.HrothgarFemale ? 5 : 1)
             .Select(variant => GamePaths.Mtrl.Tail(race, id, fileName, new Variant((byte)variant), out _));
 
@@ -967,10 +967,10 @@ public sealed partial class SnapshotRaceConverter
             _ => ModelRace.Unknown
         });
 
-    private static string GetHairModelPath(GenderRace race, PrimaryId id)
+    internal static string GetHairModelPath(GenderRace race, PrimaryId id)
         => GamePaths.Mdl.Customization(race, BodySlot.Hair, id, CustomizationType.Hair);
 
-    private static string GetTailModelPath(GenderRace race, PrimaryId id)
+    internal static string GetTailModelPath(GenderRace race, PrimaryId id)
         => GamePaths.Mdl.Customization(race, BodySlot.Tail, id, CustomizationType.Tail);
 
     // Models, but also materials and textures, since a mod may only change how an unmodded model looks.

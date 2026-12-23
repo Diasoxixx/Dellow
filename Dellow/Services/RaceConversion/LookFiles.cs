@@ -31,6 +31,12 @@ internal sealed class LookFiles(GameRaceData game, SnapshotMixer.Look look)
     public EqdpEntryInternal GetEqdp(EqdpIdentifier identifier)
         => look.Manipulations.TryGetValue(identifier, out var entry) ? entry : game.GetEqdp(identifier);
 
+    /// <summary> How a piece of gear affects what is shown of the other pieces and of the character. </summary>
+    public EqpEntry GetEqp(PrimaryId id, EquipSlot slot)
+        => look.Manipulations.TryGetValue(new EqpIdentifier(id, slot), out var entry)
+            ? entry.ToEntry(slot)
+            : game.GetEqp(id) & Eqp.Mask(slot);
+
     /// <summary> The race whose model is shown, following the rules of the game and the settings of the mods. </summary>
     public GenderRace FindGearRace(GenderRace race, PrimaryId id, EquipSlot slot)
     {

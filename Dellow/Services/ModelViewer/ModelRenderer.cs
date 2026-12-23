@@ -23,11 +23,13 @@ public sealed unsafe class ModelRenderer : IDisposable
 
     private const DXGI_FORMAT ColorFormat = DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM;
     private const DXGI_FORMAT DepthFormat = DXGI_FORMAT.DXGI_FORMAT_D32_FLOAT;
-    private const int TextureSlotCount = 5;
+    private const int TextureSlotCount = 7;
     private const int RowCount = 32;
     private const float SolidOpacity = 0.5f;
     // Materials that can be see-through only count as solid where they nearly are.
     private const float TransparentSolidOpacity = 0.95f;
+    // Layers that lie on the skin never count as solid, since they would hide what is right behind them.
+    private const float NeverSolidOpacity = 2f;
 
     [Flags]
     private enum MaterialFlags : uint
@@ -38,7 +40,12 @@ public sealed unsafe class ModelRenderer : IDisposable
         Diffuse = 8,
         Specular = 16,
         Rows = 32,
-        IndexRows = 64
+        IndexRows = 64,
+        FacePaint = 128,
+        FacePaintInRed = 256,
+        MirroredFacePaint = 512,
+        LegacyTattoo = 1024,
+        LegacyTattooInRed = 2048
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -61,11 +68,11 @@ public sealed unsafe class ModelRenderer : IDisposable
     [StructLayout(LayoutKind.Sequential)]
     private struct MaterialConstants
     {
-        public Vector3 Tint;
         public uint Surface;
         public MaterialFlags Flags;
         public float SolidOpacity;
-        public Vector2 Unused;
+        public float Unused;
+        public ViewerColors Colors;
         public Rows Rows;
     }
 
@@ -74,6 +81,7 @@ public sealed unsafe class ModelRenderer : IDisposable
         public ComPtr<ID3D11Buffer> Vertices;
         public ComPtr<ID3D11Buffer> Indices;
         public uint IndexCount;
+        public Vector3 Center;
         public required Material Material;
     }
 
@@ -83,6 +91,13 @@ public sealed unsafe class ModelRenderer : IDisposable
         public readonly nint[] Textures = new nint[TextureSlotCount];
         public bool IsTransparent;
         public bool HidesBackfaces;
+        public int Layer;
+    }
+
+    private sealed class Texture
+    {
+        public nint View;
+        public bool IsUsed;
     }
 
     private ComPtr<ID3D11Device> _device;
@@ -111,7 +126,9 @@ public sealed unsafe class ModelRenderer : IDisposable
 
     private readonly List<Mesh> _meshes = [];
     private readonly List<Material> _materials = [];
-    private readonly List<nint> _textures = [];
+    private readonly List<Texture> _textures = [];
+    // Does not keep the contents of the textures in memory, only what is on the graphics card.
+    private readonly ConditionalWeakTable<ViewerTexture, Texture> _knownTextures = [];
 
     /// <param name="device"> The Direct3D 11 device of the game. </param>
     public ModelRenderer(nint device)
@@ -144,25 +161,33 @@ public sealed unsafe class ModelRenderer : IDisposable
     public ID3D11Texture2D* PictureTexture
         => _picture.Get();
 
-    /// <summary> Replaces the model. </summary>
+    /// <summary> Replaces the model. Textures that both models have stay on the graphics card. </summary>
     /// <returns> The textures that the graphics card does not accept, and why. </returns>
     public IReadOnlyList<string> SetModel(ViewerModel? model)
     {
-        ClearModel();
+        ClearMeshes();
         if (model == null)
+        {
+            ReleaseUnusedTextures();
             return [];
+        }
 
         var problems = new List<string>();
-        var textures = new Dictionary<ViewerTexture, nint>(ReferenceEqualityComparer.Instance);
         var materials = new Dictionary<ViewerMaterial, Material>(ReferenceEqualityComparer.Instance);
+        var failedTextures = new HashSet<ViewerTexture>(ReferenceEqualityComparer.Instance);
         try
         {
             foreach (var mesh in model.Meshes)
             {
                 if (!materials.TryGetValue(mesh.Material, out var material))
-                    materials[mesh.Material] = material = CreateMaterial(mesh.Material, textures, problems);
+                    materials[mesh.Material] = material = CreateMaterial(mesh.Material, failedTextures, problems);
 
-                var created = new Mesh { Material = material, IndexCount = (uint)mesh.Indices.Length };
+                var created = new Mesh
+                {
+                    Material = material,
+                    IndexCount = (uint)mesh.Indices.Length,
+                    Center = GetCenter(mesh)
+                };
                 _meshes.Add(created);
                 created.Vertices = CreateBuffer<ViewerVertex>(mesh.Vertices, D3D11_BIND_FLAG.D3D11_BIND_VERTEX_BUFFER,
                     D3D11_USAGE.D3D11_USAGE_IMMUTABLE);
@@ -172,8 +197,12 @@ public sealed unsafe class ModelRenderer : IDisposable
         }
         catch
         {
-            ClearModel();
+            ClearMeshes();
             throw;
+        }
+        finally
+        {
+            ReleaseUnusedTextures();
         }
 
         return problems;
@@ -211,9 +240,10 @@ public sealed unsafe class ModelRenderer : IDisposable
         context->PSSetShader(_transparentShader.Get(), null, 0);
         context->OMSetBlendState(_transparentBlend.Get(), null, uint.MaxValue);
         context->OMSetDepthStencilState(_transparentDepth.Get(), 0);
-        foreach (var mesh in _meshes)
-            if (mesh.Material.IsTransparent)
-                DrawMesh(context, mesh);
+        var position = camera.Position;
+        foreach (var mesh in _meshes.Where(mesh => mesh.Material.IsTransparent).OrderBy(mesh => mesh.Material.Layer)
+                     .ThenByDescending(mesh => Vector3.DistanceSquared(mesh.Center, position)))
+            DrawMesh(context, mesh);
 
         context->ResolveSubresource((ID3D11Resource*)_picture.Get(), 0, (ID3D11Resource*)_canvas.Get(), 0, ColorFormat);
 
@@ -226,7 +256,8 @@ public sealed unsafe class ModelRenderer : IDisposable
 
     public void Dispose()
     {
-        ClearModel();
+        ClearMeshes();
+        ReleaseUnusedTextures();
         ReleaseTargets();
         _viewConstants.Dispose();
         _transparentBlend.Dispose();
@@ -283,9 +314,35 @@ public sealed unsafe class ModelRenderer : IDisposable
         };
     }
 
-    private Material CreateMaterial(ViewerMaterial source, Dictionary<ViewerTexture, nint> textures, List<string> problems)
+    private static Vector3 GetCenter(ViewerMesh mesh)
     {
-        var result = new Material { IsTransparent = source.IsTransparent, HidesBackfaces = source.HidesBackfaces };
+        var minimum = new Vector3(float.MaxValue);
+        var maximum = new Vector3(float.MinValue);
+        foreach (var index in mesh.Indices)
+        {
+            minimum = Vector3.Min(minimum, mesh.Vertices[index].Position);
+            maximum = Vector3.Max(maximum, mesh.Vertices[index].Position);
+        }
+
+        return (minimum + maximum) / 2f;
+    }
+
+    private Material CreateMaterial(ViewerMaterial source, HashSet<ViewerTexture> failedTextures, List<string> problems)
+    {
+        var result = new Material
+        {
+            // The ends of hair are too thin to be either there or not.
+            IsTransparent = source.IsTransparent
+                            || source.Surface is ViewerSurface.Hair or ViewerSurface.FaceHair or ViewerSurface.Tattoo,
+            HidesBackfaces = source.HidesBackfaces,
+            // What lies on the skin is below everything else, no matter where it is seen from.
+            Layer = source.Surface switch
+            {
+                ViewerSurface.Tattoo => 0,
+                ViewerSurface.FaceHair => 1,
+                _ => 2
+            }
+        };
         _materials.Add(result);
         var flags = (MaterialFlags)0;
         AddTexture(0, source.Normal, MaterialFlags.Normal);
@@ -293,12 +350,25 @@ public sealed unsafe class ModelRenderer : IDisposable
         AddTexture(2, source.Mask, MaterialFlags.Mask);
         AddTexture(3, source.Diffuse, MaterialFlags.Diffuse);
         AddTexture(4, source.Specular, MaterialFlags.Specular);
+        AddTexture(5, source.FacePaint, MaterialFlags.FacePaint);
+        AddTexture(6, source.LegacyTattoo, MaterialFlags.LegacyTattoo);
+        if (source.FacePaint is { } facePaint && !HasAlpha(facePaint.Format))
+            flags |= MaterialFlags.FacePaintInRed;
+        if (source.LegacyTattoo is { } legacyTattoo && !HasAlpha(legacyTattoo.Format))
+            flags |= MaterialFlags.LegacyTattooInRed;
+        if (source.MirrorsFacePaint)
+            flags |= MaterialFlags.MirroredFacePaint;
 
         var constants = new MaterialConstants
         {
-            Tint = source.Tint,
             Surface = (uint)source.Surface,
-            SolidOpacity = source.IsTransparent ? TransparentSolidOpacity : SolidOpacity
+            SolidOpacity = source.Surface switch
+            {
+                ViewerSurface.Tattoo => NeverSolidOpacity,
+                ViewerSurface.Hair => SolidOpacity,
+                _ => result.IsTransparent ? TransparentSolidOpacity : SolidOpacity
+            },
+            Colors = source.Colors
         };
         if (source.Rows is { Length: RowCount } rows)
         {
@@ -315,28 +385,37 @@ public sealed unsafe class ModelRenderer : IDisposable
 
         void AddTexture(int slot, ViewerTexture? texture, MaterialFlags flag)
         {
-            if (texture == null)
+            if (texture == null || failedTextures.Contains(texture))
                 return;
 
-            if (!textures.TryGetValue(texture, out var view))
+            try
             {
-                try
-                {
-                    view = CreateTexture(texture);
-                    _textures.Add(view);
-                }
-                catch (Exception ex)
-                {
-                    problems.Add($"{texture.Width} x {texture.Height} texture ({texture.Format}): {ex.Message}");
-                }
-
-                textures[texture] = view;
-            }
-
-            result.Textures[slot] = view;
-            if (view != 0)
+                result.Textures[slot] = GetTexture(texture);
                 flags |= flag;
+            }
+            catch (Exception ex)
+            {
+                failedTextures.Add(texture);
+                problems.Add($"{texture.Width} x {texture.Height} texture ({texture.Format}): {ex.Message}");
+            }
         }
+    }
+
+    private static bool HasAlpha(DXGI_FORMAT format)
+        => format is not (DXGI_FORMAT.DXGI_FORMAT_R8_UNORM or DXGI_FORMAT.DXGI_FORMAT_B8G8R8X8_UNORM
+            or DXGI_FORMAT.DXGI_FORMAT_BC1_UNORM or DXGI_FORMAT.DXGI_FORMAT_BC4_UNORM or DXGI_FORMAT.DXGI_FORMAT_BC5_UNORM);
+
+    private nint GetTexture(ViewerTexture source)
+    {
+        if (!_knownTextures.TryGetValue(source, out var result) || result.View == 0)
+        {
+            result = new Texture { View = CreateTexture(source) };
+            _textures.Add(result);
+            _knownTextures.AddOrUpdate(source, result);
+        }
+
+        result.IsUsed = true;
+        return result.View;
     }
 
     private nint CreateTexture(ViewerTexture texture)
@@ -379,7 +458,8 @@ public sealed unsafe class ModelRenderer : IDisposable
         }
     }
 
-    private void ClearModel()
+    /// <summary> Textures stay until <see cref="ReleaseUnusedTextures"/>, in case the next model has them too. </summary>
+    private void ClearMeshes()
     {
         foreach (var mesh in _meshes)
         {
@@ -390,10 +470,20 @@ public sealed unsafe class ModelRenderer : IDisposable
         foreach (var material in _materials)
             material.Constants.Dispose();
         foreach (var texture in _textures)
-            ((ID3D11ShaderResourceView*)texture)->Release();
+            texture.IsUsed = false;
         _meshes.Clear();
         _materials.Clear();
-        _textures.Clear();
+    }
+
+    private void ReleaseUnusedTextures()
+    {
+        foreach (var texture in _textures.Where(texture => !texture.IsUsed))
+        {
+            ((ID3D11ShaderResourceView*)texture.View)->Release();
+            texture.View = 0;
+        }
+
+        _textures.RemoveAll(texture => !texture.IsUsed);
     }
 
     private void CreateTargets(int width, int height)
@@ -463,18 +553,21 @@ public sealed unsafe class ModelRenderer : IDisposable
             {
                 CreateElement(position, DXGI_FORMAT.DXGI_FORMAT_R32G32B32_FLOAT, 0),
                 CreateElement(normal, DXGI_FORMAT.DXGI_FORMAT_R32G32B32_FLOAT, 12),
-                CreateElement(uv, DXGI_FORMAT.DXGI_FORMAT_R32G32_FLOAT, 24)
+                CreateElement(uv, DXGI_FORMAT.DXGI_FORMAT_R32G32_FLOAT, 24),
+                CreateElement(uv, DXGI_FORMAT.DXGI_FORMAT_R32G32_FLOAT, 32, 1),
+                CreateElement(uv, DXGI_FORMAT.DXGI_FORMAT_R32_FLOAT, 40, 2)
             };
-            Check(device->CreateInputLayout(elements, 3, vertex->GetBufferPointer(), vertex->GetBufferSize(),
+            Check(device->CreateInputLayout(elements, 5, vertex->GetBufferPointer(), vertex->GetBufferSize(),
                 _inputLayout.GetAddressOf()));
         }
 
         return;
 
-        static D3D11_INPUT_ELEMENT_DESC CreateElement(byte* name, DXGI_FORMAT format, uint offset)
+        static D3D11_INPUT_ELEMENT_DESC CreateElement(byte* name, DXGI_FORMAT format, uint offset, uint number = 0)
             => new()
             {
                 SemanticName = (sbyte*)name,
+                SemanticIndex = number,
                 Format = format,
                 AlignedByteOffset = offset,
                 InputSlotClass = D3D11_INPUT_CLASSIFICATION.D3D11_INPUT_PER_VERTEX_DATA

@@ -247,6 +247,39 @@ public sealed class RacialModelDeformer
         return result;
     }
 
+    /// <summary> The second texture coordinates. They are the other half of the first ones, or an element of their own. </summary>
+    internal static Vector2[] ReadSecondUvs(MdlFile model, MeshStruct mesh, MdlStructs.VertexElement[] elements, int lod)
+    {
+        var result = new Vector2[mesh.VertexCount];
+        if (Find(elements, MdlFile.VertexUsage.UV) is not { } element)
+            return result;
+
+        var hasBoth = (MdlFile.VertexType)element.Type is MdlFile.VertexType.Single4 or MdlFile.VertexType.Half4;
+        if (!hasBoth)
+        {
+            var second = elements.Where(item => item is { Usage: (byte)MdlFile.VertexUsage.UV, UsageIndex: 1 }).ToArray();
+            if (second.Length == 0)
+                return result;
+            element = second[0];
+        }
+
+        var first = hasBoth ? 2 : 0;
+        for (var i = 0; i < result.Length; ++i)
+        {
+            var data = LocateElement(model, mesh, lod, element, i);
+            result[i] = (MdlFile.VertexType)element.Type switch
+            {
+                MdlFile.VertexType.Single2 or MdlFile.VertexType.Single3 or MdlFile.VertexType.Single4
+                    => new Vector2(ReadSingle(data, first), ReadSingle(data, first + 1)),
+                MdlFile.VertexType.Half2 or MdlFile.VertexType.Half4
+                    => new Vector2(ReadHalf(data, first), ReadHalf(data, first + 1)),
+                _ => default
+            };
+        }
+
+        return result;
+    }
+
     internal static List<(string Bone, float Weight)>[] ReadWeights(MdlFile model, MeshStruct mesh,
         MdlStructs.VertexElement[] elements, int lod)
     {
