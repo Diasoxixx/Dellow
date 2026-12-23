@@ -445,7 +445,7 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
     private static HumanSlot[] GetModelSlots(EquipSlot slot)
         => slot == EquipSlot.Head ? [HumanSlot.Head, HumanSlot.Glasses] : [slot.ToHumanSlot()];
 
-    private static string[] GetVariantPrefixes(EquipSlot slot)
+    internal static string[] GetVariantPrefixes(EquipSlot slot)
         => slot switch
         {
             EquipSlot.Head => ["atr_mv_"],

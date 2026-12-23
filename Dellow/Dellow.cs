@@ -86,6 +86,8 @@ public sealed partial class Dellow : IDalamudPlugin
             actorSpreader, SnapshotIndexService, IpcManager);
         WindowSystem.AddWindow(MainWindow);
         WindowSystem.AddWindow(SceneWindow);
+        ModelViewerWindow = new ModelViewerWindow(this, MainWindow, SnapshotChangedItemService);
+        WindowSystem.AddWindow(ModelViewerWindow);
 
         Svc.Commands.AddHandler(
             CommandName,
@@ -131,6 +133,7 @@ public sealed partial class Dellow : IDalamudPlugin
     internal ConfigWindow ConfigWindow { get; }
     internal MainWindow MainWindow { get; }
     internal SceneWindow SceneWindow { get; }
+    internal ModelViewerWindow ModelViewerWindow { get; }
 
     public void Dispose()
     {
@@ -155,6 +158,7 @@ public sealed partial class Dellow : IDalamudPlugin
         WindowSystem.RemoveAllWindows();
         Svc.Commands.RemoveHandler(CommandName);
         Svc.Commands.RemoveHandler(ShortCommandName);
+        ModelViewerWindow.Dispose();
         MainWindow.Dispose();
         ConfigWindow.Dispose();
         GPoseService.Dispose();

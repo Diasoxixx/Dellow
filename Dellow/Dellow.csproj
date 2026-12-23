@@ -25,6 +25,15 @@
     <ProjectReference Include="..\Penumbra\Penumbra\Penumbra.csproj" />
   </ItemGroup>
 
+  <!-- Direct3D for the 3D viewer. Comes with Dalamud. -->
+  <ItemGroup>
+    <Reference Include="TerraFX.Interop.Windows">
+      <HintPath>$(DalamudLibPath)TerraFX.Interop.Windows.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <EmbeddedResource Include="Services\ModelViewer\ModelViewer.hlsl" LogicalName="ModelViewer.hlsl" />
+  </ItemGroup>
+
   <!-- NuGet -->
   <ItemGroup>
     <PackageReference Include="ECommons" Version="3.2.1.15" />

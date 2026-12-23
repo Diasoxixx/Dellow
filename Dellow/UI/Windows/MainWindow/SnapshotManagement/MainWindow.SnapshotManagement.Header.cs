@@ -19,7 +19,7 @@ public partial class MainWindow
         }
         else
         {
-            var iconBarWidth = (ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X) * 7;
+            var iconBarWidth = (ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X) * 8;
             var comboWidth =
                 ImGui.GetContentRegionAvail().X - iconBarWidth - ImGui.GetStyle().ItemSpacing.X;
 
@@ -62,6 +62,11 @@ public partial class MainWindow
             if (UiHelpers.IconButton(FontAwesomeIcon.Users,
                     "Group scenes: load the looks of a whole group in GPose with one click."))
                 _dellow.SceneWindow.Toggle();
+
+            ImGui.SameLine();
+            if (UiHelpers.IconButton(FontAwesomeIcon.Cube,
+                    "3D viewer: look at the gear of the selected snapshot from all sides, without loading it."))
+                _dellow.ModelViewerWindow.Toggle();
 
             ImGui.SameLine();
             if (
