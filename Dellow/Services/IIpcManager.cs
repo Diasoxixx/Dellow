@@ -4,6 +4,7 @@ public interface IIpcManager : IDisposable
 {
     bool PenumbraRemoveTemporaryCollection(Guid collectionId);
     void PenumbraRedraw(int objIdx);
+    string PenumbraGetModDirectory();
     string GetMetaManipulations(int objIdx);
     Dictionary<string, HashSet<string>> PenumbraGetGameObjectResourcePaths(int objIdx);
     Dictionary<string, string> PenumbraGetCollectionResolvedFiles(int objIdx);

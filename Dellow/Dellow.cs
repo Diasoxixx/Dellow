@@ -65,7 +65,7 @@ public sealed partial class Dellow : IDalamudPlugin
         McdfManager = new McdfManager(Configuration, SnapshotFileService, () => QueueAction(InvokeSnapshotsUpdated));
         PcpManager = new PcpManager(Configuration, SnapshotFileService, () => QueueAction(InvokeSnapshotsUpdated));
         SnapshotChangedItemService = new SnapshotChangedItemService(Log);
-        PmpManager = new PmpExportManager(Configuration, SnapshotChangedItemService);
+        PmpManager = new PmpExportManager(Configuration, SnapshotChangedItemService, IpcManager.PenumbraGetModDirectory);
         SnapshotFS = new Luna.BaseFileSystem("DellowSnapshots", Log, false);
 
         RenameLegacyFiles();

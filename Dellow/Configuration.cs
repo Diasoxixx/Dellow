@@ -14,6 +14,8 @@ public class Configuration
     public bool TakePictureWhenSaving { get; set; } = true;
     public bool ReplacePictureWhenSaving { get; set; }
     public bool RebuildTogglesInPmp { get; set; } = true;
+    public bool UseInstalledModsInPmp { get; set; } = true;
+    public bool UseOtherSavesInPmp { get; set; } = true;
     public bool ShowHiddenPartsInPmp { get; set; }
     public bool AutomaticBackups { get; set; }
     public int AutomaticBackupCopies { get; set; } = 3;

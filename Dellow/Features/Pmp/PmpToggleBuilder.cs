@@ -42,45 +42,55 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
     }
 
     /// <summary>
-    /// Creates the option groups for all gear in the file map.
+    /// Adds the option groups for all exported gear, except for parts that other options already control.
     /// </summary>
-    /// <param name="defaults"> The changes that the mod always makes. Gets what the options need to work. </param>
     /// <param name="showAll"> Show every part unless the user turns it off, instead of only those that were visible. </param>
-    public List<JObject> Build(IReadOnlyDictionary<string, string> fileMap, string filesDirectory,
-        MetaDictionary defaults, bool showAll)
+    public void AddTo(PmpExportPlan plan, bool showAll)
     {
-        var groups = new List<JObject>();
-        foreach (var ((id, slot), parts) in ReadGear(fileMap, filesDirectory))
+        var defaults = plan.Manipulations;
+        var claimedVariants = plan.ClaimedManipulations.OfType<ImcIdentifier>()
+            .Select(identifier => (identifier.PrimaryId, identifier.EquipSlot)).ToHashSet();
+        var claimedAttributes = plan.ClaimedManipulations.OfType<AtrIdentifier>()
+            .Select(identifier => identifier.Attribute.ToString()).ToHashSet();
+        var claimedShapes = plan.ClaimedManipulations.OfType<ShpIdentifier>()
+            .Select(identifier => identifier.Shape.ToString()).ToHashSet();
+        foreach (var ((id, slot), parts) in ReadGear(plan.GetModels()))
         {
-            var name = worn.TryGetValue(slot, out var item) && item.Id == id
-                ? $"{GetSlotName(slot)} - {item.Name}"
-                : $"{GetSlotName(slot)} - {(slot.IsAccessory() ? 'a' : 'e')}{id.Id:D4}";
+            if (claimedVariants.Contains((id, slot)))
+                parts.Variants.Clear();
+            foreach (var attribute in claimedAttributes)
+                parts.Attributes.Remove(attribute);
+            parts.Shapes.ExceptWith(claimedShapes);
+
+            var name = GetItemName(worn, id, slot);
             AddGroup(CreateVariantGroup(name, id, slot, parts, showAll));
             AddGroup(CreateAttributeGroup(name, id, slot, parts, defaults, showAll));
             AddGroup(CreateShapeGroup(name, id, slot, parts, defaults));
         }
 
-        return groups;
+        return;
 
         void AddGroup(JObject? group)
         {
             if (group != null)
-                groups.Add(group);
+                plan.Groups.Add(group);
         }
     }
+
+    public static string GetItemName(IReadOnlyDictionary<EquipSlot, WornItem> worn, PrimaryId id, EquipSlot slot)
+        => worn.TryGetValue(slot, out var item) && item.Id == id
+            ? $"{GetSlotName(slot)} - {item.Name}"
+            : $"{GetSlotName(slot)} - {(slot.IsAccessory() ? 'a' : 'e')}{id.Id:D4}";
 
     /// <summary>
     /// Adds the changes to custom attributes and shapes that the exported models depend on. They do not belong to any item, so
     /// they get lost when only some items are exported.
     /// </summary>
-    public void AddUsedShapesAndAttributes(IReadOnlyDictionary<string, string> fileMap, string filesDirectory,
-        MetaDictionary defaults)
+    /// <returns> The names of all attributes and shapes of the exported models. </returns>
+    public HashSet<string> AddUsedShapesAndAttributes(PmpExportPlan plan)
     {
-        if (state.Shp.Count == 0 && state.Atr.Count == 0)
-            return;
-
         var names = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var (_, model) in ReadModels(fileMap, filesDirectory, _ => true))
+        foreach (var (_, model) in ReadModels(plan.GetModels()))
         {
             names.UnionWith(model.Attributes);
             names.UnionWith(model.Shapes.Select(shape => shape.ShapeName));
@@ -88,24 +98,22 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
 
         foreach (var (identifier, entry) in state.Shp)
             if (names.Contains(identifier.Shape.ToString()))
-                defaults.TryAdd(identifier, entry);
+                plan.Manipulations.TryAdd(identifier, entry);
         foreach (var (identifier, entry) in state.Atr)
             if (names.Contains(identifier.Attribute.ToString()))
-                defaults.TryAdd(identifier, entry);
+                plan.Manipulations.TryAdd(identifier, entry);
+        return names;
     }
 
-    private static IEnumerable<(string GamePath, MdlFile Model)> ReadModels(IReadOnlyDictionary<string, string> fileMap,
-        string filesDirectory, Func<string, bool> filter)
+    private static IEnumerable<(string GamePath, MdlFile Model)> ReadModels(
+        IEnumerable<(string GamePath, string FilePath)> models)
     {
-        foreach (var (gamePath, hash) in fileMap.OrderBy(file => file.Key, StringComparer.OrdinalIgnoreCase))
+        foreach (var (gamePath, filePath) in models)
         {
-            if (!gamePath.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase) || !filter(gamePath))
-                continue;
-
             MdlFile model;
             try
             {
-                model = new MdlFile(File.ReadAllBytes(SnapshotBlobUtil.ResolveBlobPath(filesDirectory, hash, gamePath)));
+                model = new MdlFile(File.ReadAllBytes(filePath));
             }
             catch (Exception ex)
             {
@@ -118,12 +126,12 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
     }
 
     private static SortedDictionary<(PrimaryId Id, EquipSlot Slot), ItemParts> ReadGear(
-        IReadOnlyDictionary<string, string> fileMap, string filesDirectory)
+        IEnumerable<(string GamePath, string FilePath)> models)
     {
         var result = new SortedDictionary<(PrimaryId Id, EquipSlot Slot), ItemParts>(
             Comparer<(PrimaryId Id, EquipSlot Slot)>.Create((left, right)
                 => (left.Slot, left.Id.Id).CompareTo((right.Slot, right.Id.Id))));
-        foreach (var (gamePath, model) in ReadModels(fileMap, filesDirectory, GearModelRegex().IsMatch))
+        foreach (var (gamePath, model) in ReadModels(models.Where(model => GearModelRegex().IsMatch(model.GamePath))))
         {
             var match = GearModelRegex().Match(gamePath);
             if (!Names.SuffixToEquipSlot.TryGetValue(match.Groups["slot"].Value.ToLowerInvariant(), out var slot))
