@@ -13,4 +13,7 @@ public record SnapshotInfo
     public List<FileMapEntry> FileMaps { get; set; } = new();
     public string? CurrentFileMapId { get; set; }
     public string ManipulationString { get; set; } = string.Empty;
+
+    /// <summary> The mods that files were taken from. Only known for files that came from installed mods. </summary>
+    public List<SourceMod> SourceMods { get; set; } = new();
 }

@@ -18,7 +18,7 @@ public partial class MainWindow
             : "Select a Glamourer entry";
         _pmpHistoryCombo.Draw("##PmpHistoryEntry", preview, ImGui.GetContentRegionAvail().X);
 
-        Im.Tooltip.OnHover("Glamourer history entry used to build the export list and filter equipped items."u8);
+        Im.Tooltip.OnHover("Glamourer history entry whose mods and equipped items are listed."u8);
     }
 
     private void EnsurePmpHistorySelection()
