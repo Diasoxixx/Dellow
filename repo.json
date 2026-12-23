@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798060240,
-    "Changelog": "Dellow keeps its icon in the plugin installer after you install it.",
+    "Changelog": "PMP export: turn on Toggles for every piece to get an option for each separate piece of the gear, also where the mod has none. Parts are named after their material where that helps, such as strap on chest.",
     "DownloadCount": 48
   }
 ]

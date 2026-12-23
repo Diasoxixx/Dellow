@@ -17,6 +17,7 @@ public class Configuration
     public bool UseInstalledModsInPmp { get; set; } = true;
     public bool UseOtherSavesInPmp { get; set; } = true;
     public bool ShowHiddenPartsInPmp { get; set; }
+    public bool SplitPiecesInPmp { get; set; }
     public bool AutomaticBackups { get; set; }
     public int AutomaticBackupCopies { get; set; } = 3;
     public string AutomaticBackupDirectory { get; set; } = string.Empty;
