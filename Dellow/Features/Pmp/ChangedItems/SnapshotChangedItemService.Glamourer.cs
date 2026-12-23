@@ -9,7 +9,21 @@ public sealed partial class SnapshotChangedItemService
 {
     public async Task<IReadOnlySet<string>> GetEquippedItemKeysAsync(string? glamourerBase64)
     {
-        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var items = await FindEquippedItemsAsync(glamourerBase64);
+        return items.Select(item => item.Item.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    public async Task<IReadOnlyDictionary<EquipSlot, WornItem>> GetWornItemsAsync(string? glamourerBase64)
+    {
+        var result = new Dictionary<EquipSlot, WornItem>();
+        foreach (var (slot, item) in await FindEquippedItemsAsync(glamourerBase64))
+            result.TryAdd(slot, new WornItem(item.PrimaryId, item.Variant, item.Name));
+        return result;
+    }
+
+    private async Task<List<(EquipSlot Slot, EquipItem Item)>> FindEquippedItemsAsync(string? glamourerBase64)
+    {
+        var result = new List<(EquipSlot Slot, EquipItem Item)>();
         if (string.IsNullOrWhiteSpace(glamourerBase64))
             return result;
 
@@ -27,7 +41,7 @@ public sealed partial class SnapshotChangedItemService
                 continue;
 
             if (itemData.TryGetValue(new ItemId(itemId), slot, out var equipItem))
-                result.Add(equipItem.Name);
+                result.Add((slot, equipItem));
         }
 
         return result;

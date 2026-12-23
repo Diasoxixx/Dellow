@@ -266,8 +266,9 @@ public partial class MainWindow
                         var mapId = entry is GlamourerHistoryEntry
                             ? entry.FileMapId ?? _selectedSnapshotInfo?.CurrentFileMapId
                             : _selectedSnapshotInfo?.CurrentFileMapId;
+                        var glamourer = (entry as GlamourerHistoryEntry)?.GlamourerString;
                         _dellow.ExecuteTrackedTask("Exporting PMP", task =>
-                            _pmpExportManager.SnapshotToPMPAsync(snapshotPath, path, mapId, task.Report));
+                            _pmpExportManager.SnapshotToPMPAsync(snapshotPath, path, mapId, glamourer, task.Report));
                     },
                     _dellow.Configuration.WorkingDirectory);
             }

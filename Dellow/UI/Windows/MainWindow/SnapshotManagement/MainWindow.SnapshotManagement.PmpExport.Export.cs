@@ -23,6 +23,7 @@ public partial class MainWindow
             var snapshotPath = _selectedSnapshot.FullName;
             var snapshotName = _selectedSnapshot.Name;
             var fileMapId = PmpSelectedFileMapId ?? _selectedSnapshotInfo.CurrentFileMapId;
+            var glamourer = PmpSelectedGlamourerBase64;
             var resolvedFileMap = FileMapUtil.ResolveFileMap(_selectedSnapshotInfo, fileMapId);
             var resolvedFileSwaps = FileMapUtil.ResolveFileSwaps(_selectedSnapshotInfo, fileMapId);
 
@@ -60,11 +61,38 @@ public partial class MainWindow
                         var filteredManip = await _snapshotChangedItemService
                             .FilterManipulationsAsync(manipBase, selectedKeys);
                         await _pmpExportManager.SnapshotToPMPAsync(snapshotPath, path, fileMapId,
-                            filteredFileMap, filteredFileSwaps, filteredManip, true, task.Report);
+                            filteredFileMap, filteredFileSwaps, filteredManip, true, glamourer, task.Report);
                     });
                 },
                 _dellow.Configuration.WorkingDirectory);
         }
+    }
+
+    private void DrawPmpToggleOptions()
+    {
+        var rebuildToggles = _dellow.Configuration.RebuildTogglesInPmp;
+        if (Im.Checkbox("Recreate toggles", ref rebuildToggles))
+        {
+            _dellow.Configuration.RebuildTogglesInPmp = rebuildToggles;
+            _dellow.Configuration.Save();
+        }
+
+        Im.Tooltip.OnHover(
+            "Adds options to the mod that show and hide the parts of each piece of gear, also those that were hidden.\n"
+            + "Options that swap whole files or textures cannot be recreated, since a snapshot only has the files that were in use.");
+
+        ImGui.SameLine();
+        using var disabled = ImRaii.Disabled(!rebuildToggles);
+        var showHidden = _dellow.Configuration.ShowHiddenPartsInPmp;
+        if (Im.Checkbox("Start with everything visible", ref showHidden))
+        {
+            _dellow.Configuration.ShowHiddenPartsInPmp = showHidden;
+            _dellow.Configuration.Save();
+        }
+
+        Im.Tooltip.OnHover(
+            "Turns on every part when the mod is installed, instead of only those that were visible in the snapshot.\n"
+            + "Parts that are alternatives to each other can overlap until you turn one of them off in Penumbra.");
     }
 
     private void SetAllPmpSelections(bool selected)

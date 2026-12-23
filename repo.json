@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798046391,
-    "Changelog": "When converting to another race, you can now choose which hairstyle and tail of the new race the converted ones replace.",
+    "Changelog": "PMP exports now have toggles for the parts of each piece of gear, including parts that were hidden when the snapshot was saved.",
     "DownloadCount": 32
   }
 ]
