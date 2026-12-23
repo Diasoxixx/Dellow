@@ -1,6 +1,5 @@
 using Dalamud.Game.ClientState.Objects.SubKinds;
 using ECommons.GameHelpers;
-using Glamourer.Api.Enums;
 using Penumbra.GameData.Structs;
 
 namespace Dellow.Services.SnapshotManager;
@@ -49,14 +48,16 @@ public partial class SnapshotApplicationService
             return false;
         }
 
-        if (!SnapshotMixer.TryGetPartialDesign(outfit.Glamourer, SnapshotLookPart.Outfit, out var design))
+        var currentGlamourer = GetCurrentGlamourerState(objIdx);
+        if (!SnapshotMixer.TryMixIntoCurrentDesign(outfit.Glamourer, currentGlamourer, SnapshotLookPart.Outfit,
+                out var design))
         {
-            Notify.Error($"Could not copy the outfit: Glamourer did not return the look of {sourceName}.");
+            Notify.Error($"Could not copy the outfit: Glamourer did not return the looks of {sourceName} and {targetName}.");
             return false;
         }
 
         var paths = outfit.MareData == null ? outfit.Paths : ResolveMarePaths(outfit.MareData, outfit.Paths);
-        var outfitMayNotFit = OutfitMayNotFit(objIdx, outfit.Glamourer, paths);
+        var outfitMayNotFit = OutfitMayNotFit(outfit.Glamourer, currentGlamourer, paths);
         var manipulations = outfit.Manipulations;
         if (!TryKeepCurrentMods(objIdx, SnapshotLookPart.Outfit, ref paths, ref manipulations))
         {
@@ -64,7 +65,7 @@ public partial class SnapshotApplicationService
             return false;
         }
 
-        var plan = new SnapshotLoadPlan(design, ApplyFlag.Equipment | ApplyFlag.Lock, null, paths, manipulations,
+        var plan = new SnapshotLoadPlan(design, null, paths, manipulations,
             true, false, 0, string.Empty, null, null, true, outfitMayNotFit);
         if (!await ApplyLoadPlanAsync(target, objIdx, loadTarget, plan, "copy the outfit").ConfigureAwait(false))
             return false;
@@ -79,16 +80,15 @@ public partial class SnapshotApplicationService
         => Notify.Warning(
             $"The outfit was made for another race or gender than {targetName}. Modded gear without a version for them shows the normal game model.");
 
-    private bool OutfitMayNotFit(int objIdx, string glamourerString, Dictionary<string, string> moddedPaths)
-    {
-        if (!SnapshotMixer.HasOutfitMods(moddedPaths))
-            return false;
+    private static bool OutfitMayNotFit(string glamourerString, string currentGlamourerString,
+        Dictionary<string, string> moddedPaths)
+        => SnapshotMixer.HasOutfitMods(moddedPaths)
+           && SnapshotMixer.UseDifferentGearModels(glamourerString, currentGlamourerString);
 
-        var current = Svc.Framework.RunOnFrameworkThread(() =>
-            Svc.Objects[objIdx] is ICharacter character ? _ipcManager.GetGlamourerState(character) : string.Empty)
-            .GetAwaiter().GetResult();
-        return SnapshotMixer.UseDifferentGearModels(glamourerString, current);
-    }
+    private string GetCurrentGlamourerState(int objIdx)
+        => Svc.Framework.RunOnFrameworkThread(() => Svc.Objects[objIdx] is ICharacter character
+            ? _ipcManager.GetGlamourerState(character)
+            : string.Empty).GetAwaiter().GetResult();
 
     /// <summary> Returns null if the outfit may not be read. Only for the main thread. </summary>
     private CapturedOutfit? CaptureOutfit(ICharacter source)

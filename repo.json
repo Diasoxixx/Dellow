@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798039134,
-    "Changelog": "Convert a snapshot to another race: modded hair and gear that only show on one race, such as Miqo'te, are reshaped to show on Au Ra or any other race.",
+    "Changelog": "Loading or copying only an outfit no longer resets advanced skin and hair colors, and loading only a character keeps the advanced dyes of the gear.",
     "DownloadCount": 22
   }
 ]

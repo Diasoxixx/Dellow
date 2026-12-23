@@ -1,6 +1,5 @@
 using Dalamud.Plugin;
 using Dellow.Integrations;
-using Glamourer.Api.Enums;
 
 namespace Dellow.Services;
 
@@ -80,9 +79,9 @@ public class IpcManager : IIpcManager, IDisposable
         return _glamourer.GetCharacterCustomization(c, false);
     }
 
-    public void ApplyGlamourerState(string? base64, ICharacter c, ApplyFlag flags = ApplyFlagEx.StateDefault)
+    public void ApplyGlamourerState(string? base64, ICharacter c)
     {
-        _glamourer.ApplyState(base64, c, flags);
+        _glamourer.ApplyState(base64, c);
     }
 
     public void UnlockGlamourerState(IGameObject c)

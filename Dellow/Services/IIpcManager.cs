@@ -1,5 +1,3 @@
-using Glamourer.Api.Enums;
-
 namespace Dellow.Services;
 
 public interface IIpcManager : IDisposable
@@ -18,7 +16,7 @@ public interface IIpcManager : IDisposable
     /// <summary> Returns an empty string if another plugin locked the state. </summary>
     string GetUnlockedGlamourerState(ICharacter c);
 
-    void ApplyGlamourerState(string? base64, ICharacter c, ApplyFlag flags = ApplyFlagEx.StateDefault);
+    void ApplyGlamourerState(string? base64, ICharacter c);
     void UnlockGlamourerState(IGameObject c);
     void RevertGlamourerToAutomation(IGameObject c);
     bool IsCustomizePlusAvailable();

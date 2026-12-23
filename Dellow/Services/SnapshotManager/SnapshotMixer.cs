@@ -143,17 +143,28 @@ public static partial class SnapshotMixer
         return true;
     }
 
-    /// <summary> Removes what Glamourer should not touch when only one part of the design is applied. </summary>
-    public static bool TryGetPartialDesign(string glamourerString, SnapshotLookPart part, out string partialDesign)
+    /// <summary>
+    /// Puts one part of a look into the current Glamourer state of a character. The result is applied as a whole,
+    /// because Glamourer resets the advanced colors and dyes that a design leaves out.
+    /// </summary>
+    public static bool TryMixIntoCurrentDesign(string glamourerString, string currentGlamourerString,
+        SnapshotLookPart part, out string mixedDesign)
     {
-        partialDesign = string.Empty;
-        if (!GlamourerDesignUtil.TryDecodeDesignJson(glamourerString, out var design)
-            || design?["Equipment"] is not JObject || design["Customize"] is not JObject)
+        mixedDesign = string.Empty;
+        if (!TryDecode(glamourerString, out var design) || !TryDecode(currentGlamourerString, out var current))
             return false;
 
-        // The equipment and customizations themselves have to stay in the design and are excluded with apply flags.
-        design.Remove(part == SnapshotLookPart.Outfit ? "Parameters" : "Materials");
-        return GlamourerDesignUtil.TryEncodeDesignJson(design, out partialDesign);
+        return GlamourerDesignUtil.TryEncodeDesignJson(part == SnapshotLookPart.Outfit
+            ? MixDesigns(design, current)
+            : MixDesigns(current, design), out mixedDesign);
+
+        static bool TryDecode(string value, out JObject design)
+        {
+            var isComplete = GlamourerDesignUtil.TryDecodeDesignJson(value, out var decoded)
+                             && decoded?["Equipment"] is JObject && decoded["Customize"] is JObject;
+            design = decoded ?? [];
+            return isComplete;
+        }
     }
 
     internal static async Task<Look> ReadLookAsync(string snapshotPath)
