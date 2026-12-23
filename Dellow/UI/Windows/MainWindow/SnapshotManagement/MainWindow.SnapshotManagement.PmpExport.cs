@@ -48,6 +48,7 @@ public partial class MainWindow
         }
 
         DrawPmpSelectionToolbar();
+        DrawPmpCategorySelection();
         ImGui.Separator();
 
         // Reserve footer for separator, toggle options and export button without guessing oversized multiples of FrameHeight.

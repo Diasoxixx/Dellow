@@ -30,6 +30,43 @@ public partial class MainWindow
             Im.Text(countText);
     }
 
+    /// <summary> Selects or deselects everything of one kind, such as all emotes. </summary>
+    private void DrawPmpCategorySelection()
+    {
+        if (_pmpChangedItems == null)
+            return;
+
+        const int allSelected = 0b11;
+        const int someSelected = 0b01;
+        var isFirst = true;
+        foreach (var category in _pmpChangedItems.Categories.Where(category => category.Items.Count > 0))
+        {
+            var name = GetPmpCategoryName(category.Category);
+            var selectedCount = category.Items.Count(item => _pmpItemSelection.GetValueOrDefault(item.Key));
+            var label = $"{name} ({selectedCount}/{category.Items.Count})";
+
+            // Goes on in the next line when the window is too narrow.
+            if (!isFirst)
+            {
+                ImGui.SameLine();
+                var width = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemInnerSpacing.X + Im.Font.CalculateSize(label).X;
+                if (ImGui.GetContentRegionAvail().X < width)
+                    ImGui.NewLine();
+            }
+
+            isFirst = false;
+            var state = selectedCount == 0 ? 0 : selectedCount == category.Items.Count ? allSelected : someSelected;
+            if (ImGui.CheckboxFlags($"{label}###PmpSelectCategory_{category.Category}", ref state, allSelected))
+                foreach (var item in category.Items)
+                    _pmpItemSelection[item.Key] = state == allSelected;
+
+            Im.Tooltip.OnHover($"Select or deselect everything under {name}.");
+        }
+    }
+
+    private static string GetPmpCategoryName(ChangedItemIconFlag category)
+        => category == ChangedItemIconFlag.Unknown ? "Misc / Unknown" : category.ToNameU8().ToString();
+
     private void DrawPmpCategoryTabs()
     {
         if (_pmpChangedItems == null)
@@ -65,12 +102,8 @@ public partial class MainWindow
 
     private static void DrawPmpCategoryHeading(ChangedItemIconFlag category, int count)
     {
-        var name = category == ChangedItemIconFlag.Unknown
-            ? "Misc / Unknown"
-            : category.ToNameU8().ToString();
-
         ImGui.AlignTextToFramePadding();
-        Im.Text(name);
+        Im.Text(GetPmpCategoryName(category));
         ImGui.SameLine();
         using (ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudGrey))
             Im.Text($"{count} {(count == 1 ? "item" : "items")}");
@@ -138,10 +171,5 @@ public partial class MainWindow
     }
 
     private static string BuildPmpCategoryLabel(ChangedItemIconFlag category, int count)
-    {
-        var name = category == ChangedItemIconFlag.Unknown
-            ? "Misc / Unknown"
-            : category.ToNameU8().ToString();
-        return $"{name} ({count})";
-    }
+        => $"{GetPmpCategoryName(category)} ({count})";
 }

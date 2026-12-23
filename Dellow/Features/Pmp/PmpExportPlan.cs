@@ -28,6 +28,9 @@ public sealed class PmpExportPlan(IReadOnlyDictionary<string, string> files, IRe
     /// <summary> Files from elsewhere that the mod uses if no option replaces them, as game path and full path. </summary>
     public Dictionary<string, string> OtherFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary> Files of the snapshot that someone chose not to export. </summary>
+    public HashSet<string> ExcludedPaths { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     public MetaDictionary Manipulations { get; } = manipulations;
 
     /// <summary> The option groups in the format of Penumbra, but with full paths to their files. </summary>
