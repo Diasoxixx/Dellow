@@ -170,8 +170,9 @@ public partial class MainWindow
                 var cust = PcpSelectedCustomizeEntry;
                 var nameOverride = _pcpPlayerNameOverride;
                 var worldOverride = _pcpSelectedWorldIdOverride;
-                _dellow.ExecuteBackgroundTask(() =>
-                    _pcpManager.ExportPcp(snapshotPath, path, glam, cust, nameOverride, worldOverride));
+                _dellow.ExecuteTrackedTask("Exporting PCP", task =>
+                    _pcpManager.ExportPcp(snapshotPath, path, glam, cust, nameOverride, worldOverride,
+                        task.Report));
             },
             _dellow.Configuration.WorkingDirectory
         );
@@ -198,7 +199,8 @@ public partial class MainWindow
                 Notify.Info($"Starting MCDF export for '{snapshotName}'...");
                 var glam = PcpSelectedGlamourerEntry;
                 var cust = PcpSelectedCustomizeEntry;
-                _dellow.ExecuteBackgroundTask(() => _mcdfManager.ExportMcdf(snapshotPath, path, glam, cust));
+                _dellow.ExecuteTrackedTask("Exporting MCDF",
+                    task => _mcdfManager.ExportMcdf(snapshotPath, path, glam, cust, task.Report));
             },
             _dellow.Configuration.WorkingDirectory
         );

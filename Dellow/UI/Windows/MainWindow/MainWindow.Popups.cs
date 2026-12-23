@@ -103,7 +103,7 @@ public partial class MainWindow
                     }
 
                     _historyDeleteInProgress = true;
-                    _dellow.ExecuteBackgroundTask(async () =>
+                    _dellow.ExecuteTrackedTask("Deleting history entry", async _ =>
                     {
                         var result = await _snapshotFileService.DeleteHistoryEntryAsync(snapshotPath, entryToDelete,
                             deleteUniqueFiles).ConfigureAwait(false);

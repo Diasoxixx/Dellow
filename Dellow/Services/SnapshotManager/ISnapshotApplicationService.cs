@@ -2,7 +2,11 @@ namespace Dellow.Services.SnapshotManager;
 
 public interface ISnapshotApplicationService
 {
-    bool LoadSnapshot(ICharacter characterApplyTo, int objIdx, string path,
+    /// <summary>
+    /// Reads the snapshot in the background, applies it on the main thread and waits until the game shows the
+    /// character again. Can be called from any thread.
+    /// </summary>
+    Task<bool> LoadSnapshotAsync(ICharacter characterApplyTo, int objIdx, string path,
         GlamourerHistoryEntry? glamourerOverride = null, CustomizeHistoryEntry? customizeOverride = null,
         SnapshotLoadComponents loadComponents = SnapshotLoadComponents.All);
 }

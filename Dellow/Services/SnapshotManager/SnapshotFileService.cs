@@ -7,6 +7,9 @@ namespace Dellow.Services.SnapshotManager;
 
 public class SnapshotFileService : ISnapshotFileService
 {
+    // Reading the mod files takes up the first part of the progress of a save, and copying them the rest.
+    private const float ReadProgressShare = 0.6f;
+
     private readonly Configuration _configuration;
     private readonly IIpcManager _ipcManager;
     private readonly PenumbraCollectionSnapshotDataBuilder _collectionSnapshotDataBuilder;
@@ -36,7 +39,8 @@ public class SnapshotFileService : ISnapshotFileService
         return Path.Combine(workingDirectory, charaName);
     }
 
-    public async Task<string?> UpdateSnapshotAsync(ICharacter character, bool isLocalPlayer)
+    public async Task<string?> UpdateSnapshotAsync(ICharacter character, bool isLocalPlayer,
+        Action<float>? progress = null)
     {
         var capture = await Svc.Framework.RunOnFrameworkThread(() =>
             CaptureSnapshotState(character, isLocalPlayer)).ConfigureAwait(false);
@@ -46,7 +50,7 @@ public class SnapshotFileService : ISnapshotFileService
         await _snapshotMutationGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            return await Task.Run(() => UpdateSnapshotFromCaptureAsync(capture)).ConfigureAwait(false);
+            return await Task.Run(() => UpdateSnapshotFromCaptureAsync(capture, progress)).ConfigureAwait(false);
         }
         finally
         {
@@ -126,17 +130,18 @@ public class SnapshotFileService : ISnapshotFileService
         return new PenumbraPathState(resourcePaths, collectionFiles);
     }
 
-    private async Task<string?> UpdateSnapshotFromCaptureAsync(SnapshotCapture capture)
+    private async Task<string?> UpdateSnapshotFromCaptureAsync(SnapshotCapture capture, Action<float>? progress)
     {
         var now = DateTime.UtcNow;
 
-        var snapshotData = BuildSnapshotData(capture);
+        Action<float> readProgress = value => progress?.Invoke(value * ReadProgressShare);
+        var snapshotData = BuildSnapshotData(capture, readProgress);
 
         if (snapshotData == null) return null;
 
         if (!capture.UseLiveData)
         {
-            BackfillSnapshotDataFromPenumbra(snapshotData, capture.PenumbraPaths);
+            BackfillSnapshotDataFromPenumbra(snapshotData, capture.PenumbraPaths, readProgress);
         }
 
         snapshotData = NormalizeSnapshotData(snapshotData);
@@ -173,7 +178,8 @@ public class SnapshotFileService : ISnapshotFileService
         // Mare users often pause sounds/animations/emotes; those hashes stay in character data
         // but are absent from the local cache. Skip them instead of aborting the whole capture.
         var skippedMissingFiles = new List<string>();
-        foreach (var (gamePath, hash) in snapshotData.FileReplacements.ToList())
+        foreach (var (gamePath, hash) in snapshotData.FileReplacements.ToList()
+                     .WithProgress(progress, ReadProgressShare))
         {
             var existingFilePath = paths.FindAnyExistingHashedFilePath(hash);
             var hashedFilePath = existingFilePath ?? paths.GetPreferredHashedFilePath(hash, gamePath);
@@ -293,7 +299,7 @@ public class SnapshotFileService : ISnapshotFileService
         return capture.SnapshotPath;
     }
 
-    private SnapshotData? BuildSnapshotData(SnapshotCapture capture)
+    private SnapshotData? BuildSnapshotData(SnapshotCapture capture, Action<float> progress)
     {
         if (capture.UseLiveData)
         {
@@ -302,8 +308,9 @@ public class SnapshotFileService : ISnapshotFileService
 
             // Penumbra maps and actor state are frozen together; file enumeration and hashing remain on the worker.
             return capture.UseResourcePaths
-                ? _liveSnapshotDataBuilder.Build(capture.LiveState, capture.PenumbraPaths.ResourcePaths)
-                : _collectionSnapshotDataBuilder.Build(capture.LiveState, capture.PenumbraPaths.CollectionFiles);
+                ? _liveSnapshotDataBuilder.Build(capture.LiveState, capture.PenumbraPaths.ResourcePaths, progress)
+                : _collectionSnapshotDataBuilder.Build(capture.LiveState, capture.PenumbraPaths.CollectionFiles,
+                    progress);
         }
 
         return capture.MareData;
@@ -447,7 +454,8 @@ public class SnapshotFileService : ISnapshotFileService
         return mapChanged;
     }
 
-    private static void BackfillSnapshotDataFromPenumbra(SnapshotData snapshotData, PenumbraPathState penumbraPaths)
+    private static void BackfillSnapshotDataFromPenumbra(SnapshotData snapshotData, PenumbraPathState penumbraPaths,
+        Action<float> progress)
     {
         if (snapshotData.FileReplacements.Count == 0)
             return;
@@ -477,7 +485,7 @@ public class SnapshotFileService : ISnapshotFileService
         int mismatched = 0;
         int skippedVerify = 0;
 
-        foreach (var (gamePath, expectedHash) in snapshotData.FileReplacements.ToList())
+        foreach (var (gamePath, expectedHash) in snapshotData.FileReplacements.ToList().WithProgress(progress))
         {
             if (snapshotData.ResolvedPaths.ContainsKey(expectedHash))
                 continue;

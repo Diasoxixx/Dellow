@@ -41,7 +41,7 @@ public partial class MainWindow
                         return;
 
                     Notify.Info($"Starting PMP export for '{snapshotName}'...");
-                    _dellow.ExecuteBackgroundTask(async () =>
+                    _dellow.ExecuteTrackedTask("Exporting PMP", async task =>
                     {
                         var expandedPaths = PmpExportDependencyResolver.ExpandDependencies(
                             selectedPaths,
@@ -60,7 +60,7 @@ public partial class MainWindow
                         var filteredManip = await _snapshotChangedItemService
                             .FilterManipulationsAsync(manipBase, selectedKeys);
                         await _pmpExportManager.SnapshotToPMPAsync(snapshotPath, path, fileMapId,
-                            filteredFileMap, filteredFileSwaps, filteredManip, true);
+                            filteredFileMap, filteredFileSwaps, filteredManip, true, task.Report);
                     });
                 },
                 _dellow.Configuration.WorkingDirectory);

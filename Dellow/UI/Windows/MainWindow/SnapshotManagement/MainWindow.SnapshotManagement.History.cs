@@ -171,18 +171,19 @@ public partial class MainWindow
         var loadTooltip = isApplied
             ? "Currently applied to the selected actor. Click to reapply this entry."
             : "Load this entry";
+        if (_isSnapshotLoadInProgress)
+            loadTooltip = "Another entry is being loaded...";
+        var loadDisabled = !_isActorModifiable || _isSnapshotLoadInProgress;
         var loadClicked = false;
         if (isApplied)
         {
             // Check (not CheckCircle) stays inside the square icon button cleanly.
             using var appliedColor = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.HealerGreen);
-            loadClicked = UiHelpers.IconButton(FontAwesomeIcon.Check, loadTooltip, default,
-                !_isActorModifiable);
+            loadClicked = UiHelpers.IconButton(FontAwesomeIcon.Check, loadTooltip, default, loadDisabled);
         }
         else
         {
-            loadClicked = UiHelpers.IconButton(FontAwesomeIcon.Download, loadTooltip, default,
-                !_isActorModifiable);
+            loadClicked = UiHelpers.IconButton(FontAwesomeIcon.Download, loadTooltip, default, loadDisabled);
         }
 
         if (loadClicked)
@@ -193,14 +194,8 @@ public partial class MainWindow
                 var loadComponents = entry is CustomizeHistoryEntry
                     ? SnapshotLoadComponents.CustomizePlus
                     : SnapshotLoadComponents.All;
-                _snapshotApplicationService.LoadSnapshot(
-                    selectedActor,
-                    _objIdxSelected.Value,
-                    selectedSnapshot.FullName,
-                    entry as GlamourerHistoryEntry,
-                    entry as CustomizeHistoryEntry,
-                    loadComponents
-                );
+                LoadHistoryEntry(selectedActor, _objIdxSelected.Value, selectedSnapshot.FullName, entry,
+                    loadComponents);
             }
         }
         ImGui.SameLine();
@@ -254,8 +249,8 @@ public partial class MainWindow
                         var mapId = entry is GlamourerHistoryEntry
                             ? entry.FileMapId ?? _selectedSnapshotInfo?.CurrentFileMapId
                             : _selectedSnapshotInfo?.CurrentFileMapId;
-                        _dellow.ExecuteBackgroundTask(() =>
-                            _pmpExportManager.SnapshotToPMPAsync(snapshotPath, path, mapId));
+                        _dellow.ExecuteTrackedTask("Exporting PMP", task =>
+                            _pmpExportManager.SnapshotToPMPAsync(snapshotPath, path, mapId, task.Report));
                     },
                     _dellow.Configuration.WorkingDirectory);
             }
@@ -275,6 +270,30 @@ public partial class MainWindow
         var deleteTooltip = _historyDeleteInProgress ? "Another history entry is being deleted..." : "Delete Entry";
         if (UiHelpers.IconButton(FontAwesomeIcon.Trash, deleteTooltip, default, _historyDeleteInProgress))
             _historyEntryToDelete = entry;
+    }
+
+    private void LoadHistoryEntry(ICharacter actor, int objIdx, string snapshotPath, HistoryEntryBase entry,
+        SnapshotLoadComponents loadComponents)
+    {
+        _isSnapshotLoadInProgress = true;
+        _dellow.ExecuteTrackedTask("Loading snapshot", async _ =>
+        {
+            try
+            {
+                await _snapshotApplicationService.LoadSnapshotAsync(actor, objIdx, snapshotPath,
+                    entry as GlamourerHistoryEntry, entry as CustomizeHistoryEntry, loadComponents)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Notify.Error($"Could not load snapshot: {ex.Message}");
+                PluginLog.Error($"Failed to load snapshot '{snapshotPath}': {ex}");
+            }
+            finally
+            {
+                _dellow.QueueAction(() => _isSnapshotLoadInProgress = false);
+            }
+        });
     }
 
     private static bool IsHistoryEntryApplied(HistoryEntryBase entry, ActiveSnapshot? activeSnapshot,

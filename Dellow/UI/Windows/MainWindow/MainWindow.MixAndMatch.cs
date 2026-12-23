@@ -96,14 +96,14 @@ public partial class MainWindow
     {
         var workingDirectory = _dellow.Configuration.WorkingDirectory;
         _mixInProgress = true;
-        _dellow.ExecuteBackgroundTask(async () =>
+        _dellow.ExecuteTrackedTask("Mixing snapshots", async task =>
         {
             try
             {
                 SnapshotMixResult result;
                 using (_snapshotFileService.BlockChanges())
                     result = await SnapshotMixer.CreateAsync(workingDirectory, outfit.FullName, character.FullName,
-                        name).ConfigureAwait(false);
+                        name, task.Report).ConfigureAwait(false);
 
                 if (result.MissingFileCount > 0)
                     Notify.Warning(

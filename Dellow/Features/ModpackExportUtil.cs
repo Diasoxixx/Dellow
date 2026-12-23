@@ -11,7 +11,8 @@ public static class ModpackExportUtil
         string sourceFilesDirectory,
         Dictionary<string, string> filesDictionary,
         IReadOnlyDictionary<string, string>? resolvedFileMap = null,
-        bool useReadableArchivePaths = false)
+        bool useReadableArchivePaths = false,
+        Action<float>? progress = null)
     {
         var fileMap = resolvedFileMap ?? snapshotInfo.FileReplacements;
         if (fileMap.Count == 0)
@@ -21,14 +22,16 @@ public static class ModpackExportUtil
 
         if (useReadableArchivePaths)
         {
-            AddSnapshotFilesWithReadablePaths(archive, sourceFilesDirectory, fileMap, filesDictionary);
+            AddSnapshotFilesWithReadablePaths(archive, sourceFilesDirectory, fileMap, filesDictionary, progress);
             return;
         }
 
         var archivePathToHash = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var group in fileMap
                      .Where(kvp => !string.IsNullOrWhiteSpace(kvp.Key) && !string.IsNullOrWhiteSpace(kvp.Value))
-                     .GroupBy(kvp => kvp.Value, StringComparer.OrdinalIgnoreCase))
+                     .GroupBy(kvp => kvp.Value, StringComparer.OrdinalIgnoreCase)
+                     .ToArray()
+                     .WithProgress(progress))
         {
             var hash = group.Key;
             var gamePaths = group.Select(kvp => kvp.Key).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -77,11 +80,12 @@ public static class ModpackExportUtil
         ZipArchive archive,
         string sourceFilesDirectory,
         IReadOnlyDictionary<string, string> fileMap,
-        Dictionary<string, string> filesDictionary)
+        Dictionary<string, string> filesDictionary,
+        Action<float>? progress)
     {
         var archivePathToHash = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var (gamePath, hash) in fileMap)
+        foreach (var (gamePath, hash) in fileMap.WithProgress(progress))
         {
             if (string.IsNullOrWhiteSpace(gamePath) || string.IsNullOrWhiteSpace(hash))
                 continue;

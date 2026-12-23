@@ -14,9 +14,9 @@ public class PcpManager : IPcpManager
         _exportService = new PcpExportService();
     }
 
-    public void ImportPcp(string filePath)
+    public void ImportPcp(string filePath, Action<float>? progress = null)
     {
-        _importService.ImportPcp(filePath);
+        _importService.ImportPcp(filePath, progress);
     }
 
     public Task ExportPcp(
@@ -25,9 +25,10 @@ public class PcpManager : IPcpManager
         GlamourerHistoryEntry? selectedGlamourer,
         CustomizeHistoryEntry? selectedCustomize,
         string? playerNameOverride,
-        int? homeWorldIdOverride)
+        int? homeWorldIdOverride,
+        Action<float>? progress = null)
     {
         return _exportService.ExportPcp(snapshotPath, outputPath, selectedGlamourer, selectedCustomize,
-            playerNameOverride, homeWorldIdOverride);
+            playerNameOverride, homeWorldIdOverride, progress);
     }
 }

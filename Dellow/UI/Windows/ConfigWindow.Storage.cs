@@ -1,5 +1,6 @@
 using System.Threading;
 using Dalamud.Interface.Colors;
+using Dellow.Services;
 using Dellow.Services.SnapshotManager;
 
 namespace Dellow.UI.Windows;
@@ -9,8 +10,8 @@ public sealed partial class ConfigWindow
     internal const string DefaultBackupDirectoryName = ".dellow_backups";
 
     private IReadOnlyList<RecycledSnapshot>? _recycledSnapshots;
-    private string? _storageTask;
-    private volatile float _storageProgress;
+    private RunningTask? _storageTask;
+    private bool _isDeletingPermanently;
     private readonly CancellationTokenSource _storageCancellation = new();
 
     // Not right at the start, when the game is busy loading.
@@ -42,7 +43,7 @@ public sealed partial class ConfigWindow
         ImGui.Spacing();
 
         if (_storageTask != null)
-            ImGui.ProgressBar(_storageProgress, new Vector2(-1, 0), $"{_storageTask} {_storageProgress:P0}");
+            UiHelpers.DrawRunningTask(_storageTask);
         else
             DrawBackupButtons();
 
@@ -149,7 +150,7 @@ public sealed partial class ConfigWindow
         var workingDirectory = _configuration.WorkingDirectory;
         var backupDirectory = GetAutomaticBackupDirectory();
         var copies = _configuration.AutomaticBackupCopies;
-        RunStorageTask("Backing up...", "make the weekly backup", () =>
+        RunStorageTask("Backing up", "make the weekly backup", task =>
         {
             if (!SnapshotBackupService.IsAutomaticBackupDue(workingDirectory, backupDirectory, now))
                 return;
@@ -158,7 +159,7 @@ public sealed partial class ConfigWindow
             _nextAutomaticBackupCheckUtc = now + TimeSpan.FromDays(1);
             var count = SnapshotBackupService.Create(workingDirectory,
                 SnapshotBackupService.GetAutomaticBackupPath(backupDirectory, now),
-                _dellow.SnapshotFileService.BlockChanges, SetStorageProgress, _storageCancellation.Token);
+                _dellow.SnapshotFileService.BlockChanges, task.Report, _storageCancellation.Token);
             SnapshotBackupService.DeleteOldAutomaticBackups(backupDirectory, copies, now);
             Notify.Success($"Weekly backup finished. Backed up {count} snapshot(s).");
         });
@@ -167,10 +168,10 @@ public sealed partial class ConfigWindow
     private void CreateBackup(string path)
     {
         var workingDirectory = _configuration.WorkingDirectory;
-        RunStorageTask("Backing up...", "create the backup", () =>
+        RunStorageTask("Backing up", "create the backup", task =>
         {
             var count = SnapshotBackupService.Create(workingDirectory, path, _dellow.SnapshotFileService.BlockChanges,
-                SetStorageProgress, _storageCancellation.Token);
+                task.Report, _storageCancellation.Token);
             Notify.Success($"Backed up {count} snapshot(s).");
         });
     }
@@ -178,10 +179,10 @@ public sealed partial class ConfigWindow
     private void RestoreBackup(string path)
     {
         var workingDirectory = _configuration.WorkingDirectory;
-        RunStorageTask("Restoring...", "restore the backup", () =>
+        RunStorageTask("Restoring", "restore the backup", task =>
         {
             var result = SnapshotBackupService.Restore(workingDirectory, path,
-                _dellow.SnapshotFileService.BlockChanges, SetStorageProgress, _storageCancellation.Token);
+                _dellow.SnapshotFileService.BlockChanges, task.Report, _storageCancellation.Token);
             if (result.SkippedNames.Count > 0)
                 PluginLog.Information(
                     $"Skipped existing snapshots during restore: {string.Join(", ", result.SkippedNames)}");
@@ -193,10 +194,7 @@ public sealed partial class ConfigWindow
         });
     }
 
-    private void SetStorageProgress(float progress)
-        => _storageProgress = progress;
-
-    private void RunStorageTask(string label, string description, Action task)
+    private void RunStorageTask(string label, string description, Action<RunningTask> action)
     {
         // The file dialog stays usable while another task runs.
         if (_storageTask != null)
@@ -205,13 +203,11 @@ public sealed partial class ConfigWindow
             return;
         }
 
-        _storageTask = label;
-        _storageProgress = 0f;
-        _dellow.ExecuteBackgroundTask(() =>
+        _storageTask = _dellow.ExecuteTrackedTask(label, task =>
         {
             try
             {
-                task();
+                action(task);
             }
             catch (OperationCanceledException) when (_storageCancellation.IsCancellationRequested)
             {
@@ -271,7 +267,8 @@ public sealed partial class ConfigWindow
             Im.Text(daysLeft > 1 ? $"{daysLeft} days left" : "Last day");
 
             ImGui.TableNextColumn();
-            if (UiHelpers.IconButton(FontAwesomeIcon.Undo, "Restore this snapshot."))
+            if (UiHelpers.IconButton(FontAwesomeIcon.Undo, "Restore this snapshot.", default,
+                    _isDeletingPermanently))
                 ChangeRecycleBin("restore the snapshot", () =>
                 {
                     var restoredPath = SnapshotRecycleBin.Restore(_configuration.WorkingDirectory, entry);
@@ -282,13 +279,37 @@ public sealed partial class ConfigWindow
             ImGui.SameLine();
             if (UiHelpers.IconButton(FontAwesomeIcon.Trash,
                     "Delete permanently. This cannot be undone.\nHold Ctrl and click.", default,
-                    !ImGui.GetIO().KeyCtrl))
-                ChangeRecycleBin("delete the snapshot", () =>
-                {
-                    SnapshotRecycleBin.DeletePermanently(entry);
-                    Notify.Success($"Permanently deleted '{entry.Name}'.");
-                });
+                    _isDeletingPermanently || !ImGui.GetIO().KeyCtrl))
+                DeletePermanently(entry);
         }
+    }
+
+    private void DeletePermanently(RecycledSnapshot entry)
+    {
+        _isDeletingPermanently = true;
+        _dellow.ExecuteTrackedTask("Deleting snapshot", _ =>
+        {
+            try
+            {
+                SnapshotRecycleBin.DeletePermanently(entry);
+                Notify.Success($"Permanently deleted '{entry.Name}'.");
+            }
+            catch (Exception ex)
+            {
+                Notify.Error($"Could not delete the snapshot.\n{ex.Message}");
+                PluginLog.Error($"Could not delete the snapshot: {ex}");
+            }
+            finally
+            {
+                _dellow.QueueAction(() =>
+                {
+                    _isDeletingPermanently = false;
+                    _recycledSnapshots = null;
+                });
+            }
+
+            return Task.CompletedTask;
+        });
     }
 
     private void ChangeRecycleBin(string description, Action action)

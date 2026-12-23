@@ -2,7 +2,7 @@ namespace Dellow.Services.SnapshotManager;
 
 public interface ISnapshotFileService
 {
-    Task<string?> UpdateSnapshotAsync(ICharacter character, bool isLocalPlayer);
+    Task<string?> UpdateSnapshotAsync(ICharacter character, bool isLocalPlayer, Action<float>? progress = null);
 
     /// <summary> Waits until no snapshot is being saved and prevents it until disposed. Not for the main thread. </summary>
     IDisposable BlockChanges();

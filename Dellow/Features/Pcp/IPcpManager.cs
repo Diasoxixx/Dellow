@@ -2,7 +2,7 @@ namespace Dellow.Features.Pcp;
 
 public interface IPcpManager
 {
-    void ImportPcp(string filePath);
+    void ImportPcp(string filePath, Action<float>? progress = null);
 
     Task ExportPcp(
         string snapshotPath,
@@ -10,6 +10,7 @@ public interface IPcpManager
         GlamourerHistoryEntry? selectedGlamourer,
         CustomizeHistoryEntry? selectedCustomize,
         string? playerNameOverride,
-        int? homeWorldIdOverride
+        int? homeWorldIdOverride,
+        Action<float>? progress = null
     );
 }

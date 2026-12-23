@@ -105,6 +105,7 @@ public partial class MainWindow
         var saveButtonWidth = ImGui.GetContentRegionAvail().X - lockButtonSize.X - spacing;
         var saveButtonSize = new Vector2(saveButtonWidth, 0);
 
+        var saveButtonTopLeft = ImGui.GetCursorScreenPos();
         if (
             UiHelpers.ButtonEx(
                 buttonText,
@@ -124,13 +125,13 @@ public partial class MainWindow
                 var isLocalPlayer = Player.Object != null && charToSnap.Address == Player.Object.Address;
                 var actorDisplayName = GetActorDisplayName(charToSnap);
                 var picture = StartAutomaticPicture(charToSnap);
-                _isSnapshotCaptureInProgress = true;
                 Notify.Info($"Snapshotting {actorDisplayName} in the background...");
-                _dellow.ExecuteBackgroundTask(async () =>
+                _snapshotSaveTask = _dellow.ExecuteTrackedTask("Saving snapshot", async task =>
                 {
                     try
                     {
-                        var updatedSnapshotPath = await _snapshotFileService.UpdateSnapshotAsync(charToSnap, isLocalPlayer);
+                        var updatedSnapshotPath = await _snapshotFileService.UpdateSnapshotAsync(charToSnap, isLocalPlayer,
+                            task.Report);
                         if (picture != null && updatedSnapshotPath != null)
                         {
                             await SaveAutomaticPictureAsync(updatedSnapshotPath, picture).ConfigureAwait(false);
@@ -139,7 +140,7 @@ public partial class MainWindow
 
                         _dellow.QueueAction(() =>
                         {
-                            _isSnapshotCaptureInProgress = false;
+                            _snapshotSaveTask = null;
                             if (updatedSnapshotPath != null)
                                 _dellow.InvokeSnapshotsUpdated();
                         });
@@ -149,7 +150,7 @@ public partial class MainWindow
                         PluginLog.Error($"Failed to capture snapshot for {actorDisplayName}: {ex}");
                         _dellow.QueueAction(() =>
                         {
-                            _isSnapshotCaptureInProgress = false;
+                            _snapshotSaveTask = null;
                             Notify.Error($"Failed to snapshot {actorDisplayName}.\n{ex.Message}");
                         });
                     }
@@ -161,6 +162,10 @@ public partial class MainWindow
                 });
             }
         }
+
+        if (_snapshotSaveTask != null)
+            UiHelpers.DrawLoadingCircle(saveButtonTopLeft + ImGui.GetStyle().FramePadding,
+                ImGui.GetTextLineHeight(), _snapshotSaveTask.Progress);
 
         ImGui.SameLine(0, spacing);
         if (UiHelpers.IconButton(lockIcon, lockTooltip, lockButtonSize, isLockDisabled))
