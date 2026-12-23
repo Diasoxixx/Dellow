@@ -17,7 +17,7 @@ public sealed partial class SnapshotChangedItemService
     {
         var result = new Dictionary<EquipSlot, WornItem>();
         foreach (var (slot, item) in await FindEquippedItemsAsync(glamourerBase64))
-            result.TryAdd(slot, new WornItem(item.PrimaryId, item.Variant, item.Name));
+            result.TryAdd(slot, new WornItem(item.PrimaryId, item.Variant, item.Name, item.SecondaryId));
         return result;
     }
 

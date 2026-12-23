@@ -247,7 +247,7 @@ public sealed class RacialModelDeformer
         return result;
     }
 
-    private static List<(string Bone, float Weight)>[] ReadWeights(MdlFile model, MeshStruct mesh,
+    internal static List<(string Bone, float Weight)>[] ReadWeights(MdlFile model, MeshStruct mesh,
         MdlStructs.VertexElement[] elements, int lod)
     {
         var result = new List<(string, float)>[mesh.VertexCount];

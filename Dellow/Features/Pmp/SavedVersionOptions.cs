@@ -15,7 +15,7 @@ public sealed class SavedVersionOptions(PmpExportPlan plan, IReadOnlyDictionary<
 
     private sealed record Save(string Name, SnapshotPaths Paths, bool IsExported, Dictionary<string, string> Files);
 
-    private sealed record Item(PrimaryId Id, EquipSlot Slot, Dictionary<string, string> Files)
+    private sealed record Item(GearModel Gear, Dictionary<string, string> Files)
     {
         public readonly List<(string Name, Dictionary<string, string> Files)> Versions = [];
     }
@@ -32,11 +32,11 @@ public sealed class SavedVersionOptions(PmpExportPlan plan, IReadOnlyDictionary<
             .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var used = items.Values.SelectMany(files => files).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        var claimed = plan.ClaimedPaths.Select(InstalledModOptions.ParseGear).ToHashSet();
+        var claimed = plan.ClaimedPaths.Select(ParseItem).ToHashSet();
         shared.UnionWith(plan.ClaimedPaths);
 
         var exported = items.Where(item => !claimed.Contains(item.Key))
-            .Select(item => new Item(item.Key.Id, item.Key.Slot, item.Value.Where(path => !shared.Contains(path))
+            .Select(item => new Item(item.Key, item.Value.Where(path => !shared.Contains(path))
                 .ToDictionary(path => path, path => plan.Files[path], StringComparer.OrdinalIgnoreCase)))
             .Where(item => item.Files.Count > 0).ToArray();
         if (exported.Length == 0)
@@ -69,7 +69,7 @@ public sealed class SavedVersionOptions(PmpExportPlan plan, IReadOnlyDictionary<
         if (item.Versions.Count >= MaximumVersionCount)
             return;
 
-        var ownPaths = save.Files.Keys.Where(path => InstalledModOptions.ParseGear(path) == (item.Id, item.Slot)).ToArray();
+        var ownPaths = save.Files.Keys.Where(path => ParseItem(path) == item.Gear).ToArray();
         if (ownPaths.Length == 0
             || (ownPaths.All(path => IsSame(item.Files, path, save.Files[path]))
                 && item.Files.All(file => IsSame(save.Files, file.Key, file.Value))))
@@ -82,10 +82,10 @@ public sealed class SavedVersionOptions(PmpExportPlan plan, IReadOnlyDictionary<
         // Only what the item can use, since reading all models of all saves would take long.
         var candidates = save.Files.Where(file => item.Files.ContainsKey(file.Key)
                                                   || (!used.Contains(file.Key) && !IsCharacterFile(file.Key)
-                                                                               && (InstalledModOptions.ParseGear(file.Key) is not { } gear
-                                                                                   || gear == (item.Id, item.Slot))))
+                                                                               && (ParseItem(file.Key) is not { } gear
+                                                                                   || gear == item.Gear)))
             .ToDictionary(file => file.Key, file => file.Value, StringComparer.OrdinalIgnoreCase);
-        if (!FindItems(candidates, save.Paths.FilesDirectory).TryGetValue((item.Id, item.Slot), out var paths))
+        if (!FindItems(candidates, save.Paths.FilesDirectory).TryGetValue(item.Gear, out var paths))
             return;
 
         var files = paths.Where(path => !shared.Contains(path))
@@ -123,7 +123,7 @@ public sealed class SavedVersionOptions(PmpExportPlan plan, IReadOnlyDictionary<
         plan.Groups.Add(new JObject
         {
             ["Version"] = 0,
-            ["Name"] = $"{PmpToggleBuilder.GetItemName(worn, item.Id, item.Slot)} - Saved Versions",
+            ["Name"] = $"{item.Gear.GetName(worn)} - Saved Versions",
             ["Description"] = "Other versions of this item that Dellow found in your snapshots.",
             ["Priority"] = 0,
             ["Type"] = "Single",
@@ -143,12 +143,16 @@ public sealed class SavedVersionOptions(PmpExportPlan plan, IReadOnlyDictionary<
             };
     }
 
+    // A pair of weapons shares its materials, so it only has versions as a whole.
+    private static GearModel? ParseItem(string path)
+        => GearModel.Parse(path)?.GetPartOwner();
+
     /// <summary> All items, with the files that belong to them and everything that these use. </summary>
-    private static Dictionary<(PrimaryId Id, EquipSlot Slot), HashSet<string>> FindItems(
+    private static Dictionary<GearModel, HashSet<string>> FindItems(
         IReadOnlyDictionary<string, string> files, string filesDirectory)
     {
         var graph = PmpFileDependencyGraph.Build(files, filesDirectory);
-        return files.Keys.Select(path => (Path: path, Item: InstalledModOptions.ParseGear(path)))
+        return files.Keys.Select(path => (Path: path, Item: ParseItem(path)))
             .Where(file => file.Item != null).GroupBy(file => file.Item!.Value, file => file.Path)
             .ToDictionary(group => group.Key, group => graph.ExpandDependencies(group)
                 .Where(path => files.ContainsKey(path) && !IsCharacterFile(path)).ToHashSet(StringComparer.OrdinalIgnoreCase));
