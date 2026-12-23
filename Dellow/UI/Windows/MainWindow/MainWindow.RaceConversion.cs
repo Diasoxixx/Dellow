@@ -19,7 +19,9 @@ public partial class MainWindow
     private (SubRace Clan, bool Female)? _raceSource;
     private bool _raceUseWearer;
     private bool _raceHair = true;
-    private bool _raceOutfit = true;
+    private bool _raceTail = true;
+    private bool _raceGear = true;
+    private bool _raceAccessories = true;
     private string _raceName = string.Empty;
 
     private void DrawRaceButton()
@@ -29,7 +31,7 @@ public partial class MainWindow
             ? "Converting the snapshot..."
             : disabled
                 ? "Select a snapshot to convert it to another race"
-                : "Convert to another race: make the modded hair and gear of this snapshot show on another race, such as Au Ra.";
+                : "Convert to another race: make the modded hair, tail and gear of this snapshot show on another race, such as Au Ra.";
         if (UiHelpers.IconButton(FontAwesomeIcon.PeopleArrows, tooltip, default, disabled))
             _openRacePopup = true;
     }
@@ -66,16 +68,13 @@ public partial class MainWindow
             _raceUseWearer = true;
 
         if (_raceUseWearer)
-        {
             _raceWearerCombo.Draw("##RaceWearer", "Select a Snapshot...", width);
-            ImGui.Checkbox("Hair", ref _raceHair);
-            ImGui.SameLine();
-            ImGui.Checkbox("Outfit and accessories", ref _raceOutfit);
-        }
         else
-        {
             DrawRaceSelection(width);
-        }
+
+        ImGui.Spacing();
+        Im.Text("What to convert"u8);
+        DrawRaceParts();
 
         ImGui.Spacing();
         Im.Text("Name of the new snapshot"u8);
@@ -85,7 +84,10 @@ public partial class MainWindow
         ImGui.Spacing();
         using (ImRaii.TextWrapPos(ImGui.GetCursorPosX() + width))
             Im.TextWrapped(
-                "Uses the newest state of the snapshot and does not change it. Faces, ears, horns and tails are not converted. Small gaps or clipping are possible, most of all around horns and between genders.");
+                (_raceUseWearer
+                    ? "The character keeps their own version of what is not selected."
+                    : "What is not selected stays as it is, so mods made only for the old race do not show there.")
+                + " Uses the newest state of the snapshot and does not change it. Faces, ears and horns are not converted. Small gaps or clipping are possible, most of all around horns and between genders.");
         ImGui.Separator();
 
         var problem = GetRaceProblem(source);
@@ -119,6 +121,41 @@ public partial class MainWindow
             _raceFemale = false;
     }
 
+    private void DrawRaceParts()
+    {
+        ImGui.Checkbox("Hair", ref _raceHair);
+        ImGui.SameLine();
+        var tailProblem = GetTailProblem();
+        using (ImRaii.Disabled(tailProblem != null))
+        {
+            var tail = _raceTail && tailProblem == null;
+            if (ImGui.Checkbox("Tail", ref tail))
+                _raceTail = tail;
+        }
+
+        if (tailProblem != null && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip(tailProblem);
+        ImGui.SameLine();
+        ImGui.Checkbox("Gear", ref _raceGear);
+        ImGui.SameLine();
+        ImGui.Checkbox("Accessories", ref _raceAccessories);
+    }
+
+    private string? GetTailProblem()
+    {
+        if (_raceSource is { } source && !SnapshotRaceConverter.HasTail(source.Clan))
+            return "The character of this snapshot has no tail.";
+        return !_raceUseWearer && !SnapshotRaceConverter.HasTail(_raceClan)
+            ? "Only Miqo'te, Au Ra and Hrothgar can have a tail."
+            : null;
+    }
+
+    private RaceConversionParts GetRaceParts()
+        => (_raceHair ? RaceConversionParts.Hair : RaceConversionParts.None)
+           | (_raceTail && GetTailProblem() == null ? RaceConversionParts.Tail : RaceConversionParts.None)
+           | (_raceGear ? RaceConversionParts.Gear : RaceConversionParts.None)
+           | (_raceAccessories ? RaceConversionParts.Accessories : RaceConversionParts.None);
+
     private static string GetClanName(SubRace clan)
         => $"{clan.ToRace().ToName()} ({clan.ToName()})";
 
@@ -137,10 +174,10 @@ public partial class MainWindow
     {
         if (source == null || _raceSource is not { } race)
             return "This snapshot has no complete Glamourer look.";
+        if (GetRaceParts() == RaceConversionParts.None)
+            return "Select what to convert first.";
         if (_raceUseWearer)
         {
-            if (!_raceHair && !_raceOutfit)
-                return "Select what the character should get first.";
             if (_raceWearerCombo.Selection == null)
                 return "Select the snapshot of the character first.";
             if (_raceWearerCombo.Selection.Value.FullName == source.FullName)
@@ -159,7 +196,7 @@ public partial class MainWindow
     {
         var workingDirectory = _dellow.Configuration.WorkingDirectory;
         var options = new RaceConversionOptions(_raceClan, _raceFemale,
-            _raceUseWearer ? _raceWearerCombo.Selection!.Value.FullName : null, _raceHair, _raceOutfit);
+            _raceUseWearer ? _raceWearerCombo.Selection!.Value.FullName : null, GetRaceParts());
         _raceConversionInProgress = true;
         _dellow.ExecuteTrackedTask("Converting race", async task =>
         {

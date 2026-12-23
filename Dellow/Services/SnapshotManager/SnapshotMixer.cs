@@ -16,6 +16,7 @@ public static partial class SnapshotMixer
 {
     // The parts of a Glamourer design that belong to the outfit. Materials are the advanced dyes of the equipment.
     private static readonly string[] OutfitDesignKeys = ["Equipment", "Bonus", "Materials"];
+    private static readonly string[] AccessoryDesignKeys = ["Ears", "Neck", "Wrists", "RFinger", "LFinger"];
 
     private enum PathOwner
     {
@@ -209,6 +210,89 @@ public static partial class SnapshotMixer
                    CustomizeData = entry.CustomizeData
                };
     }
+
+    /// <summary>
+    /// A look whose outfit has the gear of one look and the accessories of another. Everything else, including weapons,
+    /// goes with the gear.
+    /// </summary>
+    internal static Look MixAccessories(Look gear, Look accessories)
+    {
+        var design = (JObject)gear.Design.DeepClone();
+        ReplaceAccessories("Equipment", key => AccessoryDesignKeys.Contains(key));
+        ReplaceAccessories("Materials", IsAccessoryMaterial);
+
+        var manipulations = new MetaDictionary();
+        foreach (var (look, isAccessory) in new[] { (gear, false), (accessories, true) })
+        {
+            foreach (var (id, entry) in look.Manipulations.Imc)
+                if (id.ObjectType is ObjectType.Accessory == isAccessory)
+                    manipulations.TryAdd(id, entry);
+            foreach (var (id, entry) in look.Manipulations.Eqdp)
+                if (id.Slot.IsAccessory() == isAccessory)
+                    manipulations.TryAdd(id, entry);
+            foreach (var (id, entry) in look.Manipulations.Shp)
+                if (IsAccessorySlot(id.Slot) == isAccessory)
+                    manipulations.TryAdd(id, entry);
+            foreach (var (id, entry) in look.Manipulations.Atr)
+                if (IsAccessorySlot(id.Slot) == isAccessory)
+                    manipulations.TryAdd(id, entry);
+        }
+
+        foreach (var (id, entry) in gear.Manipulations.Eqp)
+            manipulations.TryAdd(id, entry);
+        foreach (var (id, entry) in gear.Manipulations.Est)
+            manipulations.TryAdd(id, entry);
+        foreach (var (id, entry) in gear.Manipulations.Gmp)
+            manipulations.TryAdd(id, entry);
+        foreach (var (id, entry) in gear.Manipulations.Rsp)
+            manipulations.TryAdd(id, entry);
+        foreach (var (id, entry) in gear.Manipulations.Atch)
+            manipulations.TryAdd(id, entry);
+        foreach (var id in gear.Manipulations.GlobalEqp)
+            manipulations.TryAdd(id);
+
+        return gear with
+        {
+            Design = design,
+            Files = MixAccessoryPaths(gear.Files, accessories.Files, gear.Swaps),
+            Swaps = MixAccessoryPaths(gear.Swaps, accessories.Swaps, gear.Files),
+            Manipulations = manipulations
+        };
+
+        void ReplaceAccessories(string section, Func<string, bool> isAccessory)
+        {
+            if (design[section] is not JObject target)
+                design[section] = target = [];
+            foreach (var property in target.Properties().Where(property => isAccessory(property.Name)).ToArray())
+                property.Remove();
+            foreach (var property in (accessories.Design[section] as JObject)?.Properties() ?? [])
+                if (isAccessory(property.Name))
+                    target[property.Name] = property.Value.DeepClone();
+        }
+    }
+
+    private static Dictionary<string, string> MixAccessoryPaths(Dictionary<string, string> gear,
+        Dictionary<string, string> accessories, Dictionary<string, string> otherGearPaths)
+    {
+        var result = gear.Where(item => !IsAccessoryPath(item.Key)).ToDictionary(StringComparer.OrdinalIgnoreCase);
+        foreach (var (path, value) in accessories)
+            // Accessories can also use textures from anywhere else, which must not change the gear.
+            if (IsAccessoryPath(path)
+                || (path.EndsWith(".tex", StringComparison.OrdinalIgnoreCase) && !otherGearPaths.ContainsKey(path)))
+                result.TryAdd(path, value);
+        return result;
+
+        static bool IsAccessoryPath(string path)
+            => path.StartsWith("chara/accessory/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary> The keys of advanced dyes are hexadecimal numbers with the slot in the third byte. </summary>
+    private static bool IsAccessoryMaterial(string key)
+        => uint.TryParse(key, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var value)
+           && ((value >> 16) & 0xFF) is >= 5 and <= 9;
+
+    internal static bool IsAccessorySlot(HumanSlot slot)
+        => slot is HumanSlot.Ears or HumanSlot.Neck or HumanSlot.Wrists or HumanSlot.RFinger or HumanSlot.LFinger;
 
     internal static JObject MixDesigns(JObject outfit, JObject character)
     {
