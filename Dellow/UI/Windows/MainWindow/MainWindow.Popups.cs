@@ -8,6 +8,7 @@ public partial class MainWindow
     private void HandlePopups()
     {
         DrawMixPopup();
+        DrawRacePopup();
 
         if (_historyEntryToDelete != null)
         {

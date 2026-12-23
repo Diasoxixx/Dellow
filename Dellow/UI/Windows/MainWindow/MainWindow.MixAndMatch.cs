@@ -77,20 +77,25 @@ public partial class MainWindow
 
     private string? GetMixProblem(Snapshot? outfit, Snapshot? character)
     {
-        var name = _mixName.Trim();
         if (outfit == null || character == null)
             return "Select both snapshots first.";
         if (outfit.FullName == character.FullName)
             return "Select two different snapshots.";
+        return GetNewSnapshotNameProblem(_mixName);
+    }
+
+    private string? GetNewSnapshotNameProblem(string name)
+    {
+        name = name.Trim();
         if (name.Length == 0)
             return "Enter a name first.";
         if (name != PathSanitizer.SanitizeFileSystemName(name, string.Empty))
             return "The name contains characters that are not allowed in file names.";
-        return Array.Exists(_snapshotList, item => string.Equals(item.Value.Name, name,
-            StringComparison.OrdinalIgnoreCase))
-            ? "A snapshot with this name already exists."
-            : null;
+        return IsSnapshotNameTaken(name) ? "A snapshot with this name already exists." : null;
     }
+
+    private bool IsSnapshotNameTaken(string name)
+        => Array.Exists(_snapshotList, item => string.Equals(item.Value.Name, name, StringComparison.OrdinalIgnoreCase));
 
     private void CreateMix(Snapshot outfit, Snapshot character, string name)
     {

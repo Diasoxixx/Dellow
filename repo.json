@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798039134,
-    "Changelog": "Copy an outfit in GPose: select the actor that wears it, press Copy Outfit To... and choose your character or another actor.",
+    "Changelog": "Convert a snapshot to another race: modded hair and gear that only show on one race, such as Miqo'te, are reshaped to show on Au Ra or any other race.",
     "DownloadCount": 22
   }
 ]

@@ -1,0 +1,111 @@
+using System.Buffers.Binary;
+using Lumina.Excel.Sheets;
+using Penumbra.GameData.Data;
+using Penumbra.GameData.Enums;
+using Penumbra.GameData.Files;
+using Penumbra.GameData.Structs;
+using Penumbra.Meta.Manipulations;
+
+namespace Dellow.Services.RaceConversion;
+
+/// <summary> What the unmodded game knows about the models of each race. </summary>
+public sealed class GameRaceData(Func<string, byte[]?> readFile, Func<SubRace, bool, IReadOnlyCollection<ushort>> getHairstyles)
+{
+    private readonly Dictionary<string, byte[]> _tables = [];
+
+    public static GameRaceData FromGame()
+        => new(path => Svc.Data.FileExists(path) ? Svc.Data.GetFile(path)?.Data : null, ReadHairstyles);
+
+    public byte[]? ReadFile(string gamePath)
+        => readFile(gamePath);
+
+    public bool FileExists(string gamePath)
+        => readFile(gamePath) != null;
+
+    public PbdFile ReadDeformers()
+        => new(ReadTable(GamePaths.Pbd.Path));
+
+    /// <summary> The hairstyles that can be picked for a clan. Empty if they could not be read. </summary>
+    public IReadOnlyCollection<ushort> GetHairstyles(SubRace clan, bool female)
+        => getHairstyles(clan, female);
+
+    /// <summary> Whether a race has its own model for a piece of gear. </summary>
+    public EqdpEntryInternal GetEqdp(EqdpIdentifier identifier)
+    {
+        var folder = identifier.Slot.IsAccessory() ? "accessorydeformerparameter" : "equipmentdeformerparameter";
+        ReadOnlySpan<byte> data = ReadTable($"chara/xls/charadb/{folder}/c{identifier.GenderRace.ToRaceCode()}.eqdp");
+
+        // Two bytes that identify the file, the size and number of blocks, the offset of each block, and the entries.
+        const int headerSize = 6;
+        const ushort collapsedBlock = ushort.MaxValue;
+        var blockSize = ReadUInt16(data, 2);
+        var blockCount = ReadUInt16(data, 4);
+        var block = identifier.SetId.Id / blockSize;
+        if (block >= blockCount)
+            return default;
+
+        var offset = ReadUInt16(data, headerSize + block * 2);
+        if (offset == collapsedBlock)
+            return default;
+
+        var entry = ReadUInt16(data, headerSize + (blockCount + offset + identifier.SetId.Id % blockSize) * 2);
+        return new EqdpEntryInternal((EqdpEntry)entry, identifier.Slot);
+    }
+
+    /// <summary> The extra skeleton that a race uses for a hairstyle or a piece of gear. </summary>
+    public EstEntry GetEst(EstIdentifier identifier)
+    {
+        ReadOnlySpan<byte> data = ReadTable(identifier.Slot switch
+        {
+            EstType.Hair => "chara/xls/charadb/hairskeletontemplate.est",
+            EstType.Face => "chara/xls/charadb/faceskeletontemplate.est",
+            EstType.Head => "chara/xls/charadb/extra_met.est",
+            EstType.Body => "chara/xls/charadb/extra_top.est",
+            _ => throw new ArgumentOutOfRangeException(nameof(identifier))
+        });
+
+        // The number of entries, then the id and race of each entry, then the skeleton of each entry.
+        var count = BinaryPrimitives.ReadInt32LittleEndian(data);
+        for (var i = 0; i < count; ++i)
+            if (ReadUInt16(data, 4 + i * 4) == identifier.SetId.Id
+                && ReadUInt16(data, 6 + i * 4) == (ushort)identifier.GenderRace)
+                return new EstEntry(ReadUInt16(data, 4 + count * 4 + i * 2));
+
+        return EstEntry.Zero;
+    }
+
+    private byte[] ReadTable(string gamePath)
+    {
+        if (!_tables.TryGetValue(gamePath, out var data))
+            _tables[gamePath] = data = readFile(gamePath)
+                                       ?? throw new FileNotFoundException($"The game file '{gamePath}' could not be read.");
+        return data;
+    }
+
+    private static ushort ReadUInt16(ReadOnlySpan<byte> data, int offset)
+        => BinaryPrimitives.ReadUInt16LittleEndian(data[offset..]);
+
+    private static IReadOnlyCollection<ushort> ReadHairstyles(SubRace clan, bool female)
+    {
+        var result = new SortedSet<ushort>();
+        var options = Svc.Data.GetExcelSheet<CharaMakeCustomize>();
+        const uint hairstyleIndex = 6;
+        foreach (var row in Svc.Data.GetExcelSheet<HairMakeType>())
+        {
+            if (row.Tribe.RowId != (uint)clan || row.Gender != (female ? 1 : 0))
+                continue;
+
+            foreach (var menu in row.CharaMakeStruct)
+            {
+                if (menu.Customize != hairstyleIndex)
+                    continue;
+
+                foreach (var id in menu.SubMenuParam.Take(menu.SubMenuNum))
+                    if (options.GetRowOrDefault(id) is { FeatureID: > 0 } option)
+                        result.Add(option.FeatureID);
+            }
+        }
+
+        return result;
+    }
+}

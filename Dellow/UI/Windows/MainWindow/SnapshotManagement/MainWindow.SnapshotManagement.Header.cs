@@ -19,7 +19,7 @@ public partial class MainWindow
         }
         else
         {
-            var iconBarWidth = (ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X) * 6;
+            var iconBarWidth = (ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X) * 7;
             var comboWidth =
                 ImGui.GetContentRegionAvail().X - iconBarWidth - ImGui.GetStyle().ItemSpacing.X;
 
@@ -54,6 +54,9 @@ public partial class MainWindow
 
             ImGui.SameLine();
             DrawMixButton();
+
+            ImGui.SameLine();
+            DrawRaceButton();
 
             ImGui.SameLine();
             if (UiHelpers.IconButton(FontAwesomeIcon.Users,

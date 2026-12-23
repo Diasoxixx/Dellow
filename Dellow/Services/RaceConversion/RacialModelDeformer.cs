@@ -1,0 +1,379 @@
+using System.Buffers.Binary;
+using Lumina.Data.Parsing;
+using Penumbra.GameData.Data;
+using Penumbra.GameData.Enums;
+using Penumbra.GameData.Files;
+using MeshStruct = Penumbra.GameData.Files.ModelStructs.MeshStruct;
+
+namespace Dellow.Services.RaceConversion;
+
+/// <summary>
+/// Reshapes models from one race to another. The game does the same when a race wears gear that was made for the race
+/// it is derived from. Its matrices only lead from a race to the ones derived from it, so this goes back to the closest
+/// common ancestor first, and from there to the new race.
+/// </summary>
+public sealed class RacialModelDeformer
+{
+    private const byte UnusedLod = 255;
+
+    private sealed record Step(IReadOnlyDictionary<string, TransformMatrix> Matrices, bool Invert);
+
+    private sealed record MeshData(MeshStruct Mesh, int Lod, MdlStructs.VertexElement[] Elements,
+        MdlStructs.VertexElement Position, Vector3[] Positions, List<(string Bone, float Weight)>[] Weights);
+
+    private readonly List<Step> _steps = [];
+
+    public RacialModelDeformer(PbdFile deformers, GenderRace from, GenderRace to)
+    {
+        var fromPath = GetPathToRoot(deformers, from);
+        var toPath = GetPathToRoot(deformers, to);
+        var ancestor = fromPath.First(toPath.Contains);
+
+        foreach (var race in fromPath.TakeWhile(race => race != ancestor))
+            AddStep(deformers, race, true);
+        foreach (var race in toPath.TakeWhile(race => race != ancestor).Reverse())
+            AddStep(deformers, race, false);
+    }
+
+    /// <summary> Changes the shape of the model in place. </summary>
+    /// <param name="model"> The model to change. </param>
+    /// <param name="defaultBone"> The bone to follow for parts that are not connected to any bone the game can deform. </param>
+    public void Apply(MdlFile model, string defaultBone)
+    {
+        if (_steps.Count == 0)
+            return;
+
+        var meshes = new List<MeshData>();
+        var handled = new HashSet<uint>();
+        for (var i = 0; i < model.Meshes.Length; ++i)
+        {
+            var mesh = model.Meshes[i];
+            var lod = FindLod(model, i);
+            if (lod != UnusedLod && mesh.VertexCount > 0 && handled.Add(model.VertexOffset[lod] + mesh.VertexBufferOffset1))
+                meshes.Add(ReadMesh(model, i, lod));
+        }
+
+        // Shared by all meshes, so that parts that belong together do not come apart.
+        var bones = ResolveBones(meshes, defaultBone);
+        var bounds = new Bounds();
+        foreach (var mesh in meshes)
+            DeformMesh(model, mesh, bones, defaultBone, bounds);
+
+        if (bounds.IsEmpty)
+            return;
+
+        // Only ever made larger, since models may leave room for shapes and physics on purpose.
+        bounds.Extend(ref model.BoundingBoxes);
+        bounds.Extend(ref model.ModelBoundingBoxes);
+        model.Radius = Math.Max(model.Radius, bounds.Radius);
+    }
+
+    private static List<GenderRace> GetPathToRoot(PbdFile deformers, GenderRace race)
+    {
+        var result = new List<GenderRace>();
+        for (var deformer = deformers[race];; deformer = deformers.GetParent(deformer))
+        {
+            result.Add(deformer.GenderRace);
+            if (deformers.RacialTree[deformer.TreeEntryIndex].ParentIndex < 0)
+                return result;
+        }
+    }
+
+    private void AddStep(PbdFile deformers, GenderRace race, bool invert)
+    {
+        var deformer = deformers[race].RacialDeformer;
+        if (!deformer.IsEmpty)
+            _steps.Add(new Step(deformer.DeformMatrices, invert));
+    }
+
+    private static int FindLod(MdlFile model, int meshIndex)
+    {
+        for (var i = 0; i < model.LodCount; ++i)
+        {
+            var lod = model.Lods[i];
+            if (Contains(lod.MeshIndex, lod.MeshCount) || Contains(lod.WaterMeshIndex, lod.WaterMeshCount)
+                                                       || Contains(lod.ShadowMeshIndex, lod.ShadowMeshCount)
+                                                       || Contains(lod.VerticalFogMeshIndex, lod.VerticalFogMeshCount))
+                return i;
+            if (i >= model.ExtraLods.Length)
+                continue;
+
+            var extra = model.ExtraLods[i];
+            if (Contains(extra.LightShaftMeshIndex, extra.LightShaftMeshCount)
+                || Contains(extra.GlassMeshIndex, extra.GlassMeshCount)
+                || Contains(extra.MaterialChangeMeshIndex, extra.MaterialChangeMeshCount)
+                || Contains(extra.CrestChangeMeshIndex, extra.CrestChangeMeshCount))
+                return i;
+        }
+
+        return UnusedLod;
+
+        bool Contains(int start, int count)
+            => meshIndex >= start && meshIndex < start + count;
+    }
+
+    private static MeshData ReadMesh(MdlFile model, int meshIndex, int lod)
+    {
+        var mesh = model.Meshes[meshIndex];
+        var elements = model.VertexDeclarations[meshIndex].VertexElements;
+        var position = Find(elements, MdlFile.VertexUsage.Position)
+                       ?? throw new InvalidDataException("The model has a mesh without positions.");
+        if ((MdlFile.VertexType)position.Type is not (MdlFile.VertexType.Single3 or MdlFile.VertexType.Single4
+            or MdlFile.VertexType.Half4))
+            throw new InvalidDataException($"The model stores its positions in an unknown way ({position.Type}).");
+
+        var positions = new Vector3[mesh.VertexCount];
+        for (var i = 0; i < positions.Length; ++i)
+            positions[i] = ReadVector(LocateElement(model, mesh, lod, position, i), position.Type).AsVector3();
+        return new MeshData(mesh, lod, elements, position, positions, ReadWeights(model, mesh, elements, lod));
+    }
+
+    private void DeformMesh(MdlFile model, MeshData data, Dictionary<string, string> bones, string defaultBone,
+        Bounds bounds)
+    {
+        var (mesh, lod, elements, position, positions, weights) = data;
+        var directions = elements.Where(element => (MdlFile.VertexUsage)element.Usage
+            is MdlFile.VertexUsage.Normal or MdlFile.VertexUsage.Tangent1 or MdlFile.VertexUsage.Tangent2).ToArray();
+
+        for (var i = 0; i < positions.Length; ++i)
+        {
+            var matrix = Blend(weights[i], bones, defaultBone);
+            var moved = matrix * positions[i];
+            WriteVector(Locate(position, i), position.Type, new Vector4(moved, 1f), true);
+            bounds.Add(moved);
+
+            foreach (var element in directions)
+            {
+                var span = Locate(element, i);
+                // Empty bytes mean that the model has no value here.
+                if (!TryReadDirection(span, element.Type, out var value)
+                    || ((MdlFile.VertexType)element.Type == MdlFile.VertexType.NByte4 && span[..4].IndexOfAnyExcept((byte)0) < 0))
+                    continue;
+
+                var direction = value.AsVector3();
+                if (direction.LengthSquared() < 1e-6f)
+                    continue;
+
+                var turned = (MdlFile.VertexUsage)element.Usage == MdlFile.VertexUsage.Normal
+                    ? TransformNormal(matrix, direction)
+                    : matrix * new Vector4(direction, 0f);
+                if (turned.LengthSquared() > 1e-12f)
+                    WriteVector(span, element.Type, new Vector4(Vector3.Normalize(turned), value.W), false);
+            }
+        }
+
+        return;
+
+        Span<byte> Locate(MdlStructs.VertexElement element, int vertex)
+            => LocateElement(model, mesh, lod, element, vertex);
+    }
+
+    private static Span<byte> LocateElement(MdlFile model, MeshStruct mesh, int lod,
+        MdlStructs.VertexElement element, int vertex)
+        => model.RemainingData.AsSpan(checked((int)(model.VertexOffset[lod] + mesh.VertexBufferOffset(element.Stream))
+                                              + vertex * mesh.VertexBufferStride(element.Stream) + element.Offset));
+
+    private static MdlStructs.VertexElement? Find(MdlStructs.VertexElement[] elements, MdlFile.VertexUsage usage)
+    {
+        foreach (var element in elements)
+            if (element.Usage == (byte)usage && element.UsageIndex == 0)
+                return element;
+        return null;
+    }
+
+    private static List<(string Bone, float Weight)>[] ReadWeights(MdlFile model, MeshStruct mesh,
+        MdlStructs.VertexElement[] elements, int lod)
+    {
+        var result = new List<(string, float)>[mesh.VertexCount];
+        var weightElement = Find(elements, MdlFile.VertexUsage.BlendWeights);
+        var indexElement = Find(elements, MdlFile.VertexUsage.BlendIndices);
+        var table = mesh.BoneTableIndex < model.BoneTables.Length ? model.BoneTables[mesh.BoneTableIndex].BoneIndex : null;
+        for (var i = 0; i < result.Length; ++i)
+        {
+            result[i] = [];
+            if (weightElement is not { } weight || indexElement is not { } index || table == null)
+                continue;
+
+            // The 16 bit types hold eight bytes here, for meshes with up to eight bones per vertex.
+            var count = (MdlFile.VertexType)weight.Type switch
+            {
+                MdlFile.VertexType.UByte4 or MdlFile.VertexType.NByte4 => 4,
+                MdlFile.VertexType.UShort4 => 8,
+                _ => throw new InvalidDataException($"The model stores its weights in an unknown way ({weight.Type}).")
+            };
+            count = Math.Min(count, (MdlFile.VertexType)index.Type == MdlFile.VertexType.UShort4 ? 8 : 4);
+            var weightData = LocateElement(model, mesh, lod, weight, i);
+            var indexData = LocateElement(model, mesh, lod, index, i);
+            for (var j = 0; j < count; ++j)
+                if (weightData[j] > 0 && indexData[j] < table.Length && table[indexData[j]] < model.Bones.Length)
+                    result[i].Add((model.Bones[table[indexData[j]]], weightData[j] / 255f));
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// The game has no matrices for the extra bones of hair, skirts and body mods. It moves them with the closest parent
+    /// that has one. Parents are not part of the model, so this uses the bone that the extra one shares most vertices with.
+    /// </summary>
+    private Dictionary<string, string> ResolveBones(IReadOnlyList<MeshData> meshes, string defaultBone)
+    {
+        var positions = meshes.SelectMany(mesh => mesh.Positions).ToArray();
+        var weights = meshes.SelectMany(mesh => mesh.Weights).ToArray();
+        var shared = new Dictionary<string, Dictionary<string, float>>();
+        foreach (var vertex in weights)
+            foreach (var (bone, weight) in vertex)
+            {
+                if (!shared.TryGetValue(bone, out var others))
+                    shared[bone] = others = [];
+                foreach (var (other, otherWeight) in vertex)
+                    if (other != bone)
+                        others[other] = others.GetValueOrDefault(other) + Math.Min(weight, otherWeight);
+            }
+
+        var result = shared.Keys.Where(IsKnown).ToDictionary(bone => bone, bone => bone);
+        var open = shared.Keys.Where(bone => !result.ContainsKey(bone)).ToHashSet();
+        while (open.Count > 0)
+        {
+            var next = open
+                .SelectMany(bone => shared[bone].Where(other => result.ContainsKey(other.Key))
+                    .Select(other => (Bone: bone, Other: other.Key, Weight: other.Value)))
+                .OrderByDescending(item => item.Weight)
+                .FirstOrDefault();
+            if (next.Bone == null)
+                break;
+
+            result[next.Bone] = result[next.Other];
+            open.Remove(next.Bone);
+        }
+
+        // Loose parts, such as a hanging charm, follow what is closest to them.
+        var anchors = Enumerable.Range(0, weights.Length)
+            .Where(i => weights[i].Count > 0 && weights[i].All(item => result.ContainsKey(item.Bone)))
+            .Select(i => (Position: positions[i], Bone: result[weights[i].MaxBy(item => item.Weight).Bone]))
+            .ToArray();
+        foreach (var bone in open)
+        {
+            var own = Enumerable.Range(0, weights.Length).Where(i => weights[i].Any(item => item.Bone == bone))
+                .Select(i => positions[i]).ToArray();
+            var center = own.Aggregate(Vector3.Zero, (sum, item) => sum + item) / own.Length;
+            result[bone] = anchors.Length == 0
+                ? defaultBone
+                : anchors.MinBy(item => Vector3.DistanceSquared(item.Position, center)).Bone;
+        }
+
+        return result;
+    }
+
+    private bool IsKnown(string bone)
+        => _steps.All(step => step.Matrices.ContainsKey(bone));
+
+    private TransformMatrix Blend(List<(string Bone, float Weight)> weights, Dictionary<string, string> bones,
+        string defaultBone)
+    {
+        var total = weights.Sum(item => item.Weight);
+        var result = TransformMatrix.Identity;
+        foreach (var step in _steps)
+        {
+            var matrix = TransformMatrix.Zero;
+            foreach (var (bone, weight) in weights)
+                matrix += Get(step, bone, bones[bone]) * (weight / total);
+            if (weights.Count == 0)
+                matrix = Get(step, defaultBone, defaultBone);
+
+            if (step.Invert && !matrix.TryInvert(out matrix))
+                matrix = TransformMatrix.Identity;
+            result = result.Append(matrix);
+        }
+
+        return result;
+
+        static TransformMatrix Get(Step step, string bone, string substitute)
+            => step.Matrices.TryGetValue(bone, out var matrix) || step.Matrices.TryGetValue(substitute, out matrix)
+                ? matrix
+                : TransformMatrix.Identity;
+    }
+
+    /// <summary> Normals have to stay perpendicular to the surface, which the plain matrix does not ensure. </summary>
+    private static Vector3 TransformNormal(in TransformMatrix matrix, Vector3 normal)
+        => Vector3.Cross(matrix.YColumn, matrix.ZColumn) * normal.X
+           + Vector3.Cross(matrix.ZColumn, matrix.XColumn) * normal.Y
+           + Vector3.Cross(matrix.XColumn, matrix.YColumn) * normal.Z;
+
+    private static bool TryReadDirection(ReadOnlySpan<byte> data, byte type, out Vector4 value)
+    {
+        value = default;
+        if ((MdlFile.VertexType)type is not (MdlFile.VertexType.Single3 or MdlFile.VertexType.Single4
+            or MdlFile.VertexType.Half4 or MdlFile.VertexType.NByte4))
+            return false;
+
+        value = ReadVector(data, type);
+        return true;
+    }
+
+    private static Vector4 ReadVector(ReadOnlySpan<byte> data, byte type)
+        => (MdlFile.VertexType)type switch
+        {
+            MdlFile.VertexType.Single3 => new Vector4(ReadSingle(data, 0), ReadSingle(data, 1), ReadSingle(data, 2), 0f),
+            MdlFile.VertexType.Single4 => new Vector4(ReadSingle(data, 0), ReadSingle(data, 1), ReadSingle(data, 2),
+                ReadSingle(data, 3)),
+            MdlFile.VertexType.Half4 => new Vector4(ReadHalf(data, 0), ReadHalf(data, 1), ReadHalf(data, 2),
+                ReadHalf(data, 3)),
+            // Directions in bytes use 0 to 1 for -1 to 1.
+            MdlFile.VertexType.NByte4 => new Vector4(data[0], data[1], data[2], data[3]) / 255f * 2f - Vector4.One,
+            _ => throw new ArgumentOutOfRangeException(nameof(type), type, null)
+        };
+
+    private static void WriteVector(Span<byte> data, byte type, Vector4 value, bool keepFourth)
+    {
+        switch ((MdlFile.VertexType)type)
+        {
+            case MdlFile.VertexType.Single3:
+            case MdlFile.VertexType.Single4:
+                for (var i = 0; i < 3; ++i)
+                    BinaryPrimitives.WriteSingleLittleEndian(data[(i * 4)..], value[i]);
+                break;
+            case MdlFile.VertexType.Half4:
+                for (var i = 0; i < 3; ++i)
+                    BinaryPrimitives.WriteHalfLittleEndian(data[(i * 2)..], (Half)value[i]);
+                break;
+            case MdlFile.VertexType.NByte4 when !keepFourth:
+                for (var i = 0; i < 3; ++i)
+                    data[i] = (byte)Math.Clamp(MathF.Round((value[i] + 1f) / 2f * 255f), 0f, 255f);
+                break;
+        }
+    }
+
+    private static float ReadSingle(ReadOnlySpan<byte> data, int index)
+        => BinaryPrimitives.ReadSingleLittleEndian(data[(index * 4)..]);
+
+    private static float ReadHalf(ReadOnlySpan<byte> data, int index)
+        => (float)BinaryPrimitives.ReadHalfLittleEndian(data[(index * 2)..]);
+
+    private sealed class Bounds
+    {
+        private Vector3 _min = new(float.MaxValue);
+        private Vector3 _max = new(float.MinValue);
+
+        public bool IsEmpty
+            => _min.X > _max.X;
+
+        public float Radius
+            => Vector3.Max(Vector3.Abs(_min), Vector3.Abs(_max)).Length();
+
+        public void Add(Vector3 position)
+        {
+            _min = Vector3.Min(_min, position);
+            _max = Vector3.Max(_max, position);
+        }
+
+        public void Extend(ref MdlStructs.BoundingBoxStruct box)
+        {
+            for (var i = 0; i < 3; ++i)
+            {
+                box.Min[i] = Math.Min(box.Min[i], _min[i]);
+                box.Max[i] = Math.Max(box.Max[i], _max[i]);
+            }
+        }
+    }
+}
