@@ -1,5 +1,7 @@
 using Dellow.Common;
 using Dellow.Services.RaceConversion;
+using Dalamud.Interface.Textures;
+using Luna;
 using Penumbra.GameData.Enums;
 
 namespace Dellow.UI.Windows;
@@ -23,6 +25,14 @@ public partial class MainWindow
     private bool _raceGear = true;
     private bool _raceAccessories = true;
     private string _raceName = string.Empty;
+    private (SubRace Clan, bool Female)? _raceWearer;
+    private RaceSlots? _raceSlots;
+    private ushort? _raceHairSlot;
+    private ushort? _raceTailSlot;
+
+    /// <summary> What the converted hair and tail can replace on a race. </summary>
+    private sealed record RaceSlots((SubRace Clan, bool Female) Race, IReadOnlyList<ushort> Hairstyles,
+        IReadOnlyDictionary<ushort, uint> HairIcons, IReadOnlyList<ushort> Tails);
 
     private void DrawRaceButton()
     {
@@ -47,6 +57,8 @@ public partial class MainWindow
                 : null;
             _raceFemale = _raceSource?.Female ?? false;
             _raceWearerCombo.SetSelection(null);
+            _raceHairSlot = null;
+            _raceTailSlot = null;
             _raceName = GetFreeRaceName();
             ImGui.OpenPopup(RacePopupId);
         }
@@ -75,6 +87,7 @@ public partial class MainWindow
         ImGui.Spacing();
         Im.Text("What to convert"u8);
         DrawRaceParts();
+        DrawRaceSlots(width);
 
         ImGui.Spacing();
         Im.Text("Name of the new snapshot"u8);
@@ -141,11 +154,128 @@ public partial class MainWindow
         ImGui.Checkbox("Accessories", ref _raceAccessories);
     }
 
+    private void DrawRaceSlots(float width)
+    {
+        var hair = _raceHair;
+        var tail = _raceTail && GetTailProblem() == null;
+        if (!hair && !tail)
+            return;
+
+        ImGui.Spacing();
+        if (GetRaceSlots() is not { } slots)
+        {
+            Im.Text("Select the character to choose what to replace."u8);
+            return;
+        }
+
+        Im.Text("What to replace on the new race"u8);
+        if (hair)
+            DrawSlotCombo("Hairstyle", slots.Hairstyles, slots.HairIcons, ref _raceHairSlot, width);
+        if (tail && slots.Tails.Count > 0)
+            DrawSlotCombo("Tail", slots.Tails, null, ref _raceTailSlot, width);
+    }
+
+    private static void DrawSlotCombo(string name, IReadOnlyList<ushort> slots, IReadOnlyDictionary<ushort, uint>? icons,
+        ref ushort? selected, float width)
+    {
+        // Another race may not have the one that was selected before.
+        if (selected is { } value && !slots.Contains(value))
+            selected = null;
+
+        ImGui.SetNextItemWidth(width);
+        using var combo = ImRaii.Combo($"##RaceSlot{name}", GetLabel(selected), ImGuiComboFlags.HeightLarge);
+        if (!combo)
+            return;
+
+        if (ImGui.Selectable(GetLabel(null), selected == null))
+            selected = null;
+        foreach (var slot in slots)
+        {
+            var size = icons == null ? 0f : 48f * ImGuiHelpers.GlobalScale;
+            var topLeft = ImGui.GetCursorScreenPos();
+            if (ImGui.Selectable(icons == null ? GetLabel(slot) : $"##{slot}", slot == selected,
+                    ImGuiSelectableFlags.None, new Vector2(0, size)))
+                selected = slot;
+            if (icons == null || !ImGui.IsItemVisible())
+                continue;
+
+            if (icons.TryGetValue(slot, out var icon)
+                && Svc.Texture.TryGetFromGameIcon(new GameIconLookup(icon), out var shared)
+                && shared.GetWrapOrDefault() is { } texture)
+                UiHelpers.DrawImageFitted(texture, topLeft, new Vector2(size));
+            ImGui.GetWindowDrawList().AddText(
+                topLeft + new Vector2(size + ImGui.GetStyle().ItemInnerSpacing.X * 2,
+                    (size - ImGui.GetTextLineHeight()) / 2f),
+                ImGui.GetColorU32(ImGuiCol.Text), GetLabel(slot));
+        }
+
+        return;
+
+        string GetLabel(ushort? slot)
+            => slot is { } id ? $"{name} {id}" : $"{name}: automatic";
+    }
+
+    private RaceSlots? GetRaceSlots()
+    {
+        if ((_raceUseWearer ? _raceWearer : (_raceClan, _raceFemale)) is not { } race)
+            return null;
+        if (_raceSlots?.Race == race)
+            return _raceSlots;
+
+        try
+        {
+            var game = GameRaceData.FromGame();
+            _raceSlots = new RaceSlots(race, SnapshotRaceConverter.GetHairSlots(game, race.Clan, race.Female),
+                GameRaceData.ReadHairstyleIcons(race.Clan, race.Female),
+                SnapshotRaceConverter.GetTailSlots(game, race.Clan, race.Female));
+        }
+        catch (Exception ex)
+        {
+            // The automatic choice still works, and trying again for every frame would not help.
+            PluginLog.Warning($"Could not read the hairstyles and tails of {race.Clan}: {ex}");
+            _raceSlots = new RaceSlots(race, [], new Dictionary<ushort, uint>(), []);
+        }
+
+        return _raceSlots;
+    }
+
+    private void OnRaceWearerChanged(IFileSystemData<Snapshot>? old, IFileSystemData<Snapshot>? selection)
+    {
+        _raceWearer = null;
+        if (selection == null)
+            return;
+
+        var path = SnapshotPaths.From(selection.Value.FullName).GlamourerHistoryFile;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var history = await JsonUtil.DeserializeStateAsync<GlamourerHistory>(path).ConfigureAwait(false);
+                if (history?.Entries.LastOrDefault() is not { } entry
+                    || !SnapshotRaceConverter.TryGetRace(entry.GlamourerString, out var clan, out var female))
+                    return;
+
+                _dellow.QueueAction(() =>
+                {
+                    if (ReferenceEquals(_raceWearerCombo.Selection, selection))
+                        _raceWearer = (clan, female);
+                });
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Warning($"Could not read the race of '{path}': {ex}");
+            }
+        });
+    }
+
+    private static ushort? GetSelectedSlot(ushort? slot, IReadOnlyList<ushort>? slots)
+        => slot is { } value && slots?.Contains(value) == true ? slot : null;
+
     private string? GetTailProblem()
     {
         if (_raceSource is { } source && !SnapshotRaceConverter.HasTail(source.Clan))
             return "The character of this snapshot has no tail.";
-        return !_raceUseWearer && !SnapshotRaceConverter.HasTail(_raceClan)
+        return (_raceUseWearer ? _raceWearer?.Clan : _raceClan) is { } clan && !SnapshotRaceConverter.HasTail(clan)
             ? "Only Miqo'te, Au Ra and Hrothgar can have a tail."
             : null;
     }
@@ -195,8 +325,10 @@ public partial class MainWindow
     private void ConvertRace(Snapshot source, string name)
     {
         var workingDirectory = _dellow.Configuration.WorkingDirectory;
+        var slots = GetRaceSlots();
         var options = new RaceConversionOptions(_raceClan, _raceFemale,
-            _raceUseWearer ? _raceWearerCombo.Selection!.Value.FullName : null, GetRaceParts());
+            _raceUseWearer ? _raceWearerCombo.Selection!.Value.FullName : null, GetRaceParts(),
+            GetSelectedSlot(_raceHairSlot, slots?.Hairstyles), GetSelectedSlot(_raceTailSlot, slots?.Tails));
         _raceConversionInProgress = true;
         _dellow.ExecuteTrackedTask("Converting race", async task =>
         {

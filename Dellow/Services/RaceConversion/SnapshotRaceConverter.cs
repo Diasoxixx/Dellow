@@ -14,7 +14,10 @@ namespace Dellow.Services.RaceConversion;
 /// <param name="Female"> The gender to convert to. Ignored if there is a wearer. </param>
 /// <param name="WearerPath"> A snapshot of the character that gets the look, or null for a new face. </param>
 /// <param name="Parts"> What to convert. The rest stays as the wearer has it, or as the game shows it on a new face. </param>
-public sealed record RaceConversionOptions(SubRace Clan, bool Female, string? WearerPath, RaceConversionParts Parts);
+/// <param name="HairSlot"> The hairstyle of the new race that the hair replaces, or null to pick one automatically. </param>
+/// <param name="TailSlot"> The tail of the new race that the tail replaces, or null to pick one automatically. </param>
+public sealed record RaceConversionOptions(SubRace Clan, bool Female, string? WearerPath, RaceConversionParts Parts,
+    ushort? HairSlot = null, ushort? TailSlot = null);
 
 [Flags]
 public enum RaceConversionParts
@@ -39,6 +42,8 @@ public sealed record RaceConversionResult(int MissingFileCount, int ReshapedCoun
 /// </summary>
 public sealed partial class SnapshotRaceConverter
 {
+    private const int MaximumTailCount = 8;
+
     private readonly GameRaceData _game;
     private readonly Look _source;
     private readonly GenderRace _from;
@@ -111,11 +116,11 @@ public sealed partial class SnapshotRaceConverter
         if (wearer == null || (options.Parts & RaceConversionParts.Outfit) != 0)
             converter.ConvertSkin();
         if (options.Parts.HasFlag(RaceConversionParts.Hair))
-            converter.ConvertHair(clan, female, wearer != null);
+            converter.ConvertHair(clan, female, wearer != null, options.HairSlot);
         else if (wearer == null)
             converter.PickHairstyle(clan, female);
         if (options.Parts.HasFlag(RaceConversionParts.Tail))
-            converter.ConvertTail(clan, wearer != null);
+            converter.ConvertTail(clan, female, wearer != null, options.TailSlot);
 
         if (!GlamourerDesignUtil.TryEncodeDesignJson(converter._design, out var design))
             throw new InvalidDataException("The converted Glamourer look could not be saved.");
@@ -293,11 +298,13 @@ public sealed partial class SnapshotRaceConverter
         WriteCustomize(customize, CustomizeIndex.Hairstyle, (byte)id.Id);
     }
 
-    private void ConvertHair(SubRace clan, bool female, bool hasWearer)
+    private void ConvertHair(SubRace clan, bool female, bool hasWearer, ushort? slot)
     {
         var sourceCustomize = (JObject)_source.Design["Customize"]!;
         var sourceId = new PrimaryId(ReadCustomize(sourceCustomize, CustomizeIndex.Hairstyle));
-        var id = FindHairstyle(clan, female, sourceId);
+        var id = slot is { } value && GetHairSlots(_game, clan, female).Contains(value)
+            ? new PrimaryId(value)
+            : FindHairstyle(clan, female, sourceId);
         var path = GetHairModelPath(_from, sourceId);
         // The wearer keeps their own hair if this fails, but a new face needs one that exists.
         if (!TryConvertOrRestore(path, () => ReshapeHair(sourceId, id, path, hasWearer)) && hasWearer)
@@ -306,11 +313,11 @@ public sealed partial class SnapshotRaceConverter
         var customize = (JObject)_design["Customize"]!;
         WriteCustomize(customize, CustomizeIndex.Hairstyle, (byte)id.Id);
         foreach (var index in new[] { CustomizeIndex.Highlights, CustomizeIndex.HairColor, CustomizeIndex.HighlightsColor })
-            if (sourceCustomize[index.ToString()] is { } value)
-                customize[index.ToString()] = value.DeepClone();
+            if (sourceCustomize[index.ToString()] is { } color)
+                customize[index.ToString()] = color.DeepClone();
         foreach (var key in new[] { "HairDiffuse", "HairSpecular", "HairHighlight" })
-            if (_design["Parameters"] is JObject parameters && _source.Design["Parameters"]?[key] is { } value)
-                parameters[key] = value.DeepClone();
+            if (_design["Parameters"] is JObject parameters && _source.Design["Parameters"]?[key] is { } color)
+                parameters[key] = color.DeepClone();
     }
 
     private void ReshapeHair(PrimaryId sourceId, PrimaryId id, string path, bool hasWearer)
@@ -362,15 +369,30 @@ public sealed partial class SnapshotRaceConverter
         => id.Id is > 100 and <= 200 && MaterialHandling.GetGameGenderRace(_from, id)
             == MaterialHandling.GetGameGenderRace(_to, id);
 
+    /// <summary> The hairstyles of a race that a converted one can replace. </summary>
+    public static IReadOnlyList<ushort> GetHairSlots(GameRaceData game, SubRace clan, bool female)
+        => game.GetHairstyles(clan, female)
+            .Where(id => id <= byte.MaxValue
+                         && game.FileExists(GetHairModelPath(GetGenderRace(clan, female), new PrimaryId(id))))
+            .ToArray();
+
+    /// <summary> The tails of a race that a converted one can replace. </summary>
+    public static IReadOnlyList<ushort> GetTailSlots(GameRaceData game, SubRace clan, bool female)
+        => HasTail(clan)
+            ? Enumerable.Range(1, MaximumTailCount).Select(id => (ushort)id)
+                .Where(id => GetTailIds((byte)id).Any(tail
+                    => game.FileExists(GetTailModelPath(GetGenderRace(clan, female), tail))))
+                .ToArray()
+            : [];
+
     /// <summary> Glamourer replaces hairstyles that the race cannot pick, so the converted one has to take the place of one that it can. </summary>
     private PrimaryId FindHairstyle(SubRace clan, bool female, PrimaryId sourceId)
     {
-        var options = _game.GetHairstyles(clan, female)
-            .Where(id => _game.FileExists(GetHairModelPath(_to, new PrimaryId(id)))).ToArray();
+        var options = GetHairSlots(_game, clan, female);
         if (options.Contains(sourceId.Id)
-            || (options.Length == 0 && _game.FileExists(GetHairModelPath(_to, sourceId))))
+            || (options.Count == 0 && _game.FileExists(GetHairModelPath(_to, sourceId))))
             return sourceId;
-        return new PrimaryId(options.Length == 0 ? (ushort)1 : options.Min());
+        return new PrimaryId(options.Count == 0 ? (ushort)1 : options.Min());
     }
 
     /// <param name="materials"> The new names that are already in use, and the files that they show. </param>
@@ -411,7 +433,7 @@ public sealed partial class SnapshotRaceConverter
         return newName;
     }
 
-    private void ConvertTail(SubRace clan, bool hasWearer)
+    private void ConvertTail(SubRace clan, bool female, bool hasWearer, ushort? slot)
     {
         var sourceClan = GetClan(_source.Design).Clan;
         if (!HasTail(sourceClan))
@@ -424,15 +446,20 @@ public sealed partial class SnapshotRaceConverter
 
         var sourceId = FindSourceTail(sourceClan);
         var path = GetTailModelPath(_from, sourceId);
-        var ids = GetTailIds(ReadCustomize((JObject)_design["Customize"]!, CustomizeIndex.TailShape))
+        var customize = (JObject)_design["Customize"]!;
+        var shape = slot is { } value && GetTailSlots(_game, clan, female).Contains(value)
+            ? (byte)value
+            : ReadCustomize(customize, CustomizeIndex.TailShape);
+        var ids = GetTailIds(shape)
             .Where(id => _game.FileExists(GetTailModelPath(_to, id))).ToArray();
-        TryConvertOrRestore(path, () =>
-        {
-            if (ids.Length == 0)
-                throw new FileNotFoundException("The new race does not have this tail.");
-            foreach (var id in ids)
-                ReshapeTail(sourceId, id, path, hasWearer);
-        });
+        if (TryConvertOrRestore(path, () =>
+            {
+                if (ids.Length == 0)
+                    throw new FileNotFoundException("The new race does not have this tail.");
+                foreach (var id in ids)
+                    ReshapeTail(sourceId, id, path, hasWearer);
+            }))
+            WriteCustomize(customize, CustomizeIndex.TailShape, shape);
     }
 
     private void ReshapeTail(PrimaryId sourceId, PrimaryId id, string path, bool hasWearer)

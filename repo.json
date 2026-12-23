@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798043735,
-    "Changelog": "Converting to another race now also works for tails (Miqo'te, Au Ra and Hrothgar), and you choose what to convert: hair, tail, gear or accessories.",
+    "Changelog": "When converting to another race, you can now choose which hairstyle and tail of the new race the converted ones replace.",
     "DownloadCount": 29
   }
 ]
