@@ -1,4 +1,5 @@
 using Dellow.Common;
+using Dellow.Services.RaceConversion;
 using Dellow.Services.SnapshotManager;
 
 namespace Dellow.UI.Windows;
@@ -107,8 +108,8 @@ public partial class MainWindow
             {
                 SnapshotMixResult result;
                 using (_snapshotFileService.BlockChanges())
-                    result = await SnapshotMixer.CreateAsync(workingDirectory, outfit.FullName, character.FullName,
-                        name, task.Report).ConfigureAwait(false);
+                    result = await SnapshotMixer.CreateAsync(GameRaceData.FromGame(), workingDirectory,
+                        outfit.FullName, character.FullName, name, task.Report).ConfigureAwait(false);
 
                 if (result.MissingFileCount > 0)
                     Notify.Warning(

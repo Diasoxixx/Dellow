@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Dellow.Services.RaceConversion;
 using Newtonsoft.Json.Linq;
 using Penumbra.GameData.Enums;
 using Penumbra.Meta.Manipulations;
@@ -39,8 +40,8 @@ public static partial class SnapshotMixer
         MetaDictionary Manipulations,
         CustomizeHistoryEntry? CustomizePlus);
 
-    public static async Task<SnapshotMixResult> CreateAsync(string workingDirectory, string outfitPath,
-        string characterPath, string name, Action<float>? progress = null)
+    public static async Task<SnapshotMixResult> CreateAsync(GameRaceData game, string workingDirectory,
+        string outfitPath, string characterPath, string name, Action<float>? progress = null)
     {
         var outfit = await ReadLookAsync(outfitPath).ConfigureAwait(false);
         var character = await ReadLookAsync(characterPath).ConfigureAwait(false);
@@ -51,11 +52,16 @@ public static partial class SnapshotMixer
         var swaps = MixPaths(outfit.Swaps, character.Swaps, character.Files);
         var manipulations = MixManipulations(outfit.Manipulations, character.Manipulations);
 
+        var newFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        var textures = new LookTextures(outfit, files, swaps, newFiles, game.ReadFile, game.FileExists);
+        foreach (var isAccessory in new[] { false, true })
+            textures.KeepOutfit(isAccessory);
+        textures.KeepBody(character);
+
         var description =
             $"Outfit from {Path.GetFileName(outfitPath)}, character from {Path.GetFileName(characterPath)}";
         return WriteSnapshot(workingDirectory, name, description, design, files, swaps, manipulations,
-            character.CustomizePlus, [outfit.Paths, character.Paths],
-            new Dictionary<string, byte[]>(), progress);
+            character.CustomizePlus, [outfit.Paths, character.Paths], newFiles, progress);
     }
 
     /// <summary> Creates a snapshot from parts of others. </summary>
@@ -285,10 +291,18 @@ public static partial class SnapshotMixer
                 || (path.EndsWith(".tex", StringComparison.OrdinalIgnoreCase) && !otherGearPaths.ContainsKey(path)))
                 result.TryAdd(path, value);
         return result;
-
-        static bool IsAccessoryPath(string path)
-            => path.StartsWith("chara/accessory/", StringComparison.OrdinalIgnoreCase);
     }
+
+    private static bool IsAccessoryPath(string path)
+        => path.StartsWith("chara/accessory/", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsSharedBodyMaterial(string path)
+        => path.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase) && HumanBodyPathRegex().IsMatch(path)
+                                                                      && GetOwner(path) == PathOwner.Shared;
+
+    internal static bool IsOutfitMaterial(string path, bool isAccessory)
+        => path.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase) && OutfitPathRegex().IsMatch(path)
+                                                                      && IsAccessoryPath(path) == isAccessory;
 
     /// <summary> The keys of advanced dyes are hexadecimal numbers with the slot in the third byte. </summary>
     private static bool IsAccessoryMaterial(string key)
@@ -336,7 +350,8 @@ public static partial class SnapshotMixer
         if (HumanBodyPathRegex().IsMatch(gamePath))
             return VanillaBodyFileRegex().IsMatch(gamePath) ? PathOwner.Character : PathOwner.Shared;
         if (gamePath.StartsWith("chara/human/", StringComparison.OrdinalIgnoreCase)
-            || gamePath.StartsWith("chara/action/", StringComparison.OrdinalIgnoreCase))
+            || gamePath.StartsWith("chara/action/", StringComparison.OrdinalIgnoreCase)
+            || FaceTexturePathRegex().IsMatch(gamePath))
             return PathOwner.Character;
 
         return gamePath.StartsWith("chara/", StringComparison.OrdinalIgnoreCase)
@@ -418,6 +433,10 @@ public static partial class SnapshotMixer
     [GeneratedRegex(@"^chara/(equipment|accessory|weapon|monster|demihuman)/|^chara/human/c\d{4}/skeleton/(met|top)/",
         RegexOptions.IgnoreCase)]
     private static partial Regex OutfitPathRegex();
+
+    // Eyes and face paint are the same files for every race.
+    [GeneratedRegex("^chara/common/texture/(eye|decal_face)/", RegexOptions.IgnoreCase)]
+    private static partial Regex FaceTexturePathRegex();
 
     [GeneratedRegex(@"^chara/human/c\d{4}/obj/body/", RegexOptions.IgnoreCase)]
     private static partial Regex HumanBodyPathRegex();

@@ -51,7 +51,6 @@ public sealed partial class SnapshotRaceConverter
     private readonly Look _source;
     private readonly GenderRace _from;
     private readonly GenderRace _to;
-    private readonly bool _hasWearer;
     private readonly RacialModelDeformer _deformer;
 
     private readonly JObject _design;
@@ -78,7 +77,6 @@ public sealed partial class SnapshotRaceConverter
                 "Both looks already have the same race and gender. Use mix and match to combine them.");
 
         _deformer = new RacialModelDeformer(game.ReadDeformers(), _from, _to);
-        _hasWearer = wearer != null;
         if (wearer == null)
         {
             _design = (JObject)source.Design.DeepClone();
@@ -99,6 +97,9 @@ public sealed partial class SnapshotRaceConverter
             _files = SnapshotMixer.MixPaths(outfit.Files, wearer.Files, wearer.Swaps);
             _swaps = SnapshotMixer.MixPaths(outfit.Swaps, wearer.Swaps, wearer.Files);
             _manipulations = SnapshotMixer.MixManipulations(outfit.Manipulations, wearer.Manipulations);
+            foreach (var (part, isAccessory) in new[] { (RaceConversionParts.Gear, false), (RaceConversionParts.Accessories, true) })
+                GetTextures(parts.HasFlag(part) ? source : wearer).KeepOutfit(isAccessory);
+            GetTextures(source).KeepBody(wearer);
         }
         else
         {
@@ -579,104 +580,16 @@ public sealed partial class SnapshotRaceConverter
         materials[newName] = source;
         foreach (var target in getTargets(newName))
             CopyPath(target, source);
-        if (Read(source) is not { } data)
-            return newName;
-
-        MtrlFile material;
-        try
-        {
-            material = new MtrlFile(data);
-        }
-        catch (Exception ex)
-        {
-            // The game may still read it, so it stays as it is.
-            PluginLog.Warning($"Could not read the textures of '{source}': {ex}");
-            return newName;
-        }
-
-        ShowShader(material.ShaderPackage.Name);
-        var isChanged = false;
-        for (var i = 0; i < material.Textures.Length; ++i)
-        {
-            if (ShowTexture(material.Textures[i]) is not { } path)
-                continue;
-
-            material.Textures[i].Path = path;
-            material.Textures[i].DX11 = false;
-            isChanged = true;
-        }
-
-        if (isChanged)
-        {
-            var hash = AddNewFile(material.Write());
-            foreach (var target in getTargets(newName))
-            {
-                _files[target] = hash;
-                _swaps.Remove(target);
-            }
-        }
-
+        GetTextures(_source).Keep(source, getTargets(newName).ToArray());
         return newName;
     }
+
+    private LookTextures GetTextures(Look look)
+        => new(look, _files, _swaps, _newFiles, _game.ReadFile, _game.FileExists);
 
     /// <summary> Models name most materials relative to their own folder, but some mods use the full path. </summary>
     private static bool IsFullPath(string materialName)
         => materialName.StartsWith("chara/", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary> Makes sure that a material shows the same texture as on the source. </summary>
-    /// <returns> The path that the material has to use instead, or null if it can keep its own. </returns>
-    private string? ShowTexture(MtrlFile.Texture texture)
-    {
-        GamePaths.Tex.HandleDx11Path(texture, out var path);
-        if (!_hasWearer)
-        {
-            CopyPath(path, path);
-            CopyPath(texture.Path, texture.Path);
-            return null;
-        }
-
-        if (!IsAvailable(path))
-            path = texture.Path;
-        if (!IsAvailable(path))
-            return null;
-
-        // Mods and the game share textures between materials. If the wearer shows another one at the same path, both have
-        // to stay, because the other materials of the wearer may need theirs.
-        var isUsed = _files.ContainsKey(path) || _swaps.ContainsKey(path);
-        if (_source.Files.TryGetValue(path, out var hash))
-        {
-            if (_files.GetValueOrDefault(path) == hash)
-                return null;
-            if (!isUsed && !_game.FileExists(path))
-            {
-                _files[path] = hash;
-                return null;
-            }
-
-            path = $"chara/dellow/{hash[..Math.Min(hash.Length, 16)]}/{Path.GetFileName(path)}";
-            _files[path] = hash;
-            return path;
-        }
-
-        var original = _source.Swaps.GetValueOrDefault(path, path);
-        if (_swaps.GetValueOrDefault(path, path) == original && !_files.ContainsKey(path))
-            return null;
-
-        path = $"chara/dellow/{original}";
-        _swaps[path] = original;
-        return path;
-
-        bool IsAvailable(string value)
-            => IsModded(value) || _game.FileExists(value);
-    }
-
-    /// <summary> Brings a shader along that only exists in the mods of the source. </summary>
-    private void ShowShader(string name)
-    {
-        var path = $"shader/sm5/shpk/{name}";
-        if (_hasWearer && IsModded(path) && !_game.FileExists(path) && !_files.ContainsKey(path) && !_swaps.ContainsKey(path))
-            CopyPath(path, path);
-    }
 
     private void ConvertTail(SubRace clan, bool female, bool hasWearer, ushort? slot)
     {
@@ -916,16 +829,12 @@ public sealed partial class SnapshotRaceConverter
 
     private void AddModel(string gamePath, MdlFile model)
     {
-        _files[gamePath] = AddNewFile(model.Write());
-        _swaps.Remove(gamePath);
-        ++_reshapedCount;
-    }
-
-    private string AddNewFile(byte[] data)
-    {
+        var data = model.Write();
         var hash = PluginUtil.GetFileHash(data);
         _newFiles[hash] = data;
-        return hash;
+        _files[gamePath] = hash;
+        _swaps.Remove(gamePath);
+        ++_reshapedCount;
     }
 
     /// <summary> The bones and physics that a hairstyle or a piece of gear adds to the character. </summary>
