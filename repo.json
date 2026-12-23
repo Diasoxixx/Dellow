@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798027618,
-    "Changelog": "Loading circles now show what Dellow is doing, how far along it is and how long it has been running.",
+    "Changelog": "Group scenes: save which look goes on which character, and load the whole group in GPose with one click.",
     "DownloadCount": 10
   }
 ]
