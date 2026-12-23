@@ -6,12 +6,6 @@ public partial class MainWindow
 {
     private void DrawPmpExportTab()
     {
-        if (_selectedSnapshotInfo == null || _selectedSnapshot == null)
-        {
-            Im.Text("Select a snapshot to export."u8);
-            return;
-        }
-
         using (var warningColor = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudYellow))
         {
             Im.TextWrapped(
@@ -19,33 +13,8 @@ public partial class MainWindow
         }
 
         ImGui.Spacing();
-        DrawPmpHistorySelector();
-        ImGui.Spacing();
-
-        if (_pmpNeedsRebuild && !_pmpIsBuilding)
-        {
-            _pmpNeedsRebuild = false;
-            RequestPmpChangedItemsBuild();
-        }
-
-        if (_pmpIsBuilding)
-        {
-            UiHelpers.DrawLoadingText("Building item list...");
+        if (!DrawLookSelection("Select a snapshot to export."))
             return;
-        }
-
-        if (!string.IsNullOrEmpty(_pmpBuildError))
-        {
-            using var _ = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudRed);
-            Im.TextWrapped(_pmpBuildError);
-            return;
-        }
-
-        if (_pmpChangedItems == null || _pmpChangedItems.AllItems.Count == 0)
-        {
-            Im.Text("No modded items found for this history entry."u8);
-            return;
-        }
 
         DrawPmpSelectionToolbar();
         DrawPmpCategorySelection();
@@ -69,5 +38,45 @@ public partial class MainWindow
         ImGui.Spacing();
         DrawPmpToggleOptions();
         DrawPmpExportButton();
+    }
+
+    /// <summary> Draws the selection of a history entry. Returns whether its modded items are known. </summary>
+    private bool DrawLookSelection(string noSnapshotText)
+    {
+        if (_selectedSnapshotInfo == null || _selectedSnapshot == null)
+        {
+            Im.Text(noSnapshotText);
+            return false;
+        }
+
+        DrawPmpHistorySelector();
+        ImGui.Spacing();
+
+        if (_pmpNeedsRebuild && !_pmpIsBuilding)
+        {
+            _pmpNeedsRebuild = false;
+            RequestPmpChangedItemsBuild();
+        }
+
+        if (_pmpIsBuilding)
+        {
+            UiHelpers.DrawLoadingText("Building item list...");
+            return false;
+        }
+
+        if (!string.IsNullOrEmpty(_pmpBuildError))
+        {
+            using var _ = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudRed);
+            Im.TextWrapped(_pmpBuildError);
+            return false;
+        }
+
+        if (_pmpChangedItems == null || _pmpChangedItems.AllItems.Count == 0)
+        {
+            Im.Text("No modded items found for this history entry."u8);
+            return false;
+        }
+
+        return true;
     }
 }

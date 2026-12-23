@@ -152,6 +152,7 @@ public partial class MainWindow : Window, IDisposable
     public void Dispose()
     {
         Svc.Framework.Update -= OnFrameworkUpdate;
+        CancelModSearch();
         _pmpCategoryIcons.Dispose();
         _previewCache.Dispose();
         _dellow.GPoseService.GPoseExited -= ClearActorSelection;

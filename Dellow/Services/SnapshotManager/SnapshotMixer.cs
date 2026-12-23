@@ -4,6 +4,7 @@ using Newtonsoft.Json.Linq;
 using Penumbra.GameData.Enums;
 using Penumbra.Meta.Manipulations;
 using Dellow.Common;
+using Dellow.Features.Mods;
 
 namespace Dellow.Services.SnapshotManager;
 
@@ -81,6 +82,9 @@ public static partial class SnapshotMixer
             // Without a source actor, saving either character later cannot update the mix by accident.
             var info = SnapshotImportUtil.BuildSnapshotInfo(string.Empty, null,
                 manipulations.Count == 0 ? string.Empty : PenumbraMetaCodec.CompressV1(manipulations), files, swaps);
+            info.SourceMods = SourceModUtil.Collect(files.Values, sources
+                .Select(source => JsonUtil.DeserializeAsync<SnapshotInfo>(source.SnapshotFile).GetAwaiter().GetResult())
+                .OfType<SnapshotInfo>());
 
             var glamourerHistory = new GlamourerHistory();
             glamourerHistory.Entries.Add(GlamourerHistoryEntry.Create(design, description, info.CurrentFileMapId,

@@ -201,6 +201,7 @@ public partial class MainWindow
         _pcpPlayerNameOverride = string.Empty;
         _pcpSelectedWorldIdOverride = null;
         _pmpChangedItems = null;
+        CancelModSearch();
         _pmpItemSelection.Clear();
         _pmpHistoryCombo.SetSelection(null);
         _pmpIsBuilding = false;

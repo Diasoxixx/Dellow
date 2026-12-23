@@ -1,6 +1,7 @@
 using ECommons.ExcelServices;
 using Luna;
 using Dellow.Common;
+using Dellow.Features.Mods;
 using System.Threading;
 
 namespace Dellow.Services.SnapshotManager;
@@ -108,7 +109,7 @@ public class SnapshotFileService : ISnapshotFileService
 
         return new SnapshotCapture(charaName, objectIndex, resolvedWorldId, resolvedWorldName, snapshotPath,
             useLiveData, useResourcePaths, !_configuration.UseLiveSnapshotData && !isLocalPlayer, liveState, mareData,
-            penumbraPaths);
+            penumbraPaths, _ipcManager.PenumbraGetModDirectory());
     }
 
     private PenumbraPathState CapturePenumbraPaths(int objectIndex, bool useLiveData, bool useResourcePaths)
@@ -214,6 +215,10 @@ public class SnapshotFileService : ISnapshotFileService
             includeRemovals, now);
 
         snapshotInfo.ManipulationString = snapshotData.Manipulation;
+
+        var savedHashes = snapshotData.FileReplacements.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        SourceModUtil.Remember(snapshotInfo, snapshotData.ResolvedPaths.Where(file => savedHashes.Contains(file.Key)),
+            capture.ModDirectory);
 
         var b64Customize = string.IsNullOrEmpty(snapshotData.Customize)
             ? ""
@@ -887,6 +892,7 @@ public class SnapshotFileService : ISnapshotFileService
         bool UseMareFileCache,
         SnapshotLiveState? LiveState,
         SnapshotData? MareData,
-        PenumbraPathState PenumbraPaths);
+        PenumbraPathState PenumbraPaths,
+        string ModDirectory);
 
 }
