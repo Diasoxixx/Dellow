@@ -61,7 +61,8 @@ public partial class MainWindow
                 .Select(path => new Snapshot(path)
                 {
                     CreatedUtc = GetCreationTimeUtc(path),
-                    ModifiedUtc = GetModifiedTimeUtc(path)
+                    ModifiedUtc = GetModifiedTimeUtc(path),
+                    HasPreview = File.Exists(SnapshotPaths.From(path).PreviewFile)
                 })
                 .ToArray();
         }
@@ -113,6 +114,9 @@ public partial class MainWindow
     {
         var fs = _snappy.SnapshotFS;
         var selectedPath = _selectedSnapshot?.FullName;
+
+        _previewCache.Clear();
+        _previewCache.AnyPreviews = snapshots.Any(s => s.HasPreview);
 
         foreach (var child in fs.Root.GetChildren(ISortMode.Lexicographical).ToList())
             fs.Delete(child);

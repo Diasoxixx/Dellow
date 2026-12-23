@@ -6,12 +6,14 @@ namespace Snappy.UI.Windows;
 internal sealed class SnapshotCombo : SimpleFilterCombo<IFileSystemData<Snapshot>>
 {
     private readonly Func<IReadOnlyList<IFileSystemData<Snapshot>>> _generator;
+    private readonly SnapshotPreviewCache _previews;
     private IFileSystemData<Snapshot>? _selection;
 
-    public SnapshotCombo(Func<IReadOnlyList<IFileSystemData<Snapshot>>> generator)
+    public SnapshotCombo(Func<IReadOnlyList<IFileSystemData<Snapshot>>> generator, SnapshotPreviewCache previews)
         : base(SimpleFilterType.Partwise)
     {
         _generator = generator;
+        _previews = previews;
         DirtyCacheOnClosingPopup = true;
     }
 
@@ -35,6 +37,37 @@ internal sealed class SnapshotCombo : SimpleFilterCombo<IFileSystemData<Snapshot
 
     public override IEnumerable<IFileSystemData<Snapshot>> GetBaseItems()
         => _generator();
+
+    protected override float ItemHeight
+        => _previews.AnyPreviews ? ThumbnailSize + ImGui.GetStyle().ItemSpacing.Y : base.ItemHeight;
+
+    private static float ThumbnailSize
+        => 40f * ImGuiHelpers.GlobalScale;
+
+    protected override bool DrawItem(in SimpleCacheItem<IFileSystemData<Snapshot>> item, int globalIndex, bool selected)
+    {
+        if (!_previews.AnyPreviews)
+            return base.DrawItem(item, globalIndex, selected);
+
+        var size = ThumbnailSize;
+        var topLeft = ImGui.GetCursorScreenPos();
+        var clicked = ImGui.Selectable("##snapshot", selected, ImGuiSelectableFlags.None, new Vector2(0, size));
+        var hovered = ImGui.IsItemHovered();
+
+        var texture = _previews.Get(item.Item.Value.FullName);
+        if (texture != null)
+            UiHelpers.DrawImageFitted(texture, topLeft, new Vector2(size));
+
+        var textOffset = new Vector2(size + ImGui.GetStyle().ItemInnerSpacing.X * 2,
+            (size - ImGui.GetTextLineHeight()) / 2f);
+        ImGui.GetWindowDrawList().AddText(topLeft + textOffset, ImGui.GetColorU32(ImGuiCol.Text),
+            item.Item.Value.Name);
+
+        if (hovered && texture != null)
+            UiHelpers.DrawImageTooltip(texture);
+
+        return clicked;
+    }
 
     protected override bool IsSelected(SimpleCacheItem<IFileSystemData<Snapshot>> item, int globalIndex)
         => ReferenceEquals(item.Item, _selection);

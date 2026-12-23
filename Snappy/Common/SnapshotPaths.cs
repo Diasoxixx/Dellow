@@ -8,6 +8,7 @@ public class SnapshotPaths
         SnapshotFile = Path.Combine(snapshotPath, Constants.SnapshotFileName);
         GlamourerHistoryFile = Path.Combine(snapshotPath, Constants.GlamourerHistoryFileName);
         CustomizeHistoryFile = Path.Combine(snapshotPath, Constants.CustomizeHistoryFileName);
+        PreviewFile = Path.Combine(snapshotPath, Constants.PreviewFileName);
         FilesDirectory = Path.Combine(snapshotPath, Constants.FilesSubdirectory);
         MigrationMarker = Path.Combine(snapshotPath, Constants.MigrationMarkerFileName);
     }
@@ -16,6 +17,7 @@ public class SnapshotPaths
     public string SnapshotFile { get; }
     public string GlamourerHistoryFile { get; }
     public string CustomizeHistoryFile { get; }
+    public string PreviewFile { get; }
     public string FilesDirectory { get; }
     public string MigrationMarker { get; }
 

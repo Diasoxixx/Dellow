@@ -7,8 +7,17 @@ public partial class MainWindow
         Im.Text("Snapshots"u8);
         ImGui.Separator();
 
-        DrawSnapshotHeader();
-        DrawActionButtons();
+        // The picture is as tall as the two rows of controls next to it.
+        var previewSize = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.Y
+                          + UiHelpers.GetLabeledIconButtonHeight() + ImGui.GetStyle().CellPadding.Y * 2;
+        DrawSnapshotPreview(previewSize);
+        ImGui.SameLine();
+        using (ImRaii.Group())
+        {
+            DrawSnapshotHeader();
+            DrawActionButtons();
+        }
+
         ImGui.Spacing();
 
         if (_selectedSnapshot != null)

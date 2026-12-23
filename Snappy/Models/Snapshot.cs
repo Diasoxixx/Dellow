@@ -8,6 +8,7 @@ public sealed record Snapshot(string FullName) : IFileSystemValue<Snapshot>
     public string DisplayName => Name;
     public DateTime CreatedUtc { get; init; }
     public DateTime ModifiedUtc { get; init; }
+    public bool HasPreview { get; init; }
     public DataPath Path { get; } = new();
     public string Identifier => FullName;
     public IFileSystemData<Snapshot>? Node { get; set; }
