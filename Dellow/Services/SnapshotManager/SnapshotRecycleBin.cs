@@ -1,0 +1,102 @@
+using Dellow.Common;
+
+namespace Dellow.Services.SnapshotManager;
+
+public sealed record RecycledSnapshot(string EntryPath, string SnapshotPath, DateTime DeletedUtc)
+{
+    public string Name => Path.GetFileName(SnapshotPath);
+}
+
+/// <summary>
+/// Keeps deleted snapshots in a subfolder of the working directory until they expire. Every deletion gets its own
+/// entry folder, named after the deletion time, that contains the untouched snapshot folder.
+/// </summary>
+public static class SnapshotRecycleBin
+{
+    public const int RetentionDays = 30;
+    public const string DirectoryName = ".dellow_recycle_bin";
+    private const string TimestampFormat = "yyyyMMdd'T'HHmmss'Z'";
+
+    public static void MoveToBin(string snapshotPath, DateTime nowUtc)
+    {
+        var workingDirectory = Path.GetDirectoryName(Path.GetFullPath(snapshotPath))!;
+        var timestamp = nowUtc.ToString(TimestampFormat, CultureInfo.InvariantCulture);
+        var entryPath = Path.Combine(workingDirectory, DirectoryName, $"{timestamp}-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(entryPath);
+        try
+        {
+            Directory.Move(snapshotPath, Path.Combine(entryPath, Path.GetFileName(snapshotPath)));
+        }
+        catch
+        {
+            // Not recursive, so this can only ever remove the empty entry folder.
+            Directory.Delete(entryPath);
+            throw;
+        }
+    }
+
+    /// <summary> Lists all restorable snapshots, most recently deleted first. </summary>
+    public static IReadOnlyList<RecycledSnapshot> List(string workingDirectory)
+    {
+        var result = new List<RecycledSnapshot>();
+        foreach (var (entryPath, deletedUtc) in EnumerateEntries(workingDirectory))
+        {
+            var snapshotPath = Directory.EnumerateDirectories(entryPath)
+                .FirstOrDefault(path => File.Exists(SnapshotPaths.From(path).SnapshotFile));
+            if (snapshotPath != null)
+                result.Add(new RecycledSnapshot(entryPath, snapshotPath, deletedUtc));
+        }
+
+        return result.OrderByDescending(entry => entry.DeletedUtc).ToArray();
+    }
+
+    /// <summary> Moves a snapshot back and returns its path, which gets a number if the name is taken. </summary>
+    public static string Restore(string workingDirectory, RecycledSnapshot entry)
+    {
+        var targetPath = Path.Combine(workingDirectory, entry.Name);
+        for (var number = 2; Directory.Exists(targetPath) || File.Exists(targetPath); number++)
+            targetPath = Path.Combine(workingDirectory, $"{entry.Name} ({number})");
+
+        Directory.Move(entry.SnapshotPath, targetPath);
+        if (!Directory.EnumerateFileSystemEntries(entry.EntryPath).Any())
+            Directory.Delete(entry.EntryPath);
+        return targetPath;
+    }
+
+    public static void DeletePermanently(RecycledSnapshot entry)
+        => Directory.Delete(entry.EntryPath, true);
+
+    /// <summary> Permanently deletes entries that are older than the retention time and returns their number. </summary>
+    public static int DeleteExpired(string workingDirectory, DateTime nowUtc)
+    {
+        var deleted = 0;
+        foreach (var (entryPath, deletedUtc) in EnumerateEntries(workingDirectory).ToArray())
+        {
+            if (nowUtc - deletedUtc < TimeSpan.FromDays(RetentionDays))
+                continue;
+
+            Directory.Delete(entryPath, true);
+            deleted++;
+        }
+
+        return deleted;
+    }
+
+    private static IEnumerable<(string Path, DateTime DeletedUtc)> EnumerateEntries(string workingDirectory)
+    {
+        var binPath = Path.Combine(workingDirectory, DirectoryName);
+        if (!Directory.Exists(binPath))
+            yield break;
+
+        foreach (var entryPath in Directory.EnumerateDirectories(binPath))
+        {
+            // Folders that were not created by the recycle bin are never listed or deleted.
+            var parts = Path.GetFileName(entryPath).Split('-');
+            if (parts.Length == 2
+                && Guid.TryParseExact(parts[1], "N", out _)
+                && DateTime.TryParseExact(parts[0], TimestampFormat, CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var deletedUtc))
+                yield return (entryPath, deletedUtc);
+        }
+    }
+}
