@@ -11,13 +11,19 @@ namespace Dellow.Services.RaceConversion;
 
 /// <summary> What the unmodded game knows about the models of each race. </summary>
 public sealed class GameRaceData(Func<string, byte[]?> readFile, Func<SubRace, bool, IReadOnlyCollection<ushort>> getHairstyles,
-    Func<string, bool>? fileExists = null, Func<ushort, GameRaceData.Glasses?>? getGlasses = null)
+    Func<string, bool>? fileExists = null, Func<ushort, GameRaceData.Glasses?>? getGlasses = null,
+    Func<IReadOnlyDictionary<ushort, FullEquipType>>? getWeaponTypes = null,
+    Func<IReadOnlyList<GameRaceData.EmoteAnimation>>? getEmotes = null)
 {
     private readonly Dictionary<string, byte[]> _tables = [];
+    private readonly Lazy<IReadOnlyDictionary<ushort, FullEquipType>> _weaponTypes =
+        new(() => getWeaponTypes?.Invoke() ?? new Dictionary<ushort, FullEquipType>());
+    private readonly Lazy<IReadOnlyList<EmoteAnimation>> _emotes = new(() => getEmotes?.Invoke() ?? []);
 
     public static GameRaceData FromGame()
         => new(path => Svc.Data.FileExists(path) ? Svc.Data.GetFile(path)?.Data : null,
-            (clan, female) => ReadHairstyleIcons(clan, female).Keys.ToArray(), Svc.Data.FileExists, ReadGlasses);
+            (clan, female) => ReadHairstyleIcons(clan, female).Keys.ToArray(), Svc.Data.FileExists, ReadGlasses,
+            ReadWeaponTypes, ReadEmotes);
 
     /// <summary> The model of a pair of glasses, or null if there is none with this number. </summary>
     public Glasses? GetGlasses(ushort id)
@@ -29,6 +35,54 @@ public sealed class GameRaceData(Func<string, byte[]?> readFile, Func<SubRace, b
         => Svc.Data.GetExcelSheet<Lumina.Excel.Sheets.Glasses>().GetRowOrDefault(id) is { } row
             ? new Glasses(new PrimaryId((ushort)row.Model), new Variant((byte)(row.Model >> 16)), row.Name.ExtractText())
             : null;
+
+    /// <summary> What kind of weapon a model is, or Unknown if no item uses it. </summary>
+    public FullEquipType GetWeaponType(PrimaryId id)
+        => _weaponTypes.Value.GetValueOrDefault(id.Id, FullEquipType.Unknown);
+
+    /// <summary> The movements of all emotes, in the order of the game. </summary>
+    public IReadOnlyList<EmoteAnimation> GetEmotes()
+        => _emotes.Value;
+
+    /// <param name="Key"> The path of the animation inside of the folder of a race, without its extension. </param>
+    /// <param name="Index"> Which of the movements of the emote this is. </param>
+    public sealed record EmoteAnimation(string Name, string Category, string Key, int Index, bool IsLoop);
+
+    private static Dictionary<ushort, FullEquipType> ReadWeaponTypes()
+    {
+        var result = new Dictionary<ushort, FullEquipType>();
+        foreach (var row in Svc.Data.GetExcelSheet<Item>())
+        {
+            var type = ((EquipSlot)row.EquipSlotCategory.RowId).ToEquipType((WeaponCategory)row.ItemUICategory.RowId);
+            if (type.ToSlot() is not (EquipSlot.MainHand or EquipSlot.OffHand))
+                continue;
+
+            if ((ushort)row.ModelMain is > 0 and var main)
+                result.TryAdd(main, type);
+            if ((ushort)row.ModelSub is > 0 and var sub)
+                result.TryAdd(sub, type.ValidOffhand());
+        }
+
+        return result;
+    }
+
+    private static List<EmoteAnimation> ReadEmotes()
+    {
+        var result = new List<EmoteAnimation>();
+        foreach (var row in Svc.Data.GetExcelSheet<Emote>().OrderBy(row => row.Order))
+        {
+            var name = row.Name.ExtractText();
+            if (name.Length == 0)
+                continue;
+
+            for (var i = 0; i < row.ActionTimeline.Count; ++i)
+                if (row.ActionTimeline[i] is { RowId: > 0, ValueNullable: { } timeline } && timeline.Key.ExtractText() is { Length: > 0 } key)
+                    result.Add(new EmoteAnimation(name, row.EmoteCategory.ValueNullable?.Name.ExtractText() ?? string.Empty, key, i,
+                        timeline.IsLoop));
+        }
+
+        return result;
+    }
 
     public byte[]? ReadFile(string gamePath)
         => readFile(gamePath);

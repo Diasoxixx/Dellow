@@ -70,7 +70,11 @@ internal sealed class ViewerDyes(LookFiles files)
                 Roughness = isLegacy
                     ? ColorTableRow.RoughnessFromShininess(Math.Max((float)row.Scalar3, 1f))
                     : (float)row.Roughness,
-                Metalness = isLegacy ? 0f : (float)row.Metalness
+                Metalness = isLegacy ? 0f : (float)row.Metalness,
+                TileIndex = row.TileIndex,
+                TileAlpha = (float)row.TileAlpha,
+                TileTransform = new Vector4((float)row.TileTransform.UU, (float)row.TileTransform.UV,
+                    (float)row.TileTransform.VU, (float)row.TileTransform.VV)
             };
         }
 

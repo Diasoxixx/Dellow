@@ -1,4 +1,6 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Penumbra.GameData.Structs;
 
 namespace Dellow.Services.ModelViewer;
 
@@ -7,7 +9,27 @@ namespace Dellow.Services.ModelViewer;
 /// <param name="Problems"> The materials and textures that could not be read, and why. </param>
 /// <param name="Face"> Where the face is, or null if there is none. </param>
 public sealed record ViewerModel(IReadOnlyList<ViewerMesh> Meshes, ViewerBounds Bounds, int HiddenPartCount,
-    IReadOnlyList<string> Problems, ViewerBounds? Face = null);
+    IReadOnlyList<string> Problems, ViewerBounds? Face = null)
+{
+    /// <summary> The names of the bones that the points of the meshes follow. </summary>
+    public IReadOnlyList<string> Bones { get; init; } = [];
+
+    /// <summary> The weapons, which are next to the character until something moves their bones. </summary>
+    public IReadOnlyList<ViewerWeapon> Weapons { get; init; } = [];
+
+    /// <summary> Around the character without its weapons, or null without a character. </summary>
+    public ViewerBounds? Character { get; init; }
+
+    /// <summary> The fabric patterns that the rows of colors pick from, as normal maps. Gear is smooth without them. </summary>
+    public ViewerTextureArray? TileNormals { get; init; }
+
+    /// <summary> How much light reaches the inside of the same patterns, in the red channel. </summary>
+    public ViewerTextureArray? TileOrb { get; init; }
+}
+
+/// <param name="Bone"> The bone in <see cref="ViewerModel.Bones"/> that all of the weapon follows. </param>
+/// <param name="Shift"> How far it was moved to be next to the character. </param>
+public sealed record ViewerWeapon(string Bone, Vector3 Shift, PrimaryId Id, bool IsOffHand);
 
 public readonly record struct ViewerBounds(Vector3 Minimum, Vector3 Maximum)
 {
@@ -25,7 +47,35 @@ public sealed record ViewerMesh(ViewerVertex[] Vertices, ushort[] Indices, Viewe
 /// <param name="SecondUv"> Where face paint and tattoos are on the texture. </param>
 /// <param name="LeftEye"> One for the left eye of the character, and zero for the right one. Only used for eyes. </param>
 [StructLayout(LayoutKind.Sequential)]
-public readonly record struct ViewerVertex(Vector3 Position, Vector3 Normal, Vector2 Uv, Vector2 SecondUv, float LeftEye);
+public readonly record struct ViewerVertex(Vector3 Position, Vector3 Normal, Vector2 Uv, Vector2 SecondUv, float LeftEye)
+{
+    public ViewerBoneWeights Weights { get; init; }
+}
+
+/// <summary> Up to eight bones that a point follows, and how much. Without any weight, it stays where it is. </summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct ViewerBoneWeights
+{
+    public const int Count = 8;
+
+    /// <summary> Numbers in <see cref="ViewerModel.Bones"/>. </summary>
+    public BoneNumbers Bones;
+
+    /// <summary> From 0 to 255. All of them together are 255, or zero. </summary>
+    public BoneAmounts Amounts;
+
+    [InlineArray(Count)]
+    public struct BoneNumbers
+    {
+        private ushort _first;
+    }
+
+    [InlineArray(Count)]
+    public struct BoneAmounts
+    {
+        private byte _first;
+    }
+}
 
 /// <summary> The numbers have to match the ones in the shader. </summary>
 public enum ViewerSurface
@@ -121,5 +171,11 @@ public struct ViewerColorRow
     public Vector3 Specular;
     public float Metalness;
     public Vector3 Emissive;
-    private readonly float _unused;
+    /// <summary> The layer of the fabric patterns. </summary>
+    public float TileIndex;
+    /// <summary> How the pattern lies on the texture coordinates: UU, UV, VU and VV. </summary>
+    public Vector4 TileTransform;
+    /// <summary> How strong the pattern is, from zero to one. </summary>
+    public float TileAlpha;
+    private readonly Vector3 _unused;
 }

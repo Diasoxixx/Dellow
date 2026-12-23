@@ -6,7 +6,7 @@ using Dellow.Services.RaceConversion;
 namespace Dellow.UI.Windows;
 
 /// <summary> Shows the look of the selected snapshot in 3D, whole or piece by piece, without loading it on anyone. </summary>
-public sealed class ModelViewerWindow : Window, IDisposable
+public sealed partial class ModelViewerWindow : Window, IDisposable
 {
     private const string PartsPopupId = "Parts##ModelViewer";
     private const string WholeCharacterName = "Whole character";
@@ -101,6 +101,7 @@ public sealed class ModelViewerWindow : Window, IDisposable
             UpdateParts();
 
         DrawControls(snapshot);
+        UpdatePose();
         DrawStatus();
         DrawView();
     }
@@ -122,6 +123,8 @@ public sealed class ModelViewerWindow : Window, IDisposable
             OpenSnapshot(snapshot.FullName);
 
         DrawViewButtons();
+        if (_showsCharacter)
+            DrawPoseRow();
 
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - buttonWidth * 2);
         if (ImGui.SliderFloat("Light##Brightness", ref _brightness, 0.3f, 3f, "%.1f"))
@@ -166,7 +169,7 @@ public sealed class ModelViewerWindow : Window, IDisposable
                 Focus(bounds);
 
             ImGui.SameLine();
-            if (UiHelpers.IconButton(FontAwesomeIcon.Smile, "Look at the face", disabled: _face == null) && _face is { } face)
+            if (UiHelpers.IconButton(FontAwesomeIcon.Smile, "Look at the face", disabled: _face == null) && _posedFace is { } face)
             {
                 Focus(face);
                 Turn(FaceYaw);
@@ -229,7 +232,6 @@ public sealed class ModelViewerWindow : Window, IDisposable
             ViewerPart.RightRing => "Right ring",
             ViewerPart.LeftRing => "Left ring",
             ViewerPart.Tail => "Tail or long ears",
-            ViewerPart.Weapons => "Weapons (next to the character)",
             _ => part.ToString()
         };
 
@@ -256,13 +258,14 @@ public sealed class ModelViewerWindow : Window, IDisposable
             ImGui.TextDisabled("Drag to turn, right-drag to move, scroll to zoom.");
         }
 
-        if (_problems.Count == 0)
+        IReadOnlyList<string> problems = GetPoseProblem() is { } poseProblem ? [.. _problems, poseProblem] : _problems;
+        if (problems.Count == 0)
             return;
 
         ImGui.SameLine();
         UiHelpers.DrawStatusIcon(FontAwesomeIcon.ExclamationTriangle, new Vector4(1f, 0.75f, 0.2f, 1f));
         if (ImGui.IsItemHovered())
-            Im.Tooltip.OnHover($"Some of it could not be read, so it may look different:\n{string.Join('\n', _problems)}");
+            Im.Tooltip.OnHover($"Some of it could not be read, so it may look different:\n{string.Join('\n', problems)}");
     }
 
     private void DrawView()
@@ -280,7 +283,8 @@ public sealed class ModelViewerWindow : Window, IDisposable
             try
             {
                 // Everything has to be within reach, also while looking at only a small part of it.
-                var range = Vector3.Distance(_target, bounds.Center) + bounds.Radius * 1.1f;
+                // A pose can reach further than the bounds, which are the ones without it.
+                var range = Vector3.Distance(_target, bounds.Center) + bounds.Radius * (_isPosed ? 2f : 1.1f);
                 _renderer.Draw(size.Item1, size.Item2,
                     new ViewerCamera(_target + GetBackward() * GetDistance(area), _target, range, _brightness), Background);
                 _drawnSize = size;
@@ -402,6 +406,7 @@ public sealed class ModelViewerWindow : Window, IDisposable
         var version = BeginLoading();
         _snapshotPath = path;
         _reader = null;
+        ForgetAnimator();
         _dellow.ExecuteBackgroundTask(async () =>
         {
             try
@@ -459,7 +464,12 @@ public sealed class ModelViewerWindow : Window, IDisposable
         _partsChanged = false;
         // The original can change while this is read.
         var shown = reader.Parts.Where(part => !_hiddenParts.Contains(part)).ToHashSet();
-        Read(reader, version, () => reader.ReadCharacter(shown), model => ShowModel(model, keepsView), "The character");
+        Read(reader, version, () => reader.ReadCharacter(shown), model =>
+        {
+            ShowModel(model, keepsView);
+            // Only now, so that the character does not have to wait for its animations.
+            OpenAnimator(reader);
+        }, "The character");
     }
 
     private void Read(SnapshotModelReader reader, int version, Func<ViewerModel> read, Action<ViewerModel> show, string name)
@@ -493,8 +503,13 @@ public sealed class ModelViewerWindow : Window, IDisposable
             _renderer ??= new ModelRenderer(Svc.PluginInterface.UiBuilder.DeviceHandle);
             _problems = [.. model.Problems, .. _renderer.SetModel(model)];
             _error = model.Meshes.Count > 0 ? null : "There is nothing to show, because all parts are turned off.";
-            _bounds = model.Meshes.Count > 0 ? model.Bounds : null;
-            _face = model.Face;
+            // Weapons are only next to the character if they were asked to be.
+            _bounds = model.Meshes.Count == 0 ? null
+                : _pose == null || _weaponPlace == WeaponPlace.Beside ? model.Bounds : model.Character ?? model.Bounds;
+            _face = _posedFace = model.Face;
+            _bones = model.Bones;
+            _weapons = model.Weapons;
+            _needsPose = true;
             if (keepsView)
                 _needsDrawing = true;
             else
@@ -537,7 +552,9 @@ public sealed class ModelViewerWindow : Window, IDisposable
     private void ForgetModel()
     {
         _bounds = null;
-        _face = null;
+        _face = _posedFace = null;
+        _bones = [];
+        _weapons = [];
         _problems = [];
         _partsChanged = false;
         _isUpdatingParts = false;
@@ -548,6 +565,7 @@ public sealed class ModelViewerWindow : Window, IDisposable
         ++_version;
         _snapshotPath = null;
         _reader = null;
+        ForgetAnimator();
         ForgetModel();
         _isLoading = false;
         _renderer?.Dispose();

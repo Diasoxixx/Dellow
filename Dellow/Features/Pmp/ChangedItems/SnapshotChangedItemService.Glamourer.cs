@@ -40,7 +40,10 @@ public sealed partial class SnapshotChangedItemService
             if (itemId == 0)
                 continue;
 
-            if (itemData.TryGetValue(new ItemId(itemId), slot, out var equipItem))
+            // Models without an item have their numbers in here instead.
+            if (new CustomItemId(itemId) is { IsCustom: true, IsBonusItem: false } custom)
+                result.Add((slot, EquipItem.FromId(custom)));
+            else if (itemId <= uint.MaxValue && itemData.TryGetValue(new ItemId((uint)itemId), slot, out var equipItem))
                 result.Add((slot, equipItem));
         }
 
@@ -90,14 +93,14 @@ internal static class GlamourerEquipmentParser
         "Id",
     ];
 
-    public static HashSet<(EquipSlot Slot, uint ItemId)> ExtractEquippedItems(JObject design)
+    public static HashSet<(EquipSlot Slot, ulong ItemId)> ExtractEquippedItems(JObject design)
     {
-        var results = new HashSet<(EquipSlot Slot, uint ItemId)>();
+        var results = new HashSet<(EquipSlot Slot, ulong ItemId)>();
         WalkToken(design, results);
         return results;
     }
 
-    private static void WalkToken(JToken token, HashSet<(EquipSlot Slot, uint ItemId)> results)
+    private static void WalkToken(JToken token, HashSet<(EquipSlot Slot, ulong ItemId)> results)
     {
         if (token is JObject obj)
         {
@@ -117,7 +120,7 @@ internal static class GlamourerEquipmentParser
         }
     }
 
-    private static void TryExtractSlotItemFromObject(JObject obj, HashSet<(EquipSlot Slot, uint ItemId)> results)
+    private static void TryExtractSlotItemFromObject(JObject obj, HashSet<(EquipSlot Slot, ulong ItemId)> results)
     {
         var slotToken = obj["Slot"] ?? obj["slot"] ?? obj["EquipSlot"] ?? obj["EquipType"];
         if (slotToken == null)
@@ -181,21 +184,23 @@ internal static class GlamourerEquipmentParser
         return slot != EquipSlot.Unknown;
     }
 
-    private static bool TryGetItemId(JToken token, out uint itemId)
+    private static bool TryReadId(JToken token, out ulong itemId)
+        => ulong.TryParse(token.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out itemId);
+
+    private static bool TryGetItemId(JToken token, out ulong itemId)
     {
         itemId = 0;
         if (token is JValue value)
         {
             if (value.Type == JTokenType.Integer)
             {
-                itemId = value.ToObject<uint>();
-                return true;
+                return TryReadId(value, out itemId);
             }
 
             if (value.Type == JTokenType.String)
             {
                 var text = value.ToString();
-                if (uint.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out itemId))
+                if (ulong.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out itemId))
                     return true;
             }
 
@@ -211,14 +216,13 @@ internal static class GlamourerEquipmentParser
                 {
                     if (idToken.Type == JTokenType.Integer)
                     {
-                        itemId = idToken.ToObject<uint>();
-                        return true;
+                        return TryReadId(idToken, out itemId);
                     }
 
                     if (idToken.Type == JTokenType.String)
                     {
                         var text = idToken.ToString();
-                        if (uint.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out itemId))
+                        if (ulong.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out itemId))
                             return true;
                     }
                 }
@@ -231,14 +235,13 @@ internal static class GlamourerEquipmentParser
         {
             if (array.Count > 0 && array[0].Type == JTokenType.Integer)
             {
-                itemId = array[0].ToObject<uint>();
-                return true;
+                return TryReadId(array[0], out itemId);
             }
         }
 
         return false;
     }
 
-    private static bool TryGetItemId(JObject obj, out uint itemId)
+    private static bool TryGetItemId(JObject obj, out ulong itemId)
         => TryGetItemId((JToken)obj, out itemId);
 }

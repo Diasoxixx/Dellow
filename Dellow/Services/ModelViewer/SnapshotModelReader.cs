@@ -31,6 +31,8 @@ public sealed partial class SnapshotModelReader
     // Glamourer uses the highest numbers for slots with nothing in them.
     private const uint FirstEmptyItemId = uint.MaxValue - 1024;
     private const float WeaponDistance = 0.12f;
+    private const string TileNormalsPath = "chara/common/texture/tile_norm_array.tex";
+    private const string TileOrbPath = "chara/common/texture/tile_orb_array.tex";
 
     private static readonly (EquipSlot Slot, ViewerPart Part)[] GearParts =
     [
@@ -57,6 +59,12 @@ public sealed partial class SnapshotModelReader
         _materials = [];
     private readonly Dictionary<string, ViewerTexture?> _textures = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _textureProblems = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _fitProblems = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<(MdlFile Model, int Mesh), ViewerVertex[]> _vertices = [];
+    private readonly Dictionary<string, ViewerTextureArray?> _textureArrays = [];
+    // Only grows, so that the numbers in the points that were read before stay right.
+    private readonly List<string> _bones = [];
+    private readonly Dictionary<string, ushort> _boneNumbers = new(StringComparer.Ordinal);
     private List<string> _problems = [];
 
     /// <summary> A model with everything that depends on what it is. </summary>
@@ -115,8 +123,8 @@ public sealed partial class SnapshotModelReader
 
         // Glasses use the same kind of model as head gear.
         if (_files.Look.Design["Bonus"]?["Glasses"]?["BonusId"] is JValue { Type: JTokenType.Integer } glassesId
-            && glassesId.Value<uint>() is > 0 and <= ushort.MaxValue and var id
-            && _files.Game.GetGlasses((ushort)id) is { } glasses)
+            && ulong.TryParse(glassesId.ToString(CultureInfo.InvariantCulture), out var id)
+            && FindGlasses(new CustomItemId(id)) is { } glasses)
             Add(new GearModel(glasses.Id, EquipSlot.Head), EquipSlot.Head, glasses.Variant, $"Glasses - {glasses.Name}", true);
 
         foreach (var group in modded.Where(group => result.All(piece => piece.Gear != group.Key)))
@@ -135,6 +143,16 @@ public sealed partial class SnapshotModelReader
 
             result.Add(new ViewerPiece(name, gear, slot, variant, path, _files.IsModded(path), isGlasses));
         }
+    }
+
+    private GameRaceData.Glasses? FindGlasses(CustomItemId id)
+    {
+        if (id is { IsCustom: true, IsBonusItem: true })
+            return new GameRaceData.Glasses(id.SplitBonus.Model, id.SplitBonus.Variant, "Unknown");
+
+        // The number may be marked as one of glasses.
+        var row = id.IsBonusItem ? id.BonusItem.Id : id.Id;
+        return row is > 0 and <= ushort.MaxValue ? _files.Game.GetGlasses((ushort)row) : null;
     }
 
     private string FindGearModel(PrimaryId id, EquipSlot slot)
@@ -187,7 +205,12 @@ public sealed partial class SnapshotModelReader
         var source = CreateSource(piece, attribute => !piece.Gear.IsWeapon && rules.IsTurnedOff(GetHumanSlot(piece), attribute));
         var shapes = rules.GetCustomShapes(GetHumanSlot(piece), GetShapeNames(source.Model));
         var meshes = ReadMeshes(source, piece.Gear.IsWeapon ? _ => false : shapes.Contains, ref hiddenPartCount);
-        return new ViewerModel(meshes, GetBounds(meshes) ?? default, hiddenPartCount, _problems);
+        return new ViewerModel(meshes, GetBounds(meshes) ?? default, hiddenPartCount, _problems)
+        {
+            Bones = [.. _bones],
+            TileNormals = ReadTiles(meshes, TileNormalsPath),
+            TileOrb = ReadTiles(meshes, TileOrbPath)
+        };
     }
 
     /// <summary> Reads the whole character with its outfit. </summary>
@@ -248,9 +271,18 @@ public sealed partial class SnapshotModelReader
             }
         }
 
-        if (shown.Contains(ViewerPart.Weapons) && _worn.TryGetValue(ViewerPart.Weapons, out var weapons))
-            AddWeapons(weapons, meshes, ref hiddenPartCount);
-        return new ViewerModel(meshes, GetBounds(meshes) ?? default, hiddenPartCount, _problems, face);
+        var character = GetBounds(meshes);
+        var weapons = new List<ViewerWeapon>();
+        if (shown.Contains(ViewerPart.Weapons) && _worn.TryGetValue(ViewerPart.Weapons, out var pairs))
+            AddWeapons(pairs, character ?? default, meshes, weapons, ref hiddenPartCount);
+        return new ViewerModel(meshes, GetBounds(meshes) ?? default, hiddenPartCount, _problems, face)
+        {
+            Bones = [.. _bones],
+            Weapons = weapons,
+            Character = character,
+            TileNormals = ReadTiles(meshes, TileNormalsPath),
+            TileOrb = ReadTiles(meshes, TileOrbPath)
+        };
 
         void TryAdd(string name, Func<Source> create)
         {
@@ -267,10 +299,10 @@ public sealed partial class SnapshotModelReader
     }
 
     /// <summary> Puts the weapons next to the character, on the side of the hand that holds them. </summary>
-    private void AddWeapons(IEnumerable<ViewerPiece> weapons, List<ViewerMesh> meshes, ref int hiddenPartCount)
+    private void AddWeapons(IEnumerable<ViewerPiece> pieces, ViewerBounds character, List<ViewerMesh> meshes,
+        List<ViewerWeapon> weapons, ref int hiddenPartCount)
     {
-        var character = GetBounds(meshes) ?? default;
-        foreach (var weapon in weapons)
+        foreach (var weapon in pieces)
             try
             {
                 var added = ReadMeshes(CreateSource(weapon, _ => false), _ => false, ref hiddenPartCount);
@@ -282,9 +314,16 @@ public sealed partial class SnapshotModelReader
                     ? character.Maximum.X + WeaponDistance - bounds.Minimum.X
                     : character.Minimum.X - WeaponDistance - bounds.Maximum.X;
                 var shift = new Vector3(x, character.Minimum.Y - bounds.Minimum.Y, character.Center.Z - bounds.Center.Z);
+                // The bones of weapons have the same names as some of the character, so they get one of their own.
+                var bone = $"{weapon.Slot}:{weapon.ModelPath}";
+                var weights = new ViewerBoneWeights();
+                weights.Bones[0] = GetBoneNumber(bone);
+                weights.Amounts[0] = byte.MaxValue;
+                weapons.Add(new ViewerWeapon(bone, shift, weapon.Gear.Id, weapon.Slot == EquipSlot.OffHand));
                 meshes.AddRange(added.Select(mesh => mesh with
                 {
-                    Vertices = Array.ConvertAll(mesh.Vertices, vertex => vertex with { Position = vertex.Position + shift })
+                    Vertices = Array.ConvertAll(mesh.Vertices,
+                        vertex => vertex with { Position = vertex.Position + shift, Weights = weights })
                 }));
             }
             catch (Exception ex)
@@ -347,7 +386,11 @@ public sealed partial class SnapshotModelReader
         if (race == _race)
             return ReadModel(piece.ModelPath);
         if (_models.TryGetValue((piece.ModelPath, true), out var known))
+        {
+            if (_fitProblems.TryGetValue(piece.ModelPath, out var problem))
+                AddProblem(problem);
             return known;
+        }
 
         var model = new MdlFile(_files.Read(piece.ModelPath)
                                 ?? throw new FileNotFoundException("The model is missing from the snapshot and the game."));
@@ -360,8 +403,9 @@ public sealed partial class SnapshotModelReader
         }
         catch (Exception ex)
         {
-            AddProblem($"{piece.Name} could not be fitted to the character", ex);
-            return ReadModel(piece.ModelPath);
+            _fitProblems[piece.ModelPath] = AddProblem($"{piece.Name} could not be fitted to the character", ex);
+            // The model may be changed in part.
+            return _models[(piece.ModelPath, true)] = ReadModel(piece.ModelPath);
         }
 
         return _models[(piece.ModelPath, true)] = model;
@@ -387,10 +431,7 @@ public sealed partial class SnapshotModelReader
             if (indices.Length == 0 || mesh.VertexCount == 0 || ReadMaterial(source, mesh.MaterialIndex) is not { } material)
                 continue;
 
-            var vertices = ReadVertices(model, meshIndex);
-            if (indices.Any(index => index >= vertices.Length))
-                throw new InvalidDataException("The model refers to points that it does not have.");
-
+            var vertices = GetVertices(source, meshIndex);
             TurnForward(vertices, indices);
             result.Add(new ViewerMesh(vertices, indices, material));
         }
@@ -429,6 +470,63 @@ public sealed partial class SnapshotModelReader
         }
 
         return result.Where(index => index < model.Meshes.Length).Distinct();
+    }
+
+    private ViewerVertex[] GetVertices(Source source, int meshIndex)
+    {
+        var key = (source.Model, meshIndex);
+        if (_vertices.TryGetValue(key, out var known))
+            return known;
+
+        var vertices = ReadVertices(source.Model, meshIndex);
+        try
+        {
+            AddWeights(source.Model, meshIndex, vertices);
+        }
+        catch (Exception ex)
+        {
+            // It can still be shown, but does not move.
+            AddProblem(source.Path, ex);
+        }
+
+        return _vertices[key] = vertices;
+    }
+
+    private void AddWeights(MdlFile model, int meshIndex, ViewerVertex[] vertices)
+    {
+        var weights = RacialModelDeformer.ReadWeights(model, model.Meshes[meshIndex],
+            model.VertexDeclarations[meshIndex].VertexElements, 0);
+        for (var i = 0; i < vertices.Length; ++i)
+        {
+            var total = weights[i].Sum(item => item.Weight);
+            if (total <= 0f)
+                continue;
+
+            var result = new ViewerBoneWeights();
+            var rest = (int)byte.MaxValue;
+            var used = weights[i].OrderByDescending(item => item.Weight).Take(ViewerBoneWeights.Count);
+            foreach (var (number, (bone, weight)) in used.Index())
+            {
+                var amount = Math.Min((int)MathF.Round(weight / total * byte.MaxValue), rest);
+                result.Bones[number] = GetBoneNumber(bone);
+                result.Amounts[number] = (byte)amount;
+                rest -= amount;
+            }
+
+            // What rounding left over goes to the strongest one.
+            result.Amounts[0] += (byte)rest;
+            vertices[i] = vertices[i] with { Weights = result };
+        }
+    }
+
+    private ushort GetBoneNumber(string name)
+    {
+        if (_boneNumbers.TryGetValue(name, out var number))
+            return number;
+
+        number = checked((ushort)_bones.Count);
+        _bones.Add(name);
+        return _boneNumbers[name] = number;
     }
 
     private static ViewerVertex[] ReadVertices(MdlFile model, int meshIndex)
@@ -474,7 +572,7 @@ public sealed partial class SnapshotModelReader
                     continue;
 
                 foreach (var value in model.ShapeValues.Skip((int)part.ShapeValueOffset).Take((int)part.ShapeValueCount))
-                    if (value.BaseIndicesIndex < all.Length)
+                    if (value.BaseIndicesIndex < all.Length && value.ReplacingVertexIndex < mesh.VertexCount)
                         all[value.BaseIndicesIndex] = value.ReplacingVertexIndex;
             }
 
@@ -497,9 +595,11 @@ public sealed partial class SnapshotModelReader
 
         void AddRange(long start, uint count)
         {
-            // Incomplete triangles would shift all the ones after them.
-            count -= count % 3;
-            result.AddRange(all.AsSpan(checked((int)start), checked((int)count)));
+            // Damaged models can have parts that reach out of the mesh, or triangles with points that do not exist.
+            var end = Math.Min(start + count, all.Length);
+            for (var i = Math.Max(start, 0); i + 3 <= end; i += 3)
+                if (all[i] < mesh.VertexCount && all[i + 1] < mesh.VertexCount && all[i + 2] < mesh.VertexCount)
+                    result.AddRange(all.AsSpan((int)i, 3));
         }
     }
 
@@ -706,6 +806,46 @@ public sealed partial class SnapshotModelReader
             return _textures[path] = null;
         }
     }
+
+    /// <summary> The fabric patterns, which all gear shares. </summary>
+    private ViewerTextureArray? ReadTiles(IEnumerable<ViewerMesh> meshes, string path)
+    {
+        if (meshes.All(mesh => mesh.Material.Rows == null))
+            return null;
+        if (_textureArrays.TryGetValue(path, out var known))
+            return known;
+
+        try
+        {
+            return _textureArrays[path] = _files.Read(path) is { } data ? ViewerTextureArray.Parse(data) : null;
+        }
+        catch (Exception ex)
+        {
+            AddProblem(path, ex);
+            return _textureArrays[path] = null;
+        }
+    }
+
+    /// <summary> Finds the skeletons for everything that the look has on, even if it is not shown. </summary>
+    internal CharacterSkeletons CreateSkeletons()
+    {
+        var ids = _appearance.Models.Where(model => model.Slot is HumanSlot.Face or HumanSlot.Hair)
+            .DistinctBy(model => model.Slot).ToDictionary(model => model.Slot, model => model.Id);
+        foreach (var piece in _worn.Values.SelectMany(pieces => pieces))
+            if (piece is { IsGlasses: false, Slot: EquipSlot.Head or EquipSlot.Body })
+                ids[piece.Slot.ToHumanSlot()] = piece.Gear.Id;
+        return new CharacterSkeletons(_files, _race, ids);
+    }
+
+    internal LookFiles Files
+        => _files;
+
+    internal GenderRace Race
+        => _race;
+
+    /// <summary> The models of the weapons that the character has. </summary>
+    internal IEnumerable<(PrimaryId Id, bool IsOffHand)> Weapons
+        => _worn.GetValueOrDefault(ViewerPart.Weapons, []).Select(piece => (piece.Gear.Id, piece.Slot == EquipSlot.OffHand));
 
     private string AddProblem(string name, Exception exception)
     {
