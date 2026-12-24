@@ -9,6 +9,16 @@ internal sealed class NewFiles() : Dictionary<string, byte[]>(StringComparer.Ord
     public IReadOnlyDictionary<string, string> Originals
         => _originals;
 
+    public NewFiles Clone()
+    {
+        var result = new NewFiles();
+        foreach (var (hash, content) in this)
+            result[hash] = content;
+        foreach (var (hash, original) in _originals)
+            result._originals[hash] = original;
+        return result;
+    }
+
     /// <param name="content"> The new content. </param>
     /// <param name="originalHash"> The file that was changed, or null if it is one of the game. </param>
     /// <returns> The hash of the new content. </returns>

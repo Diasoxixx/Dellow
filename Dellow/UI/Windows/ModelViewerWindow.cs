@@ -1,6 +1,7 @@
 using Dalamud.Interface.Windowing;
 using Dellow.Features.Pmp.ChangedItems;
 using Dellow.Services.ModelViewer;
+using Dellow.Services.OutfitLab;
 using Dellow.Services.RaceConversion;
 
 namespace Dellow.UI.Windows;
@@ -79,20 +80,26 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         _dellow = dellow;
         _mainWindow = mainWindow;
         _changedItemService = changedItemService;
+        _labCatalog = new OutfitLabCatalog(changedItemService);
     }
 
     public void Dispose()
-        => Reset();
+    {
+        Reset();
+        DeleteLabSpawnFolder();
+    }
 
     public override void OnClose()
     {
         _opened = null;
+        CloseLab();
         Reset();
     }
 
     /// <summary> Shows a snapshot without selecting it in the main window. </summary>
     internal void Show(string snapshotPath)
     {
+        CloseLab();
         _opened = (new Snapshot(snapshotPath), _mainWindow.SelectedSnapshot?.FullName);
         // The files can be new, even if the path is not.
         _snapshotPath = null;
@@ -102,6 +109,9 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
 
     private Snapshot? GetSnapshot()
     {
+        if (_labCharacter != null)
+            return _labCharacter;
+
         var selected = _mainWindow.SelectedSnapshot;
         if (_opened is { } opened && opened.SelectedPath == selected?.FullName)
             return opened.Snapshot;
@@ -112,6 +122,7 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
 
     public override void Draw()
     {
+        ResizeForLab();
         var snapshot = GetSnapshot();
         if (snapshot == null)
         {
@@ -128,9 +139,31 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
             OpenSnapshot(snapshot.FullName);
         }
 
-        if (_partsChanged && !_isLoading && !_isUpdatingParts)
+        if (_labChanged && !_isLoading && !_isUpdatingParts)
+            UpdateLab();
+        else if (_partsChanged && !_isLoading && !_isUpdatingParts)
             UpdateParts();
 
+        if (_labCharacter == null)
+        {
+            DrawViewer(snapshot);
+            return;
+        }
+
+        using (var panel = ImRaii.Child("LabPanel", new Vector2(LabPanelWidth * ImGuiHelpers.GlobalScale, 0f), false))
+        {
+            if (panel)
+                DrawLabPanel();
+        }
+
+        ImGui.SameLine();
+        using var viewer = ImRaii.Child("Viewer", Vector2.Zero, false, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse);
+        if (viewer)
+            DrawViewer(snapshot);
+    }
+
+    private void DrawViewer(Snapshot snapshot)
+    {
         DrawControls(snapshot);
         UpdatePose();
         UpdateBackground();
@@ -140,6 +173,9 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
 
     private void DrawControls(Snapshot snapshot)
     {
+        DrawLabButton(snapshot);
+        ImGui.SameLine();
+        ImGui.AlignTextToFramePadding();
         Im.Text(snapshot.Name);
         if (_looks.Count > 1)
             DrawLookCombo(snapshot);
@@ -154,7 +190,10 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
 
         ImGui.SameLine();
         if (UiHelpers.IconButton(FontAwesomeIcon.Sync, "Read the snapshot again, for example after saving to it"))
+        {
+            _labComposer.Forget();
             OpenSnapshot(snapshot.FullName);
+        }
 
         DrawViewButtons();
         if (_showsCharacter)
@@ -491,14 +530,25 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         _reader = null;
         ForgetAnimator();
         var look = _chosenLook;
+        var labCharacter = _labCharacter;
+        var choices = _labChoices.ToArray();
+        _labChanged = false;
+        _labLook = null;
         _dellow.ExecuteBackgroundTask(async () =>
         {
             try
             {
-                var reader = await SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), _changedItemService, path, look)
-                    .ConfigureAwait(false);
+                OutfitLabLook? labLook = null;
+                SnapshotModelReader reader;
+                if (labCharacter == null)
+                    reader = await SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), _changedItemService, path, look)
+                        .ConfigureAwait(false);
+                else
+                    (reader, labLook) = await OpenLabReaderAsync(path, look, choices).ConfigureAwait(false);
                 Finish(version, () =>
                 {
+                    _labLook = labLook;
+                    _labError = null;
                     _reader = reader;
                     _looks = reader.Looks;
                     // Stays on the newest one if that was shown, also after a new one is saved.
@@ -517,7 +567,11 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
             }
             catch (Exception ex)
             {
-                Finish(version, () => Fail("The snapshot could not be read", ex));
+                Finish(version, () =>
+                {
+                    _labError = labCharacter == null ? null : $"This does not work: {ex.Message}";
+                    Fail("The snapshot could not be read", ex);
+                });
             }
         });
     }
@@ -614,6 +668,8 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         ForgetModel();
         _error = null;
         _isLoading = true;
+        // Whatever is loading now replaces the outfit that was being put together.
+        _labChanged |= _labCharacter != null && _labLook == null;
         return ++_version;
     }
 

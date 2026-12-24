@@ -72,7 +72,7 @@ public sealed partial class SnapshotRaceConverter
     private Dictionary<string, string> _files;
     private Dictionary<string, string> _swaps;
     private MetaDictionary _manipulations;
-    private readonly NewFiles _newFiles = new();
+    private readonly NewFiles _newFiles;
     private readonly List<string> _problems = [];
     private int _reshapedCount;
     private int _reusedCount;
@@ -83,17 +83,14 @@ public sealed partial class SnapshotRaceConverter
     private readonly Dictionary<EquipSlot, ExampleFitter?> _gearFitters = [];
 
     private SnapshotRaceConverter(GameRaceData game, Look source, Look? wearer, SubRace clan, bool female,
-        RaceConversionParts parts)
+        RaceConversionParts parts, NewFiles newFiles)
     {
         _game = game;
+        _newFiles = newFiles;
         _source = source;
         _sourceFiles = _originalFiles = new LookFiles(game, source);
         _from = GetGenderRace(source.Design);
         _to = GetGenderRace(clan, female);
-        if (_from == _to)
-            throw new InvalidOperationException(
-                "Both looks already have the same race and gender. Use mix and match to combine them.");
-
         _deformers = _originalFiles.ReadDeformers();
         _deformer = new RacialModelDeformer(_deformers, _from, _to);
         if (wearer == null)
@@ -131,14 +128,57 @@ public sealed partial class SnapshotRaceConverter
             ? null
             : await SnapshotMixer.ReadLookAsync(options.WearerPath).ConfigureAwait(false);
         var (clan, female) = wearer == null ? (options.Clan, options.Female) : GetClan(wearer.Design);
+        if (GetGenderRace(source.Design) == GetGenderRace(clan, female))
+            throw new InvalidOperationException(
+                "Both looks already have the same race and gender. Use mix and match to combine them.");
 
-        var converter = new SnapshotRaceConverter(game, source, wearer, clan, female, options.Parts)
+        var newFiles = new NewFiles();
+        var converter = Convert(game, source, wearer, options, newFiles, value => progress?.Invoke(value * convertPart));
+        if (!GlamourerDesignUtil.TryEncodeDesignJson(converter._design, out var design))
+            throw new InvalidDataException("The converted Glamourer look could not be saved.");
+
+        var description = $"Converted from {Path.GetFileName(sourcePath)}"
+                          + (wearer == null ? string.Empty : $", worn by {Path.GetFileName(options.WearerPath)}");
+        var written = SnapshotMixer.WriteSnapshot(workingDirectory, name, description, design, converter._files,
+            converter._swaps, converter._manipulations, wearer == null ? source.CustomizePlus : wearer.CustomizePlus,
+            wearer == null ? [source.Paths] : [source.Paths, wearer.Paths], newFiles,
+            value => progress?.Invoke(convertPart + value * (1f - convertPart)));
+        return new RaceConversionResult(written.MissingFileCount, converter._reshapedCount, converter._reusedCount,
+            converter._refinedCount, converter._problems);
+    }
+
+    /// <summary>
+    /// Puts parts of a look on another character without saving the result. Also works if both have the same race, which
+    /// leaves the shape as it is.
+    /// </summary>
+    /// <param name="newFiles"> Gets the changed files by their content hash. </param>
+    /// <returns> The combined look, and the parts that could not be converted. </returns>
+    internal static (Look Result, IReadOnlyList<string> Problems) PutOn(GameRaceData game, Look source, Look wearer,
+        RaceConversionParts parts, NewFiles newFiles)
+    {
+        var isSameRace = GetGenderRace(source.Design) == GetGenderRace(wearer.Design);
+        var converter = Convert(game, source, wearer,
+            new RaceConversionOptions(default, default, null, parts, Refine: !isSameRace), newFiles, null);
+        return (wearer with
+        {
+            Design = converter._design,
+            Files = converter._files,
+            Swaps = converter._swaps,
+            Manipulations = converter._manipulations
+        }, converter._problems);
+    }
+
+    private static SnapshotRaceConverter Convert(GameRaceData game, Look source, Look? wearer,
+        RaceConversionOptions options, NewFiles newFiles, Action<float>? progress)
+    {
+        var (clan, female) = wearer == null ? (options.Clan, options.Female) : GetClan(wearer.Design);
+        var converter = new SnapshotRaceConverter(game, source, wearer, clan, female, options.Parts, newFiles)
         {
             _refine = options.Refine,
             _hairAdjustment = options.Hair ?? PartAdjustment.None,
             _tailAdjustment = options.Tail ?? PartAdjustment.None
         };
-        converter.ConvertGear(options.Parts, value => progress?.Invoke(value * convertPart));
+        converter.ConvertGear(options.Parts, value => progress?.Invoke(value));
         if (wearer == null || (options.Parts & RaceConversionParts.Outfit) != 0)
             converter.ConvertSkin();
         if (options.Parts.HasFlag(RaceConversionParts.Hair))
@@ -147,18 +187,7 @@ public sealed partial class SnapshotRaceConverter
             converter.PickHairstyle(clan, female);
         if (options.Parts.HasFlag(RaceConversionParts.Tail))
             converter.ConvertTail(clan, female, wearer != null, options.TailSlot);
-
-        if (!GlamourerDesignUtil.TryEncodeDesignJson(converter._design, out var design))
-            throw new InvalidDataException("The converted Glamourer look could not be saved.");
-
-        var description = $"Converted from {Path.GetFileName(sourcePath)}"
-                          + (wearer == null ? string.Empty : $", worn by {Path.GetFileName(options.WearerPath)}");
-        var written = SnapshotMixer.WriteSnapshot(workingDirectory, name, description, design, converter._files,
-            converter._swaps, converter._manipulations, wearer == null ? source.CustomizePlus : wearer.CustomizePlus,
-            wearer == null ? [source.Paths] : [source.Paths, wearer.Paths], converter._newFiles,
-            value => progress?.Invoke(convertPart + value * (1f - convertPart)));
-        return new RaceConversionResult(written.MissingFileCount, converter._reshapedCount, converter._reusedCount,
-            converter._refinedCount, converter._problems);
+        return converter;
     }
 
     /// <summary> Whether a race has a tail. The bones of the tail are part of its skeleton, so others cannot get one. </summary>
