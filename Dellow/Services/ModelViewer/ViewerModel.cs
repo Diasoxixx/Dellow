@@ -97,7 +97,9 @@ public enum ViewerSurface
     /// <summary> Moles and tattoos on their own layer. </summary>
     Tattoo = 7,
     /// <summary> Thin fabric over skin, which are both one surface. </summary>
-    Stockings
+    Stockings = 8,
+    /// <summary> Shows a picture of a shiny ball, which moves with the camera. The picture is in the specular texture. </summary>
+    Reflection = 9
 }
 
 /// <summary>

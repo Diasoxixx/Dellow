@@ -56,6 +56,7 @@ struct ColorRow
 #define SURFACE_EYE 6
 #define SURFACE_TATTOO 7
 #define SURFACE_STOCKINGS 8
+#define SURFACE_REFLECTION 9
 
 #define HAS_NORMAL 1
 #define HAS_INDEX 2
@@ -414,6 +415,11 @@ Shading ReadMaterial(PixelInput input, bool isFront)
     if (Has(HAS_ROWS) && (Flags & (HAS_TILE_NORMALS | HAS_TILE_ORB)) != 0)
         tileLight = ApplyTiles(input.Uv, Has(HAS_NORMAL) ? normalMap.a : 0.0, input.WorldPosition, normal);
     result.Normal = isFront ? normal : -normal;
+    // Where the surface would be on a ball in front of the camera.
+    float3 view = normalize(CameraPosition - input.WorldPosition);
+    float3 right = normalize(cross(Up, view) + float3(0.00001, 0.0, 0.0));
+    float2 ball = float2(dot(result.Normal, right), -dot(result.Normal, cross(view, right))) * 0.49 + 0.5;
+    float4 reflection = SpecularMap.Sample(WrapSampler, ball);
     float3 flat = normalize(cross(ddx(input.WorldPosition), ddy(input.WorldPosition)));
     result.Surface = dot(flat, CameraPosition - input.WorldPosition) < 0.0 ? -flat : flat;
     result.Occlusion = tileLight;
@@ -481,6 +487,19 @@ Shading ReadMaterial(PixelInput input, bool isFront)
         result.Emissive = Has(HAS_MASK) ? Glow.rgb * mask.r : 0.0;
         result.Roughness = 0.12;
         result.Gloss = Has(HAS_MASK) ? mask.g : 0.5;
+        // Parts that do not reflect the room stay dark.
+        result.Specular = lerp(0.25, 1.0, saturate(result.Gloss));
+        return result;
+    }
+
+    if (Surface == SURFACE_REFLECTION)
+    {
+        // The light is already in the picture.
+        result.Albedo = 0.0;
+        result.Specular = 0.0;
+        if (Has(HAS_SPECULAR))
+            result.Emissive = reflection.rgb * reflection.rgb * (Has(HAS_MASK) ? mask.g : 1.0);
+        result.Emissive += Has(HAS_MASK) ? Glow.rgb * mask.r : 0.0;
         return result;
     }
 

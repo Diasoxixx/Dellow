@@ -74,9 +74,9 @@ internal sealed partial class CharacterAppearance
     /// <summary> How the shader of a material treats its textures. </summary>
     public static ViewerSurface GetSurface(MtrlFile material, GenderRace race)
     {
-        switch (material.ShaderPackage.Name)
+        switch (GetShaderName(material))
         {
-            case "skin.shpk":
+            case "skin":
                 return FindKey(SkinTypeKey) switch
                 {
                     // The shader is made for faces unless the material says otherwise.
@@ -84,14 +84,16 @@ internal sealed partial class CharacterAppearance
                     BodySkin or EmissiveSkin => ViewerSurface.Skin,
                     _ => race is GenderRace.HrothgarMale or GenderRace.HrothgarFemale ? ViewerSurface.Fur : ViewerSurface.Skin
                 };
-            case "hair.shpk":
+            case "hair":
                 return FindKey(HairTypeKey) == FaceHair ? ViewerSurface.FaceHair : ViewerSurface.Hair;
-            case "iris.shpk":
+            case "iris":
                 return ViewerSurface.Eye;
-            case "characterstockings.shpk":
+            case "characterstockings":
                 return ViewerSurface.Stockings;
-            case "charactertattoo.shpk":
+            case "charactertattoo":
                 return ViewerSurface.Tattoo;
+            case "characterreflection":
+                return ViewerSurface.Reflection;
             default:
                 return ViewerSurface.Gear;
         }
@@ -105,9 +107,13 @@ internal sealed partial class CharacterAppearance
         }
     }
 
+    /// <summary> The shader of the game. Mods can have their own version of one, with a name such as "skin-eve.shpk". </summary>
+    private static string GetShaderName(MtrlFile material)
+        => Path.GetFileNameWithoutExtension(material.ShaderPackage.Name).Split('-', '_')[0].ToLowerInvariant();
+
     /// <summary> Whether the alpha channel of the normal map says where skin glows. </summary>
     public static bool IsGlowingSkin(MtrlFile material)
-        => material.ShaderPackage.Name == "skin.shpk"
+        => GetShaderName(material) == "skin"
            && material.ShaderPackage.ShaderKeys.Any(item => item is { Key: SkinTypeKey, Value: EmissiveSkin });
 
     /// <summary> The path of a material, or null if there is none. </summary>

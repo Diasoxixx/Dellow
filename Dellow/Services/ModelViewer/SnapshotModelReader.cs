@@ -35,6 +35,7 @@ public sealed partial class SnapshotModelReader
     private const uint AlphaThresholdId = 0x29AC0223;
     private const uint EmissiveColorId = 0x38A64362;
     private const uint WhiteEyeColorId = 0x11C90091;
+    private const uint ReflectionSamplerId = 0xFEA0F3D2;
     private const string TileNormalsPath = "chara/common/texture/tile_norm_array.tex";
     private const string TileOrbPath = "chara/common/texture/tile_orb_array.tex";
 
@@ -701,8 +702,15 @@ public sealed partial class SnapshotModelReader
         }
         catch (Exception ex)
         {
-            // The shape is still worth showing.
             AddProblem(name, ex);
+            // These lie in front of the eyes, which would be hidden without a material that says what to leave out.
+            if (source.Slot == HumanSlot.Face && FaceDetailMaterialNameRegex().IsMatch(name))
+            {
+                _materials[key] = (null, [.. _problems]);
+                return null;
+            }
+
+            // The shape is still worth showing.
             return ViewerMaterial.Unknown;
         }
         finally
@@ -790,8 +798,8 @@ public sealed partial class SnapshotModelReader
 
     private ViewerMaterial? CreateMaterial(MtrlFile material, Source source, ViewerColorRow[]? rows)
     {
-        // These only darken or reflect what is behind them.
-        if (material.ShaderPackage.Name is "characterocclusion.shpk" or "characterreflection.shpk")
+        // These only darken what is behind them.
+        if (material.ShaderPackage.Name == "characterocclusion.shpk")
             return null;
 
         var surface = CharacterAppearance.GetSurface(material, _race);
@@ -809,7 +817,7 @@ public sealed partial class SnapshotModelReader
             Index = index,
             Mask = ReadTexture(material, ShpkFile.MaskSamplerId),
             Diffuse = ReadTexture(material, ShpkFile.DiffuseSamplerId),
-            Specular = ReadTexture(material, ShpkFile.SpecularSamplerId),
+            Specular = ReadTexture(material, surface == ViewerSurface.Reflection ? ReflectionSamplerId : ShpkFile.SpecularSamplerId),
             FacePaint = surface == ViewerSurface.Face && _appearance.FacePaintPath is { } paint ? ReadTexture(paint) : null,
             LegacyTattoo = surface == ViewerSurface.Skin && _appearance.LegacyTattooPath is { } tattoo
                 ? ReadTexture(tattoo)
@@ -818,7 +826,7 @@ public sealed partial class SnapshotModelReader
             AlphaThreshold = ReadConstant(material, AlphaThresholdId) is { Length: > 0 } threshold
                 ? threshold[0]
                 : ViewerMaterial.DefaultAlphaThreshold,
-            Glow = surface == ViewerSurface.Eye || CharacterAppearance.IsGlowingSkin(material)
+            Glow = surface is ViewerSurface.Eye or ViewerSurface.Reflection || CharacterAppearance.IsGlowingSkin(material)
                 ? ReadColor(material, EmissiveColorId) ?? Vector3.Zero
                 : Vector3.Zero,
             EyeWhite = ReadColor(material, WhiteEyeColorId) ?? Vector3.One,
@@ -937,6 +945,9 @@ public sealed partial class SnapshotModelReader
 
     [GeneratedRegex(@"^mt_c\d{4}b\d{4}_(?<suffix>.+)\.mtrl$", RegexOptions.IgnoreCase)]
     private static partial Regex SkinMaterialNameRegex();
+
+    [GeneratedRegex(@"_etc_[a-z]\.mtrl$", RegexOptions.IgnoreCase)]
+    private static partial Regex FaceDetailMaterialNameRegex();
 
     [GeneratedRegex(@"/c(?<race>\d{4})[ea]\d{4}_[a-z]{3}\.mdl$", RegexOptions.IgnoreCase)]
     private static partial Regex GearRaceRegex();
