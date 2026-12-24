@@ -10,6 +10,12 @@ internal static class FileContent
 
         using var leftStream = leftInfo.OpenRead();
         using var rightStream = rightInfo.OpenRead();
+        return IsSameRest(leftStream, rightStream);
+    }
+
+    /// <summary> Compares everything from where the files are now to their end. </summary>
+    public static bool IsSameRest(Stream leftStream, Stream rightStream)
+    {
         var (leftBuffer, rightBuffer) = (new byte[81920], new byte[81920]);
         while (true)
         {

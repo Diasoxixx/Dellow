@@ -19,6 +19,7 @@ public sealed class PenumbraIpc : IpcSubscriber
     private readonly GetMetaManipulations _getMeta;
     private readonly GetGameObjectResourcePaths _getResourcePaths;
     private readonly GetModDirectory _getModDirectory;
+    private readonly OpenMainWindow _openMainWindow;
     private readonly RedrawObject _redraw;
     private DateTime _collectionCacheStamp = DateTime.MinValue;
     private HashSet<Guid> _persistentCollectionIds = [];
@@ -27,6 +28,7 @@ public sealed class PenumbraIpc : IpcSubscriber
     {
         _getMeta = new GetMetaManipulations(Svc.PluginInterface);
         _getModDirectory = new GetModDirectory(Svc.PluginInterface);
+        _openMainWindow = new OpenMainWindow(Svc.PluginInterface);
         _redraw = new RedrawObject(Svc.PluginInterface);
         _addTempMod = new AddTemporaryMod(Svc.PluginInterface);
         _createTempCollection = new CreateTemporaryCollection(Svc.PluginInterface);
@@ -156,6 +158,20 @@ public sealed class PenumbraIpc : IpcSubscriber
     public string GetModDirectory()
     {
         return IsReady() ? _getModDirectory.Invoke() : string.Empty;
+    }
+
+    /// <summary> Shows an installed mod in the window of Penumbra. Returns false if that is not possible. </summary>
+    public bool OpenMod(string folder, string name)
+    {
+        try
+        {
+            return IsReady() && _openMainWindow.Invoke(TabType.Mods, folder, name) == PenumbraApiEc.Success;
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"Penumbra could not show the mod '{name}': {ex.Message}");
+            return false;
+        }
     }
 
     public string GetMetaManipulations(int objIdx)

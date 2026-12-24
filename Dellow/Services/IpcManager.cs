@@ -42,6 +42,11 @@ public class IpcManager : IIpcManager, IDisposable
         return _penumbra.GetModDirectory();
     }
 
+    public bool PenumbraOpenMod(string folder, string name)
+    {
+        return _penumbra.OpenMod(folder, name);
+    }
+
     public string GetMetaManipulations(int objIdx)
     {
         return _penumbra.GetMetaManipulations(objIdx);
