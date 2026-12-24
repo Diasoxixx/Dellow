@@ -155,6 +155,15 @@ public sealed partial class ModelViewerWindow
         var buttonWidth = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemInnerSpacing.X;
 
         Im.Text(name);
+        // Without this, it would look as if picking a piece did nothing.
+        if (GetViewerParts(part) is { Length: > 0 } viewerParts && viewerParts.All(_hiddenParts.Contains))
+        {
+            ImGui.SameLine();
+            ImGui.TextDisabled("(hidden)");
+            if (ImGui.IsItemHovered())
+                Im.Tooltip.OnHover("Turn it on with the Parts button to see it. It is still part of the outfit.");
+        }
+
         if (UiHelpers.IconButton(FontAwesomeIcon.ChevronLeft, "Previous snapshot", disabled: offers.Count == 0))
             StepLabPart(part, offers, choice, -1);
         ImGui.SameLine(0f, ImGui.GetStyle().ItemInnerSpacing.X);
@@ -495,9 +504,6 @@ public sealed partial class ModelViewerWindow
 
     private void ChangeLab(List<OutfitLabChoice> choices)
     {
-        // If the part is hidden, it would look as if nothing happened.
-        foreach (var choice in choices.Except(_labChoices).Where(choice => choice.SnapshotPath != null))
-            _hiddenParts.ExceptWith(GetViewerParts(choice.Part));
         _labChoices = choices;
         _labChanged = true;
     }
