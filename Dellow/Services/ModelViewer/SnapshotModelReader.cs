@@ -110,19 +110,35 @@ public sealed partial class SnapshotModelReader
     public static async Task<SnapshotModelReader> OpenAsync(GameRaceData game, ISnapshotChangedItemService changedItemService,
         string snapshotPath, GlamourerHistoryEntry? chosenLook = null)
     {
+        var (looks, shownLook) = await ReadLooksAsync(snapshotPath, chosenLook).ConfigureAwait(false);
+        var look = await SnapshotMixer.ReadLookAsync(snapshotPath, shownLook).ConfigureAwait(false);
+        return await OpenAsync(game, changedItemService, look, looks, shownLook).ConfigureAwait(false);
+    }
+
+    /// <summary> All looks that a snapshot has saved, and the chosen one or the newest one of them. </summary>
+    internal static async Task<(IReadOnlyList<GlamourerHistoryEntry> Looks, GlamourerHistoryEntry? ShownLook)> ReadLooksAsync(
+        string snapshotPath, GlamourerHistoryEntry? chosenLook)
+    {
         var history = await JsonUtil.DeserializeStateAsync<GlamourerHistory>(SnapshotPaths.From(snapshotPath).GlamourerHistoryFile)
             .ConfigureAwait(false);
         var looks = history?.Entries ?? [];
-        var shownLook = looks.LastOrDefault(entry => IsSame(entry, chosenLook)) ?? looks.LastOrDefault();
-        var look = await SnapshotMixer.ReadLookAsync(snapshotPath, shownLook).ConfigureAwait(false);
-        var worn = GlamourerDesignUtil.TryEncodeDesignJson(look.Design, out var design)
-            ? await changedItemService.GetWornItemsAsync(design).ConfigureAwait(false)
-            : new Dictionary<EquipSlot, WornItem>();
-        return new SnapshotModelReader(new LookFiles(game, look), worn) { Looks = looks, ShownLook = shownLook };
+        return (looks, looks.LastOrDefault(entry => IsSame(entry, chosenLook)) ?? looks.LastOrDefault());
 
         // The name can change in the meantime.
         static bool IsSame(GlamourerHistoryEntry entry, GlamourerHistoryEntry? other)
             => entry.Timestamp == other?.Timestamp && entry.GlamourerString == other.GlamourerString;
+    }
+
+    /// <summary> Reads a look that does not have to be saved. </summary>
+    /// <param name="looks"> All looks of the snapshot that it is based on. </param>
+    /// <param name="shownLook"> The one of them that it is based on. </param>
+    internal static async Task<SnapshotModelReader> OpenAsync(GameRaceData game, ISnapshotChangedItemService changedItemService,
+        SnapshotMixer.Look look, IReadOnlyList<GlamourerHistoryEntry> looks, GlamourerHistoryEntry? shownLook)
+    {
+        var worn = GlamourerDesignUtil.TryEncodeDesignJson(look.Design, out var design)
+            ? await changedItemService.GetWornItemsAsync(design).ConfigureAwait(false)
+            : new Dictionary<EquipSlot, WornItem>();
+        return new SnapshotModelReader(new LookFiles(game, look), worn) { Looks = looks, ShownLook = shownLook };
     }
 
     private List<ViewerPiece> FindPieces(IReadOnlyDictionary<EquipSlot, WornItem> worn)

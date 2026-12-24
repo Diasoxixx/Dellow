@@ -337,14 +337,23 @@ public sealed partial class ModelViewerWindow
         => _animations.FirstOrDefault(animation => animation.Group == AnimationCatalog.PoseGroup);
 
     private AnimationEntry? FindAnimation(AnimationEntry wanted)
-        => _animations.FirstOrDefault(animation => animation == wanted)
-           ?? _animations.FirstOrDefault(animation => animation.Name == wanted.Name && animation.Group == wanted.Group)
-           ?? _animations.FirstOrDefault(animation => animation.PapPath == wanted.PapPath)
-           ?? _animations.FirstOrDefault(animation => animation.Name == wanted.Name)
-           ?? _animations.FirstOrDefault();
+        => FindAnimation(_animations, wanted);
+
+    private static AnimationEntry? FindAnimation(AnimationEntry[] animations, AnimationEntry wanted)
+        => animations.FirstOrDefault(animation => animation == wanted)
+           ?? animations.FirstOrDefault(animation => animation.Name == wanted.Name && animation.Group == wanted.Group)
+           ?? animations.FirstOrDefault(animation => animation.PapPath == wanted.PapPath)
+           ?? animations.FirstOrDefault(animation => animation.Name == wanted.Name)
+           ?? animations.FirstOrDefault();
 
     private void OpenAnimator(SnapshotModelReader reader)
     {
+        if (_isAnimatorOld && _reader == reader)
+        {
+            ReplaceAnimator(reader);
+            return;
+        }
+
         if (_animator != null || _isOpeningAnimator || _reader != reader)
             return;
 
@@ -360,8 +369,7 @@ public sealed partial class ModelViewerWindow
                 // Parts can be read at the same time.
                 lock (reader)
                     animator = CharacterAnimator.Open(reader);
-                animations = [.. animator.Animations.OrderBy(animation => GetGroupOrder(animation.Group))
-                    .ThenBy(animation => animation.Group, StringComparer.Ordinal)];
+                animations = Sort(animator.Animations);
             }
             catch (Exception ex)
             {
@@ -387,6 +395,10 @@ public sealed partial class ModelViewerWindow
         });
     }
 
+    private static AnimationEntry[] Sort(IEnumerable<AnimationEntry> animations)
+        => [.. animations.OrderBy(animation => GetGroupOrder(animation.Group))
+            .ThenBy(animation => animation.Group, StringComparer.Ordinal)];
+
     private static int GetGroupOrder(string group)
         => Array.IndexOf(AnimationGroups, group) is >= 0 and var index ? index : AnimationGroups.Length;
 
@@ -396,6 +408,7 @@ public sealed partial class ModelViewerWindow
             _pausedTime = animator.Time;
         ++_poseVersion;
         _animator = null;
+        _isAnimatorOld = false;
         _isOpeningAnimator = false;
         _animations = [];
         _animation = null;

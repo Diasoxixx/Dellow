@@ -134,7 +134,7 @@ public partial class MainWindow
         return GetNewSnapshotNameProblem(_mixName);
     }
 
-    private string? GetNewSnapshotNameProblem(string name)
+    internal string? GetNewSnapshotNameProblem(string name)
     {
         name = name.Trim();
         if (name.Length == 0)

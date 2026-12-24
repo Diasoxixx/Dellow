@@ -15,7 +15,11 @@ public partial class MainWindow
             SpawnSnapshot(snapshot.FullName);
     }
 
-    private void SpawnSnapshot(string snapshotPath)
+    internal bool IsLoadingSnapshot
+        => _isSnapshotLoadInProgress;
+
+    /// <param name="snapshotPath"> Does not have to be one of the list. </param>
+    internal void SpawnSnapshot(string snapshotPath)
     {
         _isSnapshotLoadInProgress = true;
         _dellow.ExecuteTrackedTask("Spawning snapshot", async _ =>
