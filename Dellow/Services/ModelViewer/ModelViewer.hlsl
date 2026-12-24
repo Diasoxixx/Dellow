@@ -131,7 +131,7 @@ struct VertexInput
     float3 Normal : NORMAL;
     float2 Uv : TEXCOORD0;
     float2 SecondUv : TEXCOORD1;
-    float LeftEye : TEXCOORD2;
+    float2 EyeSides : TEXCOORD2;
     uint4 Bones0 : BLENDINDICES0;
     uint4 Bones1 : BLENDINDICES1;
     float4 Amounts0 : BLENDWEIGHT0;
@@ -145,7 +145,7 @@ struct PixelInput
     float3 Normal : NORMAL;
     float2 Uv : TEXCOORD0;
     float2 SecondUv : TEXCOORD1;
-    float LeftEye : TEXCOORD2;
+    float2 EyeSides : TEXCOORD2;
 };
 
 // Moves a point along with its bones. Without any, it stays where it is.
@@ -182,7 +182,7 @@ PixelInput VertexMain(VertexInput input)
     output.Position = mul(float4(output.WorldPosition, 1.0), ViewProjection);
     output.Uv = input.Uv;
     output.SecondUv = input.SecondUv;
-    output.LeftEye = input.LeftEye;
+    output.EyeSides = input.EyeSides;
     return output;
 }
 
@@ -482,7 +482,7 @@ Shading ReadMaterial(PixelInput input, bool isFront)
 
     if (Surface == SURFACE_EYE)
     {
-        float3 color = input.LeftEye > 0.5 ? LeftEyeColor : RightEyeColor;
+        float3 color = LeftEyeColor * input.EyeSides.x + RightEyeColor * input.EyeSides.y;
         result.Albedo = (Has(HAS_DIFFUSE) ? diffuseColor : 0.8) * lerp(EyeWhite.rgb, color, Has(HAS_MASK) ? mask.b : 0.0);
         result.Emissive = Has(HAS_MASK) ? Glow.rgb * mask.r : 0.0;
         result.Roughness = 0.12;

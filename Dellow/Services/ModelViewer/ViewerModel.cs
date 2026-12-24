@@ -48,9 +48,9 @@ public sealed record ViewerMesh(ViewerVertex[] Vertices, ushort[] Indices, Viewe
 
 /// <summary> The layout has to match the input of the vertex shader. </summary>
 /// <param name="SecondUv"> Where face paint and tattoos are on the texture. </param>
-/// <param name="LeftEye"> One for the left eye of the character, and zero for the right one. Only used for eyes. </param>
+/// <param name="EyeSides"> How much of the color of the left and of the right eye it has. Only used for eyes. </param>
 [StructLayout(LayoutKind.Sequential)]
-public readonly record struct ViewerVertex(Vector3 Position, Vector3 Normal, Vector2 Uv, Vector2 SecondUv, float LeftEye)
+public readonly record struct ViewerVertex(Vector3 Position, Vector3 Normal, Vector2 Uv, Vector2 SecondUv, Vector2 EyeSides)
 {
     public ViewerBoneWeights Weights { get; init; }
 }

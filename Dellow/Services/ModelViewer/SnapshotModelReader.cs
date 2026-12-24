@@ -263,6 +263,8 @@ public sealed partial class SnapshotModelReader
         var rules = new OutfitRules(_files, _race, ids);
 
         Report($"race {_race}, skin clan {SnapshotRaceConverter.GetClan(_files.Look.Design).Clan}, {rules.Describe()}");
+        Report(string.Create(CultureInfo.InvariantCulture,
+            $"left eye {_appearance.Colors.LeftEye:0.###}, right eye {_appearance.Colors.RightEye:0.###}, face paint {_appearance.FacePaintPath ?? "none"} {_appearance.Colors.FacePaint:0.###}"));
         foreach (var piece in pieces)
             Report($"{GetHumanSlot(piece)}: {piece.ModelPath}{(piece.IsModded ? " modded" : "")}, variant {piece.Variant?.Id.ToString(CultureInfo.InvariantCulture) ?? "unknown"}, "
                    + $"parts {FindImc(piece)?.AttributeMask.ToString("X3", CultureInfo.InvariantCulture) ?? "all"}"
@@ -578,6 +580,7 @@ public sealed partial class SnapshotModelReader
         var normal = RacialModelDeformer.Find(elements, MdlFile.VertexUsage.Normal);
         var uvs = RacialModelDeformer.ReadUvs(model, mesh, elements, 0);
         var secondUvs = RacialModelDeformer.ReadSecondUvs(model, mesh, elements, 0);
+        var color = RacialModelDeformer.Find(elements, MdlFile.VertexUsage.Color);
         var result = new ViewerVertex[mesh.VertexCount];
         for (var i = 0; i < result.Length; ++i)
         {
@@ -587,11 +590,23 @@ public sealed partial class SnapshotModelReader
                 direction = value.AsVector3();
             var place = RacialModelDeformer
                 .ReadVector(RacialModelDeformer.LocateElement(model, mesh, 0, position, i), position.Type).AsVector3();
-            // Characters look along the third axis, so their left side is where the first one is positive.
-            result[i] = new ViewerVertex(place, direction, uvs[i], secondUvs[i], place.X > 0f ? 1f : 0f);
+            result[i] = new ViewerVertex(place, direction, uvs[i], secondUvs[i], GetEyeSides(place, i));
         }
 
         return result;
+
+        // The game mixes the colors of both eyes by the red and green of the model, wherever the eye is. Modded faces often
+        // have the same there for both eyes, and then both of them get the same color.
+        Vector2 GetEyeSides(Vector3 place, int vertex)
+        {
+            // Characters look along the third axis, so their left side is where the first one is positive.
+            if (color is not { Type: (byte)MdlFile.VertexType.NByte4 } sides)
+                return place.X > 0f ? Vector2.UnitX : Vector2.UnitY;
+
+            var data = RacialModelDeformer.LocateElement(model, mesh, 0, sides, vertex);
+            var amounts = new Vector2(data[0], data[1]) / byte.MaxValue;
+            return amounts * amounts;
+        }
     }
 
     private static ushort[] ReadIndices(MdlFile model, int meshIndex, uint hiddenAttributes,

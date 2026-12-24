@@ -650,9 +650,9 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         AddTexture(4, source.Specular, MaterialFlags.Specular);
         AddTexture(5, source.FacePaint, MaterialFlags.FacePaint);
         AddTexture(6, source.LegacyTattoo, MaterialFlags.LegacyTattoo);
-        if (source.FacePaint is { } facePaint && !HasAlpha(facePaint.Format))
+        if (source.FacePaint is { } facePaint && !HasOnlyAlpha(facePaint.Format))
             flags |= MaterialFlags.FacePaintInRed;
-        if (source.LegacyTattoo is { } legacyTattoo && !HasAlpha(legacyTattoo.Format))
+        if (source.LegacyTattoo is { } legacyTattoo && !HasOnlyAlpha(legacyTattoo.Format))
             flags |= MaterialFlags.LegacyTattooInRed;
         if (source.MirrorsFacePaint)
             flags |= MaterialFlags.MirroredFacePaint;
@@ -707,9 +707,11 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         }
     }
 
-    private static bool HasAlpha(DXGI_FORMAT format)
-        => format is not (DXGI_FORMAT.DXGI_FORMAT_R8_UNORM or DXGI_FORMAT.DXGI_FORMAT_B8G8R8X8_UNORM
-            or DXGI_FORMAT.DXGI_FORMAT_BC1_UNORM or DXGI_FORMAT.DXGI_FORMAT_BC4_UNORM or DXGI_FORMAT.DXGI_FORMAT_BC5_UNORM);
+    /// <summary>
+    /// The game reads face paint from the red channel. Mods often use formats with an alpha channel that is opaque everywhere.
+    /// </summary>
+    private static bool HasOnlyAlpha(DXGI_FORMAT format)
+        => format == DXGI_FORMAT.DXGI_FORMAT_A8_UNORM;
 
     /// <summary> The model is still worth showing without them. </summary>
     private nint GetTiles(ViewerTextureArray? source, List<string> problems)
@@ -906,11 +908,11 @@ public sealed unsafe partial class ModelRenderer : IDisposable
                 CreateElement(normal, DXGI_FORMAT.DXGI_FORMAT_R32G32B32_FLOAT, 12),
                 CreateElement(uv, DXGI_FORMAT.DXGI_FORMAT_R32G32_FLOAT, 24),
                 CreateElement(uv, DXGI_FORMAT.DXGI_FORMAT_R32G32_FLOAT, 32, 1),
-                CreateElement(uv, DXGI_FORMAT.DXGI_FORMAT_R32_FLOAT, 40, 2),
-                CreateElement(bones, DXGI_FORMAT.DXGI_FORMAT_R16G16B16A16_UINT, 44),
-                CreateElement(bones, DXGI_FORMAT.DXGI_FORMAT_R16G16B16A16_UINT, 52, 1),
-                CreateElement(amounts, DXGI_FORMAT.DXGI_FORMAT_R8G8B8A8_UNORM, 60),
-                CreateElement(amounts, DXGI_FORMAT.DXGI_FORMAT_R8G8B8A8_UNORM, 64, 1)
+                CreateElement(uv, DXGI_FORMAT.DXGI_FORMAT_R32G32_FLOAT, 40, 2),
+                CreateElement(bones, DXGI_FORMAT.DXGI_FORMAT_R16G16B16A16_UINT, 48),
+                CreateElement(bones, DXGI_FORMAT.DXGI_FORMAT_R16G16B16A16_UINT, 56, 1),
+                CreateElement(amounts, DXGI_FORMAT.DXGI_FORMAT_R8G8B8A8_UNORM, 64),
+                CreateElement(amounts, DXGI_FORMAT.DXGI_FORMAT_R8G8B8A8_UNORM, 68, 1)
             };
             Check(device->CreateInputLayout(elements, 9, vertex->GetBufferPointer(), vertex->GetBufferSize(),
                 Own.InputLayout.GetAddressOf()));
