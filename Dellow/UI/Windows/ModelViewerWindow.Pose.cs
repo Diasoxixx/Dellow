@@ -1,0 +1,419 @@
+using Dellow.Services.ModelViewer;
+
+namespace Dellow.UI.Windows;
+
+public sealed partial class ModelViewerWindow
+{
+    private const string PoseSettingsPopupId = "Pose settings##ModelViewer";
+    private const string HeadBone = "j_kao";
+    private const string RestPoseName = "Simple pose";
+    // A bit less than 1/60, so that a game that runs at 60 frames per second does not skip every other one.
+    private const float MinimumStep = 1f / 70f;
+    // After the window was collapsed or the game was stuck, the animation goes on where it was.
+    private const float MaximumStep = 0.1f;
+
+    // All other groups come after these.
+    private static readonly string[] AnimationGroups = [AnimationCatalog.PoseGroup, AnimationCatalog.SnapshotGroup];
+
+    /// <summary> What was picked. With neither of them, the character stands still. </summary>
+    private sealed record PoseChoice(AnimationEntry? Animation, string? FilePath);
+
+    // These stay when another snapshot is selected. Until something is picked, nothing is read with the code of the game,
+    // so that a problem in there can not keep the viewer from opening.
+    private PoseChoice? _pose;
+    private bool _usesBodyShape = true;
+    private WeaponPlace _weaponPlace = WeaponPlace.Carried;
+    private float _speed = 1f;
+    private string? _poseFolder;
+    // Where a paused animation was, for the same one on the next snapshot.
+    private float? _pausedTime;
+
+    // Only for the current reader.
+    private CharacterAnimator? _animator;
+    private bool _isOpeningAnimator;
+    private AnimationEntry[] _animations = [];
+    private AnimationEntry? _animation;
+    private string? _poseError;
+    private string _animationFilter = string.Empty;
+
+    // Poses are read one after another. A higher number means that the ones before it are not needed anymore.
+    private volatile int _poseVersion;
+    private Task _poseTask = Task.CompletedTask;
+
+    private IReadOnlyList<string> _bones = [];
+    private IReadOnlyList<ViewerWeapon> _weapons = [];
+    private ViewerBounds? _posedFace;
+    private bool _isPosed;
+    private bool _needsPose;
+    private float _step;
+
+    private void DrawPoseRow()
+    {
+        using var id = ImRaii.PushId("Pose");
+        var spacing = ImGui.GetStyle().ItemSpacing.X;
+        var buttons = (ImGui.GetFrameHeight() + spacing) * 3f;
+        var width = Math.Max(ImGui.GetContentRegionAvail().X - buttons - spacing, 2f);
+
+        ImGui.SetNextItemWidth(width * 0.55f);
+        DrawAnimationCombo();
+
+        ImGui.SameLine();
+        if (UiHelpers.IconButton(FontAwesomeIcon.FolderOpen, "Open a pose file (.pose), for example from Anamnesis or Brio",
+                disabled: _animator == null))
+            OpenPoseFile();
+
+        var animator = _animator;
+        var duration = animator?.Duration ?? 0f;
+        var canPlay = duration > 0f;
+        var isPlaying = canPlay && animator!.IsPlaying;
+        ImGui.SameLine();
+        if (UiHelpers.IconButton(isPlaying ? FontAwesomeIcon.Pause : FontAwesomeIcon.Play, isPlaying ? "Pause" : "Play",
+                disabled: !canPlay) && canPlay)
+            animator!.IsPlaying = !isPlaying;
+
+        ImGui.SameLine();
+        using (ImRaii.Disabled(!canPlay))
+        {
+            ImGui.SetNextItemWidth(width * 0.45f);
+            var time = canPlay ? Math.Clamp(animator!.Time, 0f, duration) : 0f;
+            if (ImGui.SliderFloat("##Time", ref time, 0f, canPlay ? duration : 1f, canPlay ? $"%.1f / {duration:F1} s" : "Still",
+                    ImGuiSliderFlags.AlwaysClamp) && canPlay)
+            {
+                // Otherwise the picture would run away from the mouse.
+                animator!.IsPlaying = false;
+                animator.Time = time;
+                _needsPose = true;
+            }
+        }
+
+        ImGui.SameLine();
+        if (UiHelpers.IconButton(FontAwesomeIcon.Cog, "Speed, body shape and weapons"))
+            ImGui.OpenPopup(PoseSettingsPopupId);
+        DrawPoseSettings();
+    }
+
+    private void DrawPoseSettings()
+    {
+        using var popup = ImRaii.Popup(PoseSettingsPopupId);
+        if (!popup)
+            return;
+
+        ImGui.SetNextItemWidth(160f * ImGuiHelpers.GlobalScale);
+        if (ImGui.SliderFloat("Speed", ref _speed, 0.1f, 2f, "%.1fx", ImGuiSliderFlags.AlwaysClamp))
+            ApplyPoseSettings();
+
+        if (ImGui.Checkbox("Body shape", ref _usesBodyShape))
+            ApplyPoseSettings();
+        Im.Tooltip.OnHover("Uses the height, the bust size and the Customize+ profile of the snapshot. Starts to work once a pose is picked."u8);
+
+        ImGui.SetNextItemWidth(160f * ImGuiHelpers.GlobalScale);
+        using (var combo = ImRaii.Combo("Weapons", _hiddenParts.Contains(ViewerPart.Weapons) ? "Hidden" : GetName(_weaponPlace)))
+        {
+            if (!combo)
+                return;
+
+            if (ImGui.Selectable("Hidden", _hiddenParts.Contains(ViewerPart.Weapons)) && _hiddenParts.Add(ViewerPart.Weapons))
+                _partsChanged = true;
+            foreach (var place in Enum.GetValues<WeaponPlace>())
+            {
+                if (!ImGui.Selectable(GetName(place), !_hiddenParts.Contains(ViewerPart.Weapons) && place == _weaponPlace))
+                    continue;
+
+                _weaponPlace = place;
+                if (_hiddenParts.Remove(ViewerPart.Weapons))
+                    _partsChanged = true;
+                ApplyPoseSettings();
+            }
+        }
+    }
+
+    private static string GetName(WeaponPlace place)
+        => place switch
+        {
+            WeaponPlace.Carried => "Put away",
+            WeaponPlace.InHands => "In the hands",
+            _ => "Next to the character"
+        };
+
+    private void ApplyPoseSettings()
+    {
+        if (_animator is not { } animator)
+            return;
+
+        animator.Speed = _speed;
+        animator.UsesBodyShape = _usesBodyShape;
+        animator.WeaponPlace = _weaponPlace;
+        _needsPose = true;
+    }
+
+    private void DrawAnimationCombo()
+    {
+        var name = _animator != null ? _animator.PoseName ?? RestPoseName
+            : _isOpeningAnimator || _isLoading ? "Looking for animations..." : RestPoseName;
+        using var disabled = ImRaii.Disabled(_animator == null);
+        using var combo = ImRaii.Combo("##Animation", name, ImGuiComboFlags.HeightLargest);
+        if (!combo || _animator == null)
+            return;
+
+        if (ImGui.IsWindowAppearing())
+        {
+            _animationFilter = string.Empty;
+            ImGui.SetKeyboardFocusHere();
+        }
+
+        var scale = ImGuiHelpers.GlobalScale;
+        ImGui.SetNextItemWidth(280f * scale);
+        ImGui.InputTextWithHint("##Filter", "Search...", ref _animationFilter, 64);
+
+        PoseChoice? choice = null;
+        // The search stays in view while the list scrolls.
+        using (var list = ImRaii.Child("##Animations", new Vector2(280f, 320f) * scale, false))
+        {
+            if (list)
+                choice = DrawAnimations();
+        }
+
+        if (choice == null)
+            return;
+
+        SetPose(choice);
+        ImGui.CloseCurrentPopup();
+    }
+
+    private PoseChoice? DrawAnimations()
+    {
+        PoseChoice? choice = null;
+
+        if (_animationFilter.Length == 0 && ImGui.Selectable(RestPoseName, _pose is { Animation: null, FilePath: null }))
+            choice = new PoseChoice(null, null);
+
+        string? group = null;
+        foreach (var (index, animation) in _animations.Index())
+        {
+            if (!animation.Name.Contains(_animationFilter, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (animation.Group != group)
+            {
+                group = animation.Group;
+                ImGui.Spacing();
+                ImGui.TextDisabled(group);
+                ImGui.Separator();
+            }
+
+            using var id = ImRaii.PushId(index);
+            if (ImGui.Selectable(animation.IsModded ? $"{animation.Name} (modded)" : animation.Name, animation == _animation))
+                choice = new PoseChoice(animation, null);
+            if (ImGui.IsItemHovered())
+                Im.Tooltip.OnHover($"{animation.PapPath}\n{(animation.IsLoop ? "Repeats" : "Plays once")}");
+        }
+
+        return choice;
+    }
+
+    private void OpenPoseFile()
+        => _dellow.FileDialogManager.OpenFileDialog("Open Pose", "Pose files{.pose}", (isPicked, paths) =>
+        {
+            if (!isPicked || paths.Count == 0)
+                return;
+
+            _poseFolder = Path.GetDirectoryName(paths[0]);
+            SetPose(new PoseChoice(null, paths[0]));
+        }, 1, Directory.Exists(_poseFolder) ? _poseFolder : null);
+
+    private void SetPose(PoseChoice choice)
+    {
+        _pose = choice;
+        _pausedTime = null;
+        StartPose();
+    }
+
+    /// <summary> Does what was picked, or the closest thing that this snapshot has. </summary>
+    private void StartPose()
+    {
+        if (_animator is not { } animator)
+            return;
+
+        var filePath = _pose?.FilePath;
+        _animation = _pose switch
+        {
+            { Animation: { } wanted } => FindAnimation(wanted),
+            _ => null
+        };
+        // Another animation would not be at the same point.
+        var pausedTime = _pose?.Animation?.Name == _animation?.Name ? _pausedTime : null;
+        _pausedTime = null;
+        _poseError = null;
+
+        var animation = _animation;
+        var version = ++_poseVersion;
+        var previous = _poseTask;
+        _poseTask = Task.Run(async () =>
+        {
+            await previous.ConfigureAwait(false);
+            if (version != _poseVersion)
+                return;
+
+            string? error = null;
+            try
+            {
+                await (filePath != null ? animator.LoadPoseAsync(filePath) : animator.PlayAsync(animation))
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Error($"[Viewer] The pose could not be read: {ex}");
+                error = ex.Message;
+            }
+
+            _dellow.QueueAction(() =>
+            {
+                if (version != _poseVersion)
+                    return;
+
+                _poseError = error;
+                animator.IsPlaying = pausedTime == null;
+                if (pausedTime is { } time)
+                    animator.Time = Math.Min(time, animator.Duration);
+                _needsPose = true;
+            });
+        });
+    }
+
+    private AnimationEntry? FindAnimation(AnimationEntry wanted)
+        => _animations.FirstOrDefault(animation => animation == wanted)
+           ?? _animations.FirstOrDefault(animation => animation.Name == wanted.Name && animation.Group == wanted.Group)
+           ?? _animations.FirstOrDefault(animation => animation.PapPath == wanted.PapPath)
+           ?? _animations.FirstOrDefault(animation => animation.Name == wanted.Name)
+           ?? _animations.FirstOrDefault();
+
+    private void OpenAnimator(SnapshotModelReader reader)
+    {
+        if (_animator != null || _isOpeningAnimator || _reader != reader)
+            return;
+
+        _isOpeningAnimator = true;
+        _dellow.ExecuteBackgroundTask(() =>
+        {
+            CharacterAnimator? animator = null;
+            AnimationEntry[] animations = [];
+            string? error = null;
+            try
+            {
+                // Parts can be read at the same time.
+                lock (reader)
+                    animator = CharacterAnimator.Open(reader);
+                animations = [.. animator.Animations.OrderBy(animation => GetGroupOrder(animation.Group))
+                    .ThenBy(animation => animation.Group, StringComparer.Ordinal)];
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Error($"[Viewer] The animations could not be read: {ex}");
+                animator = null;
+                error = ex.Message;
+            }
+
+            _dellow.QueueAction(() =>
+            {
+                if (_reader != reader)
+                    return;
+
+                _isOpeningAnimator = false;
+                _poseError = error;
+                _animator = animator;
+                _animations = animations;
+                ApplyPoseSettings();
+                if (_pose != null)
+                    StartPose();
+            });
+            return Task.CompletedTask;
+        });
+    }
+
+    private static int GetGroupOrder(string group)
+        => Array.IndexOf(AnimationGroups, group) is >= 0 and var index ? index : AnimationGroups.Length;
+
+    private void ForgetAnimator()
+    {
+        if (_animator is { IsPlaying: false, Duration: > 0f } animator)
+            _pausedTime = animator.Time;
+        ++_poseVersion;
+        _animator = null;
+        _isOpeningAnimator = false;
+        _animations = [];
+        _animation = null;
+        _poseError = null;
+    }
+
+    private string? GetPoseProblem()
+        => _showsCharacter && (_poseError ?? _animator?.Error) is { } error ? $"Pose: {error}" : null;
+
+    /// <summary> Moves the model on, but not the view. Only makes a new picture if something moved. </summary>
+    private void UpdatePose()
+    {
+        if (_renderer == null || _bounds == null)
+            return;
+
+        try
+        {
+            if (!_showsCharacter || _animator is not { } animator)
+            {
+                if (!_needsPose)
+                    return;
+
+                _needsPose = false;
+                _renderer.SetPose([]);
+                _posedFace = _face;
+                _isPosed = false;
+            }
+            else
+            {
+                _step += ImGui.GetIO().DeltaTime;
+                if (_step < MinimumStep && !_needsPose)
+                    return;
+
+                var hasMoved = animator.Update(Math.Min(_step, MaximumStep));
+                _step = 0f;
+                if (!hasMoved && !_needsPose)
+                    return;
+
+                var skinning = animator.GetSkinning(_bones, _weapons);
+                _renderer.SetPose(skinning);
+                _posedFace = MoveFace(skinning);
+                _isPosed = skinning.Length > 0;
+            }
+
+            _needsPose = false;
+            _needsDrawing = true;
+        }
+        catch (Exception ex)
+        {
+            // The character can still be shown without it.
+            PluginLog.Error($"[Viewer] The pose could not be shown: {ex}");
+            ForgetAnimator();
+            _poseError = ex.Message;
+            _needsPose = true;
+        }
+    }
+
+    /// <summary> Where the face is in the pose, so that the button for it looks there. </summary>
+    private ViewerBounds? MoveFace(Matrix4x4[] skinning)
+    {
+        if (_face is not { } face)
+            return null;
+
+        for (var i = 0; i < _bones.Count && i < skinning.Length; ++i)
+        {
+            if (_bones[i] != HeadBone)
+                continue;
+
+            var center = Vector3.Transform(face.Center, skinning[i]);
+            // Smaller or larger characters also have such a face.
+            var scale = Vector3.TransformNormal(Vector3.UnitY, skinning[i]).Length();
+            var halfSize = (face.Maximum - face.Minimum) / 2f * scale;
+            return new ViewerBounds(center - halfSize, center + halfSize);
+        }
+
+        return face;
+    }
+}

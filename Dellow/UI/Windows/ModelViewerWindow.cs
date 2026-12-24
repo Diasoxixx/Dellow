@@ -5,19 +5,27 @@ using Dellow.Services.RaceConversion;
 
 namespace Dellow.UI.Windows;
 
-/// <summary> Shows one piece of the selected snapshot in 3D, without loading the snapshot on anyone. </summary>
-public sealed class ModelViewerWindow : Window, IDisposable
+/// <summary> Shows the look of the selected snapshot in 3D, whole or piece by piece, without loading it on anyone. </summary>
+public sealed partial class ModelViewerWindow : Window, IDisposable
 {
+    private const string PartsPopupId = "Parts##ModelViewer";
+    private const string WholeCharacterName = "Whole character";
     private const float DefaultYaw = 0.45f;
     private const float DefaultPitch = 0.15f;
+    private const float FaceYaw = 0.25f;
     private const float MaximumPitch = 1.5f;
-    private const float MinimumZoom = 0.05f;
+    // As parts of the size of the face or, without one, of the model.
+    private const float MinimumFaceDistance = 1.5f;
+    private const float MinimumDistance = 0.3f;
     private const float MaximumZoom = 4f;
     // Resizing the window would otherwise make a new picture for every pixel.
     private const int SizeStep = 16;
     private const int MaximumSize = 4096;
 
     private static readonly Vector3 Background = new(0.27f, 0.28f, 0.31f);
+
+    // Everything else is worn, or held.
+    private static readonly ViewerPart[] BodyParts = [ViewerPart.Hair, ViewerPart.Tail];
 
     private readonly Dellow _dellow;
     private readonly MainWindow _mainWindow;
@@ -27,19 +35,30 @@ public sealed class ModelViewerWindow : Window, IDisposable
     private volatile int _version;
     private string? _snapshotPath;
     private SnapshotModelReader? _reader;
-    private ViewerPiece? _piece;
-    private ViewerModel? _model;
     private bool _isLoading;
     private string? _error;
     private IReadOnlyList<string> _problems = [];
 
+    // These stay when another snapshot is selected.
+    private bool _showsCharacter = true;
+    private ViewerPiece? _piece;
+    private readonly HashSet<ViewerPart> _hiddenParts = [ViewerPart.Weapons];
+    private bool _partsChanged;
+    private bool _isUpdatingParts;
+
+    // The model itself is only on the graphics card.
+    private ViewerBounds? _bounds;
+    private ViewerBounds? _face;
     private ModelRenderer? _renderer;
     private bool _needsDrawing;
     private (int Width, int Height) _drawnSize;
+
+    // The view turns around the target. Without zoom, all of the frame fits into the window.
+    private ViewerBounds _frame;
+    private Vector3 _target;
     private float _yaw = DefaultYaw;
     private float _pitch = DefaultPitch;
     private float _zoom = 1f;
-    private Vector3 _shift;
     private float _brightness = 1f;
 
     internal ModelViewerWindow(Dellow dellow, MainWindow mainWindow, ISnapshotChangedItemService changedItemService)
@@ -71,14 +90,18 @@ public sealed class ModelViewerWindow : Window, IDisposable
         {
             if (_snapshotPath != null)
                 Reset();
-            Im.Text("Select a snapshot in the main window to look at its gear."u8);
+            Im.Text("Select a snapshot in the main window to look at it in 3D."u8);
             return;
         }
 
         if (_snapshotPath != snapshot.FullName)
             OpenSnapshot(snapshot.FullName);
 
+        if (_partsChanged && !_isLoading && !_isUpdatingParts)
+            UpdateParts();
+
         DrawControls(snapshot);
+        UpdatePose();
         DrawStatus();
         DrawView();
     }
@@ -89,17 +112,7 @@ public sealed class ModelViewerWindow : Window, IDisposable
 
         var buttonWidth = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X;
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - buttonWidth * 2);
-        using (ImRaii.Disabled(_reader is not { Pieces.Count: > 0 }))
-        {
-            using var combo = ImRaii.Combo("##Piece", _piece?.Name ?? "Nothing to show");
-            if (combo)
-                foreach (var (index, piece) in (_reader?.Pieces ?? []).Index())
-                {
-                    using var id = ImRaii.PushId(index);
-                    if (ImGui.Selectable(piece.Name, piece == _piece) && piece != _piece)
-                        OpenPiece(_reader!, piece);
-                }
-        }
+        DrawPieceCombo();
 
         ImGui.SameLine();
         if (UiHelpers.IconButton(FontAwesomeIcon.Undo, "Reset the view"))
@@ -109,10 +122,118 @@ public sealed class ModelViewerWindow : Window, IDisposable
         if (UiHelpers.IconButton(FontAwesomeIcon.Sync, "Read the snapshot again, for example after saving to it"))
             OpenSnapshot(snapshot.FullName);
 
+        DrawViewButtons();
+        if (_showsCharacter)
+            DrawPoseRow();
+
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - buttonWidth * 2);
         if (ImGui.SliderFloat("Light##Brightness", ref _brightness, 0.3f, 3f, "%.1f"))
             _needsDrawing = true;
     }
+
+    private void DrawPieceCombo()
+    {
+        using var disabled = ImRaii.Disabled(_reader == null);
+        using var combo = ImRaii.Combo("##Piece", _showsCharacter ? WholeCharacterName : _piece?.Name ?? "Nothing to show");
+        if (!combo || _reader is not { } reader)
+            return;
+
+        if (ImGui.Selectable(WholeCharacterName, _showsCharacter) && !_showsCharacter)
+            OpenCharacter(reader);
+
+        ImGui.Separator();
+        foreach (var (index, piece) in reader.Pieces.Index())
+        {
+            using var id = ImRaii.PushId(index);
+            var isSelected = !_showsCharacter && piece == _piece;
+            if (ImGui.Selectable(piece.Name, isSelected) && !isSelected)
+                OpenPiece(reader, piece);
+        }
+    }
+
+    private void DrawViewButtons()
+    {
+        if (_showsCharacter)
+        {
+            // Also without a model, since that is how to get one back after turning everything off.
+            if (UiHelpers.ButtonEx("Parts", "Choose what the character shows", default, _reader == null))
+                ImGui.OpenPopup(PartsPopupId);
+            DrawPartsPopup();
+            ImGui.SameLine();
+        }
+
+        using var disabled = ImRaii.Disabled(_bounds == null);
+        if (_showsCharacter)
+        {
+            if (UiHelpers.IconButton(FontAwesomeIcon.Male, "Show the whole body") && _bounds is { } bounds)
+                Focus(bounds);
+
+            ImGui.SameLine();
+            if (UiHelpers.IconButton(FontAwesomeIcon.Smile, "Look at the face", disabled: _face == null) && _posedFace is { } face)
+            {
+                Focus(face);
+                Turn(FaceYaw);
+            }
+
+            ImGui.SameLine();
+        }
+
+        if (ImGui.Button("Front"))
+            Turn(0f);
+        ImGui.SameLine();
+        if (ImGui.Button("Side"))
+            // Again for the other side.
+            Turn(_yaw == MathF.PI / 2f ? -MathF.PI / 2f : MathF.PI / 2f);
+        ImGui.SameLine();
+        if (ImGui.Button("Back"))
+            Turn(MathF.PI);
+    }
+
+    private void DrawPartsPopup()
+    {
+        using var popup = ImRaii.Popup(PartsPopupId);
+        if (!popup || _reader is not { } reader)
+            return;
+
+        if (ImGui.Button("Show all"))
+            SetHiddenParts([]);
+        ImGui.SameLine();
+        if (ImGui.Button("Only the body"))
+            SetHiddenParts(Enum.GetValues<ViewerPart>().Except(BodyParts));
+
+        ImGui.Separator();
+        foreach (var part in reader.Parts)
+        {
+            var isShown = !_hiddenParts.Contains(part);
+            if (!ImGui.Checkbox(GetName(part), ref isShown))
+                continue;
+
+            if (isShown)
+                _hiddenParts.Remove(part);
+            else
+                _hiddenParts.Add(part);
+            _partsChanged = true;
+        }
+    }
+
+    private void SetHiddenParts(IEnumerable<ViewerPart> parts)
+    {
+        _hiddenParts.Clear();
+        _hiddenParts.UnionWith(parts);
+        _partsChanged = true;
+    }
+
+    private static string GetName(ViewerPart part)
+        => part switch
+        {
+            ViewerPart.Ears => "Earrings",
+            ViewerPart.Neck => "Necklace",
+            ViewerPart.Wrists => "Bracelets",
+            ViewerPart.RightRing => "Right ring",
+            ViewerPart.LeftRing => "Left ring",
+            ViewerPart.Tail => "Tail or long ears",
+            _ => part.ToString()
+        };
 
     private void DrawStatus()
     {
@@ -122,51 +243,56 @@ public sealed class ModelViewerWindow : Window, IDisposable
             return;
         }
 
-        if (_error != null)
+        if (_partsChanged || _isUpdatingParts)
+        {
+            UiHelpers.DrawLoadingText("Changing the parts...");
+        }
+        else if (_error != null)
         {
             ImGui.TextWrapped(_error);
             return;
         }
-
-        ImGui.AlignTextToFramePadding();
-        if (_reader is { Pieces.Count: 0 })
-            Im.Text("This look has no gear that could be shown."u8);
         else
+        {
+            ImGui.AlignTextToFramePadding();
             ImGui.TextDisabled("Drag to turn, right-drag to move, scroll to zoom.");
+        }
 
-        if (_problems.Count == 0)
+        IReadOnlyList<string> problems = GetPoseProblem() is { } poseProblem ? [.. _problems, poseProblem] : _problems;
+        if (problems.Count == 0)
             return;
 
         ImGui.SameLine();
         UiHelpers.DrawStatusIcon(FontAwesomeIcon.ExclamationTriangle, new Vector4(1f, 0.75f, 0.2f, 1f));
         if (ImGui.IsItemHovered())
-            Im.Tooltip.OnHover($"Some of it could not be read, so it may look different:\n{string.Join('\n', _problems)}");
+            Im.Tooltip.OnHover($"Some of it could not be read, so it may look different:\n{string.Join('\n', problems)}");
     }
 
     private void DrawView()
     {
         var area = ImGui.GetContentRegionAvail();
-        if (_model is not { Meshes.Count: > 0 } model || _renderer == null || area.X < 1f || area.Y < 1f)
+        if (_bounds is not { } bounds || _renderer == null || area.X < 1f || area.Y < 1f)
             return;
 
         var topLeft = ImGui.GetCursorScreenPos();
         ImGui.InvisibleButton("##View", area, ImGuiButtonFlags.MouseButtonLeft | ImGuiButtonFlags.MouseButtonRight);
-        HandleMouse(model, area);
+        HandleMouse(bounds, area);
 
         var size = (GetPictureSize(area.X), GetPictureSize(area.Y));
         if (_needsDrawing || size != _drawnSize)
             try
             {
-                var target = model.Center + _shift;
+                // Everything has to be within reach, also while looking at only a small part of it.
+                // A pose can reach further than the bounds, which are the ones without it.
+                var range = Vector3.Distance(_target, bounds.Center) + bounds.Radius * (_isPosed ? 2f : 1.1f);
                 _renderer.Draw(size.Item1, size.Item2,
-                    new ViewerCamera(target + GetBackward() * GetDistance(model, area), target,
-                        model.Radius * 1.1f + _shift.Length(), _brightness), Background);
+                    new ViewerCamera(_target + GetBackward() * GetDistance(area), _target, range, _brightness), Background);
                 _drawnSize = size;
                 _needsDrawing = false;
             }
             catch (Exception ex)
             {
-                Fail("The piece could not be drawn", ex);
+                Fail("The model could not be drawn", ex);
                 return;
             }
 
@@ -176,7 +302,7 @@ public sealed class ModelViewerWindow : Window, IDisposable
     private static int GetPictureSize(float size)
         => Math.Clamp((int)MathF.Ceiling(size / SizeStep) * SizeStep, SizeStep, MaximumSize);
 
-    private void HandleMouse(ViewerModel model, Vector2 area)
+    private void HandleMouse(ViewerBounds bounds, Vector2 area)
     {
         var io = ImGui.GetIO();
         if (ImGui.IsItemActive() && io.MouseDelta != Vector2.Zero)
@@ -190,13 +316,7 @@ public sealed class ModelViewerWindow : Window, IDisposable
             else
             {
                 // The point under the mouse stays there.
-                var unitsPerPixel = 2f * GetDistance(model, area) * MathF.Tan(ModelRenderer.FieldOfView / 2f) / area.Y;
-                var backward = GetBackward();
-                var right = Vector3.Normalize(Vector3.Cross(Vector3.UnitY, backward));
-                var up = Vector3.Cross(backward, right);
-                _shift += (up * io.MouseDelta.Y - right * io.MouseDelta.X) * unitsPerPixel;
-                if (_shift.Length() > model.Radius * 2f)
-                    _shift = Vector3.Normalize(_shift) * model.Radius * 2f;
+                MoveTarget(bounds, new Vector2(-io.MouseDelta.X, io.MouseDelta.Y) * GetUnitsPerPixel(area));
             }
 
             _needsDrawing = true;
@@ -204,35 +324,89 @@ public sealed class ModelViewerWindow : Window, IDisposable
 
         if (ImGui.IsItemHovered() && io.MouseWheel != 0f)
         {
-            _zoom = Math.Clamp(_zoom * MathF.Pow(0.88f, io.MouseWheel), MinimumZoom, MaximumZoom);
+            var unitsPerPixel = GetUnitsPerPixel(area);
+            SetDistance(bounds, area, GetDistance(area) * MathF.Pow(0.88f, io.MouseWheel));
+
+            // What is under the mouse stays there, so that zooming leads to it.
+            var fromCenter = io.MousePos - (ImGui.GetItemRectMin() + area / 2f);
+            MoveTarget(bounds, new Vector2(fromCenter.X, -fromCenter.Y) * (unitsPerPixel - GetUnitsPerPixel(area)));
             _needsDrawing = true;
         }
+    }
+
+    /// <summary> Moves the view to the right and up, but not away from the model. </summary>
+    private void MoveTarget(ViewerBounds bounds, Vector2 distance)
+    {
+        var backward = GetBackward();
+        var right = Vector3.Normalize(Vector3.Cross(Vector3.UnitY, backward));
+        var up = Vector3.Cross(backward, right);
+        var fromCenter = _target + right * distance.X + up * distance.Y - bounds.Center;
+        var maximum = bounds.Radius * 1.5f;
+        if (fromCenter.Length() > maximum)
+            fromCenter = Vector3.Normalize(fromCenter) * maximum;
+        _target = bounds.Center + fromCenter;
     }
 
     private Vector3 GetBackward()
         => new(MathF.Sin(_yaw) * MathF.Cos(_pitch), MathF.Sin(_pitch), MathF.Cos(_yaw) * MathF.Cos(_pitch));
 
-    /// <summary> Far enough for the whole piece to fit, also in a narrow window. </summary>
-    private float GetDistance(ViewerModel model, Vector2 area)
+    private float GetUnitsPerPixel(Vector2 area)
+        => 2f * GetDistance(area) * MathF.Tan(ModelRenderer.FieldOfView / 2f) / area.Y;
+
+    private float GetDistance(Vector2 area)
+        => GetFrameDistance(area) * _zoom;
+
+    private void SetDistance(ViewerBounds bounds, Vector2 area, float distance)
     {
+        var minimum = _face is { } face ? face.Radius * MinimumFaceDistance : bounds.Radius * MinimumDistance;
+        var maximum = GetFrameDistance(area, bounds) * MaximumZoom;
+        _zoom = Math.Clamp(distance, Math.Min(minimum, maximum), maximum) / GetFrameDistance(area);
+    }
+
+    private float GetFrameDistance(Vector2 area)
+        => GetFrameDistance(area, _frame);
+
+    /// <summary> Far enough for all of it to fit from every side, also in a narrow window. </summary>
+    private static float GetFrameDistance(Vector2 area, ViewerBounds frame)
+    {
+        const float margin = 1.08f;
+        var size = frame.Maximum - frame.Minimum;
+        var halfWidth = new Vector2(size.X, size.Z).Length() / 2f;
+        var halfHeight = size.Y / 2f;
         var narrowness = Math.Max(1f, area.Y / area.X);
-        return model.Radius / MathF.Sin(ModelRenderer.FieldOfView / 2f) * narrowness * _zoom;
+        var halfPicture = Math.Max(Math.Max(halfHeight, halfWidth * narrowness), 0.001f);
+        return halfPicture * margin / MathF.Tan(ModelRenderer.FieldOfView / 2f) + halfWidth;
+    }
+
+    /// <summary> Fits something into the window without turning the view. </summary>
+    private void Focus(ViewerBounds frame)
+    {
+        _frame = frame;
+        _target = frame.Center;
+        _zoom = 1f;
+        _needsDrawing = true;
+    }
+
+    private void Turn(float yaw)
+    {
+        (_yaw, _pitch) = (yaw, 0f);
+        _needsDrawing = true;
     }
 
     private void ResetView()
     {
-        (_yaw, _pitch, _zoom, _shift) = (DefaultYaw, DefaultPitch, 1f, Vector3.Zero);
+        if (_bounds is { } bounds)
+            Focus(bounds);
+        (_yaw, _pitch) = (DefaultYaw, DefaultPitch);
         _needsDrawing = true;
     }
 
     private void OpenSnapshot(string path)
     {
-        // Another snapshot is most useful to compare with if it shows the same slot.
-        var slot = _piece?.Slot;
         var version = BeginLoading();
         _snapshotPath = path;
         _reader = null;
-        _piece = null;
+        ForgetAnimator();
         _dellow.ExecuteBackgroundTask(async () =>
         {
             try
@@ -242,10 +416,15 @@ public sealed class ModelViewerWindow : Window, IDisposable
                 Finish(version, () =>
                 {
                     _reader = reader;
-                    var piece = reader.Pieces.FirstOrDefault(piece => piece.Slot == slot)
-                                ?? reader.Pieces.FirstOrDefault(piece => piece.IsModded)
-                                ?? reader.Pieces.FirstOrDefault();
-                    if (piece != null)
+                    // Another snapshot is most useful to compare with if it shows the same slot.
+                    var piece = _showsCharacter
+                        ? null
+                        : reader.Pieces.FirstOrDefault(piece => piece.Slot == _piece?.Slot)
+                          ?? reader.Pieces.FirstOrDefault(piece => piece.IsModded)
+                          ?? reader.Pieces.FirstOrDefault();
+                    if (piece == null)
+                        OpenCharacter(reader);
+                    else
                         OpenPiece(reader, piece);
                 });
             }
@@ -258,54 +437,94 @@ public sealed class ModelViewerWindow : Window, IDisposable
 
     private void OpenPiece(SnapshotModelReader reader, ViewerPiece piece)
     {
-        var version = BeginLoading();
+        _showsCharacter = false;
         _piece = piece;
-        _dellow.ExecuteBackgroundTask(() =>
+        Read(reader, BeginLoading(), () => reader.Read(piece), model => ShowModel(model, false), piece.Name);
+    }
+
+    private void OpenCharacter(SnapshotModelReader reader)
+    {
+        _showsCharacter = true;
+        ReadCharacter(reader, BeginLoading(), false);
+    }
+
+    /// <summary> Keeps the old picture until the new parts are there. Clicks in the meantime are handled together after that. </summary>
+    private void UpdateParts()
+    {
+        _partsChanged = false;
+        if (!_showsCharacter || _reader is not { } reader)
+            return;
+
+        _isUpdatingParts = true;
+        ReadCharacter(reader, ++_version, _bounds != null);
+    }
+
+    private void ReadCharacter(SnapshotModelReader reader, int version, bool keepsView)
+    {
+        _partsChanged = false;
+        // The original can change while this is read.
+        var shown = reader.Parts.Where(part => !_hiddenParts.Contains(part)).ToHashSet();
+        Read(reader, version, () => reader.ReadCharacter(shown), model =>
+        {
+            ShowModel(model, keepsView);
+            // Only now, so that the character does not have to wait for its animations.
+            OpenAnimator(reader);
+        }, "The character");
+    }
+
+    private void Read(SnapshotModelReader reader, int version, Func<ViewerModel> read, Action<ViewerModel> show, string name)
+        => _dellow.ExecuteBackgroundTask(() =>
         {
             try
             {
                 ViewerModel model;
-                // Quickly picking another piece starts a second task while the first one is still reading.
+                // Quickly picking something else starts a second task while the first one is still reading.
                 lock (reader)
                 {
                     if (version != _version)
                         return Task.CompletedTask;
-                    model = reader.Read(piece);
+                    model = read();
                 }
 
-                Finish(version, () => ShowModel(model));
+                Finish(version, () => show(model));
             }
             catch (Exception ex)
             {
-                Finish(version, () => Fail($"{piece.Name} could not be read", ex));
+                Finish(version, () => Fail($"{name} could not be read", ex));
             }
 
             return Task.CompletedTask;
         });
-    }
 
-    private void ShowModel(ViewerModel model)
+    private void ShowModel(ViewerModel model, bool keepsView)
     {
         try
         {
             _renderer ??= new ModelRenderer(Svc.PluginInterface.UiBuilder.DeviceHandle);
             _problems = [.. model.Problems, .. _renderer.SetModel(model)];
-            _model = model;
-            if (model.Meshes.Count == 0)
-                _error = "All parts of this piece are turned off in this look.";
-            ResetView();
+            _error = model.Meshes.Count > 0 ? null : "There is nothing to show, because all parts are turned off.";
+            // Weapons are only next to the character if they were asked to be.
+            _bounds = model.Meshes.Count == 0 ? null
+                : _pose == null || _weaponPlace == WeaponPlace.Beside ? model.Bounds : model.Character ?? model.Bounds;
+            _face = _posedFace = model.Face;
+            _bones = model.Bones;
+            _weapons = model.Weapons;
+            _needsPose = true;
+            if (keepsView)
+                _needsDrawing = true;
+            else
+                ResetView();
         }
         catch (Exception ex)
         {
-            Fail("The piece could not be shown", ex);
+            Fail("The model could not be shown", ex);
         }
     }
 
     private int BeginLoading()
     {
-        _model = null;
+        ForgetModel();
         _error = null;
-        _problems = [];
         _isLoading = true;
         return ++_version;
     }
@@ -317,6 +536,7 @@ public sealed class ModelViewerWindow : Window, IDisposable
                 return;
 
             _isLoading = false;
+            _isUpdatingParts = false;
             action();
         });
 
@@ -324,9 +544,20 @@ public sealed class ModelViewerWindow : Window, IDisposable
     {
         PluginLog.Error($"[Viewer] {text}: {exception}");
         _error = $"{text}: {exception.Message}";
-        _model = null;
+        ForgetModel();
         _renderer?.Dispose();
         _renderer = null;
+    }
+
+    private void ForgetModel()
+    {
+        _bounds = null;
+        _face = _posedFace = null;
+        _bones = [];
+        _weapons = [];
+        _problems = [];
+        _partsChanged = false;
+        _isUpdatingParts = false;
     }
 
     private void Reset()
@@ -334,8 +565,8 @@ public sealed class ModelViewerWindow : Window, IDisposable
         ++_version;
         _snapshotPath = null;
         _reader = null;
-        _piece = null;
-        _model = null;
+        ForgetAnimator();
+        ForgetModel();
         _isLoading = false;
         _renderer?.Dispose();
         _renderer = null;

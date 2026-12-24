@@ -1,12 +1,37 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Penumbra.GameData.Structs;
 
 namespace Dellow.Services.ModelViewer;
 
 /// <summary> Everything that is needed to draw a model, without any connection to the game or the graphics card. </summary>
 /// <param name="HiddenPartCount"> Parts that the look or the item turns off. They are not in the meshes. </param>
 /// <param name="Problems"> The materials and textures that could not be read, and why. </param>
-public sealed record ViewerModel(IReadOnlyList<ViewerMesh> Meshes, Vector3 Minimum, Vector3 Maximum, int HiddenPartCount,
-    IReadOnlyList<string> Problems)
+/// <param name="Face"> Where the face is, or null if there is none. </param>
+public sealed record ViewerModel(IReadOnlyList<ViewerMesh> Meshes, ViewerBounds Bounds, int HiddenPartCount,
+    IReadOnlyList<string> Problems, ViewerBounds? Face = null)
+{
+    /// <summary> The names of the bones that the points of the meshes follow. </summary>
+    public IReadOnlyList<string> Bones { get; init; } = [];
+
+    /// <summary> The weapons, which are next to the character until something moves their bones. </summary>
+    public IReadOnlyList<ViewerWeapon> Weapons { get; init; } = [];
+
+    /// <summary> Around the character without its weapons, or null without a character. </summary>
+    public ViewerBounds? Character { get; init; }
+
+    /// <summary> The fabric patterns that the rows of colors pick from, as normal maps. Gear is smooth without them. </summary>
+    public ViewerTextureArray? TileNormals { get; init; }
+
+    /// <summary> How much light reaches the inside of the same patterns, in the red channel. </summary>
+    public ViewerTextureArray? TileOrb { get; init; }
+}
+
+/// <param name="Bone"> The bone in <see cref="ViewerModel.Bones"/> that all of the weapon follows. </param>
+/// <param name="Shift"> How far it was moved to be next to the character. </param>
+public sealed record ViewerWeapon(string Bone, Vector3 Shift, PrimaryId Id, bool IsOffHand);
+
+public readonly record struct ViewerBounds(Vector3 Minimum, Vector3 Maximum)
 {
     public Vector3 Center
         => (Minimum + Maximum) / 2f;
@@ -19,8 +44,38 @@ public sealed record ViewerModel(IReadOnlyList<ViewerMesh> Meshes, Vector3 Minim
 public sealed record ViewerMesh(ViewerVertex[] Vertices, ushort[] Indices, ViewerMaterial Material);
 
 /// <summary> The layout has to match the input of the vertex shader. </summary>
+/// <param name="SecondUv"> Where face paint and tattoos are on the texture. </param>
+/// <param name="LeftEye"> One for the left eye of the character, and zero for the right one. Only used for eyes. </param>
 [StructLayout(LayoutKind.Sequential)]
-public readonly record struct ViewerVertex(Vector3 Position, Vector3 Normal, Vector2 Uv);
+public readonly record struct ViewerVertex(Vector3 Position, Vector3 Normal, Vector2 Uv, Vector2 SecondUv, float LeftEye)
+{
+    public ViewerBoneWeights Weights { get; init; }
+}
+
+/// <summary> Up to eight bones that a point follows, and how much. Without any weight, it stays where it is. </summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct ViewerBoneWeights
+{
+    public const int Count = 8;
+
+    /// <summary> Numbers in <see cref="ViewerModel.Bones"/>. </summary>
+    public BoneNumbers Bones;
+
+    /// <summary> From 0 to 255. All of them together are 255, or zero. </summary>
+    public BoneAmounts Amounts;
+
+    [InlineArray(Count)]
+    public struct BoneNumbers
+    {
+        private ushort _first;
+    }
+
+    [InlineArray(Count)]
+    public struct BoneAmounts
+    {
+        private byte _first;
+    }
+}
 
 /// <summary> The numbers have to match the ones in the shader. </summary>
 public enum ViewerSurface
@@ -28,19 +83,83 @@ public enum ViewerSurface
     /// <summary> Colored by textures, and by a table of colors that dyes change. </summary>
     Gear = 0,
     Skin = 1,
-    Hair = 2
+    /// <summary> Skin with a mask for the lips, and with face paint. </summary>
+    Face = 2,
+    /// <summary> Skin with a mask for fur in the hair colors. </summary>
+    Fur = 3,
+    Hair = 4,
+    /// <summary> Eyebrows, eyelashes and beards, which use the feature color instead of highlights. </summary>
+    FaceHair = 5,
+    Eye = 6,
+    /// <summary> Moles and tattoos on their own layer. </summary>
+    Tattoo = 7
+}
+
+/// <summary>
+/// The colors that a character picked. They are linear, which means the squares of what is saved for the screen.
+/// The layout has to match the one in the shader.
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct ViewerColors
+{
+    public Vector3 Skin;
+    private readonly float _unused0;
+    public Vector3 Hair;
+    private readonly float _unused1;
+    /// <summary> The same as the hair if there are no highlights. </summary>
+    public Vector3 Highlights;
+    private readonly float _unused2;
+    /// <summary> Tattoos, scales, limbal rings and the like. </summary>
+    public Vector3 Features;
+    private readonly float _unused3;
+    public Vector3 RightEye;
+    private readonly float _unused4;
+    public Vector3 LeftEye;
+    private readonly float _unused5;
+    /// <summary> The fourth number is how much of the skin the lipstick covers, from zero to one. </summary>
+    public Vector4 Lips;
+    /// <summary> The fourth number is how much of the skin the face paint covers, from zero to one. </summary>
+    public Vector4 FacePaint;
+
+    public static readonly ViewerColors White = new()
+    {
+        Skin = Vector3.One,
+        Hair = Vector3.One,
+        Highlights = Vector3.One,
+        Features = Vector3.One,
+        RightEye = Vector3.One,
+        LeftEye = Vector3.One
+    };
 }
 
 /// <summary> How a surface looks. Textures that are missing are null. </summary>
-/// <param name="Rows"> The table of colors, or null. </param>
-/// <param name="HasIndexRows"> Whether the rows are used in pairs that the index texture picks, instead of one after another. </param>
-/// <param name="Tint"> The skin or hair color. Unused for gear. </param>
-public sealed record ViewerMaterial(ViewerSurface Surface, bool IsTransparent, bool HidesBackfaces, ViewerTexture? Normal,
-    ViewerTexture? Index, ViewerTexture? Mask, ViewerTexture? Diffuse, ViewerTexture? Specular, ViewerColorRow[]? Rows,
-    bool HasIndexRows, Vector3 Tint)
+public sealed record ViewerMaterial(ViewerSurface Surface, bool IsTransparent, bool HidesBackfaces)
 {
-    public static readonly ViewerMaterial Unknown = new(ViewerSurface.Gear, false, false, null, null, null, null, null, null,
-        false, Vector3.One);
+    public ViewerTexture? Normal { get; init; }
+    public ViewerTexture? Index { get; init; }
+    public ViewerTexture? Mask { get; init; }
+    public ViewerTexture? Diffuse { get; init; }
+    public ViewerTexture? Specular { get; init; }
+
+    /// <summary> Only for faces. The shape is in the alpha channel or, for formats without one, in the red channel. </summary>
+    public ViewerTexture? FacePaint { get; init; }
+
+    /// <summary> The tattoo of characters from the first version of the game, only for the body. Works like face paint. </summary>
+    public ViewerTexture? LegacyTattoo { get; init; }
+
+    /// <summary> Whether the face paint is on the other side. </summary>
+    public bool MirrorsFacePaint { get; init; }
+
+    /// <summary> The table of colors, or null. </summary>
+    public ViewerColorRow[]? Rows { get; init; }
+
+    /// <summary> Whether the rows are used in pairs that the index texture picks, instead of one after another. </summary>
+    public bool HasIndexRows { get; init; }
+
+    /// <summary> The colors of the character. Unused for gear. </summary>
+    public ViewerColors Colors { get; init; } = ViewerColors.White;
+
+    public static readonly ViewerMaterial Unknown = new(ViewerSurface.Gear, false, false);
 }
 
 /// <summary> One row of the table of colors. The layout has to match the one in the shader. </summary>
@@ -52,5 +171,11 @@ public struct ViewerColorRow
     public Vector3 Specular;
     public float Metalness;
     public Vector3 Emissive;
-    private readonly float _unused;
+    /// <summary> The layer of the fabric patterns. </summary>
+    public float TileIndex;
+    /// <summary> How the pattern lies on the texture coordinates: UU, UV, VU and VV. </summary>
+    public Vector4 TileTransform;
+    /// <summary> How strong the pattern is, from zero to one. </summary>
+    public float TileAlpha;
+    private readonly Vector3 _unused;
 }

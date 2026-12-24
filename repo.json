@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798068140,
-    "Changelog": "New 3D viewer: turn and zoom a piece of gear from a snapshot in a window, with its textures and dyes, without loading it.",
+    "Changelog": "The 3D viewer now shows the whole character of a snapshot: outfit, face, hair, tail and colors. Play animations and emotes, open pose files, and use the height, bust size and Customize+ profile of the snapshot.",
     "DownloadCount": 63
   }
 ]

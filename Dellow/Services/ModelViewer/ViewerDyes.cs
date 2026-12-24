@@ -23,10 +23,28 @@ internal sealed class ViewerDyes(LookFiles files)
     /// <param name="materialIndex"> The number of the material in the model of the piece. </param>
     public ViewerColorRow[]? GetRows(MtrlFile material, ViewerPiece piece, int materialIndex)
     {
+        // Glasses are listed as head gear, but have none of its dyes.
+        var (owner, slot) = piece.IsGlasses
+            ? (0, (int)HumanSlot.Glasses)
+            : piece.Slot switch
+            {
+                EquipSlot.Unknown => (-1, 0),
+                EquipSlot.MainHand => (1, 0),
+                EquipSlot.OffHand => (2, 0),
+                _ => (0, (int)piece.Slot.ToIndex())
+            };
+        return GetRows(material, piece.IsGlasses ? [] : GetStains(piece.Slot), owner, slot, materialIndex);
+    }
+
+    /// <summary> The same for a part of the character, which can only have advanced dyes. </summary>
+    public ViewerColorRow[]? GetRows(MtrlFile material, CharacterModel model, int materialIndex)
+        => GetRows(material, [], model.Slot == HumanSlot.Unknown ? -1 : 0, (int)model.Slot, materialIndex);
+
+    private ViewerColorRow[]? GetRows(MtrlFile material, StainId[] stains, int owner, int slot, int materialIndex)
+    {
         if (material.Table is not (ColorTable or LegacyColorTable))
             return null;
 
-        var stains = GetStains(piece.Slot);
         if (stains.Any(stain => stain.Id != 0))
         {
             // Each file only has the templates of its own kind of material.
@@ -38,7 +56,7 @@ internal sealed class ViewerDyes(LookFiles files)
 
         var isLegacy = material.Table is LegacyColorTable || material.ShaderPackage.Name == "characterlegacy.shpk";
         var table = ColorTable.CastOrConvert(material.Table);
-        ApplyAdvancedDyes(table, piece.Slot, materialIndex);
+        ApplyAdvancedDyes(table, owner, slot, materialIndex);
 
         var result = new ViewerColorRow[ColorTable.NumRows];
         for (var i = 0; i < result.Length; ++i)
@@ -52,7 +70,11 @@ internal sealed class ViewerDyes(LookFiles files)
                 Roughness = isLegacy
                     ? ColorTableRow.RoughnessFromShininess(Math.Max((float)row.Scalar3, 1f))
                     : (float)row.Roughness,
-                Metalness = isLegacy ? 0f : (float)row.Metalness
+                Metalness = isLegacy ? 0f : (float)row.Metalness,
+                TileIndex = row.TileIndex,
+                TileAlpha = (float)row.TileAlpha,
+                TileTransform = new Vector4((float)row.TileTransform.UU, (float)row.TileTransform.UV,
+                    (float)row.TileTransform.VU, (float)row.TileTransform.VV)
             };
         }
 
@@ -83,15 +105,8 @@ internal sealed class ViewerDyes(LookFiles files)
     }
 
     /// <summary> The keys are hexadecimal numbers of the weapon or body, the slot, the material and the row. </summary>
-    private void ApplyAdvancedDyes(ColorTable table, EquipSlot slot, int materialIndex)
+    private void ApplyAdvancedDyes(ColorTable table, int owner, int slotIndex, int materialIndex)
     {
-        var (owner, slotIndex) = slot switch
-        {
-            EquipSlot.Unknown => (-1, 0),
-            EquipSlot.MainHand => (1, 0),
-            EquipSlot.OffHand => (2, 0),
-            _ => (0, (int)slot.ToIndex())
-        };
         foreach (var property in (files.Look.Design["Materials"] as JObject)?.Properties() ?? [])
         {
             if (!uint.TryParse(property.Name, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var key)

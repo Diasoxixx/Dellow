@@ -54,8 +54,10 @@ public sealed record ViewerTexture(int Width, int Height, DXGI_FORMAT Format, IR
                                         && (!isCompressed || (levels[first + 1].Width % BlockSize == 0
                                                               && levels[first + 1].Height % BlockSize == 0)))
             ++first;
+        // A copy of the smaller ones lets go of the large ones.
         return new ViewerTexture(levels[first].Width, levels[first].Height, format,
-            levels.Skip(first).Select(item => item.Level).ToArray());
+            levels.Skip(first).Select(item => first == 0 ? item.Level : item.Level with { Data = item.Level.Data.ToArray() })
+                .ToArray());
     }
 
     private static int GetBlockCount(int size)
