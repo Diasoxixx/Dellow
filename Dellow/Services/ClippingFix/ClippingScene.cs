@@ -49,6 +49,9 @@ internal sealed class ClippingScene
     /// <summary> Whether a connected part must not change its shape. </summary>
     public bool[] IsRigid { get; }
 
+    /// <summary> Whether a connected part is so small that it only decorates what is below it, such as rings and nails. </summary>
+    public bool[] IsSmall { get; }
+
     /// <summary> The middle of the open edges of the gear, such as hems. </summary>
     public Vector3[] Edges { get; }
 
@@ -72,7 +75,7 @@ internal sealed class ClippingScene
         Skin = GetTriangles(true);
         ClothPoints = Cloth.Distinct().ToArray();
         Same = FindSame();
-        (Piece, IsRigid) = FindPieces();
+        (Piece, IsRigid, IsSmall) = FindPieces();
         Edges = FindEdges();
         Samples = parts.Where(part => part.Mesh.IsSkin).SelectMany(CreateSamples).ToArray();
         return;
@@ -98,7 +101,7 @@ internal sealed class ClippingScene
         return result;
     }
 
-    private (int[] Piece, bool[] IsRigid) FindPieces()
+    private (int[] Piece, bool[] IsRigid, bool[] IsSmall) FindPieces()
     {
         var parent = Enumerable.Range(0, Positions.Length).ToArray();
         for (var i = 0; i < Cloth.Length; i += 3)
@@ -110,6 +113,7 @@ internal sealed class ClippingScene
         var piece = new int[Positions.Length];
         Array.Fill(piece, -1);
         var isRigid = new List<bool>();
+        var isSmall = new List<bool>();
         foreach (var group in ClothPoints.GroupBy(point => Find(Same[point])))
         {
             var minimum = new Vector3(float.MaxValue);
@@ -125,10 +129,11 @@ internal sealed class ClippingScene
             }
 
             var size = (maximum - minimum).Length();
+            isSmall.Add(size < RigidPartSize);
             isRigid.Add(size < RigidPartSize || (isStiff && size < StiffPartSize));
         }
 
-        return (piece, isRigid.ToArray());
+        return (piece, isRigid.ToArray(), isSmall.ToArray());
 
         int Find(int point)
         {

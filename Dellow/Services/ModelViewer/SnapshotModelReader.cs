@@ -527,9 +527,7 @@ public sealed partial class SnapshotModelReader
     /// <summary> Gear that was made for another race changes its shape to fit the one that wears it, as in the game. </summary>
     private MdlFile ReadAdjustedModel(ViewerPiece piece)
     {
-        var race = GearRaceRegex().Match(piece.ModelPath) is { Success: true } match
-            ? (GenderRace)ushort.Parse(match.Groups["race"].Value, CultureInfo.InvariantCulture)
-            : _race;
+        var race = GetGearRace(piece.ModelPath);
         if (race == _race)
             return ReadModel(piece.ModelPath);
         if (_models.TryGetValue((piece.ModelPath, true), out var known))
@@ -556,6 +554,24 @@ public sealed partial class SnapshotModelReader
         }
 
         return _models[(piece.ModelPath, true)] = model;
+    }
+
+    private GenderRace GetGearRace(string modelPath)
+        => GearRaceRegex().Match(modelPath) is { Success: true } match
+            ? (GenderRace)ushort.Parse(match.Groups["race"].Value, CultureInfo.InvariantCulture)
+            : _race;
+
+    /// <summary> Reads a piece of gear as it is in its file, to change it. </summary>
+    /// <returns> The model, and how the points of its meshes are reshaped for the character. Without any, they stay as they are. </returns>
+    internal (MdlFile Model, IReadOnlyDictionary<int, TransformMatrix[]> Matrices) ReadOriginalModel(string path)
+    {
+        var model = new MdlFile(_files.Read(path)
+                                ?? throw new FileNotFoundException("The model is missing from the snapshot and the game."));
+        var race = GetGearRace(path);
+        return race == _race || _fitProblems.ContainsKey(path) || GearModel.Parse(path) is not { } gear
+            ? (model, new Dictionary<int, TransformMatrix[]>())
+            : (model, new RacialModelDeformer(_deformers.Value, race, _race)
+                .GetMatrices(model, SnapshotRaceConverter.GetDefaultBone(gear.Slot)));
     }
 
     private static string[] GetShapeNames(MdlFile model)

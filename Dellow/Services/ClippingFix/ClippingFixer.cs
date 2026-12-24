@@ -44,8 +44,14 @@ public sealed class ClippingFixer
     // Pieces that are mostly below the skin are meant to be there.
     private const float LargestHiddenShare = 0.6f;
     private const float Margin = 0.001f;
-    // Skin with other skin this close in front of it is in a fold, where nobody can see it.
-    private const float FoldWidth = 0.02f;
+    // Skin with other skin this close in front of it is in a fold, such as behind a bent knee, where nobody can see it.
+    private const float FoldWidth = 0.04f;
+    // How many of the directions that a place is looked at from can have skin in front of it.
+    private const int LargestHiddenViews = 2;
+    // Parts that keep their shape stay if they would have to go in different directions at once.
+    private const float SmallestAgreement = 0.5f;
+    // How often the moves are evened out between neighbors, so that the gear stays smooth.
+    private const int SmoothingSteps = 4;
     // Gear that goes away from the skin more steeply than this is not what covers it.
     private const float SmallestAlignment = 0.35f;
     // Gear around a place that moves follows a little, so that there are no dents and all layers stay in order.
@@ -55,6 +61,9 @@ public sealed class ClippingFixer
     private const int Rounds = 10;
     // Moving one side of a tight place can make it worse until the other side moves too, so the first rounds may do that.
     private const int FreeRounds = 4;
+
+    // The game keeps running in the meantime.
+    private static readonly ParallelOptions Threads = new() { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) };
 
     private readonly ClippingScene _scene;
     private readonly IReadOnlyList<ClippingPose> _poses;
@@ -67,9 +76,17 @@ public sealed class ClippingFixer
     private readonly float[] _trust;
     // The points of each part that keeps its shape.
     private readonly int[][] _rigidPieces;
+    // The ones of them that go around something, such as bracelets. They have skin on all sides, so they stay where they are.
+    private readonly HashSet<int> _wrapped;
     // The samples that gear covers, and the triangles that each of them can be below.
     private readonly (int Sample, int[] Triangles)[] _covered;
     private readonly (Vector3 Position, Vector3 Normal)[][] _skin;
+    // All of the skin in each pose, to find out what is hidden by it.
+    private readonly SkinShape[] _shapes;
+    // Whether each of the covered samples can be seen in each pose. Zero if that is not known yet.
+    private readonly sbyte[][] _visible;
+    // The connected points of the gear, for the first of all points in the same place.
+    private readonly int[][] _neighbors;
 
     private readonly record struct Contact(int Triangle, float Depth, Vector3 Direction, float Area);
 
@@ -87,8 +104,14 @@ public sealed class ClippingFixer
         _outward = FindOutward();
         _rigidPieces = _scene.ClothPoints.Where(point => _scene.IsRigid[_scene.Piece[point]]).GroupBy(point => _scene.Piece[point])
             .Select(piece => piece.ToArray()).ToArray();
+        _wrapped = _rigidPieces.Where(IsWrapped).Select(piece => _scene.Piece[piece[0]]).ToHashSet();
+        _neighbors = FindNeighbors();
+        _shapes = _poses.AsParallel().AsOrdered().WithDegreeOfParallelism(Threads.MaxDegreeOfParallelism)
+            .Select(pose => new SkinShape(_scene, pose.Bones)).ToArray();
         _covered = FindCovered();
-        _skin = _poses.AsParallel().AsOrdered().Select(PoseSkin).ToArray();
+        _skin = Array.ConvertAll(_shapes, shape => Array.ConvertAll(_covered,
+            item => GetSkin(_scene.Samples[item.Sample], shape.Positions, shape.Normals)));
+        _visible = Array.ConvertAll(_shapes, _ => new sbyte[_covered.Length]);
     }
 
     public static ClippingResult Fix(ViewerModel model, IReadOnlyList<ClippingPose> poses, ClippingOptions options,
@@ -127,12 +150,18 @@ public sealed class ClippingFixer
             => pose.Sum(contact => contact.Area);
     }
 
+    private bool IsWrapped(int[] piece)
+    {
+        var near = piece.Where(point => _outward[point] != Vector3.Zero).ToArray();
+        return near.Aggregate(Vector3.Zero, (sum, point) => sum + _outward[point]).Length() < near.Length * SmallestAgreement;
+    }
+
     private Vector3[] FindOutward()
     {
         var skin = Array.ConvertAll(_scene.Samples, sample => GetSkin(sample, _scene.Positions, _scene.Normals));
         var grid = new PointGrid(Array.ConvertAll(skin, place => place.Position), SpreadReach);
         var result = new Vector3[_positions.Length];
-        Parallel.ForEach(_scene.ClothPoints, point =>
+        Parallel.ForEach(_scene.ClothPoints, Threads, point =>
         {
             var sum = Vector3.Zero;
             grid.Visit(_scene.Positions[point], (index, distance) => sum += skin[index].Normal / (distance + 1e-5f));
@@ -158,7 +187,7 @@ public sealed class ClippingFixer
 
         var grid = new PointGrid(worse, SpreadReach);
         var amounts = new float[_positions.Length];
-        Parallel.ForEach(_scene.ClothPoints, point =>
+        Parallel.ForEach(_scene.ClothPoints, Threads, point =>
         {
             grid.Visit(_scene.Positions[point],
                 (_, distance) => amounts[point] = MathF.Max(amounts[point], 1f - distance / (SpreadReach * SpreadReach)));
@@ -198,13 +227,13 @@ public sealed class ClippingFixer
         // How far the corners are from the middle, so that large triangles are found too.
         var sizes = middles.Select((middle, i) => Enumerable.Range(0, 3).Max(j => Vector3.Distance(middle, _positions[cloth[i * 3 + j]])))
             .ToArray();
-        var cells = CreateCells(cloth);
-        var skin = _scene.Skin;
-        var skinCells = CreateCells(skin);
+        // Small parts are not there to cover the skin. They only move along with the gear that they are on.
+        var cells = CreateCells(cloth, _positions,
+            triangle => _scene.Piece[cloth[triangle * 3]] is var piece && !_scene.IsSmall[piece] && !_wrapped.Contains(piece));
 
         var edges = new PointGrid(_scene.Edges, TuckWidth);
         var hits = new (int Triangle, float Height, Vector3 Place)?[_scene.Samples.Length];
-        Parallel.For(0, hits.Length, i =>
+        Parallel.For(0, hits.Length, Threads, i =>
         {
             var (position, normal) = GetSkin(_scene.Samples[i], _positions, _scene.Normals);
             if (normal == Vector3.Zero)
@@ -214,7 +243,7 @@ public sealed class ClippingFixer
             for (var height = -RestDepth; height <= Reach; height += Slide / 2f)
                 if (cells.TryGetValue(GetCell(position + normal * height, Slide), out var list))
                     triangles.UnionWith(list);
-            if (FindCover(position, normal, triangles.ToArray(), RestDepth) is { } hit && !IsInFold(position, normal))
+            if (FindCover(position, normal, triangles.ToArray(), RestDepth) is { } hit && _shapes[0].IsVisible(position, normal))
                 hits[i] = (hit.Triangle, hit.Height, position + normal * hit.Height);
         });
 
@@ -230,7 +259,7 @@ public sealed class ClippingFixer
             }
 
         var lists = new ConcurrentDictionary<(int, int, int), Lazy<int[]>>();
-        return Enumerable.Range(0, hits.Length).AsParallel().AsOrdered().Where(i => hits[i] is { } hit
+        return Enumerable.Range(0, hits.Length).AsParallel().AsOrdered().WithDegreeOfParallelism(Threads.MaxDegreeOfParallelism).Where(i => hits[i] is { } hit
                 && _scene.Piece[cloth[hit.Triangle * 3]] is var piece && hidden[piece] <= all[piece] * LargestHiddenShare
                 && (hit.Height >= 0f || !edges.HasAny(hit.Place)))
             .Select(i =>
@@ -239,42 +268,6 @@ public sealed class ClippingFixer
                 var cell = GetCell(place, CellSize);
                 return (i, lists.GetOrAdd(cell, key => new Lazy<int[]>(() => FindAround(key))).Value);
             }).ToArray();
-
-        bool IsInFold(Vector3 position, Vector3 normal)
-        {
-            const float ownWidth = 0.001f;
-            var triangles = new HashSet<int>();
-            for (var height = 0f; height <= FoldWidth; height += Slide / 2f)
-                if (skinCells.TryGetValue(GetCell(position + normal * height, Slide), out var list))
-                    triangles.UnionWith(list);
-            foreach (var triangle in triangles)
-                if (GetHeight(position, normal, _positions[skin[triangle * 3]], _positions[skin[triangle * 3 + 1]],
-                        _positions[skin[triangle * 3 + 2]]) is > ownWidth and < FoldWidth)
-                    return true;
-            return false;
-        }
-
-        // The triangles that reach into each cell.
-        Dictionary<(int X, int Y, int Z), List<int>> CreateCells(int[] corners)
-        {
-            var result = new Dictionary<(int, int, int), List<int>>();
-            for (var i = 0; i < corners.Length / 3; ++i)
-            {
-                var (a, b, c) = (_positions[corners[i * 3]], _positions[corners[i * 3 + 1]], _positions[corners[i * 3 + 2]]);
-                var minimum = GetCell(Vector3.Min(a, Vector3.Min(b, c)), Slide);
-                var maximum = GetCell(Vector3.Max(a, Vector3.Max(b, c)), Slide);
-                for (var x = minimum.X; x <= maximum.X; ++x)
-                    for (var y = minimum.Y; y <= maximum.Y; ++y)
-                        for (var z = minimum.Z; z <= maximum.Z; ++z)
-                        {
-                            if (!result.TryGetValue((x, y, z), out var list))
-                                result[(x, y, z)] = list = [];
-                            list.Add(i);
-                        }
-            }
-
-            return result;
-        }
 
         int[] FindAround((int X, int Y, int Z) cell)
         {
@@ -291,6 +284,32 @@ public sealed class ClippingFixer
         }
     }
 
+    /// <summary> The triangles that reach into each cell. </summary>
+    private static Dictionary<(int X, int Y, int Z), List<int>> CreateCells(int[] corners, Vector3[] positions,
+        Func<int, bool>? isIncluded = null)
+    {
+        var result = new Dictionary<(int, int, int), List<int>>();
+        for (var i = 0; i < corners.Length / 3; ++i)
+        {
+            if (isIncluded?.Invoke(i) == false)
+                continue;
+
+            var (a, b, c) = (positions[corners[i * 3]], positions[corners[i * 3 + 1]], positions[corners[i * 3 + 2]]);
+            var minimum = GetCell(Vector3.Min(a, Vector3.Min(b, c)), Slide);
+            var maximum = GetCell(Vector3.Max(a, Vector3.Max(b, c)), Slide);
+            for (var x = minimum.X; x <= maximum.X; ++x)
+                for (var y = minimum.Y; y <= maximum.Y; ++y)
+                    for (var z = minimum.Z; z <= maximum.Z; ++z)
+                    {
+                        if (!result.TryGetValue((x, y, z), out var list))
+                            result[(x, y, z)] = list = [];
+                        list.Add(i);
+                    }
+        }
+
+        return result;
+    }
+
     private static (int X, int Y, int Z) GetCell(Vector3 place, float size)
         => ((int)MathF.Floor(place.X / size), (int)MathF.Floor(place.Y / size), (int)MathF.Floor(place.Z / size));
 
@@ -300,22 +319,6 @@ public sealed class ClippingFixer
                                                               + positions[sample.C] * sample.Weights.Z;
         var normal = normals[sample.A] * sample.Weights.X + normals[sample.B] * sample.Weights.Y + normals[sample.C] * sample.Weights.Z;
         return (position, normal.LengthSquared() > 1e-8f ? Vector3.Normalize(normal) : Vector3.Zero);
-    }
-
-    /// <summary> Where the skin is in a pose, for the covered samples. The skin itself never changes. </summary>
-    private (Vector3 Position, Vector3 Normal)[] PoseSkin(ClippingPose pose)
-    {
-        var positions = new Vector3[_positions.Length];
-        var normals = new Vector3[_positions.Length];
-        foreach (var point in _covered.SelectMany(item => _scene.Samples[item.Sample] is var sample ? new[] { sample.A, sample.B, sample.C } : [])
-                     .Distinct())
-        {
-            var matrix = Blend(_scene.Weights[point], pose.Bones);
-            positions[point] = Vector3.Transform(_scene.Positions[point], matrix);
-            normals[point] = Vector3.TransformNormal(_scene.Normals[point], matrix);
-        }
-
-        return Array.ConvertAll(_covered, item => GetSkin(_scene.Samples[item.Sample], positions, normals));
     }
 
     /// <summary> The outermost gear above a place on the skin or, if there is none, the gear just below it. </summary>
@@ -360,20 +363,29 @@ public sealed class ClippingFixer
     private List<Contact>[] Measure()
     {
         var result = new List<Contact>[_poses.Count];
-        Parallel.For(0, _poses.Count, number =>
+        Parallel.For(0, _poses.Count, Threads, number =>
         {
             var positions = PoseCloth(_poses[number]);
             var contacts = new List<Contact>();
             for (var i = 0; i < _covered.Length; ++i)
             {
                 var (position, normal) = _skin[number][i];
-                if (FindCover(position, normal, _covered[i].Triangles, PosedDepth, positions) is { Height: < 0f } hit)
+                if (FindCover(position, normal, _covered[i].Triangles, PosedDepth, positions) is { Height: < 0f } hit
+                    && IsVisible(number, i))
                     contacts.Add(new Contact(hit.Triangle, -hit.Height, normal, _scene.Samples[_covered[i].Sample].Area));
             }
 
             result[number] = contacts;
         });
         return result;
+    }
+
+    private bool IsVisible(int pose, int number)
+    {
+        ref var known = ref _visible[pose][number];
+        if (known == 0)
+            known = (sbyte)(_shapes[pose].IsVisible(_skin[pose][number].Position, _skin[pose][number].Normal) ? 1 : -1);
+        return known > 0;
     }
 
     private Vector3[] PoseCloth(ClippingPose pose)
@@ -423,7 +435,7 @@ public sealed class ClippingFixer
         var values = needs.Values.ToArray();
         var grid = new PointGrid(places, SpreadReach);
         var moves = new Vector3[_positions.Length];
-        Parallel.ForEach(_scene.ClothPoints, point =>
+        Parallel.ForEach(_scene.ClothPoints, Threads, point =>
         {
             var direction = Vector3.Zero;
             var length = 0f;
@@ -443,25 +455,15 @@ public sealed class ClippingFixer
         });
 
         // Parts that keep their shape move as far as their middle would, but at least half as far as the farthest point.
-        foreach (var group in _rigidPieces)
+        foreach (var piece in _rigidPieces)
         {
-            var sum = Vector3.Zero;
-            var farthest = 0f;
-            var count = 0;
-            foreach (var point in group)
-            {
-                sum += moves[point];
-                farthest = MathF.Max(farthest, moves[point].Length());
-                ++count;
-            }
-
-            if (farthest <= 0f)
-                continue;
-
-            var move = sum / count;
-            if (move.Length() < farthest / 2f && move.LengthSquared() > 1e-16f)
-                move = Vector3.Normalize(move) * farthest / 2f;
-            foreach (var point in group)
+            var sum = piece.Aggregate(Vector3.Zero, (total, point) => total + moves[point]);
+            var length = piece.Sum(point => moves[point].Length());
+            var farthest = piece.Max(point => moves[point].Length());
+            var move = length <= 0f || _wrapped.Contains(_scene.Piece[piece[0]]) || sum.Length() < length * SmallestAgreement
+                ? Vector3.Zero
+                : Vector3.Normalize(sum) * MathF.Max(sum.Length() / piece.Length, farthest / 2f);
+            foreach (var point in piece)
                 moves[point] = move;
         }
 
@@ -472,6 +474,61 @@ public sealed class ClippingFixer
                 move = Vector3.Normalize(move) * _options.MaximumMove;
             _positions[point] = _scene.Positions[point] + move;
         }
+
+        Smooth(needs.Keys);
+    }
+
+    private int[][] FindNeighbors()
+    {
+        var sets = new HashSet<int>?[_positions.Length];
+        for (var i = 0; i < _scene.Cloth.Length; i += 3)
+            for (var j = 0; j < 3; ++j)
+            {
+                var (a, b) = (_scene.Same[_scene.Cloth[i + j]], _scene.Same[_scene.Cloth[i + (j + 1) % 3]]);
+                if (a == b)
+                    continue;
+
+                (sets[a] ??= []).Add(b);
+                (sets[b] ??= []).Add(a);
+            }
+
+        return Array.ConvertAll(sets, set => set?.ToArray() ?? []);
+    }
+
+    /// <summary> Evens out how far neighbors move. </summary>
+    /// <param name="needed"> The points that have to move this far. What is around them comes along. </param>
+    private void Smooth(IReadOnlyCollection<int> needed)
+    {
+        // The first point in a place may be one of the skin, so the moves of the gear are collected there.
+        var moves = new Vector3[_positions.Length];
+        foreach (var point in _scene.ClothPoints)
+            moves[_scene.Same[point]] = _positions[point] - _scene.Positions[point];
+        var next = new Vector3[_positions.Length];
+        var full = needed.Select(point => (Point: point, Move: moves[point])).ToArray();
+        for (var step = 0; step < SmoothingSteps; ++step)
+        {
+            // Only the last step may make sharp bumps lower.
+            if (step > 0)
+                foreach (var (point, move) in full)
+                    moves[point] = move;
+            for (var i = 0; i < moves.Length; ++i)
+            {
+                var sum = Vector3.Zero;
+                foreach (var other in _neighbors[i])
+                    sum += moves[other];
+                next[i] = _neighbors[i].Length == 0 ? moves[i] : (moves[i] + sum / _neighbors[i].Length) / 2f;
+            }
+
+            (moves, next) = (next, moves);
+        }
+
+        foreach (var point in _scene.ClothPoints)
+        {
+            var move = moves[_scene.Same[point]];
+            // Nothing should go into the skin because of what is next to it.
+            var inward = MathF.Min(Vector3.Dot(move, _outward[point]), 0f);
+            _positions[point] = _scene.Positions[point] + move - _outward[point] * inward;
+        }
     }
 
     private Dictionary<MeshKey, Vector3[]> CollectMoves()
@@ -480,4 +537,63 @@ public sealed class ClippingFixer
                 .Select(point => _positions[point] - _scene.Positions[point]).ToArray()))
             .Where(item => item.Moves.Any(move => move != Vector3.Zero))
             .DistinctBy(item => item.Key).ToDictionary(item => item.Key, item => item.Moves);
+
+    /// <summary> The skin in one pose. It never changes. </summary>
+    private sealed class SkinShape
+    {
+        private readonly int[] _corners;
+        private readonly Dictionary<(int X, int Y, int Z), List<int>> _cells;
+
+        public Vector3[] Positions { get; }
+        public Vector3[] Normals { get; }
+
+        public SkinShape(ClippingScene scene, Matrix4x4[] bones)
+        {
+            _corners = scene.Skin;
+            Positions = new Vector3[scene.Positions.Length];
+            Normals = new Vector3[scene.Positions.Length];
+            foreach (var point in _corners.Distinct())
+            {
+                var matrix = Blend(scene.Weights[point], bones);
+                Positions[point] = Vector3.Transform(scene.Positions[point], matrix);
+                Normals[point] = Vector3.TransformNormal(scene.Normals[point], matrix);
+            }
+
+            _cells = CreateCells(_corners, Positions);
+        }
+
+        /// <summary> Whether there is no other skin right in front of a place, from most directions. </summary>
+        public bool IsVisible(Vector3 position, Vector3 normal)
+        {
+            var side = Vector3.Normalize(Vector3.Cross(normal, MathF.Abs(normal.Y) < 0.8f ? Vector3.UnitY : Vector3.UnitX));
+            var other = Vector3.Cross(normal, side);
+            var hidden = 0;
+            foreach (var direction in (Vector3[])[normal, normal + side, normal - side, normal + other, normal - other])
+                if (IsBlocked(position, Vector3.Normalize(direction)) && ++hidden > LargestHiddenViews)
+                    return false;
+            return true;
+        }
+
+        private bool IsBlocked(Vector3 position, Vector3 direction)
+        {
+            // Closer than this, it is the same skin.
+            const float ownWidth = 0.002f;
+            var last = (int.MinValue, 0, 0);
+            for (var length = 0f; length <= FoldWidth; length += Slide / 3f)
+            {
+                var cell = GetCell(position + direction * length, Slide);
+                if (cell == last)
+                    continue;
+
+                last = cell;
+                if (_cells.TryGetValue(cell, out var list))
+                    foreach (var triangle in list)
+                        if (GetHeight(position, direction, Positions[_corners[triangle * 3]], Positions[_corners[triangle * 3 + 1]],
+                                Positions[_corners[triangle * 3 + 2]]) is > ownWidth and < FoldWidth)
+                            return true;
+            }
+
+            return false;
+        }
+    }
 }

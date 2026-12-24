@@ -14,11 +14,11 @@ namespace Dellow.Services.RaceConversion;
 /// </summary>
 public sealed class RacialModelDeformer
 {
-    private const byte UnusedLod = 255;
+    internal const byte UnusedLod = 255;
 
     private sealed record Step(IReadOnlyDictionary<string, TransformMatrix> Matrices, bool Invert);
 
-    private sealed record MeshData(MeshStruct Mesh, int Lod, MdlStructs.VertexElement[] Elements,
+    private sealed record MeshData(int Index, MeshStruct Mesh, int Lod, MdlStructs.VertexElement[] Elements,
         MdlStructs.VertexElement Position, Vector3[] Positions, Vector2[] Uvs,
         List<(string Bone, float Weight)>[] Weights);
 
@@ -69,6 +69,15 @@ public sealed class RacialModelDeformer
                 Smooth(model, lod.Select(i => (meshes[i], matrices[i])).ToArray());
 
         DeformMeshes(model, meshes, matrices, fitter);
+    }
+
+    /// <summary> How each point of each mesh would be reshaped, by the number of the mesh. </summary>
+    internal IReadOnlyDictionary<int, TransformMatrix[]> GetMatrices(MdlFile model, string defaultBone)
+    {
+        var meshes = ReadMeshes(model);
+        var bones = ResolveBones(meshes, defaultBone, NoMatrices);
+        return meshes.ToDictionary(mesh => mesh.Index,
+            mesh => mesh.Weights.Select(weights => Blend(weights, bones, defaultBone)).ToArray());
     }
 
     /// <summary> Moves a model in place, or only what follows some of its bones. </summary>
@@ -144,7 +153,7 @@ public sealed class RacialModelDeformer
             _steps.Add(new Step(deformer.DeformMatrices, invert));
     }
 
-    private static int FindLod(MdlFile model, int meshIndex)
+    internal static int FindLod(MdlFile model, int meshIndex)
     {
         for (var i = 0; i < model.LodCount; ++i)
         {
@@ -175,7 +184,7 @@ public sealed class RacialModelDeformer
         var mesh = model.Meshes[meshIndex];
         var elements = model.VertexDeclarations[meshIndex].VertexElements;
         var (position, positions) = ReadPositions(model, meshIndex, lod);
-        return new MeshData(mesh, lod, elements, position, positions, ReadUvs(model, mesh, elements, lod),
+        return new MeshData(meshIndex, mesh, lod, elements, position, positions, ReadUvs(model, mesh, elements, lod),
             ReadWeights(model, mesh, elements, lod));
     }
 
@@ -249,7 +258,7 @@ public sealed class RacialModelDeformer
 
     private static void DeformMesh(MdlFile model, MeshData data, TransformMatrix[] matrices, ExampleFitter? fitter, Bounds bounds)
     {
-        var (mesh, lod, elements, position, positions, _, _) = data;
+        var (_, mesh, lod, elements, position, positions, _, _) = data;
         var directions = elements.Where(element => (MdlFile.VertexUsage)element.Usage
             is MdlFile.VertexUsage.Normal or MdlFile.VertexUsage.Tangent1 or MdlFile.VertexUsage.Tangent2).ToArray();
 
@@ -544,7 +553,7 @@ public sealed class RacialModelDeformer
             _ => throw new ArgumentOutOfRangeException(nameof(type), type, null)
         };
 
-    private static void WriteVector(Span<byte> data, byte type, Vector4 value, bool keepFourth)
+    internal static void WriteVector(Span<byte> data, byte type, Vector4 value, bool keepFourth)
     {
         switch ((MdlFile.VertexType)type)
         {

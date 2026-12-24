@@ -1,3 +1,4 @@
+using System.Threading;
 using Dellow.Services.RaceConversion;
 using Penumbra.GameData.Data;
 using Penumbra.GameData.Enums;
@@ -151,6 +152,11 @@ public sealed class CharacterAnimator
             return;
         }
 
+        _content = new Content(entry.Name, await ReadClipAsync(entry).ConfigureAwait(false), entry.IsLoop, null);
+    }
+
+    private async Task<AnimationClip> ReadClipAsync(AnimationEntry entry)
+    {
         var data = _files.Read(entry.PapPath) ?? throw new FileNotFoundException("The animation is missing.");
         // The first one is the main one. Others in the same file are for example for other weapons.
         var name = HavokReader.ReadAnimationNames(data).FirstOrDefault()
@@ -164,7 +170,54 @@ public sealed class CharacterAnimator
 
         var clips = await Svc.Framework.RunOnFrameworkThread(() => HavokReader.ReadAnimations(data, skeletons, name))
             .ConfigureAwait(false);
-        _content = new Content(entry.Name, clips[0], entry.IsLoop, null);
+        return clips[0];
+    }
+
+    /// <summary> Puts the character in many poses without showing them. </summary>
+    /// <param name="entries"> The animations to use. Ones that cannot be read are left out. </param>
+    /// <param name="count"> How many moments of each animation to use. The one that is shown now is always included. </param>
+    /// <returns> How the points of each bone move, as from <see cref="GetSkinning"/>. </returns>
+    public async Task<IReadOnlyList<(string Name, Matrix4x4[] Bones)>> SampleAsync(IEnumerable<AnimationEntry> entries, int count,
+        IReadOnlyList<string> bones, CancellationToken cancellation = default)
+    {
+        await ReadSkeletonAsync().ConfigureAwait(false);
+        var contents = new List<Content>();
+        if (_content is { Name: not null } shown)
+            contents.Add(shown);
+        foreach (var entry in entries.Where(entry => entry.Name != _content.Name))
+        {
+            cancellation.ThrowIfCancellationRequested();
+            try
+            {
+                contents.Add(new Content(entry.Name, await ReadClipAsync(entry).ConfigureAwait(false), entry.IsLoop, null));
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Warning($"[Viewer] '{entry.PapPath}' could not be read: {ex}");
+            }
+        }
+
+        // One of its own, since the other one is in use by the thread that draws.
+        var pose = new ViewerPose(_skeleton!);
+        var result = new List<(string, Matrix4x4[])>();
+        foreach (var content in contents)
+            for (var i = 0; i < (content.Duration > 0f ? count : 1); ++i)
+            {
+                Apply(pose, content, content.Duration * i / count, _shape);
+                result.Add((content.Name!, pose.GetSkinning(bones)));
+            }
+
+        return result;
+    }
+
+    private static void Apply(ViewerPose pose, Content content, float time, BodyShape shape)
+    {
+        pose.Reset();
+        pose.ApplyShape(shape);
+        if (content.Clip is { } clip)
+            pose.ApplyClip(clip, time);
+        if (content.File is { } file)
+            pose.ApplyFile(file, true);
     }
 
     private byte[]? ReadBaseSkeleton(GenderRace race)
@@ -233,12 +286,7 @@ public sealed class CharacterAnimator
             return false;
 
         _pose ??= new ViewerPose(skeleton);
-        _pose.Reset();
-        _pose.ApplyShape(UsesBodyShape ? _shape : BodyShape.None);
-        if (content.Clip is { } clip)
-            _pose.ApplyClip(clip, _time);
-        if (content.File is { } file)
-            _pose.ApplyFile(file, true);
+        Apply(_pose, content, _time, UsesBodyShape ? _shape : BodyShape.None);
         (_appliedContent, _appliedTime, _hasChanged) = (content, _time, false);
         return true;
     }
