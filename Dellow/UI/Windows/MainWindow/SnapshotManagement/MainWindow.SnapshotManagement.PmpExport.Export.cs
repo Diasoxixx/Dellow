@@ -14,7 +14,9 @@ public partial class MainWindow
         var exportDisabled = selectedKeys.Count == 0 || _pmpExportManager.IsExporting;
         var tooltip = _pmpExportManager.IsExporting
             ? "An export is already in progress..."
-            : "Export a PMP containing only the selected items.";
+            : selectedKeys.Count == 0
+                ? "Select at least one item first."
+                : "Export a PMP containing only the selected items.";
 
         // Full-width export action reads better than a short centered button in a wide panel.
         if (UiHelpers.DrawStretchedIconButtonWithText(FontAwesomeIcon.BoxOpen, "Export Selected to PMP",
@@ -44,24 +46,34 @@ public partial class MainWindow
                     Notify.Info($"Starting PMP export for '{snapshotName}'...");
                     _dellow.ExecuteTrackedTask("Exporting PMP", async task =>
                     {
-                        var expandedPaths = PmpExportDependencyResolver.ExpandDependencies(
-                            selectedPaths,
-                            resolvedFileMap,
-                            filesDirectory,
-                            resolvedFileSwaps.Keys);
-                        var filteredFileMap = resolvedFileMap
-                            .Where(kvp => expandedPaths.Contains(kvp.Key))
-                            .ToDictionary(kvp => kvp.Key, kvp => kvp.Value, StringComparer.OrdinalIgnoreCase);
-                        var filteredFileSwaps = resolvedFileSwaps
-                            .Where(kvp => expandedPaths.Contains(kvp.Key))
-                            .ToDictionary(kvp => kvp.Key, kvp => kvp.Value, StringComparer.OrdinalIgnoreCase);
-                        PluginLog.Debug(
-                            $"[PMP] Exporting {filteredFileMap.Count} files and {filteredFileSwaps.Count} swaps " +
-                            $"for {selectedKeys.Count} selected changed items.");
-                        var filteredManip = await _snapshotChangedItemService
-                            .FilterManipulationsAsync(manipBase, selectedKeys);
-                        await _pmpExportManager.SnapshotToPMPAsync(snapshotPath, path, fileMapId,
-                            filteredFileMap, filteredFileSwaps, filteredManip, true, glamourer, task.Report);
+                        try
+                        {
+                            var filteredManip = await _snapshotChangedItemService
+                                .FilterManipulationsAsync(manipBase, selectedKeys);
+                            selectedPaths.UnionWith(PmpExportDependencyResolver.FindSkeletonFiles(
+                                resolvedFileMap.Keys.Concat(resolvedFileSwaps.Keys), filteredManip));
+                            var expandedPaths = PmpExportDependencyResolver.ExpandDependencies(
+                                selectedPaths,
+                                resolvedFileMap,
+                                filesDirectory,
+                                resolvedFileSwaps.Keys);
+                            var filteredFileMap = resolvedFileMap
+                                .Where(kvp => expandedPaths.Contains(kvp.Key))
+                                .ToDictionary(kvp => kvp.Key, kvp => kvp.Value, StringComparer.OrdinalIgnoreCase);
+                            var filteredFileSwaps = resolvedFileSwaps
+                                .Where(kvp => expandedPaths.Contains(kvp.Key))
+                                .ToDictionary(kvp => kvp.Key, kvp => kvp.Value, StringComparer.OrdinalIgnoreCase);
+                            PluginLog.Debug(
+                                $"[PMP] Exporting {filteredFileMap.Count} files and {filteredFileSwaps.Count} swaps " +
+                                $"for {selectedKeys.Count} selected changed items.");
+                            await _pmpExportManager.SnapshotToPMPAsync(snapshotPath, path, fileMapId,
+                                filteredFileMap, filteredFileSwaps, filteredManip, true, glamourer, task.Report);
+                        }
+                        catch (Exception ex)
+                        {
+                            PluginLog.Error($"[PMP] Failed to prepare the export: {ex}");
+                            Notify.Error($"PMP export failed: {ex.Message}");
+                        }
                     });
                 },
                 _dellow.Configuration.WorkingDirectory);

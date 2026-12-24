@@ -50,7 +50,9 @@ public readonly partial record struct GearModel(PrimaryId Id, EquipSlot Slot, Se
     public WornItem? FindWorn(IReadOnlyDictionary<EquipSlot, WornItem> worn)
     {
         var gear = this;
-        EquipSlot[] slots = IsWeapon ? [EquipSlot.MainHand, EquipSlot.OffHand] : [Slot];
+        EquipSlot[] slots = IsWeapon ? [EquipSlot.MainHand, EquipSlot.OffHand]
+            : Slot == EquipSlot.Head ? [Slot, WornItem.GlassesSlot]
+            : [Slot];
         return Find(item => item == gear) ?? Find(item => item.GetPartOwner() == gear);
 
         WornItem? Find(Func<GearModel, bool> isMatch)
@@ -63,7 +65,11 @@ public readonly partial record struct GearModel(PrimaryId Id, EquipSlot Slot, Se
     }
 
     public string GetName(IReadOnlyDictionary<EquipSlot, WornItem> worn)
-        => $"{GetSlotName()} - {FindWorn(worn)?.Name ?? GetFileName()}";
+        => $"{(IsGlasses(worn) ? "Glasses" : GetSlotName())} - {FindWorn(worn)?.Name ?? GetFileName()}";
+
+    private bool IsGlasses(IReadOnlyDictionary<EquipSlot, WornItem> worn)
+        => Slot == EquipSlot.Head && worn.TryGetValue(WornItem.GlassesSlot, out var glasses) && glasses.Id == Id
+           && (!worn.TryGetValue(EquipSlot.Head, out var hat) || hat.Id != Id);
 
     private string GetSlotName()
         => Slot switch
