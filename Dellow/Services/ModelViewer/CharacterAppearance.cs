@@ -163,7 +163,9 @@ internal sealed partial class CharacterAppearance
         // Shorter names cannot be translated from one race to another.
         var paths = match.Success ? GetMaterialPaths(model, $"/{name}").Concat(own) : own;
         return FindSecondClanMaterial(model, match, name, paths)
+               ?? (model.IsTail ? null : paths.Concat(GetRenamedPaths(model, match, name)).FirstOrDefault(_files.IsModded))
                ?? paths.FirstOrDefault(_files.Exists)
+               ?? GetRenamedPaths(model, match, name).FirstOrDefault(_files.Exists)
                ?? _files.Look.Files.Keys.Concat(_files.Look.Swaps.Keys).FirstOrDefault(path
                    => path.StartsWith("chara/human/", StringComparison.OrdinalIgnoreCase)
                       && path.EndsWith($"/{name}", StringComparison.OrdinalIgnoreCase));
@@ -290,6 +292,22 @@ internal sealed partial class CharacterAppearance
         var slot = model.Slot == HumanSlot.Ear ? BodySlot.Ear : BodySlot.Face;
         yield return GamePaths.Mtrl.CustomizationFolder(_race, slot, model.Id) + fileName;
         yield return GamePaths.Mtrl.CustomizationFolder(_race, slot, model.Id, new Variant(1)) + fileName;
+    }
+
+    /// <summary>
+    /// What a mod has in its model can be the name of another race or number, but the game loads the one of the model itself.
+    /// </summary>
+    private static string[] GetRenamedPaths(CharacterModel model, Match name, string fileName)
+    {
+        if (!name.Success || ModelNameRegex().Match(Path.GetFileName(model.ModelPath)) is not { Success: true } owner)
+            return [];
+
+        var slot = name.Groups["slot"];
+        if (!string.Equals(slot.Value, owner.Groups["slot"].Value, StringComparison.OrdinalIgnoreCase))
+            return [];
+
+        var renamed = $"mt_{owner.Value}{fileName[(slot.Index + 5)..]}";
+        return GetOwnPaths(MaterialNameRegex().Match(renamed), renamed);
     }
 
     /// <summary> Where the material belongs according to its name. </summary>
@@ -439,6 +457,9 @@ internal sealed partial class CharacterAppearance
 
     [GeneratedRegex(@"^mt_c(?<race>\d{4})(?<slot>[hftz])(?<id>\d{4})_.+\.mtrl$", RegexOptions.IgnoreCase)]
     private static partial Regex MaterialNameRegex();
+
+    [GeneratedRegex(@"^c\d{4}(?<slot>[hftz])\d{4}", RegexOptions.IgnoreCase)]
+    private static partial Regex ModelNameRegex();
 
     // It is not known for sure how the shapes of noses and small irises are called.
     [GeneratedRegex("^shp_(?<part>brw|eye|chk|mth|nse|nos|irs)_(?<option>[a-z])$")]

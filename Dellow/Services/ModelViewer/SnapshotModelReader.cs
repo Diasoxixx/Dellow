@@ -32,6 +32,8 @@ public sealed partial class SnapshotModelReader
     // Glamourer uses the highest numbers for slots with nothing in them.
     private const uint FirstEmptyItemId = uint.MaxValue - 1024;
     private const float WeaponDistance = 0.12f;
+    // Gear with less of the skin than this does not show the whole hand or foot.
+    private const float SmallestSkinShare = 0.6f;
     private const uint AlphaThresholdId = 0x29AC0223;
     private const uint EmissiveColorId = 0x38A64362;
     private const uint WhiteEyeColorId = 0x11C90091;
@@ -108,19 +110,35 @@ public sealed partial class SnapshotModelReader
     public static async Task<SnapshotModelReader> OpenAsync(GameRaceData game, ISnapshotChangedItemService changedItemService,
         string snapshotPath, GlamourerHistoryEntry? chosenLook = null)
     {
+        var (looks, shownLook) = await ReadLooksAsync(snapshotPath, chosenLook).ConfigureAwait(false);
+        var look = await SnapshotMixer.ReadLookAsync(snapshotPath, shownLook).ConfigureAwait(false);
+        return await OpenAsync(game, changedItemService, look, looks, shownLook).ConfigureAwait(false);
+    }
+
+    /// <summary> All looks that a snapshot has saved, and the chosen one or the newest one of them. </summary>
+    internal static async Task<(IReadOnlyList<GlamourerHistoryEntry> Looks, GlamourerHistoryEntry? ShownLook)> ReadLooksAsync(
+        string snapshotPath, GlamourerHistoryEntry? chosenLook)
+    {
         var history = await JsonUtil.DeserializeStateAsync<GlamourerHistory>(SnapshotPaths.From(snapshotPath).GlamourerHistoryFile)
             .ConfigureAwait(false);
         var looks = history?.Entries ?? [];
-        var shownLook = looks.LastOrDefault(entry => IsSame(entry, chosenLook)) ?? looks.LastOrDefault();
-        var look = await SnapshotMixer.ReadLookAsync(snapshotPath, shownLook).ConfigureAwait(false);
-        var worn = GlamourerDesignUtil.TryEncodeDesignJson(look.Design, out var design)
-            ? await changedItemService.GetWornItemsAsync(design).ConfigureAwait(false)
-            : new Dictionary<EquipSlot, WornItem>();
-        return new SnapshotModelReader(new LookFiles(game, look), worn) { Looks = looks, ShownLook = shownLook };
+        return (looks, looks.LastOrDefault(entry => IsSame(entry, chosenLook)) ?? looks.LastOrDefault());
 
         // The name can change in the meantime.
         static bool IsSame(GlamourerHistoryEntry entry, GlamourerHistoryEntry? other)
             => entry.Timestamp == other?.Timestamp && entry.GlamourerString == other.GlamourerString;
+    }
+
+    /// <summary> Reads a look that does not have to be saved. </summary>
+    /// <param name="looks"> All looks of the snapshot that it is based on. </param>
+    /// <param name="shownLook"> The one of them that it is based on. </param>
+    internal static async Task<SnapshotModelReader> OpenAsync(GameRaceData game, ISnapshotChangedItemService changedItemService,
+        SnapshotMixer.Look look, IReadOnlyList<GlamourerHistoryEntry> looks, GlamourerHistoryEntry? shownLook)
+    {
+        var worn = GlamourerDesignUtil.TryEncodeDesignJson(look.Design, out var design)
+            ? await changedItemService.GetWornItemsAsync(design).ConfigureAwait(false)
+            : new Dictionary<EquipSlot, WornItem>();
+        return new SnapshotModelReader(new LookFiles(game, look), worn) { Looks = looks, ShownLook = shownLook };
     }
 
     private List<ViewerPiece> FindPieces(IReadOnlyDictionary<EquipSlot, WornItem> worn)
@@ -249,6 +267,10 @@ public sealed partial class SnapshotModelReader
                 // Snapshots may lack the setting that says which race the body of a mod is for.
                 if (!_files.IsModded(path))
                     path = Pieces.FirstOrDefault(piece => piece.IsModded && piece.Gear == new GearModel(default, slot))?.ModelPath ?? path;
+                // The setting can be there without the file, since the body mod is not in use under gear.
+                if (!_files.Exists(path))
+                    path = new[] { _race.Fallback(), GenderRace.MidlanderMale }
+                        .Select(race => GamePaths.Mdl.Gear(default, race, slot)).FirstOrDefault(_files.Exists) ?? path;
                 if (_files.Exists(path))
                     pieces.Add(new ViewerPiece("Body", new GearModel(default, slot), slot, new Variant(1), path,
                         _files.IsModded(path)));
@@ -270,6 +292,12 @@ public sealed partial class SnapshotModelReader
                    + $"parts {FindImc(piece)?.AttributeMask.ToString("X3", CultureInfo.InvariantCulture) ?? "all"}"
                    + $"{(rules.IsHidden(GetHumanSlot(piece)) ? ", HIDDEN" : "")}");
 
+        // Snapshots rarely have the body mod itself, since it is not in use under gear. The gear has the same body in it.
+        var skins = new Dictionary<HumanSlot, List<ViewerMesh>>();
+        foreach (var piece in pieces.Where(piece => piece.Gear.Id.Id == 0 && !piece.IsModded))
+            if (ReadHiddenSkin(piece.Slot, shown, rules) is { Count: > 0 } skin)
+                skins[GetHumanSlot(piece)] = skin;
+
         var sources = new List<Source>();
         foreach (var piece in pieces.Where(piece => !rules.IsHidden(GetHumanSlot(piece))))
             TryAdd(piece.Name, () => CreateSource(piece, attribute => rules.IsHidden(GetHumanSlot(piece), attribute)));
@@ -283,7 +311,7 @@ public sealed partial class SnapshotModelReader
         var shapes = rules.GetShapes(sources.Where(source => source.Slot != HumanSlot.Unknown).DistinctBy(source => source.Slot)
             .ToDictionary(source => source.Slot, IReadOnlyList<string> (source) => GetShapeNames(source.Model)));
         var hiddenPartCount = 0;
-        var meshes = new List<ViewerMesh>();
+        var parts = new List<(HumanSlot Slot, List<ViewerMesh> Meshes)>();
         ViewerBounds? face = null;
         foreach (var source in sources)
         {
@@ -294,7 +322,7 @@ public sealed partial class SnapshotModelReader
                 var added = ReadMeshes(source, shape => own?.Contains(shape) == true
                                                         || (model != null && _appearance.IsShapeShown(model, shape)),
                     ref hiddenPartCount);
-                meshes.AddRange(added);
+                parts.Add((source.Slot, added));
                 if (source.Slot == HumanSlot.Face)
                     face = GetBounds(added);
             }
@@ -304,6 +332,8 @@ public sealed partial class SnapshotModelReader
             }
         }
 
+        AddHiddenSkins(parts, skins);
+        var meshes = parts.SelectMany(part => part.Meshes).ToList();
         var character = GetBounds(meshes);
         var weapons = new List<ViewerWeapon>();
         if (shown.Contains(ViewerPart.Weapons) && _worn.TryGetValue(ViewerPart.Weapons, out var pairs))
@@ -329,6 +359,87 @@ public sealed partial class SnapshotModelReader
                 // The rest of the character is still worth showing.
                 AddProblem(name, ex);
             }
+        }
+    }
+
+    /// <summary> Replaces the body of the game with the one in gear that is not shown. </summary>
+    private static void AddHiddenSkins(List<(HumanSlot Slot, List<ViewerMesh> Meshes)> parts, Dictionary<HumanSlot, List<ViewerMesh>> skins)
+    {
+        if (skins.Count == 0)
+            return;
+
+        // What is visible already, so that no two skins are in the same place. A dress can have the legs in it too.
+        var visible = parts.Where(part => part.Slot is HumanSlot.Body or HumanSlot.Hands or HumanSlot.Legs or HumanSlot.Feet
+                                          && !skins.ContainsKey(part.Slot))
+            .SelectMany(part => part.Meshes).Where(mesh => mesh.Material.Surface == ViewerSurface.Skin).ToList();
+        foreach (var (slot, skin) in skins.OrderBy(item => item.Key is HumanSlot.Hands or HumanSlot.Feet)
+                     .ThenByDescending(item => BodyCover.GetArea(item.Value)))
+        {
+            // Hands and feet have a shape that depends on the gear, such as for high heels, so two of them cannot be mixed.
+            var index = parts.FindIndex(part => part.Slot == slot);
+            if (slot is HumanSlot.Hands or HumanSlot.Feet && index >= 0
+                                                          && BodyCover.GetArea(skin) <= BodyCover.GetArea(parts[index].Meshes) * SmallestSkinShare)
+            {
+                skins.Remove(slot);
+                continue;
+            }
+
+            var cover = new BodyCover(visible);
+            skins[slot] = skin.Select(cover.Trim).OfType<ViewerMesh>().ToList();
+            visible.AddRange(skins[slot]);
+        }
+
+        var body = new BodyCover(visible);
+        foreach (var (slot, skin) in skins)
+        {
+            var index = parts.FindIndex(part => part.Slot == slot);
+            if (index < 0)
+                parts.Add((slot, skin));
+            else
+                parts[index] = (slot, slot is HumanSlot.Hands or HumanSlot.Feet
+                    ? skin
+                    : [.. skin, .. parts[index].Meshes.Select(body.Fill).OfType<ViewerMesh>()]);
+        }
+    }
+
+    /// <summary> The skin of the character in modded gear that is not shown. </summary>
+    private List<ViewerMesh> ReadHiddenSkin(EquipSlot slot, IReadOnlySet<ViewerPart> shown, OutfitRules rules)
+    {
+        // Lalafell keep the body and underwear of the game.
+        if (_race is GenderRace.LalafellMale or GenderRace.LalafellFemale)
+            return [];
+
+        var part = GearParts.First(item => item.Slot == slot).Part;
+        if (shown.Contains(part) || !_worn.TryGetValue(part, out var pieces)
+                                 || pieces.FirstOrDefault(piece => piece.IsModded) is not { } worn)
+            return [];
+
+        try
+        {
+            var source = CreateSource(worn, attribute => rules.IsHidden(GetHumanSlot(worn), attribute));
+            // The largest part is the body itself, and the others are additions to it.
+            var name = GetMeshIndices(source.Model)
+                .Where(index => source.Model.Meshes[index].MaterialIndex < source.Model.Materials.Length)
+                .GroupBy(index => source.Model.Materials[source.Model.Meshes[index].MaterialIndex])
+                .Where(group => SkinMaterialNameRegex().IsMatch(GamePathUtil.Normalize(group.Key)))
+                .MaxBy(group => group.Sum(index => source.Model.Meshes[index].IndexCount))?.Key;
+            if (name == null)
+                return [];
+
+            var hiddenPartCount = 0;
+            var skin = ReadMeshes(source, _ => false, ref hiddenPartCount, name);
+            if (hiddenPartCount == 0)
+                return skin;
+
+            // Gear can turn off the skin that it covers, which is still the best one for that place.
+            var cover = new BodyCover(skin);
+            return [.. skin, .. ReadMeshes(source with { IsHidden = _ => false }, _ => false, ref hiddenPartCount, name)
+                .Select(cover.Fill).OfType<ViewerMesh>()];
+        }
+        catch (Exception ex)
+        {
+            AddProblem(worn.Name, ex);
+            return [];
         }
     }
 
@@ -450,7 +561,9 @@ public sealed partial class SnapshotModelReader
     private static string[] GetShapeNames(MdlFile model)
         => model.Shapes.Select(shape => shape.ShapeName).Distinct().ToArray();
 
-    private List<ViewerMesh> ReadMeshes(Source source, Func<string, bool> isShapeShown, ref int hiddenPartCount)
+    /// <param name="onlyMaterial"> Leaves out all parts with another material than this. </param>
+    private List<ViewerMesh> ReadMeshes(Source source, Func<string, bool> isShapeShown, ref int hiddenPartCount,
+        string? onlyMaterial = null)
     {
         var model = source.Model;
         var hiddenAttributes = 0u;
@@ -465,6 +578,10 @@ public sealed partial class SnapshotModelReader
         foreach (var meshIndex in GetMeshIndices(model))
         {
             var mesh = model.Meshes[meshIndex];
+            if (onlyMaterial != null && (mesh.MaterialIndex >= model.Materials.Length
+                                         || model.Materials[mesh.MaterialIndex] != onlyMaterial))
+                continue;
+
             var indices = ReadIndices(model, meshIndex, hiddenAttributes, shapes, ref hiddenPartCount);
             Report($"  {meshIndex}: {(mesh.MaterialIndex < model.Materials.Length ? model.Materials[mesh.MaterialIndex] : "no material")}, "
                    + $"{indices.Length} of {mesh.IndexCount}");
@@ -903,7 +1020,9 @@ public sealed partial class SnapshotModelReader
             var texture = material.Textures[sampler.TextureIndex];
             GamePaths.Tex.HandleDx11Path(texture, out var path);
             path = GamePathUtil.Normalize(path);
-            return ReadTexture(_files.Exists(path) ? path : GamePathUtil.Normalize(texture.Path));
+            path = _files.Exists(path) ? path : GamePathUtil.Normalize(texture.Path);
+            // Tools put this where a material has no texture.
+            return path.EndsWith("/dummy.tex", StringComparison.OrdinalIgnoreCase) && !_files.IsModded(path) ? null : ReadTexture(path);
         }
 
         return null;

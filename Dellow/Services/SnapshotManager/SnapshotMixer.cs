@@ -42,9 +42,15 @@ public static partial class SnapshotMixer
         /// <summary> Files that are not in the snapshot, by their content hash. </summary>
         public IReadOnlyDictionary<string, byte[]> NewFiles { get; init; } = new Dictionary<string, byte[]>();
 
+        /// <summary> Other snapshots that some of the files are in. </summary>
+        public IReadOnlyList<SnapshotPaths> OtherPaths { get; init; } = [];
+
         public byte[]? ReadFile(string hash)
             => NewFiles.GetValueOrDefault(hash)
-               ?? (Paths.FindAnyExistingHashedFilePath(hash) is { } path ? File.ReadAllBytes(path) : null);
+               ?? (OtherPaths.Prepend(Paths).Select(paths => paths.FindAnyExistingHashedFilePath(hash))
+                   .FirstOrDefault(path => path != null) is { } path
+                   ? File.ReadAllBytes(path)
+                   : null);
     }
 
     /// <param name="parts"> The pieces to take from the outfit. The character keeps their own for the others. </param>
