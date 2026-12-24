@@ -25,7 +25,7 @@ public readonly record struct WornItem(PrimaryId Id, Variant Variant, string Nam
 /// information which of its parts were visible. This turns that information back into options that can be changed.
 /// Options that replace files cannot be recreated, since a snapshot only has the files that were in use.
 /// </summary>
-/// <param name="state"> Everything the mods had changed when the snapshot was saved. </param>
+/// <param name="state"> Everything the mods had changed when the look was saved. </param>
 /// <param name="race"> The race of the character, or unknown. </param>
 /// <param name="worn"> The items that the character wore, as far as they are known. </param>
 /// <param name="readGameFile"> Reads a file of the unmodded game. </param>
@@ -387,7 +387,7 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
         {
             ["Version"] = 0,
             ["Name"] = name,
-            ["Description"] = "Recreated by Dellow from the parts of the model. The original names are not part of a snapshot.",
+            ["Description"] = "Recreated by Dellow from the parts of the model. The original names are not part of a look.",
             ["Priority"] = 0,
             ["Type"] = type,
             ["DefaultSettings"] = defaultSettings,
@@ -409,8 +409,8 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
         else
             name = char.ToUpperInvariant(look[0]) + look[1..] + (names.Values.Count(other => other == look) > 1 ? $" ({number})" : string.Empty);
         var description = visible
-            ? "This part was visible when the snapshot was saved."
-            : "This part was hidden when the snapshot was saved.";
+            ? "This part was visible when the look was saved."
+            : "This part was hidden when the look was saved.";
         description += $"\n{number}";
         if (part.Materials.Count > 0)
             description += $"\nMaterials: {string.Join(", ", part.Materials)}";

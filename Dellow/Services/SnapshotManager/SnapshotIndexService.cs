@@ -98,7 +98,11 @@ public class SnapshotIndexService : ISnapshotIndexService
                         snapshotIndex[baseName] = entries;
                     }
 
-                    entries.Add(entry);
+                    // Imported looks and copies can be of the same character. The one that Dellow made for it comes first.
+                    if (IsNamedAfterCharacter(entry, baseName))
+                        entries.Insert(0, entry);
+                    else
+                        entries.Add(entry);
                 }
                 catch (Exception ex)
                 {
@@ -154,6 +158,11 @@ public class SnapshotIndexService : ISnapshotIndexService
         // Actor world unknown (e.g. some GPose entities): name-only match only if unique.
         return entries.Count == 1 ? entries[0].Path : null;
     }
+
+    private static bool IsNamedAfterCharacter(SnapshotIndexEntry entry, string baseName)
+        => string.Equals(Path.GetFileName(entry.Path),
+            string.IsNullOrWhiteSpace(entry.WorldName) ? baseName : $"{baseName}@{entry.WorldName}",
+            StringComparison.OrdinalIgnoreCase);
 
     private static bool HasWorldScope(SnapshotIndexEntry entry)
         => entry.WorldId is > 0 || !string.IsNullOrWhiteSpace(entry.WorldName);

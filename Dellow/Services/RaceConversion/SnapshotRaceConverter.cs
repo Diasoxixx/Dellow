@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text.RegularExpressions;
 using Dellow.Services.SnapshotManager;
 using Newtonsoft.Json.Linq;
@@ -39,6 +40,9 @@ public enum RaceConversionParts
     Feet = 64,
     Weapons = 128,
     Accessories = 256,
+
+    /// <summary> Emotes, poses and the like. The character keeps its own ones, if it has some. </summary>
+    Animations = 512,
     Gear = Head | Body | Hands | Legs | Feet | Weapons,
     Outfit = Gear | Accessories
 }
@@ -120,7 +124,8 @@ public sealed partial class SnapshotRaceConverter
     }
 
     public static async Task<RaceConversionResult> CreateAsync(GameRaceData game, string workingDirectory,
-        string sourcePath, string name, RaceConversionOptions options, Action<float>? progress = null)
+        string sourcePath, string name, RaceConversionOptions options, SkeletonLibrary? skeletons = null,
+        Action<float>? progress = null)
     {
         const float convertPart = 0.7f;
         var source = await SnapshotMixer.ReadLookAsync(sourcePath).ConfigureAwait(false);
@@ -133,7 +138,8 @@ public sealed partial class SnapshotRaceConverter
                 "Both looks already have the same race and gender. Use mix and match to combine them.");
 
         var newFiles = new NewFiles();
-        var converter = Convert(game, source, wearer, options, newFiles, value => progress?.Invoke(value * convertPart));
+        var converter = Convert(game, source, wearer, options, newFiles, skeletons,
+            value => progress?.Invoke(value * convertPart));
         if (!GlamourerDesignUtil.TryEncodeDesignJson(converter._design, out var design))
             throw new InvalidDataException("The converted Glamourer look could not be saved.");
 
@@ -152,13 +158,14 @@ public sealed partial class SnapshotRaceConverter
     /// leaves the shape as it is.
     /// </summary>
     /// <param name="newFiles"> Gets the changed files by their content hash. </param>
+    /// <param name="skeletons"> Where to find the bones that mods add. </param>
     /// <returns> The combined look, and the parts that could not be converted. </returns>
     internal static (Look Result, IReadOnlyList<string> Problems) PutOn(GameRaceData game, Look source, Look wearer,
-        RaceConversionParts parts, NewFiles newFiles)
+        RaceConversionParts parts, NewFiles newFiles, SkeletonLibrary? skeletons = null)
     {
         var isSameRace = GetGenderRace(source.Design) == GetGenderRace(wearer.Design);
         var converter = Convert(game, source, wearer,
-            new RaceConversionOptions(default, default, null, parts, Refine: !isSameRace), newFiles, null);
+            new RaceConversionOptions(default, default, null, parts, Refine: !isSameRace), newFiles, skeletons, null);
         return (wearer with
         {
             Design = converter._design,
@@ -169,7 +176,7 @@ public sealed partial class SnapshotRaceConverter
     }
 
     private static SnapshotRaceConverter Convert(GameRaceData game, Look source, Look? wearer,
-        RaceConversionOptions options, NewFiles newFiles, Action<float>? progress)
+        RaceConversionOptions options, NewFiles newFiles, SkeletonLibrary? skeletons, Action<float>? progress)
     {
         var (clan, female) = wearer == null ? (options.Clan, options.Female) : GetClan(wearer.Design);
         var converter = new SnapshotRaceConverter(game, source, wearer, clan, female, options.Parts, newFiles)
@@ -180,15 +187,33 @@ public sealed partial class SnapshotRaceConverter
         };
         converter.ConvertGear(options.Parts, value => progress?.Invoke(value));
         if (wearer == null || (options.Parts & RaceConversionParts.Outfit) != 0)
-            converter.ConvertSkin();
+            converter.ConvertSkin(wearer != null);
         if (options.Parts.HasFlag(RaceConversionParts.Hair))
             converter.ConvertHair(clan, female, wearer != null, options.HairSlot);
         else if (wearer == null)
             converter.PickHairstyle(clan, female);
         if (options.Parts.HasFlag(RaceConversionParts.Tail))
             converter.ConvertTail(clan, female, wearer != null, options.TailSlot);
+
+        var result = converter.CreateResult(wearer);
+        if (ExtraBones.Keep(game, skeletons, source, wearer, result, newFiles) is { } problem)
+            converter._problems.Add(problem);
+        if (options.Parts.HasFlag(RaceConversionParts.Animations))
+            converter.ConvertAnimations(source, new LookFiles(game, result), wearer != null);
         return converter;
     }
+
+    /// <summary> The look as it is so far. Changes to its files are changes to this one. </summary>
+    private Look CreateResult(Look? wearer)
+        => _source with
+        {
+            Design = _design,
+            Files = _files,
+            Swaps = _swaps,
+            Manipulations = _manipulations,
+            NewFiles = _newFiles,
+            OtherPaths = wearer == null ? _source.OtherPaths : [.. _source.OtherPaths, wearer.Paths, .. wearer.OtherPaths]
+        };
 
     /// <summary> Whether a race has a tail. The bones of the tail are part of its skeleton, so others cannot get one. </summary>
     public static bool HasTail(SubRace clan)
@@ -211,12 +236,15 @@ public sealed partial class SnapshotRaceConverter
             var next = FindGearRace(_to, id, slot);
             var path = GamePaths.Mdl.Gear(id, used, slot);
             if (slot == EquipSlot.Head && IsModded(path))
-                ShowHat(id);
+                KeepHat(id);
             if (IsModded(path))
                 ConvertGearModel(id, slot, used, next, path);
             else if (used != next && IsRetextured(path, GamePaths.Mdl.Gear(id, next, slot)))
                 ShowGearModel(id, slot, used, path);
         }
+
+        if (parts.HasFlag(RaceConversionParts.Head))
+            KeepWornHat();
 
         // Unknown means that it applies to all slots.
         AddRaceConditions(slot => slot is not (HumanSlot.Hair or HumanSlot.Face or HumanSlot.Ear)
@@ -225,23 +253,50 @@ public sealed partial class SnapshotRaceConverter
                                       : SnapshotMixer.GetPart(slot))) != 0, id => id);
     }
 
-    /// <summary> The game does not show most hats on Viera and Hrothgar, but the original wears this one. </summary>
-    private void ShowHat(PrimaryId id)
+    /// <summary> The one that is worn does not have to be modded. </summary>
+    private void KeepWornHat()
     {
-        var flag = _to switch
-        {
-            GenderRace.VieraMale or GenderRace.VieraFemale => EqpEntry.HeadShowVieraHat,
-            GenderRace.HrothgarMale or GenderRace.HrothgarFemale => EqpEntry.HeadShowHrothgarHat,
-            _ => default
-        };
-        if (flag == default || _sourceFiles.GetEqp(id, EquipSlot.Head) is var entry && entry.HasFlag(flag))
+        if (_source.Design["Equipment"]?["Head"]?["ItemId"] is JValue { Type: JTokenType.Integer } value
+            && ulong.TryParse(value.ToString(CultureInfo.InvariantCulture), out var item)
+            && _game.GetGearModel(new CustomItemId(item)) is { Id: > 0 } id)
+            KeepHat(id, true);
+    }
+
+    /// <summary> The game does not show most hats on Viera and Hrothgar, but the result should look like the original. </summary>
+    private void KeepHat(PrimaryId id, bool isWorn = false)
+    {
+        var isShown = IsHatShown(_from, id);
+        if (isShown == IsHatShown(_to, id))
             return;
 
+        if (!isShown)
+        {
+            if (isWorn && _design["Equipment"] is JObject equipment)
+                equipment["Hat"] = new JObject { ["Show"] = false, ["Apply"] = true };
+            return;
+        }
+
         var identifier = new EqpIdentifier(id, EquipSlot.Head);
-        var next = new EqpEntryInternal(entry | flag, EquipSlot.Head);
+        var next = new EqpEntryInternal(_sourceFiles.GetEqp(id, EquipSlot.Head) | GetHatRule(_to).Flag, EquipSlot.Head);
         if (!_manipulations.TryAdd(identifier, next))
             _manipulations.Update(identifier, next);
     }
+
+    private bool IsHatShown(GenderRace race, PrimaryId id)
+    {
+        var (flag, exception) = GetHatRule(race);
+        return flag == default || _sourceFiles.GetEqp(id, EquipSlot.Head).HasFlag(flag)
+                               || _source.Manipulations.GlobalEqp.Any(item => item.Type == exception);
+    }
+
+    /// <summary> What has to be set for a hat to be shown on a race, and what mods can set to show all of them. </summary>
+    private static (EqpEntry Flag, GlobalEqpType Exception) GetHatRule(GenderRace race)
+        => race switch
+        {
+            GenderRace.VieraMale or GenderRace.VieraFemale => (EqpEntry.HeadShowVieraHat, GlobalEqpType.DoNotHideVieraHats),
+            GenderRace.HrothgarMale or GenderRace.HrothgarFemale => (EqpEntry.HeadShowHrothgarHat, GlobalEqpType.DoNotHideHrothgarHats),
+            _ => default
+        };
 
     /// <summary> The race whose model is shown, following the rules of the game and the settings of the mods. </summary>
     private GenderRace FindGearRace(GenderRace race, PrimaryId id, EquipSlot slot)
@@ -375,6 +430,9 @@ public sealed partial class SnapshotRaceConverter
 
     private static bool IsLalafell(GenderRace race)
         => race is GenderRace.LalafellMale or GenderRace.LalafellFemale;
+
+    private static bool HasOwnBody(GenderRace race)
+        => IsLalafell(race) || race == GenderRace.HrothgarMale;
 
     private static GenderRace GetMidlander(GenderRace race)
         => IsFemale(race) ? GenderRace.MidlanderFemale : GenderRace.MidlanderMale;
@@ -850,8 +908,10 @@ public sealed partial class SnapshotRaceConverter
     /// Gear shows skin with the materials of the wearer's race. Body mods bring their own materials, which a snapshot only
     /// has for the race that was saved.
     /// </summary>
-    private void ConvertSkin()
+    private void ConvertSkin(bool hasWearer)
     {
+        // The bodies of the game have the same layout for almost all characters of a gender.
+        var keepsPlainSkin = !hasWearer && IsFemale(_from) == IsFemale(_to) && !HasOwnBody(_from) && !HasOwnBody(_to);
         var races = new List<GenderRace> { _to };
         // Female Roegadyn share the skin of Highlanders.
         if (_to == GenderRace.RoegadynFemale)
@@ -861,7 +921,7 @@ public sealed partial class SnapshotRaceConverter
 
         var preferred = races.Append(_from).Append(_from.Fallback()).Select(race => race.ToRaceCode()).ToList();
         var materials = _files.Keys.Concat(_swaps.Keys)
-            .Where(path => !SnapshotMixer.VanillaBodyFileRegex().IsMatch(path))
+            .Where(path => keepsPlainSkin || !SnapshotMixer.VanillaBodyFileRegex().IsMatch(path))
             .Select(path => (Path: path, Match: SkinMaterialRegex().Match(path)))
             .Where(item => item.Match.Success)
             .GroupBy(item => (Folder: item.Match.Groups["folder"].Value, Suffix: item.Match.Groups["suffix"].Value))
@@ -889,6 +949,54 @@ public sealed partial class SnapshotRaceConverter
                         _swaps[target] = _swaps[source];
                 }
         }
+    }
+
+    /// <summary>
+    /// The game has its own files for the movements of each race, but can use most of them on others. Faces are left out,
+    /// because these really are different.
+    /// </summary>
+    private void ConvertAnimations(Look source, LookFiles result, bool hasWearer)
+    {
+        var races = result.Read(GamePaths.Sklb.Customization(_to, "base", new PrimaryId(1))) is { } skeleton
+            ? SkeletonFile.Read(skeleton).AnimationRaces
+            : null;
+        var leftOut = 0;
+        var paths = source.Files.Keys.Concat(source.Swaps.Keys).ToArray();
+        foreach (var key in paths.Select(path => AnimationRegex().Match(path)).Where(match => match.Success)
+                     .Select(match => match.Groups["key"].Value).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            // The game takes the first one that it has a file for.
+            var shown = _from.Dependencies().Select(race => GetAnimationPath(race, key)).FirstOrDefault(_originalFiles.Exists);
+            var target = _to.Dependencies().Select(race => GetAnimationPath(race, key)).FirstOrDefault(_game.FileExists)
+                         ?? GetAnimationPath(_to, key);
+            if (shown == null || !_originalFiles.IsModded(shown) || result.IsModded(target))
+                continue;
+
+            if (races != null && _originalFiles.Read(shown) is { } data && ReadAnimationRace(data) is { } race && !races.Contains(race))
+                ++leftOut;
+            else
+                CopyPath(target, shown);
+        }
+
+        if (leftOut > 0)
+            _problems.Add($"{leftOut} animation(s): {GetClan(_design).Clan.ToRace().ToName()} cannot use them.");
+
+        // Animations come with sounds and effects, which are the same for all races.
+        if (hasWearer)
+            foreach (var path in paths.Where(path => AnimationEffectRegex().IsMatch(path) && !result.IsModded(path)))
+                CopyPath(path, path);
+    }
+
+    private static string GetAnimationPath(GenderRace race, string key)
+        => $"chara/human/c{race.ToRaceCode()}/animation/{key}";
+
+    /// <summary> The race that an animation was made for, or null if it is not for a race. </summary>
+    private static GenderRace? ReadAnimationRace(byte[] pap)
+    {
+        const int race = 10, type = 12, human = 0;
+        return pap.Length > type && pap[type] == human
+            ? (GenderRace)BinaryPrimitives.ReadUInt16LittleEndian(pap.AsSpan(race))
+            : null;
     }
 
     /// <summary> Shapes and attributes can be limited to a race, so those of the old one have to apply to the new one. </summary>
@@ -1067,7 +1175,7 @@ public sealed partial class SnapshotRaceConverter
         var (clan, female) = GetClan(design);
         var result = GetGenderRace(clan, female);
         return result == GenderRace.Unknown
-            ? throw new InvalidDataException("The snapshot does not say which race it is.")
+            ? throw new InvalidDataException("The look does not say which race it is.")
             : result;
     }
 
@@ -1097,6 +1205,12 @@ public sealed partial class SnapshotRaceConverter
         @"^chara/(equipment/e|accessory/a)(?<id>\d{4})/(model|material|texture)/(.*/)?[^/]*c\d{4}[ea]\k<id>_(?<slot>[a-z]{3})[_.][^/]*$",
         RegexOptions.IgnoreCase)]
     private static partial Regex GearFileRegex();
+
+    [GeneratedRegex(@"^chara/human/c\d{4}/animation/(?<key>a\d{4}/.+\.pap)$", RegexOptions.IgnoreCase)]
+    private static partial Regex AnimationRegex();
+
+    [GeneratedRegex("^(chara/action|vfx|sound)/", RegexOptions.IgnoreCase)]
+    private static partial Regex AnimationEffectRegex();
 
     [GeneratedRegex(@"^/mt_c\d{4}b\d{4}_", RegexOptions.IgnoreCase)]
     private static partial Regex SkinMaterialNameRegex();

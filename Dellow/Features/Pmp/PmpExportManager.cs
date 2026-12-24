@@ -83,14 +83,18 @@ public class PmpExportManager : IPmpExportManager
             // Files that were picked already have the ones that belong to them.
             if (fileMapOverride == null)
                 MaterialFixStore.Apply(paths, effectiveFileMap, resolvedFileSwaps);
+            var exportedPaths = effectiveFileMap.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var missingFiles = SnapshotBlobUtil.RemoveMissingFiles(paths.FilesDirectory, effectiveFileMap);
 
             var excludedPaths = FileMapUtil.ResolveFileMap(snapshotInfo, fileMapId ?? snapshotInfo.CurrentFileMapId).Keys
                 .Concat(FileMapUtil.ResolveFileSwaps(snapshotInfo, fileMapId ?? snapshotInfo.CurrentFileMapId).Keys)
-                .Where(path => !effectiveFileMap.ContainsKey(path) && !resolvedFileSwaps.ContainsKey(path));
+                .Where(path => !exportedPaths.Contains(path) && !resolvedFileSwaps.ContainsKey(path));
 
             var plan = await CreatePlanAsync(snapshotPath, effectiveFileMap, resolvedFileSwaps, resolvedManipulations,
                 FileMapUtil.ResolveManipulation(snapshotInfo, fileMapId ?? snapshotInfo.CurrentFileMapId), glamourer, excludedPaths,
                 temporaryDirectory);
+            if (missingFiles != null)
+                plan.Notes.Add(missingFiles);
 
             using (var fileStream = new FileStream(temporaryOutput, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             using (var archive = new ZipArchive(fileStream, ZipArchiveMode.Create))
@@ -112,7 +116,7 @@ public class PmpExportManager : IPmpExportManager
             var options = plan.Groups.Sum(group => (group["Options"] as JArray)?.Count ?? 0);
             var message = string.Join('\n',
                 plan.Notes.Prepend($"Exported '{Path.GetFileName(pmpOutputPath)}' with {options} option(s) in {plan.Groups.Count} group(s)."));
-            if (plan.IsIncomplete)
+            if (plan.IsIncomplete || missingFiles != null)
                 Notify.Warning(message);
             else
                 Notify.Success(message);
@@ -182,7 +186,7 @@ public class PmpExportManager : IPmpExportManager
             {
                 var count = await new SavedVersionOptions(plan, worn).AddAsync(snapshotPath, _configuration.WorkingDirectory);
                 if (count > 0)
-                    plan.Notes.Add($"It has {count} other version(s) of the gear from your snapshots.");
+                    plan.Notes.Add($"It has {count} other version(s) of the gear from your looks.");
             }
 
             if (_configuration is { RebuildTogglesInPmp: true, SplitPiecesInPmp: true })
@@ -202,7 +206,7 @@ public class PmpExportManager : IPmpExportManager
                 filesDirectory)
             {
                 IsIncomplete = true,
-                Notes = { "Its options could not be recreated, so it only looks like the snapshot." }
+                Notes = { "Its options could not be recreated, so it only looks like the saved look." }
             };
         }
     }

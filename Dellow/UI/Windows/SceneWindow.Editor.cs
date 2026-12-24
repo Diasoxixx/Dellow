@@ -62,7 +62,7 @@ public sealed partial class SceneWindow
 
         ImGui.TableSetupColumn("Character", ImGuiTableColumnFlags.WidthStretch);
         ImGui.TableSetupColumn("Look", ImGuiTableColumnFlags.WidthStretch);
-        ImGui.TableSetupColumn("Look", ImGuiTableColumnFlags.WidthStretch);
+        ImGui.TableSetupColumn("Version", ImGuiTableColumnFlags.WidthStretch);
         ImGui.TableSetupColumn("##Remove", ImGuiTableColumnFlags.WidthFixed, ImGui.GetFrameHeight());
         ImGui.TableHeadersRow();
 
@@ -134,7 +134,7 @@ public sealed partial class SceneWindow
         var look = row.Looks.Find(entry => entry.Timestamp == row.LookTimestamp);
         row.LookCombo.SetSelection(look);
         var preview = row.LookTimestamp != null && look == null
-            ? row.AreLooksLoaded ? "Deleted look" : "Loading..."
+            ? row.AreLooksLoaded ? "Deleted version" : "Loading..."
             : row.LookCombo.PreviewLabel;
         using var disabled = ImRaii.Disabled(!row.AreLooksLoaded);
         if (row.LookCombo.Draw("##Look", preview, ImGui.GetContentRegionAvail().X))
@@ -244,7 +244,7 @@ public sealed partial class SceneWindow
             SnapshotName = entry.SnapshotName;
             LookTimestamp = entry.LookTimestamp;
             SnapshotCombo = snapshotCombo;
-            LookCombo = new HistoryEntryCombo<GlamourerHistoryEntry>(() => Looks, "Newest look");
+            LookCombo = new HistoryEntryCombo<GlamourerHistoryEntry>(() => Looks, "Newest version");
         }
 
         public string SnapshotName { get; set; }

@@ -64,7 +64,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
             return false;
         }
 
-        if (!await ApplyLoadPlanAsync(characterApplyTo, objIdx, target, plan, "load snapshot").ConfigureAwait(false))
+        if (!await ApplyLoadPlanAsync(characterApplyTo, objIdx, target, plan, "load the look").ConfigureAwait(false))
             return false;
 
         var snapshotName = Path.GetFileName(path);
@@ -204,8 +204,9 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
         var appliedGlamourerState = false;
         if (!string.IsNullOrEmpty(plan.GlamourerString))
         {
-            _ipcManager.ApplyGlamourerState(plan.GlamourerString, characterApplyTo);
-            appliedGlamourerState = true;
+            appliedGlamourerState = _ipcManager.ApplyGlamourerState(plan.GlamourerString, characterApplyTo);
+            if (!appliedGlamourerState)
+                Notify.Warning($"Glamourer did not accept the design for {characterApplyTo.Name.TextValue}.");
         }
 
         var shouldRedraw = plan.ApplyFiles || appliedGlamourerState;
@@ -228,6 +229,12 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
             hasGlamourerState)
         {
             IsOutfitReadable = isOutfitReadable,
+            ModdedPaths = plan.ApplyFiles
+                ? plan.ModdedPaths
+                : existingSnapshot?.ModdedPaths ?? new Dictionary<string, string>(),
+            Manipulations = plan.ApplyFiles
+                ? plan.ResolvedManipulations
+                : existingSnapshot?.Manipulations ?? string.Empty,
             GlamourerSnapshotPath = changedLook
                 ? plan.AppliedGlamourerTimestamp != null ? plan.SnapshotPath : null
                 : existingSnapshot?.GlamourerSnapshotPath,
@@ -264,7 +271,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
         var snapshotInfo = JsonUtil.DeserializeStateAsync<SnapshotInfo>(paths.SnapshotFile).GetAwaiter().GetResult();
         if (snapshotInfo == null)
         {
-            errorMessage = $"Could not load snapshot: {Constants.SnapshotFileName} not found or invalid in {path}";
+            errorMessage = $"Could not load the look: {Constants.SnapshotFileName} not found or invalid in {path}";
             return false;
         }
 
@@ -289,7 +296,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
                     out glamourerString))
             {
                 errorMessage =
-                    "Could not load snapshot: Glamourer has no complete look for this entry or for the character.";
+                    "Could not load the look: Glamourer has no complete look for this entry or for the character.";
                 return false;
             }
         }
@@ -305,18 +312,8 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
             }
             else if (applyGlamourer && glamourerToApply != null)
             {
-                if (glamourerToApply.CustomizeData != null)
-                {
-                    customizeDataToApply = glamourerToApply.CustomizeData;
-                    customizeEntryApplied =
-                        FindCustomizeEntryByData(customizeHistory.Entries, glamourerToApply.CustomizeData);
-                }
-                else
-                {
-                    customizeEntryApplied =
-                        FindClosestCustomizeEntry(customizeHistory.Entries, glamourerToApply);
-                    customizeDataToApply = customizeEntryApplied?.CustomizeData;
-                }
+                customizeEntryApplied = HistoryEntryUtil.FindCustomizeEntry(customizeHistory.Entries, glamourerToApply);
+                customizeDataToApply = customizeEntryApplied?.CustomizeData;
             }
             else
             {
@@ -343,7 +340,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
                          || customizePlusAvailable;
         if (!hasAnyData)
         {
-            errorMessage = "Could not load snapshot: No data (files, glamour, C+) to apply.";
+            errorMessage = "Could not load the look: No data (files, glamour, C+) to apply.";
             return false;
         }
 
@@ -383,12 +380,12 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
         if (applyFiles && part != SnapshotLookPart.All
                        && !TryKeepCurrentMods(objIdx, part, ref moddedPaths, ref resolvedManipulations))
         {
-            errorMessage = "Could not load snapshot: The mod settings could not be combined with the current ones.";
+            errorMessage = "Could not load the look: The mod settings could not be combined with the current ones.";
             return false;
         }
 
         var appliedGlamourerTimestamp = part == SnapshotLookPart.All ? glamourerToApply?.Timestamp : null;
-        string? appliedCustomizeTimestamp = applyCustomize ? customizeEntryApplied?.Timestamp : null;
+        var appliedCustomizeTimestamp = customizeEntryApplied is { Timestamp.Length: > 0 } applied ? applied.Timestamp : null;
 
         plan = new SnapshotLoadPlan(glamourerString, customizeDataToApply, moddedPaths,
             resolvedManipulations, applyFiles, customizePlusAvailable, missingFileCount, Path.GetFullPath(path),
@@ -447,44 +444,4 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
         string? AppliedCustomizeTimestamp,
         bool ReplacesOutfit,
         bool OutfitMayNotFit);
-
-    private static CustomizeHistoryEntry? FindClosestCustomizeEntry(IReadOnlyList<CustomizeHistoryEntry> entries,
-        GlamourerHistoryEntry glamourerEntry)
-    {
-        if (entries.Count == 0)
-            return null;
-
-        if (!HistoryEntryUtil.TryParseTimestamp(glamourerEntry.Timestamp, out var glamourerTimestamp))
-            return entries.LastOrDefault();
-
-        CustomizeHistoryEntry? closest = null;
-        var closestDelta = TimeSpan.MaxValue;
-        foreach (var entry in entries)
-        {
-            if (!HistoryEntryUtil.TryParseTimestamp(entry.Timestamp, out var entryTimestamp))
-                continue;
-
-            var delta = (entryTimestamp - glamourerTimestamp).Duration();
-            if (delta < closestDelta)
-            {
-                closestDelta = delta;
-                closest = entry;
-            }
-        }
-
-        return closest ?? entries.LastOrDefault();
-    }
-
-    private static CustomizeHistoryEntry? FindCustomizeEntryByData(IReadOnlyList<CustomizeHistoryEntry> entries,
-        string customizeData)
-    {
-        for (var i = entries.Count - 1; i >= 0; i--)
-        {
-            if (string.Equals(entries[i].CustomizeData, customizeData, StringComparison.Ordinal))
-                return entries[i];
-        }
-
-        return null;
-    }
-
 }

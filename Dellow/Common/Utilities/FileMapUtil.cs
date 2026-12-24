@@ -2,8 +2,6 @@ namespace Dellow.Common.Utilities;
 
 public static class FileMapUtil
 {
-    private const int MaxMapDepth = 64;
-
     public static Dictionary<string, string> ResolveFileMap(SnapshotInfo snapshotInfo, string? fileMapId)
     {
         if (TryResolveFileMap(snapshotInfo, fileMapId, out var resolved))
@@ -27,18 +25,18 @@ public static class FileMapUtil
         out Dictionary<string, string> resolved)
     {
         resolved = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (snapshotInfo.FileMaps == null || snapshotInfo.FileMaps.Count == 0 || string.IsNullOrEmpty(fileMapId))
+        if (!TryGetChain(snapshotInfo, fileMapId, out var chain))
             return false;
 
-        var mapIndex = snapshotInfo.FileMaps.ToDictionary(m => m.Id, m => m, StringComparer.OrdinalIgnoreCase);
-        if (!mapIndex.TryGetValue(fileMapId, out var entry))
-            return false;
-
-        var (hasHistory, hasChanges) = GetFileSwapHistoryState(entry, mapIndex, 0);
+        // Old looks have their swaps only outside the history.
+        var hasHistory = chain.Exists(entry => entry.FileSwapChanges != null);
+        var hasChanges = snapshotInfo.FileMaps.Exists(entry => entry.FileSwapChanges?.Count > 0);
         if (!hasHistory || (!hasChanges && snapshotInfo.FileSwaps?.Count > 0))
             return false;
 
-        resolved = ResolveSwapEntry(entry, mapIndex, 0);
+        foreach (var entry in chain)
+            if (entry.FileSwapChanges != null)
+                ApplyChanges(resolved, entry.FileSwapChanges, true);
         return true;
     }
 
@@ -61,14 +59,11 @@ public static class FileMapUtil
         out Dictionary<string, string> resolved)
     {
         resolved = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (snapshotInfo.FileMaps == null || snapshotInfo.FileMaps.Count == 0 || string.IsNullOrEmpty(fileMapId))
+        if (!TryGetChain(snapshotInfo, fileMapId, out var chain))
             return false;
 
-        var mapIndex = snapshotInfo.FileMaps.ToDictionary(m => m.Id, m => m, StringComparer.OrdinalIgnoreCase);
-        if (!mapIndex.TryGetValue(fileMapId, out var entry))
-            return false;
-
-        resolved = ResolveEntry(entry, mapIndex, 0);
+        foreach (var entry in chain)
+            ApplyChanges(resolved, entry.Changes);
         return true;
     }
 
@@ -92,11 +87,13 @@ public static class FileMapUtil
         return changes;
     }
 
-    public static string CreateBaseMapIfMissing(SnapshotInfo snapshotInfo, IDictionary<string, string> baseMap,
+    /// <summary> Creates the first entry of the file-map history. It is empty for a look without mods. </summary>
+    public static void CreateBaseMapIfMissing(SnapshotInfo snapshotInfo, IDictionary<string, string> baseMap,
         IDictionary<string, string> baseFileSwaps, DateTime now)
     {
-        if (snapshotInfo.CurrentFileMapId != null || (!baseMap.Any() && !baseFileSwaps.Any()))
-            return snapshotInfo.CurrentFileMapId ?? string.Empty;
+        if (snapshotInfo.FileMaps.Exists(entry =>
+                string.Equals(entry.Id, snapshotInfo.CurrentFileMapId, StringComparison.OrdinalIgnoreCase)))
+            return;
 
         var baseId = Guid.NewGuid().ToString("N");
         snapshotInfo.FileMaps.Add(new FileMapEntry
@@ -109,15 +106,40 @@ public static class FileMapUtil
             ManipulationString = snapshotInfo.ManipulationString
         });
         snapshotInfo.CurrentFileMapId = baseId;
-        return baseId;
     }
 
-    private static Dictionary<string, string> ApplyChanges(
-        IReadOnlyDictionary<string, string> baseMap,
-        IReadOnlyDictionary<string, string> changes,
+    /// <summary> Gets the entry with the id and all entries that it is based on, with the oldest one first. </summary>
+    private static bool TryGetChain(SnapshotInfo snapshotInfo, string? fileMapId, out List<FileMapEntry> chain)
+    {
+        chain = [];
+        if (snapshotInfo.FileMaps == null || snapshotInfo.FileMaps.Count == 0 || string.IsNullOrEmpty(fileMapId))
+            return false;
+
+        var mapIndex = snapshotInfo.FileMaps.ToDictionary(m => m.Id, m => m, StringComparer.OrdinalIgnoreCase);
+        if (!mapIndex.TryGetValue(fileMapId, out var entry))
+            return false;
+
+        var visited = new HashSet<FileMapEntry>();
+        while (true)
+        {
+            if (!visited.Add(entry))
+                throw new InvalidDataException("The file-map history is based on itself.");
+
+            chain.Add(entry);
+            if (string.IsNullOrEmpty(entry.BaseId))
+                break;
+            if (!mapIndex.TryGetValue(entry.BaseId, out var baseEntry))
+                throw new InvalidDataException($"File-map history base '{entry.BaseId}' is missing.");
+            entry = baseEntry;
+        }
+
+        chain.Reverse();
+        return true;
+    }
+
+    private static void ApplyChanges(Dictionary<string, string> target, IReadOnlyDictionary<string, string> changes,
         bool normalizeValues = false)
     {
-        var result = new Dictionary<string, string>(baseMap, StringComparer.OrdinalIgnoreCase);
         foreach (var (rawGamePath, rawValue) in changes)
         {
             var gamePath = GamePathUtil.Normalize(rawGamePath);
@@ -132,70 +154,10 @@ public static class FileMapUtil
                 throw new InvalidDataException($"File-map history contains an invalid swap path for '{gamePath}'.");
 
             if (string.IsNullOrEmpty(value))
-                result.Remove(gamePath);
+                target.Remove(gamePath);
             else
-                result[gamePath] = value;
+                target[gamePath] = value;
         }
-
-        return result;
-    }
-
-    private static Dictionary<string, string> ResolveEntry(
-        FileMapEntry entry,
-        IReadOnlyDictionary<string, FileMapEntry> mapIndex,
-        int depth)
-    {
-        if (depth > MaxMapDepth)
-            throw new InvalidOperationException("File map resolution exceeded max depth. Possible cycle in FileMaps.");
-
-        Dictionary<string, string> baseMap = new(StringComparer.OrdinalIgnoreCase);
-        if (!string.IsNullOrEmpty(entry.BaseId))
-        {
-            if (!mapIndex.TryGetValue(entry.BaseId, out var baseEntry))
-                throw new InvalidDataException($"File-map history base '{entry.BaseId}' is missing.");
-            baseMap = ResolveEntry(baseEntry, mapIndex, depth + 1);
-        }
-
-        return ApplyChanges(baseMap, entry.Changes);
-    }
-
-    private static Dictionary<string, string> ResolveSwapEntry(
-        FileMapEntry entry,
-        IReadOnlyDictionary<string, FileMapEntry> mapIndex,
-        int depth)
-    {
-        if (depth > MaxMapDepth)
-            throw new InvalidOperationException("File swap map resolution exceeded max depth. Possible cycle in FileMaps.");
-
-        Dictionary<string, string> baseMap = new(StringComparer.OrdinalIgnoreCase);
-        if (!string.IsNullOrEmpty(entry.BaseId))
-        {
-            if (!mapIndex.TryGetValue(entry.BaseId, out var baseEntry))
-                throw new InvalidDataException($"File-map history base '{entry.BaseId}' is missing.");
-            baseMap = ResolveSwapEntry(baseEntry, mapIndex, depth + 1);
-        }
-
-        return ApplyChanges(baseMap, entry.FileSwapChanges ?? new Dictionary<string, string>(), true);
-    }
-
-    private static (bool HasHistory, bool HasChanges) GetFileSwapHistoryState(
-        FileMapEntry entry,
-        IReadOnlyDictionary<string, FileMapEntry> mapIndex,
-        int depth)
-    {
-        if (depth > MaxMapDepth)
-            throw new InvalidOperationException("File swap map resolution exceeded max depth. Possible cycle in FileMaps.");
-
-        var hasHistory = entry.FileSwapChanges != null;
-        var hasChanges = entry.FileSwapChanges?.Count > 0;
-        if (string.IsNullOrEmpty(entry.BaseId))
-            return (hasHistory, hasChanges);
-
-        if (!mapIndex.TryGetValue(entry.BaseId, out var baseEntry))
-            throw new InvalidDataException($"File-map history base '{entry.BaseId}' is missing.");
-
-        var baseState = GetFileSwapHistoryState(baseEntry, mapIndex, depth + 1);
-        return (hasHistory || baseState.HasHistory, hasChanges || baseState.HasChanges);
     }
 
     private static void ValidateFileMap(IReadOnlyDictionary<string, string> fileMap)

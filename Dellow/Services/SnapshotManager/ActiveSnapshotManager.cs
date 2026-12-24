@@ -111,7 +111,11 @@ public class ActiveSnapshotManager : IActiveSnapshotManager
             $"Locking Glamourer state for actor '{character.Name.TextValue}' at index {character.ObjectIndex}.");
 
         var currentState = _ipcManager.GetGlamourerState(character);
-        _ipcManager.ApplyGlamourerState(currentState, character);
+        if (!_ipcManager.ApplyGlamourerState(currentState, character))
+        {
+            Notify.Error($"Glamourer could not lock {character.Name.TextValue}.");
+            return;
+        }
 
         var updatedSnapshot = snapshot with { IsGlamourerLocked = true, HasGlamourerState = true };
         var index = _activeSnapshots.IndexOf(snapshot);
@@ -143,6 +147,41 @@ public class ActiveSnapshotManager : IActiveSnapshotManager
         Notify.Success($"Unlocked {character.Name.TextValue}.");
         PluginLog.Debug(
             $"Actor {character.Name.TextValue} at index {character.ObjectIndex} Glamourer state has been unlocked.");
+    }
+
+    public void OnSnapshotMoved(string oldPath, string newPath)
+    {
+        oldPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(oldPath));
+        newPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(newPath));
+        var oldFolder = oldPath + Path.DirectorySeparatorChar;
+        for (var i = 0; i < _activeSnapshots.Count; i++)
+        {
+            var snapshot = _activeSnapshots[i];
+            snapshot = snapshot with
+            {
+                GlamourerSnapshotPath = Move(snapshot.GlamourerSnapshotPath),
+                CustomizeSnapshotPath = Move(snapshot.CustomizeSnapshotPath)
+            };
+
+            // Otherwise the files would be gone the next time the character is drawn.
+            if (snapshot.PenumbraCollectionId is { } collectionId
+                && snapshot.ModdedPaths.Values.Any(file => file.StartsWith(oldFolder, StringComparison.OrdinalIgnoreCase)))
+            {
+                var moddedPaths = snapshot.ModdedPaths.ToDictionary(file => file.Key,
+                    file => file.Value.StartsWith(oldFolder, StringComparison.OrdinalIgnoreCase)
+                        ? Path.Combine(newPath, file.Value[oldFolder.Length..])
+                        : file.Value, StringComparer.OrdinalIgnoreCase);
+                if (_ipcManager.PenumbraReplaceTempMods(collectionId, moddedPaths, snapshot.Manipulations))
+                    snapshot = snapshot with { ModdedPaths = moddedPaths };
+                else
+                    Notify.Warning($"Put the look on {snapshot.CharacterName} again, because its files were moved.");
+            }
+
+            _activeSnapshots[i] = snapshot;
+        }
+
+        string? Move(string? path)
+            => string.Equals(path, oldPath, StringComparison.OrdinalIgnoreCase) ? newPath : path;
     }
 
     public void OnGPoseEntered()
@@ -349,6 +388,10 @@ public record ActiveSnapshot(
 {
     /// <summary> Whether the worn outfit may be copied to other actors. </summary>
     public bool IsOutfitReadable { get; init; }
+
+    /// <summary> What the temporary collection has in it. </summary>
+    public IReadOnlyDictionary<string, string> ModdedPaths { get; init; } = new Dictionary<string, string>();
+    public string Manipulations { get; init; } = string.Empty;
 
     public string? GlamourerSnapshotPath { get; init; }
     public string? GlamourerHistoryTimestamp { get; init; }

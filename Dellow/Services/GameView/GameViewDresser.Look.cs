@@ -40,7 +40,7 @@ internal sealed partial class GameViewDresser
 
         var files = FindFiles(look, out var missingCount);
         if (missingCount > 0)
-            problems.Add($"The snapshot lacks {missingCount} of its files.");
+            problems.Add($"The look lacks {missingCount} of its files.");
 
         // Without this, the character would have the body of the game where gear is hidden. All of it is always there, so that
         // hiding something only changes what the character wears.

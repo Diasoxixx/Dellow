@@ -20,12 +20,17 @@ public interface IIpcManager : IDisposable
     string? PenumbraGetTemporaryCollectionName(int objIdx);
     bool PenumbraSetTempMods(ICharacter character, int? idx, Dictionary<string, string> mods, string manips,
         out Guid collectionId);
+
+    /// <summary> Replaces what <see cref="PenumbraSetTempMods"/> put into a collection. </summary>
+    bool PenumbraReplaceTempMods(Guid collectionId, Dictionary<string, string> mods, string manips);
+
     string GetGlamourerState(ICharacter c);
 
     /// <summary> Returns an empty string if another plugin locked the state. </summary>
     string GetUnlockedGlamourerState(ICharacter c);
 
-    void ApplyGlamourerState(string? base64, ICharacter c);
+    /// <summary> Returns whether Glamourer accepted the state. </summary>
+    bool ApplyGlamourerState(string? base64, ICharacter c);
 
     /// <summary>
     /// Applies a state to a character that only exists for a while. Returns what makes Glamourer forget it, which also works

@@ -41,6 +41,7 @@ internal sealed class PcpExportService
             foreach (var gamePath in resolvedFileSwaps.Keys)
                 resolvedFileMap.Remove(gamePath);
             MaterialFixStore.Apply(paths, resolvedFileMap, resolvedFileSwaps);
+            var missingFiles = SnapshotBlobUtil.RemoveMissingFiles(paths.FilesDirectory, resolvedFileMap);
             var resolvedManipulations = FileMapUtil.ResolveManipulation(snapshotInfo, fileMapId);
 
             var pcpOutputPath = Path.ChangeExtension(outputPath, ".pcp");
@@ -99,7 +100,8 @@ internal sealed class PcpExportService
                             $"Failed to export Glamourer data to PCP for snapshot '{snapshotName}': {ex.Message}");
                     }
 
-                var customizeEntry = selectedCustomize ?? customizeHistory.Entries.LastOrDefault();
+                var customizeEntry = selectedCustomize
+                                     ?? HistoryEntryUtil.FindCustomizeEntry(customizeHistory.Entries, glamourerEntry);
                 if (TryCreateCustomizePlusPcpData(customizeEntry, actorName, out var customizePlus))
                     characterData.CustomizePlus = customizePlus;
 
@@ -117,7 +119,10 @@ internal sealed class PcpExportService
 
             AtomicFileUtil.Complete(temporaryOutput, pcpOutputPath);
             temporaryOutput = null;
-            Notify.Success($"Successfully exported PCP: {pcpOutputPath}");
+            if (missingFiles == null)
+                Notify.Success($"Successfully exported PCP: {pcpOutputPath}");
+            else
+                Notify.Warning($"Exported PCP: {pcpOutputPath}\n{missingFiles}");
         }
         catch (Exception ex)
         {

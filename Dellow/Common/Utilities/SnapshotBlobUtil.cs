@@ -105,6 +105,25 @@ public static class SnapshotBlobUtil
         return anyExisting ?? preferredPath;
     }
 
+    /// <summary>
+    /// Leaves out the files that a look does not have anymore, or never had because they were not downloaded yet when it was
+    /// saved. Returns a note about them for the user, or null if there are none.
+    /// </summary>
+    public static string? RemoveMissingFiles(string filesDirectory, IDictionary<string, string> fileMap)
+    {
+        var missing = fileMap.Where(file => !File.Exists(ResolveBlobPath(filesDirectory, file.Value, file.Key)))
+            .Select(file => file.Key).ToArray();
+        if (missing.Length == 0)
+            return null;
+        if (missing.Length == fileMap.Count)
+            throw new FileNotFoundException("The mod files of this look are missing.");
+
+        foreach (var gamePath in missing)
+            fileMap.Remove(gamePath);
+        PluginLog.Warning($"Left out missing files: {string.Join(", ", missing.Take(10))}");
+        return $"{missing.Length} file(s) were left out, because the look does not have them.";
+    }
+
     private static string RequireBlobId(string value)
     {
         if (TryNormalizeBlobId(value, out var blobId))

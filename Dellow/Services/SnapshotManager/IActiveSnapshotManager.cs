@@ -13,6 +13,10 @@ public interface IActiveSnapshotManager
     bool IsActorGlamourerLocked(ICharacter character);
     void LockActorGlamourer(ICharacter character);
     void UnlockActorGlamourer(ICharacter character);
+
+    /// <summary> Lets characters that wear the look use the files in its new folder. Only for the main thread. </summary>
+    void OnSnapshotMoved(string oldPath, string newPath);
+
     void OnGPoseEntered();
     void OnGPoseExited();
 }

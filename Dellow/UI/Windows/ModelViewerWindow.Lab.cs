@@ -562,11 +562,13 @@ public sealed partial class ModelViewerWindow
         var entry = _chosenLook;
         var choices = _labChoices.ToArray();
         var bodies = CreateBodyLibrary(character.FullName);
+        var skeletons = _dellow.CreateSkeletonLibrary();
         _dellow.ExecuteBackgroundTask(async () =>
         {
             try
             {
-                var (reader, look) = await OpenLabReaderAsync(character.FullName, entry, choices, bodies).ConfigureAwait(false);
+                var (reader, look) = await OpenLabReaderAsync(character.FullName, entry, choices, bodies, skeletons)
+                    .ConfigureAwait(false);
                 Finish(version, () =>
                 {
                     _labError = null;
@@ -593,10 +595,11 @@ public sealed partial class ModelViewerWindow
     }
 
     private async Task<(SnapshotModelReader Reader, OutfitLabLook Look)> OpenLabReaderAsync(string characterPath,
-        GlamourerHistoryEntry? entry, IReadOnlyList<OutfitLabChoice> choices, BodyLibrary bodies)
+        GlamourerHistoryEntry? entry, IReadOnlyList<OutfitLabChoice> choices, BodyLibrary bodies,
+        SkeletonLibrary skeletons)
     {
         var (looks, shownLook) = await SnapshotModelReader.ReadLooksAsync(characterPath, entry).ConfigureAwait(false);
-        var look = await _labComposer.ComposeAsync(characterPath, shownLook, choices).ConfigureAwait(false);
+        var look = await _labComposer.ComposeAsync(characterPath, shownLook, choices, skeletons).ConfigureAwait(false);
         var reader = await SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), _changedItemService, look.Look, looks, shownLook,
                 bodies).ConfigureAwait(false);
         return (reader, look);

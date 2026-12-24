@@ -70,7 +70,7 @@ public sealed partial class Dellow
 
     public void InvokeSnapshotsUpdated()
     {
-        ExecuteTrackedTask("Refreshing snapshots", async _ =>
+        ExecuteTrackedTask("Reading your looks", async _ =>
         {
             await _snapshotRefreshGate.WaitAsync();
             try

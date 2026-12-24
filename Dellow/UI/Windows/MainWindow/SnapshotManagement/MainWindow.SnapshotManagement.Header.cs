@@ -27,13 +27,15 @@ public partial class MainWindow
 
         _dellow.ExecuteTrackedTask("Renaming look", async _ =>
         {
-            await Task.Run(() => _snapshotFileService.RenameSnapshot(oldPath, newName));
+            var isRenamed = await Task.Run(() => _snapshotFileService.RenameSnapshot(oldPath, newName));
             _dellow.QueueAction(() =>
             {
-                // The rename reports its own errors, so check whether it worked.
-                if (!Directory.Exists(oldPath)
-                    && Directory.Exists(Path.Combine(Path.GetDirectoryName(oldPath)!, newName)))
+                var newPath = Path.Combine(Path.GetDirectoryName(oldPath)!, newName);
+                if (_selectedSnapshot == null)
+                    _pathToSelect = isRenamed ? newPath : oldPath;
+                if (isRenamed)
                 {
+                    _activeSnapshotManager.OnSnapshotMoved(oldPath, newPath);
                     _dellow.GroupSceneService.OnSnapshotRenamed(Path.GetFileName(oldPath), newName);
                     _dellow.SceneWindow.OnSnapshotRenamed(Path.GetFileName(oldPath), newName);
                     if (IsFavorite(Path.GetFileName(oldPath)))
@@ -47,6 +49,7 @@ public partial class MainWindow
             });
         });
 
+        // Nothing may read the files of the look while its folder is renamed.
         ClearSnapshotSelection();
     }
 

@@ -178,7 +178,7 @@ public sealed class GroupSceneService(
     {
         var paths = SnapshotPaths.From(Path.Combine(workingDirectory, entry.SnapshotName));
         if (entry.SnapshotName.Length == 0 || !File.Exists(paths.SnapshotFile))
-            return $"The snapshot '{entry.SnapshotName}' does not exist anymore.";
+            return $"The look '{entry.SnapshotName}' does not exist anymore.";
 
         GlamourerHistoryEntry? look = null;
         if (entry.LookTimestamp != null)

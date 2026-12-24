@@ -25,6 +25,7 @@ public partial class MainWindow
     private bool _raceTail = true;
     private bool _raceGear = true;
     private bool _raceAccessories = true;
+    private bool _raceAnimations = true;
     private bool _raceRefine = true;
     private string _raceName = string.Empty;
     private (SubRace Clan, bool Female)? _raceWearer;
@@ -299,6 +300,8 @@ public partial class MainWindow
         ImGui.Checkbox("Gear", ref _raceGear);
         ImGui.SameLine();
         ImGui.Checkbox("Accessories", ref _raceAccessories);
+        ImGui.Checkbox("Animations", ref _raceAnimations);
+        Im.Tooltip.OnHover("Modded emotes, poses and walks. Another character keeps the modded ones that it already has."u8);
     }
 
     private void DrawRaceSlots(float width)
@@ -433,7 +436,8 @@ public partial class MainWindow
         => (_raceHair ? RaceConversionParts.Hair : RaceConversionParts.None)
            | (_raceTail && GetTailProblem() == null ? RaceConversionParts.Tail : RaceConversionParts.None)
            | (_raceGear ? RaceConversionParts.Gear : RaceConversionParts.None)
-           | (_raceAccessories ? RaceConversionParts.Accessories : RaceConversionParts.None);
+           | (_raceAccessories ? RaceConversionParts.Accessories : RaceConversionParts.None)
+           | (_raceAnimations ? RaceConversionParts.Animations : RaceConversionParts.None);
 
     private static string GetClanName(SubRace clan)
         => $"{clan.ToRace().ToName()} ({clan.ToName()})";
@@ -537,6 +541,7 @@ public partial class MainWindow
             _raceUseWearer ? _raceWearerCombo.Selection!.Value.FullName : null, GetRaceParts(),
             GetSelectedSlot(_raceHairSlot, slots?.Hairstyles), GetSelectedSlot(_raceTailSlot, slots?.Tails), _raceRefine,
             _raceHairAdjustment, _raceTailAdjustment);
+        var skeletons = _dellow.CreateSkeletonLibrary();
         var useResult = PrepareResult();
         _raceConversionInProgress = true;
         _dellow.ExecuteTrackedTask("Converting race", async task =>
@@ -549,14 +554,19 @@ public partial class MainWindow
                     var replaced = replacedPath != null && Directory.Exists(replacedPath)
                         ? SnapshotRecycleBin.MoveToBin(replacedPath, DateTime.UtcNow)
                         : null;
+                    if (replaced != null)
+                        _dellow.QueueAction(() =>
+                            _activeSnapshotManager.OnSnapshotMoved(replacedPath!, replaced.SnapshotPath));
                     try
                     {
                         result = await SnapshotRaceConverter.CreateAsync(GameRaceData.FromGame(), workingDirectory,
-                            source.FullName, name, options, task.Report).ConfigureAwait(false);
+                            source.FullName, name, options, skeletons, task.Report).ConfigureAwait(false);
                     }
                     catch when (replaced != null)
                     {
-                        SnapshotRecycleBin.Restore(workingDirectory, replaced);
+                        var restoredPath = SnapshotRecycleBin.Restore(workingDirectory, replaced);
+                        _dellow.QueueAction(() =>
+                            _activeSnapshotManager.OnSnapshotMoved(replaced.SnapshotPath, restoredPath));
                         throw;
                     }
                 }

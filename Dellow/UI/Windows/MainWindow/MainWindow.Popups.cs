@@ -138,7 +138,8 @@ public partial class MainWindow
                     try
                     {
                         var deletedSnapshotName = _selectedSnapshot!.Name;
-                        SnapshotRecycleBin.MoveToBin(_selectedSnapshot!.FullName, DateTime.UtcNow);
+                        var recycled = SnapshotRecycleBin.MoveToBin(_selectedSnapshot!.FullName, DateTime.UtcNow);
+                        _activeSnapshotManager.OnSnapshotMoved(_selectedSnapshot!.FullName, recycled.SnapshotPath);
                         ClearSnapshotSelection();
                         _dellow.InvokeSnapshotsUpdated();
                         Notify.Success($"Look '{deletedSnapshotName}' moved to the recycle bin.");

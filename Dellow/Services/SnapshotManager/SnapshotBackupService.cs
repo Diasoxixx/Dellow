@@ -85,7 +85,7 @@ public static class SnapshotBackupService
                                                   StringComparison.OrdinalIgnoreCase)))
             .ToArray();
         if (snapshots.Length == 0)
-            throw new InvalidDataException("This file does not contain any snapshots.");
+            throw new InvalidDataException("This file does not contain any looks.");
 
         foreach (var part in snapshots.SelectMany(group => group).SelectMany(item => item.Parts))
             if (part != PathSanitizer.SanitizeFileSystemName(part, string.Empty))

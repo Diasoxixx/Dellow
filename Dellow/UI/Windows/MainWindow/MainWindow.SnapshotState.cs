@@ -120,7 +120,8 @@ public partial class MainWindow
     private void LoadSnapshots(IReadOnlyList<Snapshot> snapshots)
     {
         var fs = _dellow.SnapshotFS;
-        var selectedPath = _selectedSnapshot?.FullName;
+        var selectedPath = _selectedSnapshot?.FullName ?? _pathToSelect;
+        _pathToSelect = null;
 
         _previewCache.Clear();
         _previewCache.AnyPreviews = snapshots.Any(s => s.HasPreview);
@@ -260,61 +261,41 @@ public partial class MainWindow
         => loadVersion == _historyLoadVersion
            && string.Equals(_selectedSnapshot?.FullName, snapshotPath, StringComparison.OrdinalIgnoreCase);
 
-    private bool SaveHistory()
-    {
-        if (_selectedSnapshot == null)
-            return false;
-
-        var paths = SnapshotPaths.From(_selectedSnapshot.FullName);
-        return JsonUtil.SerializeAll(
-            (_glamourerHistory, paths.GlamourerHistoryFile),
-            (_customizeHistory, paths.CustomizeHistoryFile));
-    }
-
     private void SaveSourceActorName()
     {
-        if (
-            _selectedSnapshot == null
-            || _selectedSnapshotInfo == null
-            || string.IsNullOrWhiteSpace(_tempSourceActorName)
-        )
+        if (_selectedSnapshot == null || string.IsNullOrWhiteSpace(_tempSourceActorName))
             return;
 
-        var paths = SnapshotPaths.From(_selectedSnapshot.FullName);
-        var previousSourceActor = _selectedSnapshotInfo.SourceActor;
-        var previousWorldId = _selectedSnapshotInfo.SourceWorldId;
-        var previousWorldName = _selectedSnapshotInfo.SourceWorldName;
+        var snapshotName = _selectedSnapshot.Name;
+        var snapshotPath = _selectedSnapshot.FullName;
+        var sourceActor = _tempSourceActorName.Trim();
+        var worldId = _tempSourceWorldId > 0 ? _tempSourceWorldId : (int?)null;
+        var worldName = worldId is { } id ? ExcelWorldHelper.GetName((uint)id) : null;
+        if (string.IsNullOrWhiteSpace(worldName))
+            worldName = null;
 
-        _selectedSnapshotInfo.SourceActor = _tempSourceActorName.Trim();
-        if (_tempSourceWorldId > 0)
+        _dellow.ExecuteTrackedTask("Saving look", async _ =>
         {
-            _selectedSnapshotInfo.SourceWorldId = _tempSourceWorldId;
-            var worldName = ExcelWorldHelper.GetName((uint)_tempSourceWorldId);
-            _selectedSnapshotInfo.SourceWorldName = string.IsNullOrWhiteSpace(worldName) ? null : worldName;
-        }
-        else
-        {
-            _selectedSnapshotInfo.SourceWorldId = null;
-            _selectedSnapshotInfo.SourceWorldName = null;
-        }
+            try
+            {
+                await _snapshotFileService.ChangeSnapshotAsync(snapshotPath, (info, _, _) =>
+                {
+                    info.SourceActor = sourceActor;
+                    info.SourceWorldId = worldId;
+                    info.SourceWorldName = worldName;
+                }).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Notify.Error($"Failed to save updated look info for '{snapshotName}'.\n{ex.Message}");
+                PluginLog.Error($"Failed to update the source actor of '{snapshotPath}': {ex}");
+                return;
+            }
 
-        if (!JsonUtil.Serialize(_selectedSnapshotInfo, paths.SnapshotFile))
-        {
-            _selectedSnapshotInfo.SourceActor = previousSourceActor;
-            _selectedSnapshotInfo.SourceWorldId = previousWorldId;
-            _selectedSnapshotInfo.SourceWorldName = previousWorldName;
-            Notify.Error($"Failed to save updated look info for '{_selectedSnapshot.Name}'.");
-            return;
-        }
-
-        var worldLabel = _selectedSnapshotInfo.SourceWorldName
-                         ?? (_selectedSnapshotInfo.SourceWorldId is > 0
-                             ? _selectedSnapshotInfo.SourceWorldId.Value.ToString()
-                             : "none");
-        PluginLog.Debug(
-            $"Updated source for snapshot '{_selectedSnapshot.Name}' to '{_selectedSnapshotInfo.SourceActor}' @ {worldLabel}."
-        );
-        Notify.Success($"Source actor updated to '{_selectedSnapshotInfo.SourceActor}' @ {worldLabel}.");
-        _dellow.InvokeSnapshotsUpdated();
+            var worldLabel = worldName ?? worldId?.ToString() ?? "none";
+            PluginLog.Debug($"Updated source for snapshot '{snapshotName}' to '{sourceActor}' @ {worldLabel}.");
+            Notify.Success($"Source actor updated to '{sourceActor}' @ {worldLabel}.");
+            _dellow.InvokeSnapshotsUpdated();
+        });
     }
 }

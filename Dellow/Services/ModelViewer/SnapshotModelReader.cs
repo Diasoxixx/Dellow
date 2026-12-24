@@ -583,7 +583,7 @@ public sealed partial class SnapshotModelReader
             return known;
 
         var model = new MdlFile(_files.Read(path)
-                                ?? throw new FileNotFoundException("The model is missing from the snapshot and the game."));
+                                ?? throw new FileNotFoundException("The model is missing from the look and the game."));
         if (model.LodCount == 0)
             throw new InvalidDataException("The model is empty.");
         return _models[(path, false)] = model;
@@ -603,7 +603,7 @@ public sealed partial class SnapshotModelReader
         }
 
         var model = new MdlFile(_files.Read(piece.ModelPath)
-                                ?? throw new FileNotFoundException("The model is missing from the snapshot and the game."));
+                                ?? throw new FileNotFoundException("The model is missing from the look and the game."));
         if (model.LodCount == 0)
             throw new InvalidDataException("The model is empty.");
 
@@ -631,7 +631,7 @@ public sealed partial class SnapshotModelReader
     internal (MdlFile Model, IReadOnlyDictionary<int, TransformMatrix[]> Matrices) ReadOriginalModel(string path)
     {
         var model = new MdlFile(_files.Read(path)
-                                ?? throw new FileNotFoundException("The model is missing from the snapshot and the game."));
+                                ?? throw new FileNotFoundException("The model is missing from the look and the game."));
         var race = GetGearRace(path);
         return race == _race || _fitProblems.ContainsKey(path) || GearModel.Parse(path) is not { } gear
             ? (model, new Dictionary<int, TransformMatrix[]>())

@@ -47,12 +47,12 @@ public sealed partial class Dellow
 
     private void RunInitialSnapshotMigration()
     {
-        ExecuteTrackedTask("Checking for old snapshots", task => PerformMigrationAsync(false, task.Report));
+        ExecuteTrackedTask("Checking for old looks", task => PerformMigrationAsync(false, task.Report));
     }
 
     public void ManuallyRunMigration()
     {
-        ExecuteTrackedTask("Checking for old snapshots", task => PerformMigrationAsync(true, task.Report));
+        ExecuteTrackedTask("Checking for old looks", task => PerformMigrationAsync(true, task.Report));
     }
 
     private async Task PerformMigrationAsync(bool isManual, Action<float> progress)
@@ -75,8 +75,8 @@ public sealed partial class Dellow
         var (migrationSuccess, migratedCount) = await BackupAndMigrateOldSnapshots(toMigrate, isManual, progress);
 
         var summary = new List<string>();
-        if (updatedCount > 0) summary.Add($"Updated {updatedCount} snapshot(s)");
-        if (migratedCount > 0) summary.Add($"Migrated {migratedCount} snapshot(s)");
+        if (updatedCount > 0) summary.Add($"Updated {updatedCount} look(s)");
+        if (migratedCount > 0) summary.Add($"Migrated {migratedCount} look(s)");
 
         if (summary.Any()) Notify.Success(string.Join(" and ", summary) + ".");
 
@@ -148,8 +148,8 @@ public sealed partial class Dellow
         if (!dirsToMigrate.Any()) return (true, 0);
 
         var notification = isManual
-            ? $"Found {dirsToMigrate.Count} old snapshots to migrate. A backup will be created first."
-            : $"Old snapshots detected. Starting migration for {dirsToMigrate.Count} directorie(s)...";
+            ? $"Found {dirsToMigrate.Count} old looks to migrate. A backup will be created first."
+            : $"Old looks found. Starting to migrate {dirsToMigrate.Count} of them...";
         Notify.Info(notification);
 
         var backupSuccess = await CreateMigrationBackup(dirsToMigrate, progress);
@@ -198,7 +198,7 @@ public sealed partial class Dellow
         }
         catch (Exception ex)
         {
-            var errorMsg = "Failed to create snapshot backup. Aborting migration to ensure data safety.";
+            var errorMsg = "The backup of your looks could not be created, so none of them were changed.";
             Notify.Error($"{errorMsg}\n{ex.Message}");
             PluginLog.Error($"{errorMsg} {ex}");
             return false;

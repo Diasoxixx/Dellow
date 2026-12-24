@@ -152,6 +152,7 @@ public partial class MainWindow
         var parts = _mixParts;
         // Weapons are the same for all races.
         var fit = _mixFit && UseDifferentMixRaces() && parts != RaceConversionParts.Weapons;
+        var skeletons = _dellow.CreateSkeletonLibrary();
         var useResult = PrepareResult();
         _mixInProgress = true;
         _dellow.ExecuteTrackedTask("Mixing looks", async task =>
@@ -162,11 +163,11 @@ public partial class MainWindow
                     if (fit)
                         NotifyConverted(name, await SnapshotRaceConverter.CreateAsync(GameRaceData.FromGame(),
                             workingDirectory, outfit.FullName, name,
-                            new RaceConversionOptions(default, default, character.FullName, parts), task.Report)
+                            new RaceConversionOptions(default, default, character.FullName, parts), skeletons, task.Report)
                             .ConfigureAwait(false));
                     else
                         NotifyMixed(name, await SnapshotMixer.CreateAsync(GameRaceData.FromGame(), workingDirectory,
-                            outfit.FullName, character.FullName, name, parts, task.Report).ConfigureAwait(false));
+                            outfit.FullName, character.FullName, name, parts, skeletons, task.Report).ConfigureAwait(false));
 
                 _dellow.InvokeSnapshotsUpdated();
                 useResult(Path.Combine(workingDirectory, name));

@@ -108,7 +108,7 @@ public partial class MainWindow
         {
             // The snapshot itself was saved, so this must not look like a failed snapshot.
             PluginLog.Error($"Failed to save the preview picture for '{snapshotPath}': {ex}");
-            Notify.Warning($"The snapshot was saved, but its preview picture was not.\n{ex.Message}");
+            Notify.Warning($"The look was saved, but its preview picture was not.\n{ex.Message}");
         }
     }
 

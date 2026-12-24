@@ -612,6 +612,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         var labCharacter = _labCharacter;
         var choices = _labChoices.ToArray();
         var bodies = CreateBodyLibrary(path);
+        var skeletons = _dellow.CreateSkeletonLibrary();
         _labChanged = false;
         _labLook = null;
         _dellow.ExecuteBackgroundTask(async () =>
@@ -624,7 +625,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
                     reader = await SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), _changedItemService, path, look, bodies)
                         .ConfigureAwait(false);
                 else
-                    (reader, labLook) = await OpenLabReaderAsync(path, look, choices, bodies).ConfigureAwait(false);
+                    (reader, labLook) = await OpenLabReaderAsync(path, look, choices, bodies, skeletons).ConfigureAwait(false);
                 Finish(version, () =>
                 {
                     _labLook = labLook;

@@ -185,7 +185,7 @@ public sealed partial class ConfigWindow
                 _dellow.SnapshotFileService.BlockChanges, task.Report, _storageCancellation.Token);
             if (result.SkippedNames.Count > 0)
                 PluginLog.Information(
-                    $"Skipped existing snapshots during restore: {string.Join(", ", result.SkippedNames)}");
+                    $"Skipped looks that already exist: {string.Join(", ", result.SkippedNames)}");
 
             Notify.Success(result.SkippedNames.Count == 0
                 ? $"Restored {result.RestoredCount} look(s)."
@@ -272,6 +272,7 @@ public sealed partial class ConfigWindow
                 ChangeRecycleBin("restore the look", () =>
                 {
                     var restoredPath = SnapshotRecycleBin.Restore(_configuration.WorkingDirectory, entry);
+                    _activeSnapshotManager.OnSnapshotMoved(entry.SnapshotPath, restoredPath);
                     Notify.Success($"Restored '{Path.GetFileName(restoredPath)}'.");
                     _dellow.InvokeSnapshotsUpdated();
                 });

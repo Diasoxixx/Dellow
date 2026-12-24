@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798152362,
-    "Changelog": "Dellow has a new look: a dark photo album of your looks, with everything on its own page. In the 3D viewer, the game itself can now draw the character, so it looks the same as in the game. Take photos up to 4K with blur, filters and your own background, let the character look at the camera, change the expression, play sitting and dancing animations, and see the modded body where you hide gear. Parts with a missing material can be fixed by hand.",
+    "Changelog": "Bugs fixed: a look with many versions could not be saved or loaded anymore, looks kept getting new versions while Customize+ was off, exports of an older version used the wrong body shape and stopped when a file was missing, renaming a version could lose newer ones, and a look that someone wears stays on when you rename or move it. When you change the race of a look, the extra bones of body mods, modded animations and all modded skin now come along, and hidden hats stay hidden.",
     "DownloadCount": 91
   }
 ]
