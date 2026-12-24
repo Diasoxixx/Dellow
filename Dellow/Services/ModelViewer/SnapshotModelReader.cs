@@ -576,7 +576,15 @@ public sealed partial class SnapshotModelReader
 
             var vertices = GetVertices(source, meshIndex);
             TurnForward(vertices, indices);
-            result.Add(new ViewerMesh(vertices, indices, material));
+            result.Add(new ViewerMesh(vertices, indices, material)
+            {
+                ModelPath = source.Path,
+                MeshIndex = meshIndex,
+                IsGear = source.Path.StartsWith("chara/equipment/", StringComparison.OrdinalIgnoreCase)
+                         && source.Slot is (HumanSlot.Body or HumanSlot.Hands or HumanSlot.Legs or HumanSlot.Feet),
+                IsSkin = mesh.MaterialIndex < model.Materials.Length
+                         && SkinMaterialNameRegex().IsMatch(GamePathUtil.Normalize(model.Materials[mesh.MaterialIndex]))
+            });
         }
 
         return result;
@@ -645,19 +653,8 @@ public sealed partial class SnapshotModelReader
             if (total <= 0f)
                 continue;
 
-            var result = new ViewerBoneWeights();
-            var rest = (int)byte.MaxValue;
-            var used = weights[i].OrderByDescending(item => item.Weight).Take(ViewerBoneWeights.Count);
-            foreach (var (number, (bone, weight)) in used.Index())
-            {
-                var amount = Math.Min((int)MathF.Round(weight / total * byte.MaxValue), rest);
-                result.Bones[number] = GetBoneNumber(bone);
-                result.Amounts[number] = (byte)amount;
-                rest -= amount;
-            }
-
-            // What rounding left over goes to the strongest one.
-            result.Amounts[0] += (byte)rest;
+            var result = ViewerBoneWeights.Create(weights[i].OrderByDescending(item => item.Weight).Take(ViewerBoneWeights.Count)
+                .Select(item => (GetBoneNumber(item.Bone), item.Weight / total)));
             vertices[i] = vertices[i] with { Weights = result };
         }
     }

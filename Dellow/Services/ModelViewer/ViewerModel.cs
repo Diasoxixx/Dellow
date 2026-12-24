@@ -44,7 +44,20 @@ public readonly record struct ViewerBounds(Vector3 Minimum, Vector3 Maximum)
 }
 
 /// <param name="Indices"> Three for each triangle, counterclockwise when seen from the front. </param>
-public sealed record ViewerMesh(ViewerVertex[] Vertices, ushort[] Indices, ViewerMaterial Material);
+public sealed record ViewerMesh(ViewerVertex[] Vertices, ushort[] Indices, ViewerMaterial Material)
+{
+    /// <summary> The path of the model in the game that this is from. </summary>
+    public string ModelPath { get; init; } = string.Empty;
+
+    /// <summary> The number of the mesh in that model. </summary>
+    public int MeshIndex { get; init; } = -1;
+
+    /// <summary> Whether it is a piece of gear that is worn, and not a weapon or a part of the character. </summary>
+    public bool IsGear { get; init; }
+
+    /// <summary> Whether it has the skin of the body on it, which gear also has. </summary>
+    public bool IsSkin { get; init; }
+}
 
 /// <summary> The layout has to match the input of the vertex shader. </summary>
 /// <param name="SecondUv"> Where face paint and tattoos are on the texture. </param>
@@ -71,6 +84,24 @@ public struct ViewerBoneWeights
 
     /// <summary> From 0 to 255. All of them together are 255, or zero. </summary>
     public BoneAmounts Amounts;
+
+    /// <param name="weights"> The bones and how much of each, starting with the strongest. All of them together are one. </param>
+    public static ViewerBoneWeights Create(IEnumerable<(ushort Bone, float Weight)> weights)
+    {
+        var result = new ViewerBoneWeights();
+        var rest = (int)byte.MaxValue;
+        foreach (var (number, (bone, weight)) in weights.Take(Count).Index())
+        {
+            var amount = Math.Min((int)MathF.Round(weight * byte.MaxValue), rest);
+            result.Bones[number] = bone;
+            result.Amounts[number] = (byte)amount;
+            rest -= amount;
+        }
+
+        // What rounding left over goes to the strongest one.
+        result.Amounts[0] += (byte)rest;
+        return result;
+    }
 
     [InlineArray(Count)]
     public struct BoneNumbers
