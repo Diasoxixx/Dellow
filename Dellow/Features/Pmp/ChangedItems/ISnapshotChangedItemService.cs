@@ -20,5 +20,5 @@ public interface ISnapshotChangedItemService
 
     SnapshotChangedItemSet FilterToItemKeys(SnapshotChangedItemSet items, IReadOnlySet<string> allowedKeys,
         GlamourerCustomizationFilter? customizationFilter,
-        IReadOnlySet<string>? customizationOverrides);
+        IReadOnlySet<string>? customizationOverrides, IReadOnlyDictionary<EquipSlot, WornItem>? worn = null);
 }

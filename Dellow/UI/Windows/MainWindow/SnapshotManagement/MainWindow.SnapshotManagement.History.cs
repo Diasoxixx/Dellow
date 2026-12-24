@@ -252,6 +252,13 @@ public partial class MainWindow
                 var defaultName =
                     $"{selectedSnapshot.Name}_{PathSanitizer.SanitizeFileSystemName(entry.Description, "entry")}.pmp";
                 var snapshotPath = selectedSnapshot.FullName;
+                // Another snapshot can be selected while the dialog is open.
+                var mapId = entry is GlamourerHistoryEntry
+                    ? entry.FileMapId ?? _selectedSnapshotInfo?.CurrentFileMapId
+                    : _selectedSnapshotInfo?.CurrentFileMapId;
+                // The other entries do not know what was worn.
+                var glamourer = (entry as GlamourerHistoryEntry
+                                 ?? _glamourerHistory.Entries.LastOrDefault(other => other.FileMapId == mapId))?.GlamourerString;
                 _dellow.FileDialogManager.SaveFileDialog(
                     "Export PMP for Entry",
                     ".pmp",
@@ -263,10 +270,6 @@ public partial class MainWindow
                             return;
 
                         Notify.Info($"Starting PMP export for entry '{entry.Description ?? ""}'...");
-                        var mapId = entry is GlamourerHistoryEntry
-                            ? entry.FileMapId ?? _selectedSnapshotInfo?.CurrentFileMapId
-                            : _selectedSnapshotInfo?.CurrentFileMapId;
-                        var glamourer = (entry as GlamourerHistoryEntry)?.GlamourerString;
                         _dellow.ExecuteTrackedTask("Exporting PMP", task =>
                             _pmpExportManager.SnapshotToPMPAsync(snapshotPath, path, mapId, glamourer, task.Report));
                     },

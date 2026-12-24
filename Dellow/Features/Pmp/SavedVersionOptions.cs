@@ -109,9 +109,10 @@ public sealed class SavedVersionOptions(PmpExportPlan plan, IReadOnlyDictionary<
     {
         var current = item.Files.ToDictionary(file => file.Key, file => plan.GetSnapshotFile(file.Value, file.Key),
             StringComparer.OrdinalIgnoreCase);
-        var options = new JArray(CreateOption("As exported", current));
-        foreach (var (name, files) in item.Versions)
-            options.Add(CreateOption(name, files));
+        var options = new JArray(CreateOption("Version 1 - as exported", current));
+        // Without the name of the other character, since the mod may be shared.
+        foreach (var (index, (name, files)) in item.Versions.Index())
+            options.Add(CreateOption($"Version {index + 2} - {name}", files));
 
         // No version may show files of another one.
         foreach (var path in item.Versions.SelectMany(version => version.Files.Keys).Concat(current.Keys))
@@ -168,21 +169,24 @@ public sealed class SavedVersionOptions(PmpExportPlan plan, IReadOnlyDictionary<
         var history = File.Exists(paths.GlamourerHistoryFile)
             ? await JsonUtil.DeserializeStateAsync<GlamourerHistory>(paths.GlamourerHistoryFile).ConfigureAwait(false)
             : null;
-        var prefix = isExported ? string.Empty : $"{Path.GetFileName(folder)} - ";
         var result = new List<Save>();
         foreach (var map in (info.FileMaps ?? []).AsEnumerable().Reverse())
         {
             var description = history?.Entries.LastOrDefault(entry
                 => string.Equals(entry.FileMapId, map.Id, StringComparison.OrdinalIgnoreCase))?.Description;
-            if (string.IsNullOrWhiteSpace(description))
-                description = $"Save from {map.Timestamp}";
-            result.Add(new Save(prefix + description, paths, isExported, FileMapUtil.ResolveFileMap(info, map.Id)));
+            if (string.IsNullOrWhiteSpace(description) || !isExported
+                                                       || description.StartsWith("Glamourer Update", StringComparison.OrdinalIgnoreCase))
+                description = GetDateName(map.Timestamp);
+            result.Add(new Save(description, paths, isExported, FileMapUtil.ResolveFileMap(info, map.Id)));
         }
 
         if (result.Count == 0)
-            result.Add(new Save($"{prefix}Save from {info.LastUpdate}", paths, isExported, FileMapUtil.ResolveFileMap(info, null)));
+            result.Add(new Save(GetDateName(info.LastUpdate), paths, isExported, FileMapUtil.ResolveFileMap(info, null)));
         return result;
     }
+
+    private static string GetDateName(string timestamp)
+        => DateTime.TryParse(timestamp, CultureInfo.InvariantCulture, out var date) ? $"saved {date:yyyy-MM-dd}" : "saved earlier";
 
     private static bool IsSameVersion(Dictionary<string, string> left, Dictionary<string, string> right,
         Func<string, string?>? getKey = null)

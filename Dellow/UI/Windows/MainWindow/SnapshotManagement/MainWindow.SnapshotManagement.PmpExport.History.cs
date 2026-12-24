@@ -74,7 +74,7 @@ public partial class MainWindow
                         manipulations,
                         customizationFilter);
                 var filtered = _snapshotChangedItemService.FilterToItemKeys(result, allowedKeys, customizationFilter,
-                    customizationOverrides);
+                    customizationOverrides, await _snapshotChangedItemService.GetWornItemsAsync(glamourerBase64));
                 _dellow.QueueAction(() =>
                 {
                     if (buildToken != _pmpBuildToken)

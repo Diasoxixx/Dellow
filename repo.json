@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798072364,
-    "Changelog": "The Mods tab finds more mods and names the right one more often: it knows models that were saved again, textures that were made smaller and likely other versions of a mod, and no longer mistakes a skin mod for the outfit. Filter the list, or show a mod in Penumbra with one click.",
+    "Changelog": "PMP export: finds glasses, Viera ears and gear without an item, and brings the effects and sounds of emotes and the physics of clothes along. Options have better names, such as Left ear or Strap on chest, and the mod no longer names other characters.",
     "DownloadCount": 68
   }
 ]

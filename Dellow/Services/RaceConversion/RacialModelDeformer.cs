@@ -143,7 +143,15 @@ public sealed class RacialModelDeformer
     {
         var mesh = model.Meshes[meshIndex];
         var elements = model.VertexDeclarations[meshIndex].VertexElements;
-        var position = Find(elements, MdlFile.VertexUsage.Position)
+        var (position, positions) = ReadPositions(model, meshIndex, lod);
+        return new MeshData(mesh, lod, elements, position, positions, ReadUvs(model, mesh, elements, lod),
+            ReadWeights(model, mesh, elements, lod));
+    }
+
+    internal static (MdlStructs.VertexElement Element, Vector3[] Positions) ReadPositions(MdlFile model, int meshIndex, int lod)
+    {
+        var mesh = model.Meshes[meshIndex];
+        var position = Find(model.VertexDeclarations[meshIndex].VertexElements, MdlFile.VertexUsage.Position)
                        ?? throw new InvalidDataException("The model has a mesh without positions.");
         if ((MdlFile.VertexType)position.Type is not (MdlFile.VertexType.Single3 or MdlFile.VertexType.Single4
             or MdlFile.VertexType.Half4))
@@ -152,8 +160,7 @@ public sealed class RacialModelDeformer
         var positions = new Vector3[mesh.VertexCount];
         for (var i = 0; i < positions.Length; ++i)
             positions[i] = ReadVector(LocateElement(model, mesh, lod, position, i), position.Type).AsVector3();
-        return new MeshData(mesh, lod, elements, position, positions, ReadUvs(model, mesh, elements, lod),
-            ReadWeights(model, mesh, elements, lod));
+        return (position, positions);
     }
 
     private void DeformMesh(MdlFile model, MeshData data, Dictionary<string, string> bones, string defaultBone,

@@ -431,7 +431,8 @@ public sealed partial class SnapshotChangedItemService : ISnapshotChangedItemSer
     }
 
     public SnapshotChangedItemSet FilterToItemKeys(SnapshotChangedItemSet items, IReadOnlySet<string> allowedKeys,
-        GlamourerCustomizationFilter? customizationFilter, IReadOnlySet<string>? customizationOverrides)
+        GlamourerCustomizationFilter? customizationFilter, IReadOnlySet<string>? customizationOverrides,
+        IReadOnlyDictionary<EquipSlot, WornItem>? worn = null)
     {
         if (allowedKeys.Count == 0 && customizationFilter == null && (customizationOverrides == null
                                                                        || customizationOverrides.Count == 0))
@@ -484,7 +485,45 @@ public sealed partial class SnapshotChangedItemService : ISnapshotChangedItemSer
             .Where(kvp => allowedItemKeys.Contains(kvp.Key))
             .ToDictionary(kvp => kvp.Key, kvp => kvp.Value, StringComparer.OrdinalIgnoreCase);
 
-        return new SnapshotChangedItemSet(filteredCategories, filteredGamePaths);
+        return AddHiddenFiles(items, new SnapshotChangedItemSet(filteredCategories, filteredGamePaths), worn);
+    }
+
+    /// <summary>
+    /// Every file of a snapshot was in use, so none of them may get lost only because it is unclear which item it belongs to.
+    /// </summary>
+    private static SnapshotChangedItemSet AddHiddenFiles(SnapshotChangedItemSet all, SnapshotChangedItemSet shown,
+        IReadOnlyDictionary<EquipSlot, WornItem>? worn)
+    {
+        var shownPaths = shown.GamePathsByItemKey.Values.SelectMany(paths => paths).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var hidden = all.GamePathsByItemKey.Values.SelectMany(paths => paths).Where(path => !shownPaths.Contains(path))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (hidden.Count == 0)
+            return shown;
+
+        var paths = shown.GamePathsByItemKey.ToDictionary(item => item.Key,
+            item => new HashSet<string>(item.Value, StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase);
+        var items = shown.AllItems.ToDictionary(item => item.Key, StringComparer.OrdinalIgnoreCase);
+        // Those with the most files first, so that as few items as possible are added.
+        foreach (var item in all.AllItems.Where(item => all.GamePathsByItemKey.ContainsKey(item.Key))
+                     .OrderByDescending(item => all.GamePathsByItemKey[item.Key].Count(hidden.Contains))
+                     .ThenBy(item => item.Name, StringComparer.OrdinalIgnoreCase))
+            foreach (var path in all.GamePathsByItemKey[item.Key].Where(hidden.Remove).ToArray())
+            {
+                // Variants of an item share materials, so these can have the name of another variant than the one that was worn.
+                var name = worn == null ? null : GearModel.Parse(NormalizeGamePath(path).ToLowerInvariant())?.FindWorn(worn)?.Name;
+                var target = name == null ? item : item with { Key = name, Name = name };
+                items.TryAdd(target.Key, target);
+                if (!paths.TryGetValue(target.Key, out var known))
+                    paths[target.Key] = known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                known.Add(path);
+            }
+
+        var categories = all.Categories
+            .Select(category => new SnapshotChangedItemCategoryGroup(category.Category, items.Values
+                .Where(item => item.Category == category.Category).OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+                .ToArray()))
+            .Where(category => category.Items.Count > 0).ToArray();
+        return new SnapshotChangedItemSet(categories, paths);
     }
 
     private static HashSet<ChangedItemIconFlag> BuildAlwaysIncludeCategories()

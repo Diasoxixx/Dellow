@@ -16,6 +16,8 @@ public sealed partial class ModelPieceMarker(string outputDirectory)
     /// <summary> The game has 32 bits for the attributes of a model, and Penumbra as many options in a group. </summary>
     public const int MaximumPieceCount = 32;
 
+    private const int MinimumTriangleCount = 20;
+
     /// <param name="Material"> The material of the piece. </param>
     /// <param name="Location"> Where on the body it is, if that is clear. </param>
     /// <param name="Size"> How many triangles it has, or zero if all sizes are together. </param>
@@ -136,7 +138,12 @@ public sealed partial class ModelPieceMarker(string outputDirectory)
             }
         }
 
-        return result;
+        // Mods have forgotten bits of a few triangles, which only make sense together with the piece that they belong to.
+        return result.ConvertAll(item => item.Item2.Size >= MinimumTriangleCount
+            ? item
+            : (item.Item1, result.Select(other => other.Item2)
+                .Where(other => other.Material == item.Item2.Material && other.Size >= MinimumTriangleCount)
+                .DefaultIfEmpty(item.Item2).MaxBy(other => other.Size)));
     }
 
     [GeneratedRegex(@"(^|/)mt_c\d{4}[bfhtz]\d{4}[^/]*$", RegexOptions.IgnoreCase)]
