@@ -34,9 +34,18 @@ public sealed class ViewerSkeleton
 /// <param name="Bones"> The names of the bones that it moves. </param>
 /// <param name="Frames"> The transforms of all of these bones for the first frame, then for the second one, and so on. </param>
 /// <param name="IsAdditive"> Whether it only says how to change another pose. </param>
+/// <param name="Rest"> How these bones rest in the skeleton that the movement was made for. </param>
 public sealed record AnimationClip(string Name, float FramesPerSecond, IReadOnlyList<string> Bones, BoneTransform[] Frames,
-    bool IsAdditive)
+    bool IsAdditive, IReadOnlyList<BoneTransform> Rest)
 {
     public int FrameCount
         => Bones.Count == 0 ? 0 : Frames.Length / Bones.Count;
+
+    /// <summary> The same movement, but made for a body with the bones of this skeleton. </summary>
+    public AnimationClip WithRest(ViewerSkeleton skeleton)
+        => this with
+        {
+            Rest = Bones.Select((bone, i) => skeleton.Find(bone) is var number and >= 0 ? skeleton.Bones[number].Rest : Rest[i])
+                .ToArray()
+        };
 }

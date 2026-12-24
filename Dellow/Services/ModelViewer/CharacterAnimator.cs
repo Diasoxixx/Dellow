@@ -157,21 +157,29 @@ public sealed class CharacterAnimator
         var name = HavokReader.ReadAnimationNames(data).FirstOrDefault()
                    ?? throw new InvalidDataException("The animation is empty.");
         Exception? problem = null;
-        // Mods for skeletons with more bones only fit the one of the character.
-        foreach (var race in new[] { entry.Race, _race }.Distinct())
+        var isForOther = entry.Race != _race;
+        // The skeleton of the character also has the bones of the races that it shares movements with, and the game uses those.
+        // Mods for skeletons with more bones only fit these, as the other race may still have the skeleton of the game.
+        foreach (var (race, parent) in isForOther
+                     ? new (GenderRace, ushort?)[] { (_race, (ushort)entry.Race), (entry.Race, null), (_race, null) }
+                     : [(_race, null)])
         {
-            var path = GamePaths.Sklb.Customization(race, "base", 1);
-            if (!_files.Exists(path) || _files.Read(path) is not { } skeleton)
+            if (ReadBaseSkeleton(race) is not { } skeleton)
                 continue;
 
             try
             {
-                var clips = await Svc.Framework.RunOnFrameworkThread(() => HavokReader.ReadAnimations(data, skeleton, name))
-                    .ConfigureAwait(false);
+                var clips = await Svc.Framework
+                    .RunOnFrameworkThread(() => HavokReader.ReadAnimations(data, skeleton, name, parent)).ConfigureAwait(false);
                 if (clips.Count == 0)
                     continue;
 
-                _content = new Content(entry.Name, clips[0], race != _race, entry.IsLoop, null);
+                var clip = clips[0];
+                // The bones are the ones of the character here, but how long they are in the movement is not.
+                if (isForOther && race == _race && parent == null && ReadBaseSkeleton(entry.Race) is { } other)
+                    clip = clip.WithRest(new ViewerSkeleton(await Svc.Framework
+                        .RunOnFrameworkThread(() => HavokReader.ReadSkeleton(other)).ConfigureAwait(false)));
+                _content = new Content(entry.Name, clip, isForOther, entry.IsLoop, null);
                 return;
             }
             catch (Exception ex)
@@ -182,6 +190,9 @@ public sealed class CharacterAnimator
 
         throw new InvalidDataException($"{entry.Name}: {problem?.Message ?? "The skeleton is missing."}", problem);
     }
+
+    private byte[]? ReadBaseSkeleton(GenderRace race)
+        => GamePaths.Sklb.Customization(race, "base", 1) is var path && _files.Exists(path) ? _files.Read(path) : null;
 
     /// <summary> Takes the pose of a file from another program. </summary>
     public async Task LoadPoseAsync(string filePath)
