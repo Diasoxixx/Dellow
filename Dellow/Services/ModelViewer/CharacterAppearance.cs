@@ -9,8 +9,13 @@ using Penumbra.GameData.Structs;
 namespace Dellow.Services.ModelViewer;
 
 /// <summary> A model that belongs to the character instead of to the outfit. </summary>
-/// <param name="Slot"> Face, Hair or Ear, where the last one is for the long ears of Viera. Unknown for tails. </param>
-internal sealed record CharacterModel(HumanSlot Slot, PrimaryId Id, string ModelPath, bool IsTail);
+/// <param name="Slot"> Face, Hair or Ear, where the last one is for the long ears of Viera. Unknown for the others. </param>
+/// <param name="IsNeck"> Whether it is the ring of skin that closes the gap between the head and the body. </param>
+internal sealed record CharacterModel(HumanSlot Slot, PrimaryId Id, string ModelPath, bool IsTail, bool IsNeck = false)
+{
+    /// <summary> The model of the neck can have others, for gaps next to gear that the game only shows at times. </summary>
+    public const string NeckAttribute = "atr_cn_neck";
+}
 
 /// <summary> Finds the face, hair, tail and colors that were picked for the character of a look. </summary>
 internal sealed partial class CharacterAppearance
@@ -21,6 +26,8 @@ internal sealed partial class CharacterAppearance
     private const int TonedColorCount = 128;
     private const float DarkToneStrength = 0.6f;
     private const float LightToneStrength = 0.3f;
+
+    private static readonly PrimaryId NeckId = 2;
 
     private const uint SkinTypeKey = 0x380CAED0;
     private const uint FaceSkin = 0xF5673524;
@@ -72,20 +79,15 @@ internal sealed partial class CharacterAppearance
     public string? LegacyTattooPath { get; }
 
     /// <summary> How the shader of a material treats its textures. </summary>
-    public static ViewerSurface GetSurface(MtrlFile material, GenderRace race)
+    /// <param name="path"> Where the material is, which tells what it is for if the shader is not known. </param>
+    public static ViewerSurface GetSurface(MtrlFile material, GenderRace race, string path)
     {
         switch (GetShaderName(material))
         {
             case "skin":
-                return FindKey(SkinTypeKey) switch
-                {
-                    // The shader is made for faces unless the material says otherwise.
-                    null or FaceSkin => ViewerSurface.Face,
-                    BodySkin or EmissiveSkin => ViewerSurface.Skin,
-                    _ => race is GenderRace.HrothgarMale or GenderRace.HrothgarFemale ? ViewerSurface.Fur : ViewerSurface.Skin
-                };
+                return GetSkin();
             case "hair":
-                return FindKey(HairTypeKey) == FaceHair ? ViewerSurface.FaceHair : ViewerSurface.Hair;
+                return GetHair();
             case "iris":
                 return ViewerSurface.Eye;
             case "characterstockings":
@@ -94,9 +96,38 @@ internal sealed partial class CharacterAppearance
                 return ViewerSurface.Tattoo;
             case "characterreflection":
                 return ViewerSurface.Reflection;
-            default:
+            case { } name when name.StartsWith("character", StringComparison.Ordinal):
                 return ViewerSurface.Gear;
         }
+
+        // Mods can bring a shader with any name. Most are a changed one of the game, so they still have its keys.
+        if (FindKey(SkinTypeKey) != null)
+            return GetSkin();
+        if (FindKey(HairTypeKey) != null)
+            return GetHair();
+        if (!path.StartsWith("chara/human/", StringComparison.OrdinalIgnoreCase))
+            return ViewerSurface.Gear;
+        if (path.Contains("_iri_", StringComparison.OrdinalIgnoreCase))
+            return ViewerSurface.Eye;
+        if (path.Contains("_etc_", StringComparison.OrdinalIgnoreCase))
+            return ViewerSurface.FaceHair;
+        if (path.Contains("/obj/body/", StringComparison.OrdinalIgnoreCase))
+            return ViewerSurface.Skin;
+        if (path.Contains("/obj/face/", StringComparison.OrdinalIgnoreCase))
+            return ViewerSurface.Face;
+        return path.Contains("_hir_", StringComparison.OrdinalIgnoreCase) ? ViewerSurface.Hair : ViewerSurface.Gear;
+
+        ViewerSurface GetSkin()
+            => FindKey(SkinTypeKey) switch
+            {
+                // The shader is made for faces unless the material says otherwise.
+                null or FaceSkin => ViewerSurface.Face,
+                BodySkin or EmissiveSkin => ViewerSurface.Skin,
+                _ => race is GenderRace.HrothgarMale or GenderRace.HrothgarFemale ? ViewerSurface.Fur : ViewerSurface.Skin
+            };
+
+        ViewerSurface GetHair()
+            => FindKey(HairTypeKey) == FaceHair ? ViewerSurface.FaceHair : ViewerSurface.Hair;
 
         uint? FindKey(uint key)
         {
@@ -131,10 +162,29 @@ internal sealed partial class CharacterAppearance
         var own = match.Success ? GetOwnPaths(match, name) : [];
         // Shorter names cannot be translated from one race to another.
         var paths = match.Success ? GetMaterialPaths(model, $"/{name}").Concat(own) : own;
-        return paths.FirstOrDefault(_files.Exists)
+        return FindSecondClanMaterial(model, match, name, paths)
+               ?? paths.FirstOrDefault(_files.Exists)
                ?? _files.Look.Files.Keys.Concat(_files.Look.Swaps.Keys).FirstOrDefault(path
                    => path.StartsWith("chara/human/", StringComparison.OrdinalIgnoreCase)
                       && path.EndsWith($"/{name}", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// The second clan of a race can share the model of a face with the first one, but the game then looks for its materials
+    /// at the number plus 100. Some of them can still be the ones of the first clan.
+    /// </summary>
+    private string? FindSecondClanMaterial(CharacterModel model, Match match, string name, IEnumerable<string> others)
+    {
+        // Every second clan has an even number.
+        if ((byte)_clan % 2 != 0 || model.Slot is not (HumanSlot.Face or HumanSlot.Ear) || !match.Success
+            || match.Groups["slot"] is not { Value: "f" or "F" or "z" or "Z" } slot
+            || ushort.Parse(match.Groups["id"].Value, CultureInfo.InvariantCulture) is var id && id > SecondClanOffset)
+            return null;
+
+        var ownName = $"{name[..(slot.Index + 1)]}{id + SecondClanOffset:D4}{name[(slot.Index + 5)..]}";
+        var paths = GetOwnPaths(MaterialNameRegex().Match(ownName), ownName);
+        // What a mod has for either of the two was loaded by the game, so it was in use.
+        return paths.Concat(others).FirstOrDefault(_files.IsModded) ?? paths.FirstOrDefault(_files.Exists);
     }
 
     /// <summary> Whether an attribute is for a facial feature that the character does not have. </summary>
@@ -185,6 +235,10 @@ internal sealed partial class CharacterAppearance
             Add("Tail", HumanSlot.Unknown, BodySlot.Tail, GetIds(shape));
         else if (_race is GenderRace.VieraMale or GenderRace.VieraFemale)
             Add("Ears", HumanSlot.Ear, BodySlot.Ear, GetIds(shape));
+
+        var neck = GamePaths.Mdl.Customization(_race, BodySlot.Body, NeckId, CustomizationType.Body);
+        if (_files.Exists(neck))
+            result.Add(new CharacterModel(HumanSlot.Unknown, NeckId, neck, false, true));
         return result;
 
         void Add(string name, HumanSlot slot, BodySlot bodySlot, PrimaryId[] ids)

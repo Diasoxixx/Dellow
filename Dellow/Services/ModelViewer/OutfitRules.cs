@@ -47,6 +47,10 @@ internal sealed class OutfitRules
         ReadCustomEntries();
     }
 
+    /// <summary> Whether the ring of skin between the head and the body is hidden. </summary>
+    public bool IsNeckHidden
+        => _hiddenAttributes.Contains((HumanSlot.Body, "atr_nek"));
+
     public bool IsTailHidden
         => !Has(EqpEntry.BodyShowTail) || !Has(EqpEntry.LegsShowTail);
 

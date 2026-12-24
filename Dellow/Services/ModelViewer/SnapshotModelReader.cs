@@ -273,8 +273,8 @@ public sealed partial class SnapshotModelReader
             TryAdd(piece.Name, () => CreateSource(piece, attribute => rules.IsHidden(GetHumanSlot(piece), attribute)));
         foreach (var model in _appearance.Models)
         {
-            var isShown = model.IsTail ? !rules.IsTailHidden : !rules.IsHidden(model.Slot);
-            if (isShown && (model.Slot == HumanSlot.Face || shown.Contains(IsTailPart(model) ? ViewerPart.Tail : ViewerPart.Hair)))
+            var isShown = model.IsTail ? !rules.IsTailHidden : model.IsNeck ? !rules.IsNeckHidden : !rules.IsHidden(model.Slot);
+            if (isShown && (model.Slot == HumanSlot.Face || model.IsNeck || shown.Contains(IsTailPart(model) ? ViewerPart.Tail : ViewerPart.Hair)))
                 TryAdd(Path.GetFileName(model.ModelPath), () => CreateSource(model, rules));
         }
 
@@ -391,7 +391,9 @@ public sealed partial class SnapshotModelReader
 
     private Source CreateSource(CharacterModel model, OutfitRules rules)
         => new(model.ModelPath, ReadModel(model.ModelPath), model.Slot,
-            attribute => _appearance.IsHidden(model, attribute) || rules.IsHidden(model.Slot, attribute),
+            attribute => model.IsNeck
+                ? attribute != CharacterModel.NeckAttribute
+                : _appearance.IsHidden(model, attribute) || rules.IsHidden(model.Slot, attribute),
             name => SkinMaterialNameRegex().Match(GamePathUtil.Normalize(name)) is { Success: true } skin
                 ? FindSkinMaterial(skin.Groups["suffix"].Value)
                 : _appearance.FindMaterial(model, name),
@@ -694,7 +696,7 @@ public sealed partial class SnapshotModelReader
         {
             var path = source.FindMaterial(name) ?? throw new FileNotFoundException("The material is missing.");
             var material = new MtrlFile(_files.Read(path) ?? throw new FileNotFoundException("The material is missing."));
-            var result = CreateMaterial(material, source, source.GetRows(material, index));
+            var result = CreateMaterial(material, path, source, source.GetRows(material, index));
             if (result != null)
                 result = result with { Description = Describe(path, material, result) };
             _materials[key] = (result, [.. _problems]);
@@ -781,28 +783,41 @@ public sealed partial class SnapshotModelReader
         // Some clans, such as Xaela, use the second body for their own skin.
         var clan = SnapshotRaceConverter.GetClan(_files.Look.Design).Clan;
         string[] bodies = clan == SubRace.Xaela ? ["0101", "0001"] : ["0001", "0101"];
-        var paths = races.Distinct().Select(race => race.ToRaceCode())
-            .SelectMany(race => bodies.Select(body
-                => $"chara/human/c{race}/obj/body/b{body}/material/v0001/mt_c{race}b{body}_{suffix}.mtrl"))
-            .ToArray();
-        return paths.FirstOrDefault(_files.IsModded)
-               ?? FindModded(path => SnapshotRaceConverter.SkinMaterialRegex().Match(path) is { Success: true } match
-                                     && string.Equals(match.Groups["suffix"].Value, suffix, StringComparison.OrdinalIgnoreCase))
-               ?? paths.FirstOrDefault(_files.Exists)
+        foreach (var body in bodies)
+        {
+            var paths = races.Distinct().Select(race => race.ToRaceCode())
+                .Select(race => $"chara/human/c{race}/obj/body/b{body}/material/v0001/mt_c{race}b{body}_{suffix}.mtrl").ToArray();
+            if ((paths.FirstOrDefault(_files.IsModded) ?? paths.FirstOrDefault(_files.Exists)) is { } found)
+                return found;
+        }
+
+        // Mods can bring the skins of many races, so the ones of the same gender come first.
+        var isFemale = _race.Split().Item1 == Gender.Female;
+        return _files.Look.Files.Keys.Concat(_files.Look.Swaps.Keys)
+                   .Select(path => (Path: path, Match: SnapshotRaceConverter.SkinMaterialRegex().Match(path)))
+                   .Where(item => item.Match.Success
+                                  && string.Equals(item.Match.Groups["suffix"].Value, suffix, StringComparison.OrdinalIgnoreCase))
+                   .OrderByDescending(item => GetGender(item.Path) == isFemale)
+                   .Select(item => item.Path).FirstOrDefault()
                // Mods for a body that is not in the snapshot still have the usual skin.
                ?? (suffix != "a" ? FindSkinMaterial("a") : null);
+
+        static bool? GetGender(string path)
+            => HumanRaceRegex().Match(path) is { Success: true } match
+                ? ushort.Parse(match.Groups["race"].Value, CultureInfo.InvariantCulture) / 100 % 2 == 0
+                : null;
     }
 
     private string? FindModded(Func<string, bool> isMatch)
         => _files.Look.Files.Keys.Concat(_files.Look.Swaps.Keys).FirstOrDefault(isMatch);
 
-    private ViewerMaterial? CreateMaterial(MtrlFile material, Source source, ViewerColorRow[]? rows)
+    private ViewerMaterial? CreateMaterial(MtrlFile material, string path, Source source, ViewerColorRow[]? rows)
     {
         // These only darken what is behind them.
         if (material.ShaderPackage.Name == "characterocclusion.shpk")
             return null;
 
-        var surface = CharacterAppearance.GetSurface(material, _race);
+        var surface = CharacterAppearance.GetSurface(material, _race, path);
         // Only faces have lips.
         if (surface == ViewerSurface.Face && source.Slot != HumanSlot.Face)
             surface = ViewerSurface.Skin;
@@ -945,6 +960,9 @@ public sealed partial class SnapshotModelReader
 
     [GeneratedRegex(@"^mt_c\d{4}b\d{4}_(?<suffix>.+)\.mtrl$", RegexOptions.IgnoreCase)]
     private static partial Regex SkinMaterialNameRegex();
+
+    [GeneratedRegex(@"^chara/human/c(?<race>\d{4})/", RegexOptions.IgnoreCase)]
+    private static partial Regex HumanRaceRegex();
 
     [GeneratedRegex(@"_etc_[a-z]\.mtrl$", RegexOptions.IgnoreCase)]
     private static partial Regex FaceDetailMaterialNameRegex();
