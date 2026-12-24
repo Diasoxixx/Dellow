@@ -89,7 +89,9 @@ public sealed class OutfitLabComposer(Func<GameRaceData> createGameData)
         => _isOutdated = true;
 
     /// <summary> Saves a look as a new snapshot. </summary>
-    public static SnapshotMixResult Save(OutfitLabLook look, string workingDirectory, string name, Action<float>? progress = null)
+    /// <param name="source"> What made the look, for its description. </param>
+    public static SnapshotMixResult Save(OutfitLabLook look, string workingDirectory, string name, Action<float>? progress = null,
+        string source = "Outfit lab")
     {
         var result = look.Look;
         if (!GlamourerDesignUtil.TryEncodeDesignJson(result.Design, out var design))
@@ -98,7 +100,7 @@ public sealed class OutfitLabComposer(Func<GameRaceData> createGameData)
         var sources = result.OtherPaths.Prepend(result.Paths).ToArray();
         // Missing files are removed from the list, but the look is still in use.
         return SnapshotMixer.WriteSnapshot(workingDirectory, name,
-            $"Outfit lab: {string.Join(", ", sources.Select(paths => Path.GetFileName(paths.RootPath)))}", design,
+            $"{source}: {string.Join(", ", sources.Select(paths => Path.GetFileName(paths.RootPath)))}", design,
             new Dictionary<string, string>(result.Files, StringComparer.OrdinalIgnoreCase),
             new Dictionary<string, string>(result.Swaps, StringComparer.OrdinalIgnoreCase), result.Manipulations,
             result.CustomizePlus, sources, look.NewFiles, progress);

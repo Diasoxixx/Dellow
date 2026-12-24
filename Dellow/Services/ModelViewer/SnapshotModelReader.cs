@@ -100,6 +100,11 @@ public sealed partial class SnapshotModelReader
     /// <summary> The parts of the whole character that this look has. </summary>
     public IReadOnlyList<ViewerPart> Parts { get; }
 
+    /// <summary> The pieces that are worn over the skin. </summary>
+    internal IReadOnlyList<ViewerPiece> WornClothes
+        => SkinSlots.Select(slot => GearParts.First(item => item.Slot == slot).Part)
+            .SelectMany(part => _worn.GetValueOrDefault(part) ?? []).ToArray();
+
     /// <summary> All looks that the snapshot has saved, from the oldest to the newest. </summary>
     public IReadOnlyList<GlamourerHistoryEntry> Looks { get; private init; } = [];
 
@@ -527,9 +532,7 @@ public sealed partial class SnapshotModelReader
     /// <summary> Gear that was made for another race changes its shape to fit the one that wears it, as in the game. </summary>
     private MdlFile ReadAdjustedModel(ViewerPiece piece)
     {
-        var race = GearRaceRegex().Match(piece.ModelPath) is { Success: true } match
-            ? (GenderRace)ushort.Parse(match.Groups["race"].Value, CultureInfo.InvariantCulture)
-            : _race;
+        var race = GetGearRace(piece.ModelPath);
         if (race == _race)
             return ReadModel(piece.ModelPath);
         if (_models.TryGetValue((piece.ModelPath, true), out var known))
@@ -556,6 +559,24 @@ public sealed partial class SnapshotModelReader
         }
 
         return _models[(piece.ModelPath, true)] = model;
+    }
+
+    private GenderRace GetGearRace(string modelPath)
+        => GearRaceRegex().Match(modelPath) is { Success: true } match
+            ? (GenderRace)ushort.Parse(match.Groups["race"].Value, CultureInfo.InvariantCulture)
+            : _race;
+
+    /// <summary> Reads a piece of gear as it is in its file, to change it. </summary>
+    /// <returns> The model, and how the points of its meshes are reshaped for the character. Without any, they stay as they are. </returns>
+    internal (MdlFile Model, IReadOnlyDictionary<int, TransformMatrix[]> Matrices) ReadOriginalModel(string path)
+    {
+        var model = new MdlFile(_files.Read(path)
+                                ?? throw new FileNotFoundException("The model is missing from the snapshot and the game."));
+        var race = GetGearRace(path);
+        return race == _race || _fitProblems.ContainsKey(path) || GearModel.Parse(path) is not { } gear
+            ? (model, new Dictionary<int, TransformMatrix[]>())
+            : (model, new RacialModelDeformer(_deformers.Value, race, _race)
+                .GetMatrices(model, SnapshotRaceConverter.GetDefaultBone(gear.Slot)));
     }
 
     private static string[] GetShapeNames(MdlFile model)
@@ -592,7 +613,15 @@ public sealed partial class SnapshotModelReader
 
             var vertices = GetVertices(source, meshIndex);
             TurnForward(vertices, indices);
-            result.Add(new ViewerMesh(vertices, indices, material));
+            result.Add(new ViewerMesh(vertices, indices, material)
+            {
+                ModelPath = source.Path,
+                MeshIndex = meshIndex,
+                IsGear = source.Path.StartsWith("chara/equipment/", StringComparison.OrdinalIgnoreCase)
+                         && source.Slot is (HumanSlot.Body or HumanSlot.Hands or HumanSlot.Legs or HumanSlot.Feet),
+                IsSkin = mesh.MaterialIndex < model.Materials.Length
+                         && SkinMaterialNameRegex().IsMatch(GamePathUtil.Normalize(model.Materials[mesh.MaterialIndex]))
+            });
         }
 
         return result;
@@ -661,19 +690,8 @@ public sealed partial class SnapshotModelReader
             if (total <= 0f)
                 continue;
 
-            var result = new ViewerBoneWeights();
-            var rest = (int)byte.MaxValue;
-            var used = weights[i].OrderByDescending(item => item.Weight).Take(ViewerBoneWeights.Count);
-            foreach (var (number, (bone, weight)) in used.Index())
-            {
-                var amount = Math.Min((int)MathF.Round(weight / total * byte.MaxValue), rest);
-                result.Bones[number] = GetBoneNumber(bone);
-                result.Amounts[number] = (byte)amount;
-                rest -= amount;
-            }
-
-            // What rounding left over goes to the strongest one.
-            result.Amounts[0] += (byte)rest;
+            var result = ViewerBoneWeights.Create(weights[i].OrderByDescending(item => item.Weight).Take(ViewerBoneWeights.Count)
+                .Select(item => (GetBoneNumber(item.Bone), item.Weight / total)));
             vertices[i] = vertices[i] with { Weights = result };
         }
     }
