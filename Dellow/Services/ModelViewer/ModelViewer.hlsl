@@ -95,6 +95,8 @@ cbuffer Material : register(b1)
     // The last number of these two is how much they cover.
     float4 LipsColor;
     float4 FacePaintColor;
+    float4 Glow;
+    float4 EyeWhite;
     ColorRow Rows[32];
 };
 
@@ -439,6 +441,9 @@ Shading ReadMaterial(PixelInput input, bool isFront)
             result.Albedo = lerp(result.Albedo, plain * fur, normalMap.a * (1.0 - normalMap.b));
         }
 
+        // Only set for skin that has a place for this in the texture.
+        if (Has(HAS_NORMAL))
+            result.Emissive = Glow.rgb * normalMap.a;
         if (Has(HAS_LEGACY_TATTOO))
             result.Albedo = lerp(result.Albedo, FeaturesColor, tattoo);
         if (Surface == SURFACE_FACE)
@@ -472,7 +477,8 @@ Shading ReadMaterial(PixelInput input, bool isFront)
     if (Surface == SURFACE_EYE)
     {
         float3 color = input.LeftEye > 0.5 ? LeftEyeColor : RightEyeColor;
-        result.Albedo = (Has(HAS_DIFFUSE) ? diffuseColor : 0.8) * lerp(1.0, color, Has(HAS_MASK) ? mask.b : 0.0);
+        result.Albedo = (Has(HAS_DIFFUSE) ? diffuseColor : 0.8) * lerp(EyeWhite.rgb, color, Has(HAS_MASK) ? mask.b : 0.0);
+        result.Emissive = Has(HAS_MASK) ? Glow.rgb * mask.r : 0.0;
         result.Roughness = 0.12;
         result.Gloss = Has(HAS_MASK) ? mask.g : 0.5;
         return result;

@@ -20,6 +20,9 @@ public sealed record ViewerModel(IReadOnlyList<ViewerMesh> Meshes, ViewerBounds 
     /// <summary> Around the character without its weapons, or null without a character. </summary>
     public ViewerBounds? Character { get; init; }
 
+    /// <summary> What was read and what was left out, to find out why something looks wrong. Has no names of characters. </summary>
+    public string Report { get; init; } = string.Empty;
+
     /// <summary> The fabric patterns that the rows of colors pick from, as normal maps. Gear is smooth without them. </summary>
     public ViewerTextureArray? TileNormals { get; init; }
 
@@ -139,6 +142,9 @@ public sealed record ViewerMaterial(ViewerSurface Surface, bool IsTransparent, b
 {
     public const float DefaultAlphaThreshold = 0.5f;
 
+    /// <summary> Where it is from, for the report. </summary>
+    public string Description { get; init; } = "not read";
+
     public ViewerTexture? Normal { get; init; }
     public ViewerTexture? Index { get; init; }
     public ViewerTexture? Mask { get; init; }
@@ -156,6 +162,12 @@ public sealed record ViewerMaterial(ViewerSurface Surface, bool IsTransparent, b
 
     /// <summary> Gear is cut out where its opacity is lower than this. </summary>
     public float AlphaThreshold { get; init; } = DefaultAlphaThreshold;
+
+    /// <summary> The color in which the glowing parts of eyes and skin glow. Black if there are none. </summary>
+    public Vector3 Glow { get; init; }
+
+    /// <summary> The color of the white part of eyes. </summary>
+    public Vector3 EyeWhite { get; init; } = Vector3.One;
 
     /// <summary> The table of colors, or null. </summary>
     public ViewerColorRow[]? Rows { get; init; }

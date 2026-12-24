@@ -50,6 +50,10 @@ internal sealed class OutfitRules
     public bool IsTailHidden
         => !Has(EqpEntry.BodyShowTail) || !Has(EqpEntry.LegsShowTail);
 
+    /// <summary> The settings of all pieces together, for the report. </summary>
+    public string Describe()
+        => $"gear settings {(ulong)_entry:X16}, hidden [{string.Join(' ', _hiddenSlots)}]";
+
     /// <summary> Whether the whole model in a slot is not shown. </summary>
     public bool IsHidden(HumanSlot slot)
         => _hiddenSlots.Contains(slot);

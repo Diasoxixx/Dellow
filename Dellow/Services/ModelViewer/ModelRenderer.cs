@@ -97,6 +97,8 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         public float SolidOpacity;
         public float Unused;
         public ViewerColors Colors;
+        public Vector4 Glow;
+        public Vector4 EyeWhite;
         public Rows Rows;
     }
 
@@ -666,7 +668,9 @@ public sealed unsafe partial class ModelRenderer : IDisposable
                 ViewerSurface.Gear => source.AlphaThreshold,
                 _ => SolidOpacity
             },
-            Colors = source.Colors
+            Colors = source.Colors,
+            Glow = new Vector4(source.Glow, 0f),
+            EyeWhite = new Vector4(source.EyeWhite, 0f)
         };
         if (source.Rows is { Length: RowCount } rows)
         {

@@ -33,6 +33,8 @@ public sealed partial class SnapshotModelReader
     private const uint FirstEmptyItemId = uint.MaxValue - 1024;
     private const float WeaponDistance = 0.12f;
     private const uint AlphaThresholdId = 0x29AC0223;
+    private const uint EmissiveColorId = 0x38A64362;
+    private const uint WhiteEyeColorId = 0x11C90091;
     private const string TileNormalsPath = "chara/common/texture/tile_norm_array.tex";
     private const string TileOrbPath = "chara/common/texture/tile_orb_array.tex";
 
@@ -68,6 +70,7 @@ public sealed partial class SnapshotModelReader
     private readonly List<string> _bones = [];
     private readonly Dictionary<string, ushort> _boneNumbers = new(StringComparer.Ordinal);
     private List<string> _problems = [];
+    private readonly List<string> _report = [];
 
     /// <summary> A model with everything that depends on what it is. </summary>
     /// <param name="Slot"> Where it is on the character. </param>
@@ -235,12 +238,16 @@ public sealed partial class SnapshotModelReader
     public ViewerModel ReadCharacter(IReadOnlySet<ViewerPart> shown)
     {
         _problems = [.. _appearance.Problems];
+        _report.Clear();
         var pieces = _worn.Where(item => item.Key != ViewerPart.Weapons && shown.Contains(item.Key))
             .SelectMany(item => item.Value).ToList();
         foreach (var slot in SkinSlots)
             if (pieces.All(piece => piece.Slot != slot))
             {
                 var path = FindGearModel(default, slot);
+                // Snapshots may lack the setting that says which race the body of a mod is for.
+                if (!_files.IsModded(path))
+                    path = Pieces.FirstOrDefault(piece => piece.IsModded && piece.Gear == new GearModel(default, slot))?.ModelPath ?? path;
                 if (_files.Exists(path))
                     pieces.Add(new ViewerPiece("Body", new GearModel(default, slot), slot, new Variant(1), path,
                         _files.IsModded(path)));
@@ -253,6 +260,12 @@ public sealed partial class SnapshotModelReader
         foreach (var piece in pieces)
             ids[GetHumanSlot(piece)] = piece.Gear.Id;
         var rules = new OutfitRules(_files, _race, ids);
+
+        Report($"race {_race}, skin clan {SnapshotRaceConverter.GetClan(_files.Look.Design).Clan}, {rules.Describe()}");
+        foreach (var piece in pieces)
+            Report($"{GetHumanSlot(piece)}: {piece.ModelPath}{(piece.IsModded ? " modded" : "")}, variant {piece.Variant?.Id.ToString(CultureInfo.InvariantCulture) ?? "unknown"}, "
+                   + $"parts {FindImc(piece)?.AttributeMask.ToString("X3", CultureInfo.InvariantCulture) ?? "all"}"
+                   + $"{(rules.IsHidden(GetHumanSlot(piece)) ? ", HIDDEN" : "")}");
 
         var sources = new List<Source>();
         foreach (var piece in pieces.Where(piece => !rules.IsHidden(GetHumanSlot(piece))))
@@ -297,6 +310,7 @@ public sealed partial class SnapshotModelReader
             Bones = [.. _bones],
             Weapons = weapons,
             Character = character,
+            Report = string.Join('\n', _report),
             TileNormals = ReadTiles(meshes, TileNormalsPath),
             TileOrb = ReadTiles(meshes, TileOrbPath)
         };
@@ -440,13 +454,19 @@ public sealed partial class SnapshotModelReader
                 hiddenAttributes |= 1u << i;
 
         var shapes = model.Shapes.Where(shape => isShapeShown(shape.ShapeName)).ToArray();
+        Report($"{Path.GetFileName(source.Path)}: hides [{string.Join(' ', model.Attributes.Where((_, i) => i < 32 && (hiddenAttributes & (1u << i)) != 0))}], "
+               + $"shapes [{string.Join(' ', shapes.Select(shape => shape.ShapeName))}]");
         var result = new List<ViewerMesh>();
         foreach (var meshIndex in GetMeshIndices(model))
         {
             var mesh = model.Meshes[meshIndex];
             var indices = ReadIndices(model, meshIndex, hiddenAttributes, shapes, ref hiddenPartCount);
+            Report($"  {meshIndex}: {(mesh.MaterialIndex < model.Materials.Length ? model.Materials[mesh.MaterialIndex] : "no material")}, "
+                   + $"{indices.Length} of {mesh.IndexCount}");
             if (indices.Length == 0 || mesh.VertexCount == 0 || ReadMaterial(source, mesh.MaterialIndex) is not { } material)
                 continue;
+
+            Report($"    {material.Description}");
 
             var vertices = GetVertices(source, meshIndex);
             TurnForward(vertices, indices);
@@ -674,6 +694,8 @@ public sealed partial class SnapshotModelReader
             var path = source.FindMaterial(name) ?? throw new FileNotFoundException("The material is missing.");
             var material = new MtrlFile(_files.Read(path) ?? throw new FileNotFoundException("The material is missing."));
             var result = CreateMaterial(material, source, source.GetRows(material, index));
+            if (result != null)
+                result = result with { Description = Describe(path, material, result) };
             _materials[key] = (result, [.. _problems]);
             return result;
         }
@@ -690,6 +712,18 @@ public sealed partial class SnapshotModelReader
                     others.Add(problem);
             _problems = others;
         }
+    }
+
+    private string Describe(string path, MtrlFile material, ViewerMaterial result)
+    {
+        var textures = material.ShaderPackage.Samplers.Where(sampler => sampler.TextureIndex < material.Textures.Length)
+            .Select(sampler => $"{sampler.SamplerId:X8} {material.Textures[sampler.TextureIndex].Path}");
+        var constants = material.ShaderPackage.Constants
+            .Select(constant => $"{constant.Id:X8}={string.Join('/', material.GetConstantValue<float>(constant).ToArray())}");
+        var keys = material.ShaderPackage.ShaderKeys.Select(key => $"{key.Key:X8}={key.Value:X8}");
+        return $"{path}{(_files.IsModded(path) ? " modded" : "")}, {material.ShaderPackage.Name} as {result.Surface}, flags {material.ShaderPackage.Flags:X}, "
+               + $"textures [{string.Join(", ", textures)}], settings [{string.Join(' ', constants)}], keys [{string.Join(' ', keys)}], "
+               + $"normal {result.Normal?.Format}, diffuse {result.Diffuse?.Format}, mask {result.Mask?.Format}, colors {result.Rows != null}";
     }
 
     private string? FindMaterial(string name, ViewerPiece piece, byte? materialId)
@@ -781,20 +815,30 @@ public sealed partial class SnapshotModelReader
                 ? ReadTexture(tattoo)
                 : null,
             MirrorsFacePaint = _appearance.MirrorsFacePaint,
-            AlphaThreshold = ReadAlphaThreshold(material),
+            AlphaThreshold = ReadConstant(material, AlphaThresholdId) is { Length: > 0 } threshold
+                ? threshold[0]
+                : ViewerMaterial.DefaultAlphaThreshold,
+            Glow = surface == ViewerSurface.Eye || CharacterAppearance.IsGlowingSkin(material)
+                ? ReadColor(material, EmissiveColorId) ?? Vector3.Zero
+                : Vector3.Zero,
+            EyeWhite = ReadColor(material, WhiteEyeColorId) ?? Vector3.One,
             Rows = rows,
             HasIndexRows = index != null,
             Colors = _appearance.Colors
         };
     }
 
-    private static float ReadAlphaThreshold(MtrlFile material)
+    /// <summary> A setting of the shader, or nothing if the material does not have it. </summary>
+    private static ReadOnlySpan<float> ReadConstant(MtrlFile material, uint id)
     {
         foreach (var constant in material.ShaderPackage.Constants)
-            if (constant.Id == AlphaThresholdId && material.GetConstantValue<float>(constant) is { Length: > 0 } value)
-                return value[0];
-        return ViewerMaterial.DefaultAlphaThreshold;
+            if (constant.Id == id)
+                return material.GetConstantValue<float>(constant);
+        return [];
     }
+
+    private static Vector3? ReadColor(MtrlFile material, uint id)
+        => ReadConstant(material, id) is { Length: >= 3 } value ? Vector3.Max(new Vector3(value), Vector3.Zero) : null;
 
     private ViewerTexture? ReadTexture(MtrlFile material, uint samplerId)
     {
@@ -873,6 +917,9 @@ public sealed partial class SnapshotModelReader
     /// <summary> The models of the weapons that the character has. </summary>
     internal IEnumerable<(PrimaryId Id, bool IsOffHand)> Weapons
         => _worn.GetValueOrDefault(ViewerPart.Weapons, []).Select(piece => (piece.Gear.Id, piece.Slot == EquipSlot.OffHand));
+
+    private void Report(string line)
+        => _report.Add(line);
 
     private string AddProblem(string name, Exception exception)
     {

@@ -39,6 +39,7 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
     private bool _isLoading;
     private string? _error;
     private IReadOnlyList<string> _problems = [];
+    private string _report = string.Empty;
 
     // These stay when another snapshot is selected.
     private bool _showsCharacter = true;
@@ -299,6 +300,13 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         {
             ImGui.AlignTextToFramePadding();
             ImGui.TextDisabled("Drag to turn, right-drag to move, scroll to zoom.");
+            if (_report.Length > 0)
+            {
+                ImGui.SameLine();
+                if (UiHelpers.IconButton(FontAwesomeIcon.Bug,
+                        "Something looks wrong? Copy a report that says what the viewer read. It has the paths of mods, but no character names."))
+                    CopyReport();
+            }
         }
 
         var problems = _problems.Concat(GetBackgroundProblems()).ToList();
@@ -311,6 +319,13 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         UiHelpers.DrawStatusIcon(FontAwesomeIcon.ExclamationTriangle, new Vector4(1f, 0.75f, 0.2f, 1f));
         if (ImGui.IsItemHovered())
             Im.Tooltip.OnHover($"Some of it could not be read, so it may look different:\n{string.Join('\n', problems)}");
+    }
+
+    private void CopyReport()
+    {
+        var problems = _problems.Count > 0 ? string.Join('\n', _problems) : "none";
+        ImGui.SetClipboardText($"Dellow {typeof(ModelViewerWindow).Assembly.GetName().Version} 3D viewer\nproblems: {problems}\n{_report}");
+        Notify.Success("Copied the report.");
     }
 
     private void DrawView()
@@ -549,6 +564,7 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         {
             _renderer ??= new ModelRenderer(Svc.PluginInterface.UiBuilder.DeviceHandle);
             _problems = [.. model.Problems, .. _renderer.SetModel(model)];
+            _report = model.Report;
             _error = model.Meshes.Count > 0 ? null : "There is nothing to show, because all parts are turned off.";
             // Weapons are only next to the character if they were asked to be.
             _bounds = model.Meshes.Count == 0 ? null
@@ -603,6 +619,7 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         _bones = [];
         _weapons = [];
         _problems = [];
+        _report = string.Empty;
         _partsChanged = false;
         _isUpdatingParts = false;
     }

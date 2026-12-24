@@ -105,6 +105,11 @@ internal sealed partial class CharacterAppearance
         }
     }
 
+    /// <summary> Whether the alpha channel of the normal map says where skin glows. </summary>
+    public static bool IsGlowingSkin(MtrlFile material)
+        => material.ShaderPackage.Name == "skin.shpk"
+           && material.ShaderPackage.ShaderKeys.Any(item => item is { Key: SkinTypeKey, Value: EmissiveSkin });
+
     /// <summary> The path of a material, or null if there is none. </summary>
     /// <param name="name"> The name in the model. The skin of the body is not found here. </param>
     public string? FindMaterial(CharacterModel model, string name)
