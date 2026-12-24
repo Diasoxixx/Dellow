@@ -3,11 +3,12 @@ using Dellow.Features.Pmp.ChangedItems;
 using Dellow.Services.ModelViewer;
 using Dellow.Services.OutfitLab;
 using Dellow.Services.RaceConversion;
+using Dellow.Services.SnapshotManager;
 
 namespace Dellow.UI.Windows;
 
 /// <summary> Shows the look of the selected snapshot in 3D, whole or piece by piece, without loading it on anyone. </summary>
-public sealed partial class ModelViewerWindow : Window, IDisposable
+public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
 {
     private const string PartsPopupId = "Parts##ModelViewer";
     private const string WholeCharacterName = "Whole character";
@@ -86,6 +87,10 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
     public void Dispose()
     {
         Reset();
+        _gameView?.Dispose();
+        if (_photo is { } photo)
+            SnapshotPreviewService.Discard(photo.Picture);
+        DiscardLabPhoto();
         DeleteLabSpawnFolder();
     }
 
@@ -103,8 +108,10 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         _opened = (new Snapshot(snapshotPath), _mainWindow.SelectedSnapshot?.FullName);
         // The files can be new, even if the path is not.
         _snapshotPath = null;
-        IsOpen = true;
-        BringToFront();
+        if (IsOpen)
+            BringToFront();
+        else
+            _mainWindow.ShowViewerPage();
     }
 
     private Snapshot? GetSnapshot()
@@ -123,26 +130,11 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
     public override void Draw()
     {
         ResizeForLab();
-        var snapshot = GetSnapshot();
-        if (snapshot == null)
+        if (UpdateShown() is not { } snapshot)
         {
-            if (_snapshotPath != null)
-                Reset();
-            Im.Text("Select a snapshot in the main window to look at it in 3D."u8);
+            Im.Text("Choose a look in the album to see it in 3D."u8);
             return;
         }
-
-        if (_snapshotPath != snapshot.FullName)
-        {
-            _chosenLook = null;
-            _looks = [];
-            OpenSnapshot(snapshot.FullName);
-        }
-
-        if (_labChanged && !_isLoading && !_isUpdatingParts)
-            UpdateLab();
-        else if (_partsChanged && !_isLoading && !_isUpdatingParts)
-            UpdateParts();
 
         if (_labCharacter == null)
         {
@@ -160,6 +152,30 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         using var viewer = ImRaii.Child("Viewer", Vector2.Zero, false, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse);
         if (viewer)
             DrawViewer(snapshot);
+    }
+
+    /// <summary> Starts to read what is to be shown now, if that is not what is there. </summary>
+    private Snapshot? UpdateShown()
+    {
+        if (GetSnapshot() is not { } snapshot)
+        {
+            if (_snapshotPath != null)
+                Reset();
+            return null;
+        }
+
+        if (_snapshotPath != snapshot.FullName)
+        {
+            _chosenLook = null;
+            _looks = [];
+            OpenSnapshot(snapshot.FullName);
+        }
+
+        if (_labChanged && !_isLoading && !_isUpdatingParts)
+            UpdateLab();
+        else if (_partsChanged && !_isLoading && !_isUpdatingParts)
+            UpdateParts();
+        return snapshot;
     }
 
     private void DrawViewer(Snapshot snapshot)
@@ -192,12 +208,13 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
             ResetView();
 
         ImGui.SameLine();
-        if (UiHelpers.IconButton(FontAwesomeIcon.Sync, "Read the snapshot again, for example after saving to it"))
+        if (UiHelpers.IconButton(FontAwesomeIcon.Sync, "Read the look again, for example after saving to it"))
         {
             _labComposer.Forget();
             OpenSnapshot(snapshot.FullName);
         }
 
+        DrawGraphicsSwitch();
         DrawViewButtons();
         if (_showsCharacter)
             DrawPoseRow();
@@ -342,7 +359,16 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
             _ => part.ToString()
         };
 
-    private void DrawStatus()
+    /// <param name="hasMaterials"> Whether the missing materials have a place somewhere else. </param>
+    private void DrawStatus(bool hasMaterials = false)
+    {
+        DrawStatusLine(!hasMaterials);
+        if (!hasMaterials)
+            DrawMaterialsPopup();
+        DrawGraphicsNote();
+    }
+
+    private void DrawStatusLine(bool showsMaterials)
     {
         if (_isLoading)
         {
@@ -357,6 +383,10 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         else if (_backgroundLoading != null && _error == null)
         {
             UiHelpers.DrawLoadingText("Loading the background...");
+        }
+        else if (_error == null && IsLoadingGameView)
+        {
+            UiHelpers.DrawLoadingText("Loading game graphics...");
         }
         else if (_error != null)
         {
@@ -376,44 +406,83 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
             }
         }
 
-        var problems = _problems.Concat(GetBackgroundProblems()).ToList();
+        var problems = _problems.Concat(GetBackgroundProblems()).Concat(GetGameViewProblems()).ToList();
         if (GetPoseProblem() is { } poseProblem)
             problems.Add(poseProblem);
-        if (problems.Count == 0)
-            return;
+        if (problems.Count > 0)
+        {
+            ImGui.SameLine();
+            UiHelpers.DrawStatusIcon(FontAwesomeIcon.ExclamationTriangle, new Vector4(1f, 0.75f, 0.2f, 1f));
+            if (ImGui.IsItemHovered())
+                Im.Tooltip.OnHover($"Some of it could not be read, so it may look different:\n{string.Join('\n', problems)}");
+        }
 
-        ImGui.SameLine();
-        UiHelpers.DrawStatusIcon(FontAwesomeIcon.ExclamationTriangle, new Vector4(1f, 0.75f, 0.2f, 1f));
-        if (ImGui.IsItemHovered())
-            Im.Tooltip.OnHover($"Some of it could not be read, so it may look different:\n{string.Join('\n', problems)}");
+        if (showsMaterials && HasMaterialNotes)
+            DrawMaterialsButton();
     }
 
     private void CopyReport()
     {
         var problems = _problems.Count > 0 ? string.Join('\n', _problems) : "none";
-        ImGui.SetClipboardText($"Dellow {typeof(ModelViewerWindow).Assembly.GetName().Version} 3D viewer\nproblems: {problems}\n{_report}");
+        var missing = _missingMaterials.Count > 0
+            ? string.Join(", ", _missingMaterials.Select(material => material.GamePaths.FirstOrDefault() ?? material.Name))
+            : "none";
+        ImGui.SetClipboardText($"Dellow {typeof(ModelViewerWindow).Assembly.GetName().Version} 3D viewer\ngraphics: {GetGraphicsReport()}\nproblems: {problems}\nmissing: {missing}\n{_report}");
         Notify.Success("Copied the report.");
     }
 
     private void DrawView()
     {
+        DrawPicture();
+        DrawPhotoPopup();
+    }
+
+    private void DrawPicture()
+    {
         var area = ImGui.GetContentRegionAvail();
         if (_bounds is not { } bounds || _renderer == null || area.X < 1f || area.Y < 1f)
+        {
+            // The next look is loading.
+            _gameView?.Hold();
+            _showsGamePicture = false;
             return;
+        }
 
-        var topLeft = ImGui.GetCursorScreenPos();
+        // The photo has a shape of its own.
+        var whole = area;
+        var corner = ImGui.GetCursorScreenPos();
+        area = PhotoSettings.FitFrame(whole, PhotoTools.Frame);
+        var topLeft = corner + ((whole - area) / 2f);
+        ImGui.SetCursorScreenPos(topLeft);
         ImGui.InvisibleButton("##View", area, ImGuiButtonFlags.MouseButtonLeft | ImGuiButtonFlags.MouseButtonRight);
+        // The photo buttons are on top of it.
+        ImGui.SetItemAllowOverlap();
+        PickFocus(topLeft, area);
         HandleMouse(bounds, area);
         LimitToGround(area);
 
         var size = (GetPictureSize(area.X), GetPictureSize(area.Y));
+        var showedGame = _showsGamePicture;
+        _showsGamePicture = UpdateGameView(area, size);
+        if (_renderer.ShowsModel == _showsGamePicture)
+        {
+            _renderer.ShowsModel = !_showsGamePicture;
+            _needsDrawing = true;
+        }
+
+        // Of what was in the last frame.
+        if (_wantsPhoto && _showsGamePicture == showedGame)
+            TakePhoto();
+
+        var camera = new ViewerCamera(_target + GetBackward() * GetDistance(area), _target, _brightness);
+        var isNew = _showsGamePicture || showedGame || _photoSettingsChanged || _shownPicture == 0;
         if (_needsDrawing || size != _drawnSize)
             try
             {
-                _renderer.Draw(size.Item1, size.Item2,
-                    new ViewerCamera(_target + GetBackward() * GetDistance(area), _target, _brightness));
+                _renderer.Draw(size.Item1, size.Item2, camera);
                 _drawnSize = size;
                 _needsDrawing = false;
+                isNew = true;
             }
             catch (Exception ex)
             {
@@ -421,7 +490,14 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
                 return;
             }
 
-        ImGui.GetWindowDrawList().AddImage(new ImTextureID(_renderer.Picture), topLeft, topLeft + area);
+        (_shownArea, _shownCamera) = (area, camera);
+        if (isNew)
+            _shownPicture = FinishPicture(size, _renderer.Picture, _renderer.Distances, camera);
+        _photoSettingsChanged = false;
+
+        ImGui.GetWindowDrawList().AddImage(new ImTextureID(_shownPicture), topLeft, topLeft + area);
+        DrawPhotoButton(corner, whole);
+        DrawPhotoTools(corner, whole);
     }
 
     private static int GetPictureSize(float size)
@@ -535,6 +611,7 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         var look = _chosenLook;
         var labCharacter = _labCharacter;
         var choices = _labChoices.ToArray();
+        var bodies = CreateBodyLibrary(path);
         _labChanged = false;
         _labLook = null;
         _dellow.ExecuteBackgroundTask(async () =>
@@ -544,10 +621,10 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
                 OutfitLabLook? labLook = null;
                 SnapshotModelReader reader;
                 if (labCharacter == null)
-                    reader = await SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), _changedItemService, path, look)
+                    reader = await SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), _changedItemService, path, look, bodies)
                         .ConfigureAwait(false);
                 else
-                    (reader, labLook) = await OpenLabReaderAsync(path, look, choices).ConfigureAwait(false);
+                    (reader, labLook) = await OpenLabReaderAsync(path, look, choices, bodies).ConfigureAwait(false);
                 Finish(version, () =>
                 {
                     _labLook = labLook;
@@ -573,11 +650,14 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
                 Finish(version, () =>
                 {
                     _labError = labCharacter == null ? null : $"This does not work: {ex.Message}";
-                    Fail("The snapshot could not be read", ex);
+                    Fail("The look could not be read", ex);
                 });
             }
         });
     }
+
+    private BodyLibrary CreateBodyLibrary(string path)
+        => new(path, _dellow.Configuration.WorkingDirectory, _dellow.IpcManager.PenumbraGetModDirectory());
 
     private void OpenPiece(SnapshotModelReader reader, ViewerPiece piece)
     {
@@ -648,6 +728,7 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
             _renderer ??= new ModelRenderer(Svc.PluginInterface.UiBuilder.DeviceHandle);
             _problems = [.. model.Problems, .. _renderer.SetModel(model)];
             _report = model.Report;
+            SetMissingMaterials(model.MissingMaterials);
             _error = model.Meshes.Count > 0 ? null : "There is nothing to show, because all parts are turned off.";
             // Weapons are only next to the character if they were asked to be.
             _bounds = model.Meshes.Count == 0 ? null
@@ -704,6 +785,8 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         _bones = [];
         _weapons = [];
         _problems = [];
+        _missingMaterials = [];
+        _materialFixes = [];
         _report = string.Empty;
         _partsChanged = false;
         _isUpdatingParts = false;
@@ -712,6 +795,7 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
     private void Reset()
     {
         ++_version;
+        StopPickingMaterial();
         StopClipping();
         _clippingFix = null;
         ++_clippingChoice;
@@ -724,6 +808,7 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         ForgetAnimator();
         ForgetModel();
         ForgetBackground();
+        ForgetGameView();
         _isLoading = false;
         _renderer?.Dispose();
         _renderer = null;

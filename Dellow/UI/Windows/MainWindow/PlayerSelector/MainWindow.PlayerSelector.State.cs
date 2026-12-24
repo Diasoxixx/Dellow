@@ -301,42 +301,36 @@ public partial class MainWindow
     private (string Text, string Tooltip, bool IsDisabled) GetSnapshotButtonState()
     {
         if (_snapshotSaveTask != null)
-            return ($"Saving {_snapshotSaveTask.Status}", "A snapshot is already being saved.", true);
+            return ($"Saving {_snapshotSaveTask.Status}", "A look is already being saved.", true);
 
         if (!TryGetSelectedActor(out var actor))
-            return ("Save Snapshot", "Select an actor to save or update its snapshot.", true);
+            return ("Save look", "Choose whose look to save first.", true);
 
         var displayName = GetActorDisplayName(actor);
+        var saveText = Player.Object?.Address == actor.Address ? "Save my look" : "Save their look";
 
         if (PluginUtil.IsInGpose())
-        {
-            var buttonText = _snapshotExistsForActor ? "Update Snapshot" : "Save Snapshot";
-            return (
-                buttonText,
-                "Saving or updating snapshots is unavailable while in GPose.",
-                true
-            );
-        }
+            return (saveText, "Looks cannot be saved in GPose.", true);
 
         if (!_isActorSnapshottable)
         {
             var restriction = _dellow.Configuration.UseLiveSnapshotData
                 ? _dellow.Configuration.IncludeVisibleTempCollectionActors
-                    ? "Can only save snapshots of yourself, Mare-paired players, or visible actors with temporary Penumbra collections."
-                    : "Can only save snapshots of yourself or Mare-paired players."
-                : "Can only save snapshots of yourself, or players you are paired with in Mare Synchronos.";
+                    ? "Can only save looks of yourself, Mare-paired players, or visible actors with temporary Penumbra collections."
+                    : "Can only save looks of yourself or Mare-paired players."
+                : "Can only save looks of yourself, or players you are paired with in Mare Synchronos.";
 
-            return ("Save Snapshot", restriction, true);
+            return (saveText, restriction, true);
         }
 
         if (_snapshotExistsForActor)
             return (
-                "Update Snapshot",
-                $"Update existing snapshot for {displayName}.\n(Folder can be renamed freely)",
+                saveText,
+                $"Add a new version to the look that you already saved of {displayName}.",
                 false
             );
 
-        return ("Save Snapshot", $"Save a new snapshot for {displayName}.", false);
+        return (saveText, $"Add the look of {displayName} to your album.", false);
     }
 
     private (FontAwesomeIcon Icon, string Tooltip, bool IsDisabled) GetLockButtonState()

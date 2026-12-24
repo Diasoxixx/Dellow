@@ -1,6 +1,7 @@
 using Dalamud.Interface.Textures;
 using Dalamud.Interface.Textures.TextureWraps;
 using Dellow.Common;
+using TerraFX.Interop.DirectX;
 
 namespace Dellow.Services.SnapshotManager;
 
@@ -9,7 +10,8 @@ namespace Dellow.Services.SnapshotManager;
 /// </summary>
 public static class SnapshotPreviewService
 {
-    private const int MaxPreviewSize = 512;
+    // Sharp in the largest place that shows it, also on a big screen. Smaller places load it smaller.
+    internal const int MaxPreviewSize = 2048;
 
     // Tall enough for every playable race; smaller characters get more space around them.
     private const float CharacterHeight = 2.2f;
@@ -81,18 +83,18 @@ public static class SnapshotPreviewService
     public static void Delete(string snapshotPath)
         => File.Delete(SnapshotPaths.From(snapshotPath).PreviewFile);
 
+    /// <summary> Saves a picture in its full size as a file outside of the snapshots. </summary>
+    public static async Task SaveToFileAsync(string filePath, Task<IDalamudTextureWrap> source)
+    {
+        using var texture = await source.ConfigureAwait(false);
+        await Svc.TextureReadback.SaveToFileAsync(texture, PngContainerGuid, filePath, leaveWrapOpen: true).ConfigureAwait(false);
+    }
+
     public static async Task SaveAsync(string snapshotPath, Task<IDalamudTextureWrap> source)
     {
-        var texture = await source.ConfigureAwait(false);
+        var texture = await FitAsync(await source.ConfigureAwait(false), MaxPreviewSize).ConfigureAwait(false);
         try
         {
-            // Halving repeatedly averages all source pixels; one large step would skip most of them.
-            var (width, height) = FitWithin(texture.Width, texture.Height, MaxPreviewSize);
-            while (texture.Width > width * 2 || texture.Height > height * 2)
-                texture = await ResizeAsync(texture, Math.Max(width, (texture.Width + 1) / 2),
-                    Math.Max(height, (texture.Height + 1) / 2)).ConfigureAwait(false);
-            texture = await ResizeAsync(texture, width, height).ConfigureAwait(false);
-
             // The snapshot may have been renamed or deleted meanwhile; do not recreate its folder.
             if (!Directory.Exists(snapshotPath))
                 throw new DirectoryNotFoundException("The snapshot no longer exists.");
@@ -114,6 +116,50 @@ public static class SnapshotPreviewService
         {
             texture.Dispose();
         }
+    }
+
+    /// <summary> Makes a picture opaque, and smaller if it is larger than the maximum. The source is used up. </summary>
+    internal static async Task<IDalamudTextureWrap> FitAsync(IDalamudTextureWrap texture, int maximum)
+    {
+        try
+        {
+            // Halving repeatedly averages all source pixels; one large step would skip most of them.
+            var (width, height) = FitWithin(texture.Width, texture.Height, maximum);
+            while (texture.Width > width * 2 || texture.Height > height * 2)
+                texture = await ResizeAsync(texture, Math.Max(width, (texture.Width + 1) / 2),
+                    Math.Max(height, (texture.Height + 1) / 2)).ConfigureAwait(false);
+            return await ResizeAsync(texture, width, height).ConfigureAwait(false);
+        }
+        catch
+        {
+            texture.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary> Doubles the size of a small picture as often as it fits into a length. The source is used up. </summary>
+    internal static async Task<IDalamudTextureWrap> EnlargeAsync(IDalamudTextureWrap texture, int length)
+    {
+        using var source = texture;
+        var (specification, data) = await Svc.TextureReadback.GetRawImageAsync(source, new TextureModificationArgs
+        {
+            MakeOpaque = true,
+            DxgiFormat = (int)DXGI_FORMAT.DXGI_FORMAT_R8G8B8A8_UNORM
+        }, true).ConfigureAwait(false);
+        var (width, height) = (specification.Width, specification.Height);
+        // The rows can have something at their ends.
+        var pixels = new byte[width * height * 4];
+        for (var y = 0; y < height; ++y)
+            data.AsSpan(y * specification.Pitch, width * 4).CopyTo(pixels.AsSpan(y * width * 4));
+
+        while (Math.Max(width, height) * 2 <= length)
+        {
+            pixels = PictureEnlarger.Double(pixels, width, height);
+            (width, height) = (width * 2, height * 2);
+        }
+
+        return await Svc.Texture.CreateFromRawAsync(RawImageSpecification.Rgba32(width, height), pixels, "Dellow.PreviewEnlarged")
+            .ConfigureAwait(false);
     }
 
     private static async Task<IDalamudTextureWrap> ResizeAsync(IDalamudTextureWrap source, int width, int height)

@@ -11,36 +11,6 @@ public partial class MainWindow
     private readonly SnapshotPreviewCache _previewCache = new();
     private bool _previewSaveInProgress;
 
-    private void DrawSnapshotPreview(float size)
-    {
-        var snapshot = _selectedSnapshot;
-        var texture = snapshot == null ? null : _previewCache.Get(snapshot.FullName);
-
-        if (texture == null)
-        {
-            var tooltip = snapshot == null
-                ? "Select a snapshot to give it a preview picture."
-                : _previewSaveInProgress
-                    ? "Saving the preview picture..."
-                    : "Add a preview picture.";
-            if (UiHelpers.IconButton(FontAwesomeIcon.Camera, tooltip, new Vector2(size),
-                    snapshot == null || _previewSaveInProgress))
-                ImGui.OpenPopup(PreviewPopupId);
-        }
-        else
-        {
-            var topLeft = ImGui.GetCursorScreenPos();
-            if (ImGui.InvisibleButton("##SnapshotPreview", new Vector2(size)) && !_previewSaveInProgress)
-                ImGui.OpenPopup(PreviewPopupId);
-
-            UiHelpers.DrawImageFitted(texture, topLeft, new Vector2(size));
-            if (ImGui.IsItemHovered())
-                UiHelpers.DrawImageTooltip(texture, "Click to change or remove this picture.");
-        }
-
-        DrawSnapshotPreviewPopup(snapshot, texture != null);
-    }
-
     private void DrawSnapshotPreviewPopup(Snapshot? snapshot, bool hasPreview)
     {
         using var popup = ImRaii.Popup(PreviewPopupId);
@@ -69,7 +39,7 @@ public partial class MainWindow
             RemoveSnapshotPreview(snapshotPath);
     }
 
-    private void SaveSnapshotPreview(string snapshotPath, Task save)
+    internal void SaveSnapshotPreview(string snapshotPath, Task save)
     {
         _previewSaveInProgress = true;
         _dellow.ExecuteTrackedTask("Saving picture", async _ =>

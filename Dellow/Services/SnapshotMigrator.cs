@@ -110,7 +110,7 @@ public static class SnapshotMigrator
         }
         catch (Exception ex)
         {
-            Notify.Error($"Failed to migrate snapshot at {snapshotPath}.\n{ex.Message}");
+            Notify.Error($"Failed to migrate look at {snapshotPath}.\n{ex.Message}");
             PluginLog.Error($"Failed to migrate snapshot at {snapshotPath}: {ex}");
             return false;
         }

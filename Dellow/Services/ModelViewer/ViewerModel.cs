@@ -11,6 +11,9 @@ namespace Dellow.Services.ModelViewer;
 public sealed record ViewerModel(IReadOnlyList<ViewerMesh> Meshes, ViewerBounds Bounds, int HiddenPartCount,
     IReadOnlyList<string> Problems, ViewerBounds? Face = null)
 {
+    /// <summary> The materials that are nowhere. What uses them is not in the meshes. </summary>
+    public IReadOnlyList<MissingMaterial> MissingMaterials { get; init; } = [];
+
     /// <summary> The names of the bones that the points of the meshes follow. </summary>
     public IReadOnlyList<string> Bones { get; init; } = [];
 
@@ -26,9 +29,18 @@ public sealed record ViewerModel(IReadOnlyList<ViewerMesh> Meshes, ViewerBounds 
     /// <summary> The fabric patterns that the rows of colors pick from, as normal maps. Gear is smooth without them. </summary>
     public ViewerTextureArray? TileNormals { get; init; }
 
-    /// <summary> How much light reaches the inside of the same patterns, in the red channel. </summary>
+    /// <summary> How the same patterns change the roughness, the color and the shine, in the channels after red. </summary>
     public ViewerTextureArray? TileOrb { get; init; }
+
+    /// <summary> Pictures of shiny balls, which rows of colors and eyes reflect. </summary>
+    public ViewerTextureArray? Spheres { get; init; }
 }
+
+/// <param name="Name"> The name of the file. </param>
+/// <param name="PieceName"> What the material is for. </param>
+/// <param name="GamePaths"> Where the game looks for it. </param>
+/// <param name="Similar"> The paths of others in the same model, starting with the one with the closest name. </param>
+public sealed record MissingMaterial(string Name, string PieceName, IReadOnlyList<string> GamePaths, IReadOnlyList<string> Similar);
 
 /// <param name="Bone"> The bone in <see cref="ViewerModel.Bones"/> that all of the weapon follows. </param>
 /// <param name="Shift"> How far it was moved to be next to the character. </param>
@@ -52,6 +64,9 @@ public sealed record ViewerMesh(ViewerVertex[] Vertices, ushort[] Indices, Viewe
     /// <summary> The number of the mesh in that model. </summary>
     public int MeshIndex { get; init; } = -1;
 
+    /// <summary> Whether the triangles are the other way around in that model. </summary>
+    public bool IsTurned { get; init; }
+
     /// <summary> Whether it is a piece of gear that is worn, and not a weapon or a part of the character. </summary>
     public bool IsGear { get; init; }
 
@@ -71,6 +86,12 @@ public readonly record struct ViewerVertex(Vector3 Position, Vector3 Normal, Vec
     Vector2 EyeSides)
 {
     public ViewerBoneWeights Weights { get; init; }
+
+    /// <summary>
+    /// The colors that the model has at this point, from zero to one. On skin, they are how much the muscles show, nothing, the
+    /// shine and the pores. On gear, they are a color and the opacity.
+    /// </summary>
+    public Vector4 Color { get; init; } = Vector4.One;
 }
 
 /// <summary> Up to eight bones that a point follows, and how much. Without any weight, it stays where it is. </summary>
@@ -163,6 +184,9 @@ public struct ViewerColors
     public Vector4 Lips;
     /// <summary> The fourth number is how much of the skin the face paint covers, from zero to one. </summary>
     public Vector4 FacePaint;
+    /// <summary> How bright the ring around the right and the left iris is. </summary>
+    public Vector2 LimbalRings;
+    private readonly Vector2 _unused6;
 
     public static readonly ViewerColors White = new()
     {
@@ -201,6 +225,30 @@ public sealed record ViewerMaterial(ViewerSurface Surface, bool IsTransparent, b
     /// <summary> Gear is cut out where its opacity is lower than this. </summary>
     public float AlphaThreshold { get; init; } = DefaultAlphaThreshold;
 
+    /// <summary> What the color of skin, hair and eyes is multiplied with, ready to be used with light. </summary>
+    public Vector3 Tint { get; init; } = Vector3.One;
+
+    /// <summary> How strong the normal map is. For skin, this is how much the muscles show. </summary>
+    public float NormalScale { get; init; } = 1f;
+
+    /// <summary> How rough lips with a color are, compared to the same lips without. </summary>
+    public float LipRoughness { get; init; } = 1f;
+
+    /// <summary> The pores of skin: the layer of the patterns, how strong it is, and how often it repeats on the texture. </summary>
+    public Vector4 SkinTile { get; init; }
+
+    /// <summary> How much skin and hair glow at the edges, how much of that has their color, and how narrow it is. </summary>
+    public Vector3 Sheen { get; init; }
+
+    /// <summary> Which of the shiny balls an eye reflects, and how much. </summary>
+    public Vector2 EyeSphere { get; init; }
+
+    /// <summary> How far the iris is below the surface of the eye. </summary>
+    public float IrisDepth { get; init; }
+
+    /// <summary> Whether the colors of the points change the color of gear. </summary>
+    public bool HasVertexColors { get; init; }
+
     /// <summary> The color in which the glowing parts of eyes and skin glow. Black if there are none. </summary>
     public Vector3 Glow { get; init; }
 
@@ -238,5 +286,10 @@ public struct ViewerColorRow
     public Vector3 Sheen;
     /// <summary> Whether the mask texture has the roughness, from zero to one. Older materials have something else there. </summary>
     public float MaskRoughness;
-    private readonly Vector3 _unused;
+    /// <summary> Which shiny ball it reflects. </summary>
+    public float SphereIndex;
+    /// <summary> How much of the ball there is. Below zero, it colors what is reflected instead of adding to it. </summary>
+    public float SphereAmount;
+    /// <summary> Above zero, the second row of a pair only shows where the surface is seen from the side. </summary>
+    public float Anisotropy;
 }

@@ -142,6 +142,17 @@ public sealed class CharacterAnimator
         }
     }
 
+    /// <summary> Where the character looks, no matter what the animation does. </summary>
+    public Gaze Gaze
+    {
+        get;
+        set
+        {
+            _hasChanged |= field != value;
+            field = value;
+        }
+    }
+
     /// <summary> Starts an animation, or goes back to the pose that the models were made in. </summary>
     public async Task PlayAsync(AnimationEntry? entry)
     {
@@ -287,6 +298,7 @@ public sealed class CharacterAnimator
 
         _pose ??= new ViewerPose(skeleton);
         Apply(_pose, content, _time, UsesBodyShape ? _shape : BodyShape.None);
+        _pose.Look(Gaze);
         (_appliedContent, _appliedTime, _hasChanged) = (content, _time, false);
         return true;
     }

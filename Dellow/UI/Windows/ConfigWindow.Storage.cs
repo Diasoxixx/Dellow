@@ -24,7 +24,7 @@ public sealed partial class ConfigWindow
     {
         if (!_configuration.IsValid())
         {
-            DrawInlineWarning("Select a snapshots folder in the main window first.");
+            DrawInlineWarning("Select a looks folder in the main window first.");
             return;
         }
 
@@ -54,9 +54,9 @@ public sealed partial class ConfigWindow
     private void DrawBackupButtons()
     {
         var buttonSize = new Vector2((ImGui.GetContentRegionAvail().X - ImGui.GetStyle().ItemSpacing.X) / 2f, 0);
-        if (Im.Button("Back Up All Snapshots...", buttonSize))
+        if (Im.Button("Back Up All Looks...", buttonSize))
             _dellow.FileDialogManager.SaveFileDialog(
-                "Back Up All Snapshots",
+                "Back Up All Looks",
                 ".zip",
                 $"Dellow Backup {DateTime.Now:yyyy-MM-dd}.zip",
                 ".zip",
@@ -66,7 +66,7 @@ public sealed partial class ConfigWindow
                         CreateBackup(path);
                 });
         Im.Tooltip.OnHover(
-            "Saves all snapshots, with their mod files and pictures, to one file.\n"
+            "Saves all looks, with their mod files and pictures, to one file.\n"
             + "The recycle bin and Dellow's settings are not included.");
 
         ImGui.SameLine();
@@ -81,7 +81,7 @@ public sealed partial class ConfigWindow
                 },
                 1);
         Im.Tooltip.OnHover(
-            "Adds the snapshots from a backup.\nSnapshots that you already have under the same name are not changed.");
+            "Adds the looks from a backup.\nLooks that you already have under the same name are not changed.");
     }
 
     private void DrawAutomaticBackupSettings()
@@ -95,7 +95,7 @@ public sealed partial class ConfigWindow
         }
 
         Im.Tooltip.OnHover(
-            "Runs in the background while you play. Every copy contains all snapshots, so it can use a lot of disk space.");
+            "Runs in the background while you play. Every copy contains all looks, so it can use a lot of disk space.");
 
         if (!automatic)
             return;
@@ -161,7 +161,7 @@ public sealed partial class ConfigWindow
                 SnapshotBackupService.GetAutomaticBackupPath(backupDirectory, now),
                 _dellow.SnapshotFileService.BlockChanges, task.Report, _storageCancellation.Token);
             SnapshotBackupService.DeleteOldAutomaticBackups(backupDirectory, copies, now);
-            Notify.Success($"Weekly backup finished. Backed up {count} snapshot(s).");
+            Notify.Success($"Weekly backup finished. Backed up {count} look(s).");
         });
     }
 
@@ -172,7 +172,7 @@ public sealed partial class ConfigWindow
         {
             var count = SnapshotBackupService.Create(workingDirectory, path, _dellow.SnapshotFileService.BlockChanges,
                 task.Report, _storageCancellation.Token);
-            Notify.Success($"Backed up {count} snapshot(s).");
+            Notify.Success($"Backed up {count} look(s).");
         });
     }
 
@@ -188,8 +188,8 @@ public sealed partial class ConfigWindow
                     $"Skipped existing snapshots during restore: {string.Join(", ", result.SkippedNames)}");
 
             Notify.Success(result.SkippedNames.Count == 0
-                ? $"Restored {result.RestoredCount} snapshot(s)."
-                : $"Restored {result.RestoredCount} snapshot(s). Skipped {result.SkippedNames.Count} that you already have.");
+                ? $"Restored {result.RestoredCount} look(s)."
+                : $"Restored {result.RestoredCount} look(s). Skipped {result.SkippedNames.Count} that you already have.");
             _dellow.InvokeSnapshotsUpdated();
         });
     }
@@ -232,7 +232,7 @@ public sealed partial class ConfigWindow
         Im.Text("Recycle Bin"u8);
         using (var grey = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudGrey))
             Im.TextWrapped(
-                $"Deleted snapshots stay here for {SnapshotRecycleBin.RetentionDays} days and use disk space until then.");
+                $"Deleted looks stay here for {SnapshotRecycleBin.RetentionDays} days and use disk space until then.");
         ImGui.Spacing();
 
         var entries = _recycledSnapshots ??= LoadRecycledSnapshots();
@@ -267,9 +267,9 @@ public sealed partial class ConfigWindow
             Im.Text(daysLeft > 1 ? $"{daysLeft} days left" : "Last day");
 
             ImGui.TableNextColumn();
-            if (UiHelpers.IconButton(FontAwesomeIcon.Undo, "Restore this snapshot.", default,
+            if (UiHelpers.IconButton(FontAwesomeIcon.Undo, "Restore this look.", default,
                     _isDeletingPermanently))
-                ChangeRecycleBin("restore the snapshot", () =>
+                ChangeRecycleBin("restore the look", () =>
                 {
                     var restoredPath = SnapshotRecycleBin.Restore(_configuration.WorkingDirectory, entry);
                     Notify.Success($"Restored '{Path.GetFileName(restoredPath)}'.");
@@ -287,7 +287,7 @@ public sealed partial class ConfigWindow
     private void DeletePermanently(RecycledSnapshot entry)
     {
         _isDeletingPermanently = true;
-        _dellow.ExecuteTrackedTask("Deleting snapshot", _ =>
+        _dellow.ExecuteTrackedTask("Deleting look", _ =>
         {
             try
             {
@@ -296,7 +296,7 @@ public sealed partial class ConfigWindow
             }
             catch (Exception ex)
             {
-                Notify.Error($"Could not delete the snapshot.\n{ex.Message}");
+                Notify.Error($"Could not delete the look.\n{ex.Message}");
                 PluginLog.Error($"Could not delete the snapshot: {ex}");
             }
             finally

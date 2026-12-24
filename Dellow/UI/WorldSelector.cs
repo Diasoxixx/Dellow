@@ -14,7 +14,7 @@ public class WorldSelector
     private string _cachedWorldFilter = string.Empty;
     private Dictionary<ExcelWorldHelper.Region, Dictionary<uint, List<uint>>>? _cachedRegions;
 
-    public string? EmptyName { get; set; } = "Use snapshot's world";
+    public string? EmptyName { get; set; } = "Use look's world";
     public bool DisplayCurrent { get; set; } = false;
     public bool DefaultAllOpen { get; set; } = false;
 

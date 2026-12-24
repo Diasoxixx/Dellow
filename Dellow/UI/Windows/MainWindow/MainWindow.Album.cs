@@ -1,0 +1,300 @@
+using Dalamud.Utility;
+using Dellow.Services;
+using Dellow.Services.SnapshotManager;
+using Luna;
+
+namespace Dellow.UI.Windows;
+
+public partial class MainWindow
+{
+    private enum LookPage
+    {
+        Overview,
+        Mods,
+        Versions
+    }
+
+    private const string LookMenuPopupId = "LookMenu";
+
+    private LookPage _lookPage = LookPage.Overview;
+    private string _albumFilter = string.Empty;
+    private bool _showsOnlyFavorites;
+    private int _albumPhotoPage;
+    // The page of the album turns to a look that was just selected, or made.
+    private string? _albumShownPath;
+
+    /// <summary> The left page: photos of all looks. </summary>
+    private void DrawAlbumPage()
+    {
+        DrawAlbumHeader();
+        if (_snapshotList.Length == 0)
+        {
+            AlbumUi.DrawMessage("Your album is empty. Press \"Save my look\" to add your first look, or import one with the button above.");
+            return;
+        }
+
+        var looks = _snapshotList.Where(IsShownInAlbum).ToArray();
+        if (looks.Length == 0)
+        {
+            AlbumUi.DrawMessage(_albumFilter.Length > 0
+                ? "No look has this name."
+                : "You have no favorites yet. Press the heart of a look to add it here.");
+            return;
+        }
+
+        AlbumUi.DrawPhotoPages("Looks", looks.Length, ref _albumPhotoPage, 0f, (index, size) =>
+        {
+            var snapshot = looks[index].Value;
+            var isSelected = snapshot.FullName == _selectedSnapshot?.FullName;
+            if (AlbumUi.Photo(snapshot.FullName, snapshot.Name, _previewCache.Get(snapshot.FullName), size, isSelected,
+                    IsFavorite(snapshot.Name)))
+            {
+                _albumShownPath = snapshot.FullName;
+                _snapshotCombo.SetSelection(looks[index]);
+            }
+        }, GetAlbumJump(looks));
+    }
+
+    /// <summary> Where a look is that was selected somewhere else, or -1. </summary>
+    private int GetAlbumJump(IFileSystemData<Snapshot>[] looks)
+    {
+        var path = _selectedSnapshot?.FullName;
+        if (path == _albumShownPath)
+            return -1;
+
+        _albumShownPath = path;
+        return Array.FindIndex(looks, item => item.Value.FullName == path);
+    }
+
+    private void DrawAlbumHeader()
+    {
+        DellowTheme.DrawTitle("My looks");
+        var spacing = ImGui.GetStyle().ItemSpacing.X;
+        ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight() * 4f - spacing * 3f);
+        if (AlbumUi.IconButton(FontAwesomeIcon.Heart, _showsOnlyFavorites ? "Show all looks" : "Show only your favorites",
+                _showsOnlyFavorites ? AlbumButton.Primary : AlbumButton.Normal))
+            _showsOnlyFavorites ^= true;
+
+        ImGui.SameLine();
+        var sortMode = UiHelpers.GetActiveSortMode(SnapshotSortModes, _dellow.Configuration.SnapshotSortMode);
+        if (AlbumUi.IconButton(sortMode.Icon, $"Sort looks\nNow: {sortMode.Label}"))
+            ImGui.OpenPopup("SnapshotSortPopup");
+        if (UiHelpers.DrawSortPopup("SnapshotSortPopup", SnapshotSortModes, _dellow.Configuration.SnapshotSortMode, out var newMode))
+            SetSnapshotSortMode(newMode);
+
+        ImGui.SameLine();
+        if (AlbumUi.IconButton(FontAwesomeIcon.Sync, "Read the folder with your looks again"))
+            _dellow.InvokeSnapshotsUpdated();
+
+        ImGui.SameLine();
+        if (AlbumUi.IconButton(FontAwesomeIcon.FileImport,
+                "Import a Mare Chara File (.mcdf) or a Penumbra Character Package (.pcp) as a new look"))
+            OpenImportDialog();
+
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
+        if (Im.Input.Text("##AlbumFilter", ref _albumFilter, $"Search {_snapshotList.Length} looks..."))
+            _albumPhotoPage = 0;
+        ImGui.Spacing();
+    }
+
+    private bool IsShownInAlbum(IFileSystemData<Snapshot> item)
+        => (!_showsOnlyFavorites || IsFavorite(item.Value.Name))
+           && item.Value.Name.Contains(_albumFilter, StringComparison.OrdinalIgnoreCase);
+
+    private bool IsFavorite(string name)
+        => _dellow.Configuration.FavoriteSnapshots.Contains(name);
+
+    private void SetFavorite(string name, bool isFavorite)
+    {
+        if (isFavorite)
+            _dellow.Configuration.FavoriteSnapshots.Add(name);
+        else
+            _dellow.Configuration.FavoriteSnapshots.Remove(name);
+        _dellow.Configuration.Save();
+    }
+
+    /// <summary> The right page: everything about the selected look. </summary>
+    private void DrawLookPage()
+    {
+        if (_selectedSnapshot is not { } snapshot)
+        {
+            if (_snapshotList.Length > 0)
+                AlbumUi.DrawMessage("Click a photo to see what you can do with this look.");
+            return;
+        }
+
+        switch (_lookPage)
+        {
+            case LookPage.Mods:
+                DrawLookPageHeader("Mods used");
+                DrawModsTab();
+                break;
+            case LookPage.Versions:
+                DrawLookPageHeader("Saved versions");
+                DrawHistoryTabs();
+                break;
+            default:
+                DrawLookOverview(snapshot);
+                break;
+        }
+    }
+
+    private void DrawLookPageHeader(string title)
+    {
+        var start = ImGui.GetCursorPos();
+        if (AlbumUi.IconButton(FontAwesomeIcon.ArrowLeft, "Back"))
+            _lookPage = LookPage.Overview;
+        // Large and small letters next to the button would not be in the middle of it.
+        var titleSize = DellowTheme.GetTitleSize(title);
+        var height = ImGui.GetFrameHeight();
+        var x = start.X + height + ImGui.GetStyle().ItemSpacing.X;
+        ImGui.SetCursorPos(new Vector2(x, start.Y + (height - titleSize.Y) / 2f));
+        DellowTheme.DrawTitle(title);
+        ImGui.SetCursorPos(new Vector2(x + titleSize.X + ImGui.GetStyle().ItemSpacing.X,
+            start.Y + (height - ImGui.GetTextLineHeight()) / 2f));
+        ImGui.TextDisabled(AlbumUi.Shorten(_selectedSnapshot!.Name, ImGui.GetContentRegionAvail().X));
+        ImGui.SetCursorPos(start + new Vector2(0f, height + ImGui.GetStyle().ItemSpacing.Y));
+    }
+
+    private void DrawLookOverview(Snapshot snapshot)
+    {
+        var scale = ImGuiHelpers.GlobalScale;
+        var spacing = ImGui.GetStyle().ItemSpacing;
+        var inGpose = PluginUtil.IsInGpose();
+        var bigHeight = 42f * scale;
+        var height = 34f * scale;
+        var titleHeight = Math.Max(DellowTheme.GetTitleSize("A").Y, ImGui.GetFrameHeight()) + ImGui.GetTextLineHeight();
+        var buttons = titleHeight + bigHeight + height * (inGpose ? 3f : 2f) + spacing.Y * (inGpose ? 7f : 6f);
+        var area = ImGui.GetContentRegionAvail();
+        DrawLookPicture(snapshot, new Vector2(area.X, Math.Clamp(area.Y - buttons, 90f * scale, area.X)));
+
+        DrawLookTitle(snapshot);
+        ImGui.Spacing();
+
+        var problem = GetWearProblem();
+        var newest = _glamourerHistory.Entries.LastOrDefault();
+        if (AlbumUi.Button("Wear this look", FontAwesomeIcon.Download, problem ?? $"Put the newest version of this look on {GetSelectedActorName()}.",
+                new Vector2(area.X, bigHeight), AlbumButton.Primary, problem != null))
+            LoadLookOntoSelectedActor(null, SnapshotLoadComponents.All, SnapshotLookPart.All);
+
+        var half = new Vector2((area.X - spacing.X) / 2f, height);
+        var partProblem = problem ?? (newest == null ? "This look has no saved version." : null);
+        if (AlbumUi.Button("Only outfit", FontAwesomeIcon.Tshirt,
+                partProblem ?? "Gear, accessories and weapons with their mods.\nKeeps the current face, hair, body and Customize+.",
+                half, disabled: partProblem != null))
+            LoadLookOntoSelectedActor(newest, SnapshotLoadComponents.Files | SnapshotLoadComponents.Glamourer, SnapshotLookPart.Outfit);
+        ImGui.SameLine();
+        if (AlbumUi.Button("Only character", FontAwesomeIcon.User,
+                partProblem ?? "Face, hair, body and Customize+ with their mods.\nKeeps the current outfit and weapons.",
+                half, disabled: partProblem != null))
+            LoadLookOntoSelectedActor(newest, SnapshotLoadComponents.All, SnapshotLookPart.Character);
+
+        var third = new Vector2((area.X - spacing.X * 2f) / 3f, height);
+        if (AlbumUi.Button("See in 3D", FontAwesomeIcon.Cube, "Look at it from all sides without wearing it.", third))
+            _page = AlbumPage.Viewer;
+        ImGui.SameLine();
+        if (AlbumUi.Button("Mods used", FontAwesomeIcon.PuzzlePiece, "See which of your installed mods this look uses.", third))
+            _lookPage = LookPage.Mods;
+        ImGui.SameLine();
+        if (AlbumUi.Button("Versions", FontAwesomeIcon.History, "Wear, rename or delete older versions of this look.", third))
+            _lookPage = LookPage.Versions;
+
+        if (inGpose)
+            DrawSpawnButton(snapshot, new Vector2(area.X, height));
+    }
+
+    private void DrawLookPicture(Snapshot snapshot, Vector2 size)
+    {
+        var texture = _previewCache.GetFor(snapshot.FullName, size, true);
+        var topLeft = ImGui.GetCursorScreenPos();
+        if (ImGui.InvisibleButton("##LookPicture", size) && !_previewSaveInProgress)
+            ImGui.OpenPopup(PreviewPopupId);
+        if (ImGui.IsItemHovered())
+            Im.Tooltip.OnHover(_previewSaveInProgress ? "Saving the picture..."
+                : texture == null ? "Click to add a picture." : "Click to change or remove the picture.");
+        AlbumUi.DrawPicture(texture, topLeft, size, _previewSaveInProgress ? "Saving the picture..." : "Click to add a picture",
+            true);
+        DrawSnapshotPreviewPopup(snapshot, texture != null);
+    }
+
+    private void DrawLookTitle(Snapshot snapshot)
+    {
+        if (_isRenamingSnapshot)
+        {
+            UiHelpers.DrawInlineRename("SnapshotRename", ref _tempSnapshotName, HandleSnapshotRename,
+                () => _isRenamingSnapshot = false);
+        }
+        else
+        {
+            var spacing = 4f * ImGuiHelpers.GlobalScale;
+            var buttonsWidth = ImGui.GetFrameHeight() * 4f + spacing * 4f;
+            var width = ImGui.GetContentRegionAvail().X;
+            var name = snapshot.Name;
+            var titleWidth = DellowTheme.GetTitleSize(name).X;
+            // The large letters need more room than the width of the normal ones says.
+            if (titleWidth > width - buttonsWidth)
+                name = AlbumUi.Shorten(name, (width - buttonsWidth) * ImGui.CalcTextSize(name).X / titleWidth);
+            DellowTheme.DrawTitle(name);
+            if (name != snapshot.Name)
+                Im.Tooltip.OnHover(snapshot.Name);
+
+            ImGui.SameLine(ImGui.GetContentRegionMax().X - buttonsWidth + spacing);
+            var isFavorite = IsFavorite(snapshot.Name);
+            using (ImRaii.PushColor(ImGuiCol.Text, DellowTheme.Accent, isFavorite))
+                if (AlbumUi.IconButton(FontAwesomeIcon.Heart, isFavorite ? "Remove from your favorites" : "Add to your favorites",
+                        AlbumButton.Plain))
+                    SetFavorite(snapshot.Name, !isFavorite);
+
+            ImGui.SameLine(0f, spacing);
+            if (AlbumUi.IconButton(FontAwesomeIcon.Pen, "Rename", AlbumButton.Plain))
+            {
+                _isRenamingSnapshot = true;
+                _tempSnapshotName = snapshot.Name;
+            }
+
+            ImGui.SameLine(0f, spacing);
+            if (AlbumUi.IconButton(FontAwesomeIcon.Trash, "Delete", AlbumButton.Plain))
+                _openDeleteSnapshotPopup = true;
+
+            ImGui.SameLine(0f, spacing);
+            if (AlbumUi.IconButton(FontAwesomeIcon.EllipsisH, "More", AlbumButton.Plain))
+                ImGui.OpenPopup(LookMenuPopupId);
+            DrawLookMenu(snapshot);
+        }
+
+        var versions = _glamourerHistory.Entries.Count;
+        ImGui.TextDisabled($"Saved {snapshot.ModifiedUtc.ToLocalTime():d}"
+                           + (versions > 0 ? $", {versions} {(versions == 1 ? "version" : "versions")}" : string.Empty));
+    }
+
+    private void DrawLookMenu(Snapshot snapshot)
+    {
+        using var popup = ImRaii.Popup(LookMenuPopupId);
+        if (!popup)
+            return;
+
+        if (ImGui.Selectable("Open its folder"))
+            Util.OpenLink(snapshot.FullName);
+        if (ImGui.Selectable("Change whose look it is..."))
+            _openRenameActorPopup = true;
+        Im.Tooltip.OnHover(
+            $"Saving this character again adds a version to this look.\nNow: {_selectedSnapshotInfo?.SourceActor ?? "Unknown"}");
+        if (ImGui.Selectable("Export..."))
+            _page = AlbumPage.Export;
+    }
+
+    private string GetSelectedActorName()
+        => TryGetSelectedActor(out var actor) ? GetActorDisplayName(actor) : "nobody";
+
+    private string? GetWearProblem()
+        => _isSnapshotLoadInProgress ? "Another look is being loaded..."
+            : !TryGetSelectedActor(out _) ? "Choose who wears it on the left first."
+            : !_isActorModifiable ? "Enter GPose to wear looks. Settings has an option to allow it on your character outside of GPose."
+            : null;
+
+    private void LoadLookOntoSelectedActor(HistoryEntryBase? entry, SnapshotLoadComponents components, SnapshotLookPart part)
+    {
+        if (TryGetSelectedActor(out var actor) && _objIdxSelected is { } index && _selectedSnapshot is { } snapshot)
+            LoadSnapshotOnto(actor, index, snapshot.FullName, entry, components, part);
+    }
+}

@@ -22,12 +22,11 @@ public partial class MainWindow
     private void DrawMixButton()
     {
         var tooltip = _mixInProgress
-            ? "Creating the new snapshot..."
+            ? "Creating the new look..."
             : _snapshotList.Length < 2
-                ? "Save at least two snapshots to mix and match them."
-                : "Mix and match: combine the outfit of one snapshot with the character of another.";
-        if (UiHelpers.IconButton(FontAwesomeIcon.Random, tooltip, default,
-                _mixInProgress || _snapshotList.Length < 2))
+                ? "Save at least two looks to mix and match them."
+                : "Quick mix: combine the outfit of one look with the character of another, without 3D.";
+        if (AlbumUi.IconButton(FontAwesomeIcon.Random, tooltip, disabled: _mixInProgress || _snapshotList.Length < 2))
             _openMixPopup = true;
     }
 
@@ -53,15 +52,15 @@ public partial class MainWindow
         var character = _mixCharacterCombo.Selection?.Value;
 
         Im.Text("Outfit from"u8);
-        _mixOutfitCombo.Draw("##MixOutfit", outfit?.Name ?? "Select a Snapshot...", width);
+        _mixOutfitCombo.Draw("##MixOutfit", outfit?.Name ?? "Select a Look...", width);
         DrawMixParts();
 
         ImGui.Spacing();
         Im.Text("Face, hair, body and Customize+ from"u8);
-        _mixCharacterCombo.Draw("##MixCharacter", character?.Name ?? "Select a Snapshot...", width);
+        _mixCharacterCombo.Draw("##MixCharacter", character?.Name ?? "Select a Look...", width);
 
         ImGui.Spacing();
-        Im.Text("Name of the new snapshot"u8);
+        Im.Text("Name of the new look"u8);
         ImGui.SetNextItemWidth(width);
         Im.Input.Text("##MixName", ref _mixName);
 
@@ -77,11 +76,11 @@ public partial class MainWindow
         ImGui.Spacing();
         using (ImRaii.TextWrapPos(ImGui.GetCursorPosX() + width))
             Im.TextWrapped(
-                "The character keeps their own version of what is not selected. Uses the newest state of both snapshots and changes neither of them.");
+                "The character keeps their own version of what is not selected. Uses the newest state of both looks and changes neither of them.");
         ImGui.Separator();
 
         var problem = GetMixProblem(outfit, character);
-        if (UiHelpers.ButtonEx("Create", problem ?? "Create the new snapshot.", new Vector2(120, 0), problem != null))
+        if (UiHelpers.ButtonEx("Create", problem ?? "Create the new look.", new Vector2(120, 0), problem != null))
         {
             CreateMix(outfit!, character!, _mixName.Trim());
             ImGui.CloseCurrentPopup();
@@ -126,9 +125,9 @@ public partial class MainWindow
     private string? GetMixProblem(Snapshot? outfit, Snapshot? character)
     {
         if (outfit == null || character == null)
-            return "Select both snapshots first.";
+            return "Select both looks first.";
         if (outfit.FullName == character.FullName)
-            return "Select two different snapshots.";
+            return "Select two different looks.";
         if (_mixParts == RaceConversionParts.None)
             return "Select at least one piece of the outfit.";
         return GetNewSnapshotNameProblem(_mixName);
@@ -141,7 +140,7 @@ public partial class MainWindow
             return "Enter a name first.";
         if (name != PathSanitizer.SanitizeFileSystemName(name, string.Empty))
             return "The name contains characters that are not allowed in file names.";
-        return IsSnapshotNameTaken(name) ? "A snapshot with this name already exists." : null;
+        return IsSnapshotNameTaken(name) ? "A look with this name already exists." : null;
     }
 
     private bool IsSnapshotNameTaken(string name)
@@ -155,7 +154,7 @@ public partial class MainWindow
         var fit = _mixFit && UseDifferentMixRaces() && parts != RaceConversionParts.Weapons;
         var useResult = PrepareResult();
         _mixInProgress = true;
-        _dellow.ExecuteTrackedTask("Mixing snapshots", async task =>
+        _dellow.ExecuteTrackedTask("Mixing looks", async task =>
         {
             try
             {
@@ -174,7 +173,7 @@ public partial class MainWindow
             }
             catch (Exception ex)
             {
-                Notify.Error($"Could not mix the snapshots.\n{ex.Message}");
+                Notify.Error($"Could not mix the looks.\n{ex.Message}");
                 PluginLog.Error($"Could not mix '{outfit.FullName}' and '{character.FullName}': {ex}");
             }
             finally

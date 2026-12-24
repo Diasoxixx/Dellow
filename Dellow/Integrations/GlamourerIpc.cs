@@ -10,6 +10,7 @@ public sealed class GlamourerIpc : IpcSubscriber
 {
     private readonly ApplyState _apply;
     private readonly GetStateBase64 _getStateBase64;
+    private readonly RevertState _revertState;
     private readonly RevertToAutomation _revertToAutomation;
     private readonly UnlockState _unlockState;
     private readonly ApiVersion _version;
@@ -27,6 +28,7 @@ public sealed class GlamourerIpc : IpcSubscriber
         _version = new ApiVersion(Svc.PluginInterface);
         _apply = new ApplyState(Svc.PluginInterface);
         _getStateBase64 = new GetStateBase64(Svc.PluginInterface);
+        _revertState = new RevertState(Svc.PluginInterface);
         _revertToAutomation = new RevertToAutomation(Svc.PluginInterface);
         _unlockState = new UnlockState(Svc.PluginInterface);
     }
@@ -43,6 +45,73 @@ public sealed class GlamourerIpc : IpcSubscriber
         catch (Exception ex)
         {
             PluginLog.Error($"Failed to apply Glamourer state: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Applies a state to a character that only exists for a while. Returns what makes Glamourer forget it, or null if it was
+    /// not applied.
+    /// </summary>
+    public Action? ApplyTemporaryState(string base64, ICharacter obj)
+    {
+        if (!IsReady() || string.IsNullOrEmpty(base64)) return null;
+
+        var index = (int)obj.ObjectIndex;
+        var result = _apply.Invoke(base64, index, Constants.GlamourerLockKey);
+        if (result is not (GlamourerApiEc.Success or GlamourerApiEc.NothingDone))
+        {
+            PluginLog.Warning($"Glamourer did not apply the state for object index {index}: {result}");
+            return null;
+        }
+
+        var remove = FindStateRemoval(index);
+        return () =>
+        {
+            if (remove?.Invoke() == true || !IsReady())
+                return;
+
+            // Without access to the state itself, it can only be emptied while the character is there.
+            _revertState.Invoke(index, Constants.GlamourerLockKey);
+            _unlockState.Invoke(index, Constants.GlamourerLockKey);
+        };
+    }
+
+    /// <summary> There is only a function for players in the interface of Glamourer. </summary>
+    private Func<bool>? FindStateRemoval(int objectIndex)
+    {
+        try
+        {
+            if (FindState(objectIndex) is not { } state)
+                return null;
+
+            var manager = _stateManager!;
+            var identifier = state.GetType().GetField("Identifier", BindingFlags.Instance | BindingFlags.Public)?.GetValue(state);
+            var unlock = state.GetType().GetMethod("Unlock", BindingFlags.Instance | BindingFlags.Public, [typeof(uint)]);
+            var delete = identifier == null
+                ? null
+                : manager.GetType().GetMethod("DeleteState", BindingFlags.Instance | BindingFlags.Public, [identifier.GetType()]);
+            if (unlock == null || delete == null)
+                return null;
+
+            return () =>
+            {
+                try
+                {
+                    unlock.Invoke(state, [Constants.GlamourerLockKey]);
+                    delete.Invoke(manager, [identifier]);
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    PluginLog.Debug($"Glamourer state removal failed: {ex.Message}");
+                    return false;
+                }
+            };
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Debug($"Glamourer state reflection failed: {ex.Message}");
+            return null;
         }
     }
 
@@ -117,26 +186,28 @@ public sealed class GlamourerIpc : IpcSubscriber
     {
         try
         {
-            InitializeReflection();
-            if (_objectsIndexer == null || _getOrCreateMethod == null || _combinationField == null)
-                return 0;
-
-            var objectManager = _actorObjectsField!.GetValue(_actorObjectManager);
-            var actor = objectManager == null ? null : _objectsIndexer.GetValue(objectManager, [objectIndex]);
-            if (actor == null)
-                return 0;
-
-            var args = new object?[] { actor, null };
-            if (_getOrCreateMethod.Invoke(_stateManager, args) is not true || args[1] == null)
-                return 0;
-
-            return _combinationField.GetValue(args[1]) is uint key ? key : 0;
+            return FindState(objectIndex) is { } state && _combinationField!.GetValue(state) is uint key ? key : 0;
         }
         catch (Exception ex)
         {
             PluginLog.Debug($"Glamourer lock key reflection failed: {ex.Message}");
             return 0;
         }
+    }
+
+    private object? FindState(int objectIndex)
+    {
+        InitializeReflection();
+        if (_objectsIndexer == null || _getOrCreateMethod == null || _combinationField == null)
+            return null;
+
+        var objectManager = _actorObjectsField!.GetValue(_actorObjectManager);
+        var actor = objectManager == null ? null : _objectsIndexer.GetValue(objectManager, [objectIndex]);
+        if (actor == null)
+            return null;
+
+        var args = new object?[] { actor, null };
+        return _getOrCreateMethod.Invoke(_stateManager, args) is true ? args[1] : null;
     }
 
     private void InitializeReflection()

@@ -6,7 +6,7 @@ using Dellow.Services.SnapshotManager;
 
 namespace Dellow.UI.Windows;
 
-public sealed partial class ConfigWindow : Window, IDisposable
+public sealed partial class ConfigWindow : DellowWindow, IDisposable
 {
     private readonly IActiveSnapshotManager _activeSnapshotManager;
     private readonly Configuration _configuration;
@@ -93,7 +93,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
         }
 
         Im.Tooltip.OnHover(
-            "When enabled, snapshots stay applied after leaving GPose instead of reverting automatically.");
+            "When enabled, looks stay applied after leaving GPose instead of reverting automatically.");
 
         using (Im.Indent())
         {
@@ -107,7 +107,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
                 }
 
                 Im.Tooltip.OnHover(
-                    "Requires automatic revert to be disabled. Apply snapshots to yourself while not in GPose.");
+                    "Requires automatic revert to be disabled. Apply looks to yourself while not in GPose.");
             }
         }
 
@@ -130,16 +130,16 @@ public sealed partial class ConfigWindow : Window, IDisposable
 
         Im.Tooltip.OnHover(
             "Opt-in and disabled by default. When enabled, deleting a Glamourer history entry also deletes managed "
-            + "snapshot files that are not used by the current state or any remaining Glamourer history entry. "
-            + "Customize+ entries do not own snapshot files.");
+            + "files of looks that are not used by the current state or any remaining Glamourer history entry. "
+            + "Customize+ entries do not own files.");
 
         ImGui.Spacing();
 
-        if (Im.Button("Run Snapshot Migration Scan", new Vector2(ImGui.GetContentRegionAvail().X, 0)))
+        if (Im.Button("Scan for Looks in the Old Format", new Vector2(ImGui.GetContentRegionAvail().X, 0)))
             _dellow.ManuallyRunMigration();
 
         Im.Tooltip.OnHover(
-            "Scan the working directory for old-format snapshots and migrate them.\n"
+            "Scan the working directory for old-format looks and migrate them.\n"
             + "A backup is created before any changes are made.");
     }
 
@@ -206,7 +206,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
         }
 
         Im.Tooltip.OnHover(
-            "Takes a picture of the character when you save a snapshot that has no picture yet.\n"
+            "Takes a picture of the character when you save a look that has no picture yet.\n"
             + "Plugin windows are left out, but the game's own UI is not. The character has to be on screen.");
 
         using (Im.Indent())

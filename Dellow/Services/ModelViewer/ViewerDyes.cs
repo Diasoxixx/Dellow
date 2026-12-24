@@ -17,6 +17,9 @@ internal sealed class ViewerDyes(LookFiles files)
     private const int MainHandOwner = 2;
     private const int OffHandOwner = 3;
 
+    private readonly Lazy<Dictionary<(int Owner, int Slot, int Material), List<(int Row, JObject Value)>>> _advancedDyes =
+        new(() => ReadAdvancedDyes(files.Look.Design["Materials"] as JObject));
+
     private readonly Lazy<StmFile<LegacyDyePack>?> _legacyTemplates =
         new(() => ReadTemplates(files, LegacyDyePack.DefaultStmPath, data => new StmFile<LegacyDyePack>(data)));
 
@@ -29,8 +32,46 @@ internal sealed class ViewerDyes(LookFiles files)
     /// <param name="materialIndex"> The number of the material in the model of the piece. </param>
     public ViewerColorRow[]? GetRows(MtrlFile material, ViewerPiece piece, int materialIndex)
     {
-        // Glasses are listed as head gear, but have none of its dyes.
-        var (owner, slot) = piece.IsGlasses
+        var (owner, slot) = GetPlace(piece);
+        return GetRows(material, GetStains(piece), owner, slot, materialIndex);
+    }
+
+    /// <summary> The same for a part of the character, which can only have advanced dyes. </summary>
+    public ViewerColorRow[]? GetRows(MtrlFile material, CharacterModel model, int materialIndex)
+        => GetRows(material, [], HumanOwner, GetSlot(model), materialIndex);
+
+    /// <summary>
+    /// Writes the colors into a material, so that it has them without being dyed. Returns null for one without advanced dyes,
+    /// or if they do not fit to its kind of table.
+    /// </summary>
+    public byte[]? Write(MtrlFile material, ViewerPiece piece, int materialIndex)
+    {
+        var (owner, slot) = GetPlace(piece);
+        return Write(material, GetStains(piece), owner, slot, materialIndex);
+    }
+
+    /// <summary> The same for a part of the character. </summary>
+    public byte[]? Write(MtrlFile material, CharacterModel model, int materialIndex)
+        => Write(material, [], HumanOwner, GetSlot(model), materialIndex);
+
+    /// <summary> How many materials have advanced dyes, whether they are found or not. </summary>
+    public int MaterialCount
+        => _advancedDyes.Value.Count;
+
+    private byte[]? Write(MtrlFile material, StainId[] stains, int owner, int slot, int materialIndex)
+    {
+        if (material.Table is not ColorTable table || !_advancedDyes.Value.ContainsKey((owner, slot, materialIndex)))
+            return null;
+
+        ApplyStains(material, stains);
+        ApplyAdvancedDyes(table, owner, slot, materialIndex);
+        // The game would put the usual dyes over them again.
+        material.DyeTable = null;
+        return material.Write();
+    }
+
+    private static (int Owner, int Slot) GetPlace(ViewerPiece piece)
+        => piece.IsGlasses
             ? (HumanOwner, (int)HumanSlot.Glasses)
             : piece.Slot switch
             {
@@ -39,28 +80,17 @@ internal sealed class ViewerDyes(LookFiles files)
                 EquipSlot.OffHand => (OffHandOwner, 0),
                 _ => (HumanOwner, (int)piece.Slot.ToIndex())
             };
-        return GetRows(material, piece.IsGlasses ? [] : GetStains(piece.Slot), owner, slot, materialIndex);
-    }
 
-    /// <summary> The same for a part of the character, which can only have advanced dyes. </summary>
-    public ViewerColorRow[]? GetRows(MtrlFile material, CharacterModel model, int materialIndex)
-        // Tails are in the same place as the long ears of Viera.
-        => GetRows(material, [], HumanOwner, (int)(model.IsTail ? HumanSlot.Ear : model.Slot), materialIndex);
+    /// <summary> Tails are in the same place as the long ears of Viera. </summary>
+    private static int GetSlot(CharacterModel model)
+        => (int)(model.IsTail ? HumanSlot.Ear : model.Slot);
 
     private ViewerColorRow[]? GetRows(MtrlFile material, StainId[] stains, int owner, int slot, int materialIndex)
     {
         if (material.Table is not (ColorTable or LegacyColorTable))
             return null;
 
-        if (stains.Any(stain => stain.Id != 0))
-        {
-            // Each file only has the templates of its own kind of material.
-            if (_legacyTemplates.Value is { } legacyTemplates)
-                material.ApplyDye(legacyTemplates, stains);
-            if (_templates.Value is { } templates)
-                material.ApplyDye(templates, stains);
-        }
-
+        ApplyStains(material, stains);
         var isLegacy = material.Table is LegacyColorTable || material.ShaderPackage.Name == "characterlegacy.shpk";
         var table = ColorTable.CastOrConvert(material.Table);
         ApplyAdvancedDyes(table, owner, slot, materialIndex);
@@ -82,6 +112,9 @@ internal sealed class ViewerDyes(LookFiles files)
                     ? Vector3.Zero
                     : new Vector3((float)row.SheenRate, (float)row.SheenTintRate, (float)row.SheenAperture),
                 MaskRoughness = isLegacy ? 0f : 1f,
+                SphereIndex = row.SphereMapIndex,
+                SphereAmount = isLegacy ? 0f : (float)row.SphereMapMask,
+                Anisotropy = isLegacy ? 0f : (float)row.Anisotropy,
                 TileIndex = row.TileIndex,
                 TileAlpha = (float)row.TileAlpha,
                 TileTransform = new Vector4((float)row.TileTransform.UU, (float)row.TileTransform.UV,
@@ -90,6 +123,18 @@ internal sealed class ViewerDyes(LookFiles files)
         }
 
         return result;
+    }
+
+    private void ApplyStains(MtrlFile material, StainId[] stains)
+    {
+        if (stains.All(stain => stain.Id == 0))
+            return;
+
+        // Each file only has the templates of its own kind of material.
+        if (_legacyTemplates.Value is { } legacyTemplates)
+            material.ApplyDye(legacyTemplates, stains);
+        if (_templates.Value is { } templates)
+            material.ApplyDye(templates, stains);
     }
 
     /// <summary> Undyed pieces are still worth showing, so this does not fail. </summary>
@@ -106,9 +151,13 @@ internal sealed class ViewerDyes(LookFiles files)
         }
     }
 
-    private StainId[] GetStains(EquipSlot slot)
+    private StainId[] GetStains(ViewerPiece piece)
     {
-        var item = files.Look.Design["Equipment"]?[slot.ToString()] as JObject;
+        // Glasses are listed as head gear, but have none of its dyes.
+        if (piece.IsGlasses)
+            return [];
+
+        var item = files.Look.Design["Equipment"]?[piece.Slot.ToString()] as JObject;
         return [Read("Stain"), Read("Stain2")];
 
         StainId Read(string key)
@@ -116,18 +165,30 @@ internal sealed class ViewerDyes(LookFiles files)
     }
 
     /// <summary> The keys are hexadecimal numbers of the weapon or body, the slot, the material and the row. </summary>
-    private void ApplyAdvancedDyes(ColorTable table, int owner, int slotIndex, int materialIndex)
+    private static Dictionary<(int Owner, int Slot, int Material), List<(int Row, JObject Value)>> ReadAdvancedDyes(JObject? materials)
     {
-        foreach (var property in (files.Look.Design["Materials"] as JObject)?.Properties() ?? [])
+        var result = new Dictionary<(int, int, int), List<(int, JObject)>>();
+        foreach (var property in materials?.Properties() ?? [])
         {
             if (!uint.TryParse(property.Name, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var key)
-                || property.Value is not JObject value
-                || key >> 24 != owner || ((key >> 16) & 0xFF) != slotIndex || ((key >> 8) & 0xFF) != materialIndex
-                || (key & 0xFF) >= ColorTable.NumRows
+                || property.Value is not JObject value || (key & 0xFF) >= ColorTable.NumRows
                 || value["Enabled"]?.Value<bool>() == false || value["Revert"]?.Value<bool>() == true)
                 continue;
 
-            ref var row = ref table[(int)(key & 0xFF)];
+            var place = ((int)(key >> 24), (int)((key >> 16) & 0xFF), (int)((key >> 8) & 0xFF));
+            if (!result.TryGetValue(place, out var rows))
+                result[place] = rows = [];
+            rows.Add(((int)(key & 0xFF), value));
+        }
+
+        return result;
+    }
+
+    private void ApplyAdvancedDyes(ColorTable table, int owner, int slotIndex, int materialIndex)
+    {
+        foreach (var (index, value) in _advancedDyes.Value.GetValueOrDefault((owner, slotIndex, materialIndex)) ?? [])
+        {
+            ref var row = ref table[index];
             row.DiffuseColor = ReadColor(value, "Diffuse") ?? row.DiffuseColor;
             row.SpecularColor = ReadColor(value, "Specular") ?? row.SpecularColor;
             row.EmissiveColor = ReadColor(value, "Emissive") ?? row.EmissiveColor;
@@ -138,6 +199,11 @@ internal sealed class ViewerDyes(LookFiles files)
             row.SheenRate = ReadNumber(value, "Sheen") ?? row.SheenRate;
             row.SheenTintRate = ReadNumber(value, "SheenTint") ?? row.SheenTintRate;
             row.SheenAperture = ReadNumber(value, "SheenAperture") ?? row.SheenAperture;
+            row.Scalar11 = ReadNumber(value, "Exposure") ?? row.Scalar11;
+            row.Anisotropy = ReadNumber(value, "Anisotropy") ?? row.Anisotropy;
+            row.SphereMapMask = ReadNumber(value, "SphereMapMask") ?? row.SphereMapMask;
+            if (value["SphereMapIndex"] is JValue { Type: JTokenType.Integer } sphere)
+                row.SphereMapIndex = (ushort)Math.Clamp(sphere.Value<long>(), 0, ushort.MaxValue);
         }
     }
 

@@ -30,6 +30,8 @@ public sealed unsafe partial class ModelRenderer : IDisposable
     private const int TileOrbSlot = 8;
     private const int ShadowSlot = 9;
     private const int FloorSlot = 10;
+    // The ones in between are for the background.
+    private const int SpheresSlot = 16;
     private const int ShadowSize = 2048;
     private const int FloorSize = 512;
     // What is higher above the floor than this does not darken it, in meters.
@@ -59,7 +61,9 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         LegacyTattoo = 1024,
         LegacyTattooInRed = 2048,
         TileNormals = 4096,
-        TileOrb = 8192
+        TileOrb = 8192,
+        Spheres = 16384,
+        VertexColors = 32768
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -99,6 +103,13 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         public ViewerColors Colors;
         public Vector4 Glow;
         public Vector4 EyeWhite;
+        // The last number is how strong the normal map is.
+        public Vector4 Tint;
+        public Vector4 SkinTile;
+        // The last number is the roughness of the lips.
+        public Vector4 Sheen;
+        // Which ball an eye reflects, how much, and how deep the iris is.
+        public Vector4 Eye;
         public Rows Rows;
     }
 
@@ -149,6 +160,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         public bool IsTransparent;
         public bool HidesBackfaces;
         public bool CastsShadow;
+        public bool IsGlowing;
         public int Layer;
     }
 
@@ -184,6 +196,8 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         public ComPtr<ID3D11DepthStencilState> TransparentDepth;
         public ComPtr<ID3D11BlendState> SolidBlend;
         public ComPtr<ID3D11BlendState> TransparentBlend;
+        public ComPtr<ID3D11BlendState> ModelBlend;
+        public ComPtr<ID3D11BlendState> TransparentModelBlend;
         public ComPtr<ID3D11Buffer> ViewConstants;
         public ComPtr<ID3D11DepthStencilView> ShadowDepth;
         public ComPtr<ID3D11ShaderResourceView> ShadowView;
@@ -191,13 +205,8 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         public ComPtr<ID3D11ShaderResourceView> FloorView;
         public ComPtr<ID3D11Buffer> BoneBuffer;
         public ComPtr<ID3D11ShaderResourceView> BoneView;
-        public ComPtr<ID3D11Texture2D> Canvas;
-        public ComPtr<ID3D11RenderTargetView> CanvasView;
-        public ComPtr<ID3D11Texture2D> Depth;
-        public ComPtr<ID3D11DepthStencilView> DepthView;
-        public ComPtr<ID3D11Texture2D> Picture;
-        public ComPtr<ID3D11ShaderResourceView> PictureView;
         public BackgroundResources Background;
+        public PostResources Post;
     }
 
     // Pinned, because Direct3D gets the address of these fields, and the garbage collector could move them in the meantime.
@@ -206,9 +215,6 @@ public sealed unsafe partial class ModelRenderer : IDisposable
     private ref Resources Own
         => ref _resources[0];
 
-    private int _width;
-    private int _height;
-
     private readonly List<Mesh> _meshes = [];
     private readonly List<Material> _materials = [];
     private readonly List<Texture> _textures = [];
@@ -216,6 +222,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
     private readonly ConditionalWeakTable<object, Texture> _knownTextures = [];
     private nint _tileNormals;
     private nint _tileOrb;
+    private nint _spheres;
 
     private Matrix4x4[] _pose = [];
     private BoneBox[] _boneBoxes = [];
@@ -236,9 +243,20 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         {
             Check(((IUnknown*)device)->QueryInterface(__uuidof<ID3D11Device>(), (void**)Own.Device.GetAddressOf()));
             Check(Own.Device.Get()->CreateDeferredContext(0, Own.Recorder.GetAddressOf()));
-            CreateShaders();
             CreateStates();
             CreateBackgroundResources();
+            try
+            {
+                CreateShaders();
+                CreateBackgroundShaders();
+                CreatePostResources();
+            }
+            catch (Exception ex)
+            {
+                UsePlainPicture(ex);
+            }
+
+            AddPostPasses();
             CreateShadowMap(ShadowSize, ref Own.ShadowDepth, ref Own.ShadowView);
             CreateShadowMap(FloorSize, ref Own.FloorDepth, ref Own.FloorView);
             var constants = new ViewConstants();
@@ -254,11 +272,14 @@ public sealed unsafe partial class ModelRenderer : IDisposable
 
     /// <summary> The drawn picture, for use as an ImGui texture. Zero before the first one. </summary>
     public nint Picture
-        => (nint)Own.PictureView.Get();
+        => _targets == null ? 0 : (nint)_targets.Picture.View;
 
     /// <summary> The drawn picture as a texture. </summary>
     public ID3D11Texture2D* PictureTexture
-        => Own.Picture.Get();
+        => _targets == null ? null : _targets.Picture.Texture;
+
+    /// <summary> Whether the model itself is drawn. Without it, there is still the background with the shadow of the model. </summary>
+    public bool ShowsModel { get; set; } = true;
 
     /// <summary> Replaces the model, without a pose. Textures that both models have stay on the graphics card. </summary>
     /// <returns> The textures that the graphics card does not accept, and why. </returns>
@@ -278,6 +299,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         {
             _tileNormals = GetTiles(model.TileNormals, problems);
             _tileOrb = GetTiles(model.TileOrb, problems);
+            _spheres = GetTiles(model.Spheres, problems);
             CreateBones(model);
             foreach (var mesh in model.Meshes)
             {
@@ -338,19 +360,80 @@ public sealed unsafe partial class ModelRenderer : IDisposable
     /// <summary> Draws the model into <see cref="Picture"/>. </summary>
     public void Draw(int width, int height, in ViewerCamera camera)
     {
-        if (width != _width || height != _height)
+        if (_targets == null || width != _targets.Width || height != _targets.Height)
             CreateTargets(width, height);
+        Draw(_targets!, camera);
+    }
 
+    private void Draw(PictureTargets targets, in ViewerCamera camera)
+    {
+        var (width, height) = (targets.SceneWidth, targets.SceneHeight);
         var context = Own.Recorder.Get();
-        var constants = CreateView(camera, (float)width / height);
-        context->UpdateSubresource((ID3D11Resource*)Own.ViewConstants.Get(), 0, null, &constants, 0, 0);
-        if (_isPoseNew)
+        var constants = CreateView(camera, (float)targets.Width / targets.Height);
+        var postView = CreatePostView(camera, (float)targets.Width / targets.Height);
+        try
         {
-            fixed (Matrix4x4* pose = _pose)
-                context->UpdateSubresource((ID3D11Resource*)Own.BoneBuffer.Get(), 0, null, pose, 0, 0);
-            _isPoseNew = false;
+            context->UpdateSubresource((ID3D11Resource*)Own.ViewConstants.Get(), 0, null, &constants, 0, 0);
+            if (_isPoseNew)
+            {
+                fixed (Matrix4x4* pose = _pose)
+                    context->UpdateSubresource((ID3D11Resource*)Own.BoneBuffer.Get(), 0, null, pose, 0, 0);
+                _isPoseNew = false;
+            }
+
+            StartScene(context);
+            context->OMSetDepthStencilState(Own.ShadowDepthState.Get(), 0);
+            DrawShadowMap(context, Own.ShadowDepth.Get(), ShadowSize, Own.ShadowVertexShader.Get(), Own.ShadowShader.Get());
+            if (_floor != null)
+                DrawShadowMap(context, Own.FloorDepth.Get(), FloorSize, Own.HeightVertexShader.Get(), null);
+
+            PrepareBackground(context, camera, constants, width, height);
+            for (var top = 0; top < height; top += targets.Canvas.Height)
+            for (var left = 0; left < width; left += targets.Canvas.Width)
+            {
+                if (top > 0 || left > 0)
+                {
+                    // Large pictures take a while, and the graphics card does nothing else during a single list.
+                    Execute(context);
+                    StartScene(context);
+                    SetBackgroundConstants(context);
+                }
+
+                DrawScene(context, targets, camera, left, top);
+                if (!targets.IsPlain)
+                    ResolveScene(context, targets, postView, left, top);
+            }
+
+            if (targets.IsPlain)
+                context->ResolveSubresource((ID3D11Resource*)targets.Picture.Texture, 0, (ID3D11Resource*)targets.Canvas.Texture, 0,
+                    ColorFormat);
+            else
+                DrawPostPasses(context, targets, postView, camera);
+        }
+        catch
+        {
+            // Otherwise the next picture would start with what was recorded up to here.
+            using var commands = new ComPtr<ID3D11CommandList>();
+            _ = context->FinishCommandList(false, commands.GetAddressOf());
+            throw;
         }
 
+        Execute(context);
+    }
+
+    /// <summary> Runs what was recorded. The recorder has none of its settings after that. </summary>
+    private void Execute(ID3D11DeviceContext* context)
+    {
+        using var commands = new ComPtr<ID3D11CommandList>();
+        Check(context->FinishCommandList(false, commands.GetAddressOf()));
+        using var immediate = new ComPtr<ID3D11DeviceContext>();
+        Own.Device.Get()->GetImmediateContext(immediate.GetAddressOf());
+        immediate.Get()->ExecuteCommandList(commands.Get(), true);
+    }
+
+    /// <summary> What all parts of the scene need. </summary>
+    private void StartScene(ID3D11DeviceContext* context)
+    {
         context->VSSetConstantBuffers(0, 1, Own.ViewConstants.GetAddressOf());
         context->PSSetConstantBuffers(0, 1, Own.ViewConstants.GetAddressOf());
         context->VSSetShaderResources(0, 1, Own.BoneView.GetAddressOf());
@@ -359,43 +442,56 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         context->PSSetSamplers(2, 1, Own.FloorSampler.GetAddressOf());
         context->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY.D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context->IASetInputLayout(Own.InputLayout.Get());
-        context->OMSetDepthStencilState(Own.ShadowDepthState.Get(), 0);
-        DrawShadowMap(context, Own.ShadowDepth.Get(), ShadowSize, Own.ShadowVertexShader.Get(), Own.ShadowShader.Get());
-        if (_floor != null)
-            DrawShadowMap(context, Own.FloorDepth.Get(), FloorSize, Own.HeightVertexShader.Get(), null);
+    }
 
-        PrepareBackground(context, camera, constants, width, height);
+    /// <summary> Draws the part of the scene that starts at a pixel of it, and is as large as the canvas. </summary>
+    private void DrawScene(ID3D11DeviceContext* context, PictureTargets targets, in ViewerCamera camera, int left, int top)
+    {
+        var hidesBackground = HidesBackground && !IsPlace;
+        // Only the model writes the opacity after this.
+        var clearColor = stackalloc float[] { 0f, 0f, 0f, hidesBackground ? 0f : 1f };
+        context->ClearRenderTargetView(targets.Canvas.Target, clearColor);
+        context->ClearDepthStencilView(targets.Depth.DepthTarget, (uint)D3D11_CLEAR_FLAG.D3D11_CLEAR_DEPTH, 0f, 0);
+        var outputs = stackalloc ID3D11RenderTargetView*[] { targets.Canvas.Target, null };
+        if (targets.Details != null)
+        {
+            // Places get ambient occlusion, but no direction.
+            var clearDetails = stackalloc float[] { 1f, 0f, 0f, 0f };
+            context->ClearRenderTargetView(targets.Details.Target, clearDetails);
+            outputs[1] = targets.Details.Target;
+        }
 
-        // Only the color is written after this, so the picture stays opaque.
-        var clearColor = stackalloc float[] { 0f, 0f, 0f, 1f };
-        context->ClearRenderTargetView(Own.CanvasView.Get(), clearColor);
-        context->ClearDepthStencilView(Own.DepthView.Get(), (uint)D3D11_CLEAR_FLAG.D3D11_CLEAR_DEPTH, 0f, 0);
-        context->OMSetRenderTargets(1, Own.CanvasView.GetAddressOf(), Own.DepthView.Get());
-        var viewport = new D3D11_VIEWPORT { Width = width, Height = height, MaxDepth = 1f };
+        context->OMSetRenderTargets(targets.Details == null ? 1u : 2u, outputs, targets.Depth.DepthTarget);
+        var viewport = new D3D11_VIEWPORT
+        {
+            TopLeftX = -left, TopLeftY = -top, Width = targets.SceneWidth, Height = targets.SceneHeight, MaxDepth = 1f
+        };
         context->RSSetViewports(1, &viewport);
         var shared = stackalloc ID3D11ShaderResourceView*[]
         {
             (ID3D11ShaderResourceView*)_tileNormals, (ID3D11ShaderResourceView*)_tileOrb, Own.ShadowView.Get(), Own.FloorView.Get()
         };
         context->PSSetShaderResources(TileNormalsSlot, FloorSlot - TileNormalsSlot + 1, shared);
-        DrawBackground(context);
+        var spheres = (ID3D11ShaderResourceView*)_spheres;
+        context->PSSetShaderResources(SpheresSlot, 1, &spheres);
+        if (!hidesBackground)
+            DrawBackground(context);
 
         context->IASetInputLayout(Own.InputLayout.Get());
         context->VSSetShader(Own.VertexShader.Get(), null, 0);
 
         context->PSSetShader(Own.SolidShader.Get(), null, 0);
-        context->OMSetBlendState(Own.SolidBlend.Get(), null, uint.MaxValue);
+        context->OMSetBlendState(Own.ModelBlend.Get(), null, uint.MaxValue);
         context->OMSetDepthStencilState(Own.SolidDepth.Get(), 0);
-        foreach (var mesh in _meshes)
-            DrawMesh(context, mesh);
+        if (ShowsModel)
+            foreach (var mesh in _meshes)
+                DrawMesh(context, mesh);
 
         context->OMSetBlendState(Own.TransparentBlend.Get(), null, uint.MaxValue);
         context->OMSetDepthStencilState(Own.TransparentDepth.Get(), 0);
         DrawTransparentPlace(context);
-        context->IASetInputLayout(Own.InputLayout.Get());
-        context->VSSetShader(Own.VertexShader.Get(), null, 0);
         // The ground of a place has this shadow already.
-        if (_floor != null && !IsPlace)
+        if (_floor != null && !IsPlace && !hidesBackground)
         {
             // The corners follow from the number of the vertex. The floor cannot be seen from below.
             context->IASetInputLayout(null);
@@ -403,23 +499,19 @@ public sealed unsafe partial class ModelRenderer : IDisposable
             context->VSSetShader(Own.FloorVertexShader.Get(), null, 0);
             context->PSSetShader(Own.FloorShader.Get(), null, 0);
             context->Draw(6, 0);
-            context->IASetInputLayout(Own.InputLayout.Get());
-            context->VSSetShader(Own.VertexShader.Get(), null, 0);
         }
 
+        context->IASetInputLayout(Own.InputLayout.Get());
+        context->VSSetShader(Own.VertexShader.Get(), null, 0);
         context->PSSetShader(Own.TransparentShader.Get(), null, 0);
+        context->OMSetBlendState(Own.TransparentModelBlend.Get(), null, uint.MaxValue);
         var position = camera.Position;
-        foreach (var mesh in _meshes.Where(mesh => mesh.Material.IsTransparent).OrderBy(mesh => mesh.Material.Layer)
+        foreach (var mesh in _meshes.Where(mesh => ShowsModel && mesh.Material.IsTransparent).OrderBy(mesh => mesh.Material.Layer)
                      .ThenByDescending(mesh => Vector3.DistanceSquared(mesh.Center, position)))
             DrawMesh(context, mesh);
 
-        context->ResolveSubresource((ID3D11Resource*)Own.Picture.Get(), 0, (ID3D11Resource*)Own.Canvas.Get(), 0, ColorFormat);
-
-        using var commands = new ComPtr<ID3D11CommandList>();
-        Check(context->FinishCommandList(false, commands.GetAddressOf()));
-        using var immediate = new ComPtr<ID3D11DeviceContext>();
-        Own.Device.Get()->GetImmediateContext(immediate.GetAddressOf());
-        immediate.Get()->ExecuteCommandList(commands.Get(), true);
+        // The canvas is read next.
+        context->OMSetRenderTargets(0, null, null);
     }
 
     public void Dispose()
@@ -428,12 +520,16 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         ClearBackground();
         ReleaseUnusedTextures();
         ReleaseTargets();
+        ReleasePostPasses();
+        Own.Post.Dispose();
         Own.Background.Dispose();
         Own.FloorView.Dispose();
         Own.FloorDepth.Dispose();
         Own.ShadowView.Dispose();
         Own.ShadowDepth.Dispose();
         Own.ViewConstants.Dispose();
+        Own.TransparentModelBlend.Dispose();
+        Own.ModelBlend.Dispose();
         Own.TransparentBlend.Dispose();
         Own.SolidBlend.Dispose();
         Own.TransparentDepth.Dispose();
@@ -445,15 +541,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         Own.FloorSampler.Dispose();
         Own.ShadowSampler.Dispose();
         Own.Sampler.Dispose();
-        Own.InputLayout.Dispose();
-        Own.FloorShader.Dispose();
-        Own.FloorVertexShader.Dispose();
-        Own.HeightVertexShader.Dispose();
-        Own.ShadowShader.Dispose();
-        Own.ShadowVertexShader.Dispose();
-        Own.TransparentShader.Dispose();
-        Own.SolidShader.Dispose();
-        Own.VertexShader.Dispose();
+        ReleaseShaders();
         Own.Recorder.Dispose();
         Own.Device.Dispose();
     }
@@ -490,6 +578,10 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         context->DrawIndexed(mesh.IndexCount, 0, 0);
     }
 
+    /// <summary> Everything closer than this is cut off. </summary>
+    private static float GetNear(in ViewerCamera camera)
+        => Vector3.Distance(camera.Position, camera.Target) * 0.02f;
+
     private ViewConstants CreateView(in ViewerCamera camera, float aspectRatio)
     {
         var bounds = _bounds.IsEmpty
@@ -497,7 +589,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
             : new ViewerBounds(_bounds.Minimum, _bounds.Maximum);
         // Near things get large numbers and the horizon gets zero. That is how the numbers are precise enough for thin layers
         // of cloth and for a place that has no end.
-        var near = Vector3.Distance(camera.Position, camera.Target) * 0.02f;
+        var near = GetNear(camera);
         var view = Matrix4x4.CreateLookAt(camera.Position, camera.Target, Vector3.UnitY);
         var scale = 1f / MathF.Tan(FieldOfView / 2f);
         var projection = new Matrix4x4(scale / aspectRatio, 0f, 0f, 0f, 0f, scale, 0f, 0f, 0f, 0f, 0f, -1f, 0f, 0f, near, 0f);
@@ -641,6 +733,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         result.CastsShadow = !source.IsTransparent
                              && source.Surface is not (ViewerSurface.Tattoo or ViewerSurface.FaceHair)
                              || source.Surface == ViewerSurface.Hair;
+        result.IsGlowing = source.Glow != Vector3.Zero || source.Rows?.Any(row => row.Emissive != Vector3.Zero) == true;
         _materials.Add(result);
         var flags = (MaterialFlags)0;
         AddTexture(0, source.Normal, MaterialFlags.Normal);
@@ -670,17 +763,29 @@ public sealed unsafe partial class ModelRenderer : IDisposable
             },
             Colors = source.Colors,
             Glow = new Vector4(source.Glow, 0f),
-            EyeWhite = new Vector4(source.EyeWhite, 0f)
+            EyeWhite = new Vector4(source.EyeWhite, 0f),
+            Tint = new Vector4(source.Tint, source.NormalScale),
+            SkinTile = source.SkinTile,
+            Sheen = new Vector4(source.Sheen, source.LipRoughness),
+            Eye = new Vector4(source.EyeSphere, source.IrisDepth, 0f)
         };
+        if (source.HasVertexColors)
+            flags |= MaterialFlags.VertexColors;
+        if (_spheres != 0)
+            flags |= MaterialFlags.Spheres;
+        if (source.Rows != null || source.SkinTile.Y > 0f)
+        {
+            if (_tileNormals != 0)
+                flags |= MaterialFlags.TileNormals;
+            if (_tileOrb != 0)
+                flags |= MaterialFlags.TileOrb;
+        }
+
         if (source.Rows is { Length: RowCount } rows)
         {
             flags |= MaterialFlags.Rows;
             if (source.HasIndexRows && flags.HasFlag(MaterialFlags.Index))
                 flags |= MaterialFlags.IndexRows;
-            if (_tileNormals != 0)
-                flags |= MaterialFlags.TileNormals;
-            if (_tileOrb != 0)
-                flags |= MaterialFlags.TileOrb;
             rows.CopyTo(constants.Rows);
         }
 
@@ -823,7 +928,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         Own.BoneView = default;
         Own.BoneBuffer.Dispose();
         Own.BoneBuffer = default;
-        (_tileNormals, _tileOrb) = (0, 0);
+        (_tileNormals, _tileOrb, _spheres) = (0, 0, 0);
         (_pose, _boneBoxes, _floor) = ([], [], null);
         (_fixedBox, _bounds) = (new BoneBox(), new BoneBox());
         (_hasPose, _isPoseNew) = (false, false);
@@ -840,51 +945,10 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         _textures.RemoveAll(texture => texture.View == 0);
     }
 
-    private void CreateTargets(int width, int height)
-    {
-        ReleaseTargets();
-        // Every device with Direct3D 11 supports four samples for each pixel.
-        var description = new D3D11_TEXTURE2D_DESC
-        {
-            Width = (uint)width,
-            Height = (uint)height,
-            MipLevels = 1,
-            ArraySize = 1,
-            Format = ColorFormat,
-            SampleDesc = new DXGI_SAMPLE_DESC { Count = 4 },
-            BindFlags = (uint)D3D11_BIND_FLAG.D3D11_BIND_RENDER_TARGET
-        };
-        var device = Own.Device.Get();
-        Check(device->CreateTexture2D(&description, null, Own.Canvas.GetAddressOf()));
-        Check(device->CreateRenderTargetView((ID3D11Resource*)Own.Canvas.Get(), null, Own.CanvasView.GetAddressOf()));
-
-        description.Format = DepthFormat;
-        description.BindFlags = (uint)D3D11_BIND_FLAG.D3D11_BIND_DEPTH_STENCIL;
-        Check(device->CreateTexture2D(&description, null, Own.Depth.GetAddressOf()));
-        Check(device->CreateDepthStencilView((ID3D11Resource*)Own.Depth.Get(), null, Own.DepthView.GetAddressOf()));
-
-        description.Format = ColorFormat;
-        description.SampleDesc.Count = 1;
-        description.BindFlags = (uint)D3D11_BIND_FLAG.D3D11_BIND_SHADER_RESOURCE;
-        Check(device->CreateTexture2D(&description, null, Own.Picture.GetAddressOf()));
-        Check(device->CreateShaderResourceView((ID3D11Resource*)Own.Picture.Get(), null, Own.PictureView.GetAddressOf()));
-        (_width, _height) = (width, height);
-    }
-
-    private void ReleaseTargets()
-    {
-        (_width, _height) = (0, 0);
-        Own.PictureView.Dispose();
-        Own.Picture.Dispose();
-        Own.DepthView.Dispose();
-        Own.Depth.Dispose();
-        Own.CanvasView.Dispose();
-        Own.Canvas.Dispose();
-    }
-
     private void CreateShaders()
     {
-        var source = Encoding.UTF8.GetBytes(ReadSource("ModelViewer.hlsl"));
+        ReleaseShaders();
+        var source = GetSource("ModelViewer.hlsl");
 
         var device = Own.Device.Get();
         using var vertexCode = Compile(source, "VertexMain", "vs_5_0");
@@ -900,7 +964,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         CreatePixelShader(source, "FloorMain", ref Own.FloorShader);
 
         fixed (byte* position = "POSITION\0"u8, normal = "NORMAL\0"u8, uv = "TEXCOORD\0"u8, bones = "BLENDINDICES\0"u8,
-               amounts = "BLENDWEIGHT\0"u8, upward = "BINORMAL\0"u8)
+               amounts = "BLENDWEIGHT\0"u8, upward = "BINORMAL\0"u8, color = "COLOR\0"u8)
         {
             var elements = stackalloc D3D11_INPUT_ELEMENT_DESC[]
             {
@@ -913,11 +977,31 @@ public sealed unsafe partial class ModelRenderer : IDisposable
                 CreateElement(bones, DXGI_FORMAT.DXGI_FORMAT_R16G16B16A16_UINT, 64),
                 CreateElement(bones, DXGI_FORMAT.DXGI_FORMAT_R16G16B16A16_UINT, 72, 1),
                 CreateElement(amounts, DXGI_FORMAT.DXGI_FORMAT_R8G8B8A8_UNORM, 80),
-                CreateElement(amounts, DXGI_FORMAT.DXGI_FORMAT_R8G8B8A8_UNORM, 84, 1)
+                CreateElement(amounts, DXGI_FORMAT.DXGI_FORMAT_R8G8B8A8_UNORM, 84, 1),
+                CreateElement(color, DXGI_FORMAT.DXGI_FORMAT_R32G32B32A32_FLOAT, 88)
             };
-            Check(device->CreateInputLayout(elements, 10, vertex->GetBufferPointer(), vertex->GetBufferSize(),
+            Check(device->CreateInputLayout(elements, 11, vertex->GetBufferPointer(), vertex->GetBufferSize(),
                 Own.InputLayout.GetAddressOf()));
         }
+    }
+
+    private void ReleaseShaders()
+    {
+        Release(ref Own.InputLayout);
+        Release(ref Own.FloorShader);
+        Release(ref Own.FloorVertexShader);
+        Release(ref Own.HeightVertexShader);
+        Release(ref Own.ShadowShader);
+        Release(ref Own.ShadowVertexShader);
+        Release(ref Own.TransparentShader);
+        Release(ref Own.SolidShader);
+        Release(ref Own.VertexShader);
+    }
+
+    private static void Release<T>(ref ComPtr<T> pointer) where T : unmanaged, IUnknown.Interface
+    {
+        pointer.Dispose();
+        pointer = default;
     }
 
     private void CreateVertexShader(byte[] source, string entryPoint, ref ComPtr<ID3D11VertexShader> shader)
@@ -944,7 +1028,18 @@ public sealed unsafe partial class ModelRenderer : IDisposable
             InputSlotClass = D3D11_INPUT_CLASSIFICATION.D3D11_INPUT_PER_VERTEX_DATA
         };
 
-    private static string ReadSource(string name)
+    /// <summary> The files one after the other. What they write depends on whether there is a way from light to the picture. </summary>
+    private byte[] GetSource(params ReadOnlySpan<string> names)
+    {
+        var result = new StringBuilder();
+        if (_hasLight)
+            result.Append("#define HDR 1\n");
+        foreach (var name in names)
+            result.Append(ReadSource(name)).Append('\n');
+        return Encoding.UTF8.GetBytes(result.ToString());
+    }
+
+    internal static string ReadSource(string name)
     {
         using var stream = typeof(ModelRenderer).Assembly.GetManifestResourceStream(name)
                            ?? throw new InvalidOperationException("The shaders of the viewer are missing.");
@@ -952,7 +1047,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         return reader.ReadToEnd();
     }
 
-    private static ComPtr<ID3DBlob> Compile(byte[] source, string entryPoint, string target)
+    internal static ComPtr<ID3DBlob> Compile(byte[] source, string entryPoint, string target)
     {
         const uint optimize = 1 << 15; // D3DCOMPILE_OPTIMIZATION_LEVEL3
         var result = new ComPtr<ID3DBlob>();
@@ -1008,14 +1103,27 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         depth.DepthWriteMask = D3D11_DEPTH_WRITE_MASK.D3D11_DEPTH_WRITE_MASK_ZERO;
         Check(device->CreateDepthStencilState(&depth, Own.TransparentDepth.GetAddressOf()));
 
-        // The picture itself always stays opaque, so only the color is written.
+        // What is behind the model is opaque and has no details, so only the color is written.
         var blend = D3D11_BLEND_DESC.DEFAULT;
+        blend.IndependentBlendEnable = true;
         blend.RenderTarget[0].RenderTargetWriteMask = 7;
+        blend.RenderTarget[1].RenderTargetWriteMask = 0;
         Check(device->CreateBlendState(&blend, Own.SolidBlend.GetAddressOf()));
         blend.RenderTarget[0].BlendEnable = true;
         blend.RenderTarget[0].SrcBlend = D3D11_BLEND.D3D11_BLEND_SRC_ALPHA;
         blend.RenderTarget[0].DestBlend = D3D11_BLEND.D3D11_BLEND_INV_SRC_ALPHA;
         Check(device->CreateBlendState(&blend, Own.TransparentBlend.GetAddressOf()));
+
+        // The colors have the opacity multiplied into them after this.
+        blend.RenderTarget[0].RenderTargetWriteMask = 15;
+        blend.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND.D3D11_BLEND_ONE;
+        blend.RenderTarget[0].DestBlendAlpha = D3D11_BLEND.D3D11_BLEND_INV_SRC_ALPHA;
+        // The direction stays the one of what is behind it.
+        blend.RenderTarget[1] = blend.RenderTarget[0];
+        blend.RenderTarget[1].RenderTargetWriteMask = 3;
+        Check(device->CreateBlendState(&blend, Own.TransparentModelBlend.GetAddressOf()));
+        blend = D3D11_BLEND_DESC.DEFAULT;
+        Check(device->CreateBlendState(&blend, Own.ModelBlend.GetAddressOf()));
     }
 
     private ComPtr<ID3D11Buffer> CreateBuffer<T>(ReadOnlySpan<T> contents, D3D11_BIND_FLAG use, D3D11_USAGE usage)
@@ -1037,6 +1145,6 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         return result;
     }
 
-    private static void Check(HRESULT result)
+    internal static void Check(HRESULT result)
         => Marshal.ThrowExceptionForHR(result);
 }

@@ -67,6 +67,11 @@ public class IpcManager : IIpcManager, IDisposable
         return _penumbra.HasTemporaryCollection(objIdx);
     }
 
+    public Guid? PenumbraGetCollectionId(int objIdx)
+    {
+        return _penumbra.GetCollectionId(objIdx);
+    }
+
     public string? PenumbraGetTemporaryCollectionName(int objIdx)
     {
         return _penumbra.GetTemporaryCollectionName(objIdx);
@@ -92,6 +97,11 @@ public class IpcManager : IIpcManager, IDisposable
     public void ApplyGlamourerState(string? base64, ICharacter c)
     {
         _glamourer.ApplyState(base64, c);
+    }
+
+    public Action? ApplyTemporaryGlamourerState(string base64, ICharacter c)
+    {
+        return _glamourer.ApplyTemporaryState(base64, c);
     }
 
     public void UnlockGlamourerState(IGameObject c)

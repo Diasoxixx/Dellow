@@ -9,7 +9,7 @@ public partial class MainWindow
     {
         var width = ImGui.GetContentRegionAvail().X;
         ImGui.SetNextItemWidth(width);
-        if (Im.Input.Text("##playerFilter", ref _playerFilter, "Filter Players..."))
+        if (Im.Input.Text("##playerFilter", ref _playerFilter, "Search people..."))
         {
             _playerFilterLower = _playerFilter.ToLowerInvariant();
             _actorFilterDirty = true;
@@ -53,14 +53,15 @@ public partial class MainWindow
 
     private void ApplySelectableSelection(ICharacter selectablePlayer, string label, int objIdx, bool isSelected)
     {
-        if (!Im.Selectable(label, isSelected))
+        var isClicked = Im.Selectable(label, isSelected);
+        if (ImGui.IsItemHovered() && ImGui.CalcTextSize(label).X > ImGui.GetContentRegionAvail().X)
+            Im.Tooltip.OnHover(label);
+        if (!isClicked)
             return;
 
+        // Without anyone selected, the own character is selected again right away.
         if (isSelected)
-        {
-            ClearSelectedActorState();
             return;
-        }
 
         _objIdxSelected = objIdx;
         _selectedActorAddress = selectablePlayer.Address;
@@ -74,7 +75,8 @@ public partial class MainWindow
         DrawPlayerFilter();
         var rows = GetVisibleActorRows();
 
-        var buttonHeight = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.Y;
+        var saveHeight = 42f * ImGuiHelpers.GlobalScale;
+        var buttonHeight = ImGui.GetFrameHeightWithSpacing() + saveHeight + ImGui.GetStyle().ItemSpacing.Y;
         var listHeight = ImGui.GetContentRegionAvail().Y - buttonHeight;
 
         using (
@@ -97,24 +99,39 @@ public partial class MainWindow
             }
         }
 
+        DrawSaveButton(new Vector2(ImGui.GetContentRegionAvail().X, saveHeight));
+        DrawLockButton();
+    }
+
+    private void DrawLockButton()
+    {
+        var (icon, tooltip, isDisabled) = GetLockButtonState();
+        if (!AlbumUi.Button("Lock the look", icon, tooltip, new Vector2(ImGui.GetContentRegionAvail().X, 0f), disabled: isDisabled)
+            || !_isActorLockedByDellow || !TryGetSelectedActor(out var selectedActor))
+            return;
+
+        if (_activeSnapshotManager.IsActorGlamourerLocked(selectedActor))
+            _activeSnapshotManager.UnlockActorGlamourer(selectedActor);
+        else
+            _activeSnapshotManager.LockActorGlamourer(selectedActor);
+    }
+
+    /// <summary> Saves the look of the selected person. </summary>
+    private void DrawSaveButton(Vector2 size)
+    {
         var (buttonText, tooltipText, isButtonDisabled) = GetSnapshotButtonState();
-        var (lockIcon, lockTooltip, isLockDisabled) = GetLockButtonState();
-
-        var lockButtonSize = new Vector2(ImGui.GetFrameHeight(), 0);
-        var spacing = ImGui.GetStyle().ItemSpacing.X * 0.5f;
-        var saveButtonWidth = ImGui.GetContentRegionAvail().X - lockButtonSize.X - spacing;
-        var saveButtonSize = new Vector2(saveButtonWidth, 0);
-
-        var saveButtonTopLeft = ImGui.GetCursorScreenPos();
+        var topLeft = ImGui.GetCursorScreenPos();
         if (PluginUtil.IsInGpose() && _snapshotSaveTask == null)
         {
-            DrawCopyOutfitButton(saveButtonSize);
+            DrawCopyOutfitButton(size);
         }
         else if (
-            UiHelpers.ButtonEx(
-                buttonText,
+            AlbumUi.Button(
+                $"{buttonText}##Save",
+                _snapshotSaveTask == null ? FontAwesomeIcon.Camera : null,
                 tooltipText,
-                saveButtonSize,
+                size,
+                AlbumButton.Primary,
                 isButtonDisabled
             )
         )
@@ -129,8 +146,8 @@ public partial class MainWindow
                 var isLocalPlayer = Player.Object != null && charToSnap.Address == Player.Object.Address;
                 var actorDisplayName = GetActorDisplayName(charToSnap);
                 var picture = StartAutomaticPicture(charToSnap);
-                Notify.Info($"Snapshotting {actorDisplayName} in the background...");
-                _snapshotSaveTask = _dellow.ExecuteTrackedTask("Saving snapshot", async task =>
+                Notify.Info($"Saving the look of {actorDisplayName} in the background...");
+                _snapshotSaveTask = _dellow.ExecuteTrackedTask("Saving look", async task =>
                 {
                     try
                     {
@@ -155,7 +172,7 @@ public partial class MainWindow
                         _dellow.QueueAction(() =>
                         {
                             _snapshotSaveTask = null;
-                            Notify.Error($"Failed to snapshot {actorDisplayName}.\n{ex.Message}");
+                            Notify.Error($"Could not save the look of {actorDisplayName}.\n{ex.Message}");
                         });
                     }
                     finally
@@ -168,20 +185,8 @@ public partial class MainWindow
         }
 
         if (_snapshotSaveTask != null)
-            UiHelpers.DrawLoadingCircle(saveButtonTopLeft + ImGui.GetStyle().FramePadding,
+            UiHelpers.DrawLoadingCircle(
+                topLeft + new Vector2(size.Y - ImGui.GetTextLineHeight()) / 2f,
                 ImGui.GetTextLineHeight(), _snapshotSaveTask.Progress);
-
-        ImGui.SameLine(0, spacing);
-        if (UiHelpers.IconButton(lockIcon, lockTooltip, lockButtonSize, isLockDisabled))
-        {
-            if (_isActorLockedByDellow && TryGetSelectedActor(out var selectedActor))
-            {
-                var isCurrentlyLocked = _activeSnapshotManager.IsActorGlamourerLocked(selectedActor);
-                if (isCurrentlyLocked)
-                    _activeSnapshotManager.UnlockActorGlamourer(selectedActor);
-                else
-                    _activeSnapshotManager.LockActorGlamourer(selectedActor);
-            }
-        }
     }
 }

@@ -1,6 +1,7 @@
 using LZ4;
 using System.Security.Cryptography;
 using Dellow.Common;
+using Dellow.Services.MaterialFixes;
 using Dellow.Services.SnapshotManager;
 
 namespace Dellow.Features.Mcdf;
@@ -25,7 +26,7 @@ public class McdfManager : IMcdfManager
     {
         if (!SnapshotImportUtil.TryAcquireImportLock(out var importLease))
         {
-            Notify.Info("Another snapshot import is already in progress.");
+            Notify.Info("Another look import is already in progress.");
             return;
         }
 
@@ -69,7 +70,7 @@ public class McdfManager : IMcdfManager
             createdSnapshotPath = null;
             _snapshotsUpdatedCallback();
             Notify.Success(
-                $"Successfully imported '{Path.GetFileName(filePath)}' as new snapshot '{importedSnapshotName}'.");
+                $"Successfully imported '{Path.GetFileName(filePath)}' as new look '{importedSnapshotName}'.");
         }
         catch (Exception ex)
         {
@@ -95,7 +96,7 @@ public class McdfManager : IMcdfManager
             var snapshotInfo = await JsonUtil.DeserializeStateAsync<SnapshotInfo>(paths.SnapshotFile);
             if (snapshotInfo == null)
             {
-                Notify.Error("Failed to load snapshot info for MCDF export.");
+                Notify.Error("Failed to load look info for MCDF export.");
                 return;
             }
 
@@ -111,6 +112,7 @@ public class McdfManager : IMcdfManager
             var resolvedFileSwaps = FileMapUtil.ResolveFileSwaps(snapshotInfo, fileMapId);
             foreach (var gamePath in resolvedFileSwaps.Keys)
                 resolvedFileMap.Remove(gamePath);
+            MaterialFixStore.Apply(paths, resolvedFileMap, resolvedFileSwaps);
             var resolvedManipulations = FileMapUtil.ResolveManipulation(snapshotInfo, fileMapId);
 
             var files = BuildMcdfFiles(paths.FilesDirectory, resolvedFileMap);

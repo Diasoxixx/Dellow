@@ -13,6 +13,10 @@ public interface IIpcManager : IDisposable
     Dictionary<string, HashSet<string>> PenumbraGetGameObjectResourcePaths(int objIdx);
     Dictionary<string, string> PenumbraGetCollectionResolvedFiles(int objIdx);
     bool PenumbraHasTemporaryCollection(int objIdx);
+
+    /// <summary> The collection whose mods a character uses, or null if there is none. </summary>
+    Guid? PenumbraGetCollectionId(int objIdx);
+
     string? PenumbraGetTemporaryCollectionName(int objIdx);
     bool PenumbraSetTempMods(ICharacter character, int? idx, Dictionary<string, string> mods, string manips,
         out Guid collectionId);
@@ -22,6 +26,13 @@ public interface IIpcManager : IDisposable
     string GetUnlockedGlamourerState(ICharacter c);
 
     void ApplyGlamourerState(string? base64, ICharacter c);
+
+    /// <summary>
+    /// Applies a state to a character that only exists for a while. Returns what makes Glamourer forget it, which also works
+    /// after the character is gone, or null if it was not applied.
+    /// </summary>
+    Action? ApplyTemporaryGlamourerState(string base64, ICharacter c);
+
     void UnlockGlamourerState(IGameObject c);
     void RevertGlamourerToAutomation(IGameObject c);
     bool IsCustomizePlusAvailable();

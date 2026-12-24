@@ -1,0 +1,454 @@
+using Dellow.Services.ModelViewer;
+using Dellow.Services.OutfitLab;
+using Dellow.Services.RaceConversion;
+
+namespace Dellow.UI.Windows;
+
+/// <summary> The viewer and the outfit lab as pages of the album. While the viewer has a window of its own, they are not there. </summary>
+public sealed partial class ModelViewerWindow
+{
+    private const string PosePopupId = "Pose##ModelViewer";
+
+    private static readonly (RaceConversionParts Part, string Name)[] MixParts =
+    [
+        (RaceConversionParts.Outfit, "All"), (RaceConversionParts.Head, "Hat"), (RaceConversionParts.Body, "Top"),
+        (RaceConversionParts.Hands, "Gloves"), (RaceConversionParts.Legs, "Legs"), (RaceConversionParts.Feet, "Shoes"),
+        (RaceConversionParts.Accessories, "Jewelry"), (RaceConversionParts.Weapons, "Weapon"),
+        (RaceConversionParts.Hair, "Hair"), (RaceConversionParts.Tail, "Tail")
+    ];
+
+    // The outfit while another page is open.
+    private (Snapshot Character, List<OutfitLabChoice> Choices)? _pausedLab;
+    private RaceConversionParts _mixPart = RaceConversionParts.Outfit;
+    private int _mixPhotoPage;
+    private string _mixFilter = string.Empty;
+
+    /// <summary> Frees the graphics card, but keeps the outfit for the next time. </summary>
+    internal void LeavePage()
+    {
+        if (IsOpen)
+            return;
+
+        PauseLab();
+        Reset();
+    }
+
+    private void PauseLab()
+    {
+        if (_labCharacter is not { } character)
+            return;
+
+        _pausedLab = (character, _labChoices);
+        ForgetLab();
+        _snapshotPath = null;
+    }
+
+    internal void PrepareViewerPages()
+    {
+        PauseLab();
+        UpdateShown();
+    }
+
+    internal void PrepareMixPages(Snapshot? selected)
+    {
+        if (_labCharacter == null)
+        {
+            var paused = _pausedLab;
+            _pausedLab = null;
+            if (paused is { } lab && lab.Choices.Count > 0 && Directory.Exists(lab.Character.FullName))
+                OpenLab(lab.Character, lab.Choices);
+            else if (selected != null)
+                OpenLab(selected);
+        }
+
+        // Only a window has to make room.
+        _labWidthChange = 0f;
+        if (_labCharacter != null)
+            UpdateShown();
+    }
+
+    /// <summary> The left page of the 3D tab: everything that can be set. </summary>
+    internal void DrawSettingsPage(Action drawHeader)
+    {
+        drawHeader();
+        if (GetSnapshot() is not { } snapshot)
+            return;
+
+        using var child = ImRaii.Child("ViewerSettings", Vector2.Zero, false);
+        if (!child)
+            return;
+
+        if (_looks.Count > 1)
+        {
+            DrawHeading("Version");
+            DrawLookCombo(snapshot);
+        }
+
+        DrawHeading("Graphics");
+        DrawGraphicsSwitch();
+        DrawHeading("Show");
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
+        DrawPieceCombo();
+        if (_showsCharacter)
+        {
+            DrawHeading("Pose");
+            DrawPoseRow();
+        }
+
+        DrawHeading("Background and light");
+        DrawBackgroundButton();
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
+        if (ImGui.SliderFloat("##Brightness", ref _brightness, 0.3f, 3f, "Light %.1f"))
+            _needsDrawing = true;
+
+        DrawHeading("Clipping");
+        DrawClippingButton();
+        DrawClipping(snapshot);
+        DrawHeading("More");
+        if (AlbumUi.Button("Open in its own window", FontAwesomeIcon.ExternalLinkAlt, "Keeps the 3D viewer next to the game."))
+            IsOpen = true;
+        ImGui.SameLine();
+        if (AlbumUi.Button("Read again", FontAwesomeIcon.Sync, "Read the look again, for example after saving to it."))
+            OpenSnapshot(snapshot.FullName);
+
+        // At the end, as this is only known once the look is there.
+        if (HasMaterialNotes)
+        {
+            DrawHeading("Materials");
+            DrawMaterialsButton();
+        }
+
+        DrawMaterialsPopup();
+    }
+
+    private static void DrawHeading(string text)
+    {
+        ImGui.Spacing();
+        ImGui.TextDisabled(text);
+    }
+
+    /// <summary> The right page of the 3D tab. </summary>
+    internal void DrawPicturePage()
+    {
+        if (_snapshotPath == null)
+        {
+            AlbumUi.DrawMessage("Choose a look on the left to see it in 3D.");
+            return;
+        }
+
+        DrawViewButtons();
+        ImGui.SameLine();
+        if (UiHelpers.IconButton(FontAwesomeIcon.Undo, "Reset the view"))
+            ResetView();
+        UpdatePose();
+        UpdateBackground();
+        DrawStatus(true);
+        DrawView();
+    }
+
+    /// <summary> The left page of the outfit lab: photos of the looks that have the chosen piece. </summary>
+    internal void DrawMixPage(Action drawExtraButton)
+    {
+        if (!ReferenceEquals(_labSnapshots, _mainWindow.Snapshots) && _labCharacter != null)
+        {
+            _labComposer.Forget();
+            ReadLabSources();
+        }
+
+        DellowTheme.DrawTitle("Mix an outfit");
+        var buttonWidth = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X;
+        ImGui.SameLine(ImGui.GetContentRegionMax().X - buttonWidth * 2f + ImGui.GetStyle().ItemSpacing.X);
+        drawExtraButton();
+        ImGui.SameLine();
+        if (AlbumUi.IconButton(FontAwesomeIcon.Undo, "Start over: give the character back everything of their own",
+                disabled: _labChoices.Count == 0))
+            ChangeLab([]);
+
+        DrawMixCharacterCombo();
+        if (_labCharacter is not { } character)
+        {
+            AlbumUi.DrawMessage("Choose who wears the new outfit first.");
+            return;
+        }
+
+        var own = GetLabSource(character.FullName);
+        if (_mixPart == RaceConversionParts.Tail && own?.Pieces.ContainsKey(RaceConversionParts.Tail) != true)
+            _mixPart = RaceConversionParts.Outfit;
+        DrawMixParts(own);
+        DrawMixChoice(own);
+        if (_isReadingLabSources && _labSources.Count == 0)
+        {
+            UiHelpers.DrawLoadingText("Looking through your looks...");
+            return;
+        }
+
+        DrawMixSearch();
+        DrawMixPhotos(character, own);
+    }
+
+    private void DrawMixSearch()
+    {
+        var name = MixParts.First(item => item.Part == _mixPart).Name.ToLowerInvariant();
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
+        if (Im.Input.Text("##MixFilter", ref _mixFilter, _mixPart == RaceConversionParts.Outfit
+                ? "Search looks by name..."
+                : $"Search {name} by name, mod or look..."))
+            _mixPhotoPage = 0;
+    }
+
+    private bool IsFoundInMix(OutfitLabSource offer)
+        => offer.Name.Contains(_mixFilter, StringComparison.OrdinalIgnoreCase)
+           || (_mixPart != RaceConversionParts.Outfit
+               && (offer.Pieces.GetValueOrDefault(_mixPart)?.Contains(_mixFilter, StringComparison.OrdinalIgnoreCase) == true
+                   || offer.Mods.GetValueOrDefault(_mixPart)?.Contains(_mixFilter, StringComparison.OrdinalIgnoreCase) == true));
+
+    private void DrawMixCharacterCombo()
+    {
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextDisabled("Worn by");
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
+        using var combo = ImRaii.Combo("##MixCharacter", _labCharacter?.Name ?? "Choose a look...", ImGuiComboFlags.HeightLarge);
+        if (!combo)
+            return;
+
+        foreach (var (index, item) in _mainWindow.Snapshots.Index())
+        {
+            using var id = ImRaii.PushId(index);
+            var isSelected = item.Value.FullName == _labCharacter?.FullName;
+            if (!ImGui.Selectable(item.Value.Name, isSelected) || isSelected)
+                continue;
+
+            // Someone else can try on the same outfit. Their own pieces do not have to be picked.
+            var choices = _labChoices.Where(choice => choice.SnapshotPath != item.Value.FullName).ToList();
+            ForgetLab();
+            _chosenLook = null;
+            OpenLab(item.Value, choices);
+            _labWidthChange = 0f;
+        }
+    }
+
+    private void DrawMixParts(OutfitLabSource? own)
+    {
+        var spacing = 5f * ImGuiHelpers.GlobalScale;
+        var isFirst = true;
+        foreach (var (part, name) in MixParts)
+        {
+            if (part == RaceConversionParts.Tail && own?.Pieces.ContainsKey(part) != true)
+                continue;
+
+            // A dot shows where something was picked.
+            var isChanged = part != RaceConversionParts.Outfit && GetLabChoice(part) != null;
+            FontAwesomeIcon? icon = isChanged ? FontAwesomeIcon.Check : null;
+            var width = AlbumUi.GetButtonWidth(name, icon) - 6f * ImGuiHelpers.GlobalScale;
+            if (!isFirst)
+            {
+                ImGui.SameLine(0f, spacing);
+                if (ImGui.GetContentRegionAvail().X < width)
+                    ImGui.NewLine();
+            }
+
+            isFirst = false;
+            if (!AlbumUi.Button($"{name}##Part", icon, size: new Vector2(width, 0f),
+                    kind: part == _mixPart ? AlbumButton.Primary : AlbumButton.Normal))
+                continue;
+
+            _mixPart = part;
+            _mixPhotoPage = 0;
+            _mixFilter = string.Empty;
+        }
+    }
+
+    /// <summary> Says what is worn now, and lets the piece be hidden in the picture. </summary>
+    private void DrawMixChoice(OutfitLabSource? own)
+    {
+        var choice = GetLabChoice(_mixPart);
+        var viewerParts = GetViewerParts(_mixPart);
+        var buttonWidth = viewerParts.Length > 0 ? ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X : 0f;
+        var text = choice switch
+        {
+            null when _mixPart == RaceConversionParts.Outfit => _labChoices.Count == 0
+                ? "Click a photo to try on the whole outfit."
+                : "Pieces of several looks. Click a photo to replace all of them.",
+            null => $"Now: {own?.Pieces.GetValueOrDefault(_mixPart) ?? "nothing"} (their own)",
+            { SnapshotPath: null } => "Now: nothing",
+            { SnapshotPath: { } path } when _mixPart == RaceConversionParts.Outfit => $"Now: everything from {Path.GetFileName(path)}",
+            { SnapshotPath: { } path } => $"Now: {GetLabSource(path)?.Pieces.GetValueOrDefault(_mixPart)} from {Path.GetFileName(path)}"
+        };
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextDisabled(AlbumUi.Shorten(text, ImGui.GetContentRegionAvail().X - buttonWidth));
+        if (viewerParts.Length == 0)
+            return;
+
+        var isHidden = viewerParts.All(_hiddenParts.Contains);
+        ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight());
+        if (!AlbumUi.IconButton(isHidden ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye, isHidden
+                    ? "Hidden in the picture, but still part of the outfit. Click to show it."
+                    : "Hide it in the picture. It stays part of the outfit."))
+            return;
+
+        if (isHidden)
+            _hiddenParts.ExceptWith(viewerParts);
+        else
+            _hiddenParts.UnionWith(viewerParts);
+        _partsChanged = true;
+    }
+
+    private void DrawMixPhotos(Snapshot character, OutfitLabSource? own)
+    {
+        var part = _mixPart;
+        var isOutfit = part == RaceConversionParts.Outfit;
+        var choice = GetLabChoice(part);
+        var offers = GetLabOffers(part).Where(IsFoundInMix).ToList();
+        // Their own piece and nothing are not what someone searches for.
+        var extraCount = _mixFilter.Length > 0 ? 0 : CanBeEmpty(part) ? 2 : 1;
+        if (offers.Count + extraCount == 0)
+        {
+            AlbumUi.DrawMessage("Nothing has this name.");
+            return;
+        }
+
+        var noteHeight = isOutfit ? 0f : ImGui.GetTextLineHeight();
+        AlbumUi.DrawPhotoPages("MixPhotos", offers.Count + extraCount, ref _mixPhotoPage, noteHeight, (index, size) =>
+        {
+            if (index == 0 && extraCount > 0)
+            {
+                var hasOwn = choice == null && (!isOutfit || _labChoices.Count == 0);
+                if (AlbumUi.Photo("##Own", OwnPieceName, _mainWindow.PreviewCache.Get(character.FullName), size, hasOwn,
+                        note: isOutfit ? string.Empty : own?.Pieces.GetValueOrDefault(part) ?? "Nothing"))
+                    SetLabPart(part, null, true);
+                return;
+            }
+
+            if (index < extraCount)
+            {
+                if (AlbumUi.Photo("##Nothing", NoPieceName, null, size, choice is { SnapshotPath: null }, note: isOutfit ? string.Empty : " "))
+                    SetLabPart(part, null, false);
+                return;
+            }
+
+            var offer = offers[index - extraCount];
+            var isSelected = string.Equals(choice?.SnapshotPath, offer.Path, StringComparison.OrdinalIgnoreCase);
+            if (AlbumUi.Photo(offer.Path, offer.Name, _mainWindow.PreviewCache.Get(offer.Path), size, isSelected,
+                    note: isOutfit ? string.Empty : offer.Pieces.GetValueOrDefault(part) ?? string.Empty))
+                SetLabPart(part, offer.Path, false);
+            if (!ImGui.IsItemHovered())
+                return;
+
+            var mod = isOutfit ? null : offer.Mods.GetValueOrDefault(part);
+            var details = string.Join('\n', new[] { GetRaceNote(offer).Trim(), mod == null ? string.Empty : $"Mod: {mod}" }
+                .Where(text => text.Length > 0));
+            if (details.Length > 0)
+                Im.Tooltip.OnHover(details);
+        });
+    }
+
+    /// <summary> The right page of the outfit lab: the character with the new outfit. </summary>
+    internal void DrawMixResultPage()
+    {
+        if (_labCharacter is not { } character)
+            return;
+
+        var spacing = ImGui.GetStyle().ItemSpacing;
+        var inGpose = PluginUtil.IsInGpose();
+        var saveHeight = 42f * ImGuiHelpers.GlobalScale;
+        var footer = ImGui.GetFrameHeightWithSpacing() * (inGpose ? 3f : 2f) + saveHeight + spacing.Y;
+        using (var picture = ImRaii.Child("MixPicture", new Vector2(0f, -footer), false,
+                   ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
+        {
+            if (picture)
+            {
+                DrawClipping(character);
+                UpdatePose();
+                UpdateBackground();
+                // An error of the outfit is shown below the picture.
+                if (_isLoading || _isUpdatingParts || _labError == null)
+                    DrawStatus();
+                DrawView();
+            }
+        }
+
+        DrawMixViewButtons();
+        // The buttons below would not fit if this took more than one line.
+        if (_labError is { } error)
+        {
+            ImGui.TextUnformatted(AlbumUi.Shorten(error, ImGui.GetContentRegionAvail().X));
+            Im.Tooltip.OnHover(error);
+        }
+        else
+        {
+            DrawLabStatus();
+        }
+
+        if (_labName.Length == 0)
+            _labName = GetFreeLabName(character.Name);
+        const string saveText = "Save as new look";
+        var saveWidth = AlbumUi.GetButtonWidth(saveText, FontAwesomeIcon.Check);
+        var start = ImGui.GetCursorPos();
+        ImGui.SetCursorPosY(start.Y + (saveHeight - ImGui.GetFrameHeight()) / 2f);
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - saveWidth - spacing.X);
+        Im.Input.Text("##MixName", ref _labName);
+        Im.Tooltip.OnHover("The name of the new look."u8);
+
+        var problem = GetLabProblem();
+        var saveProblem = problem ?? _mainWindow.GetNewSnapshotNameProblem(_labName);
+        ImGui.SetCursorPos(new Vector2(ImGui.GetContentRegionMax().X - saveWidth, start.Y));
+        if (AlbumUi.Button(saveText, FontAwesomeIcon.Check, saveProblem ?? "Add this look to your album. The other looks stay as they are.",
+                new Vector2(saveWidth, saveHeight), AlbumButton.Primary, saveProblem != null))
+            SaveLab(ShownLabLook!, _labName.Trim(), "Outfit lab");
+
+        if (!inGpose)
+            return;
+
+        var spawnProblem = problem ?? GetSpawnProblem();
+        if (AlbumUi.Button("Spawn in GPose", FontAwesomeIcon.UserPlus,
+                spawnProblem ?? "Spawn a new actor with Brio that wears this, without saving it.",
+                new Vector2(ImGui.GetContentRegionAvail().X, 0f), disabled: spawnProblem != null))
+            SpawnLab(ShownLabLook!);
+    }
+
+    private string GetFreeLabName(string characterName)
+    {
+        var name = $"{characterName} outfit";
+        var result = name;
+        for (var i = 2; _mainWindow.GetNewSnapshotNameProblem(result) != null && i < 1000; ++i)
+            result = $"{name} {i}";
+        return result;
+    }
+
+    private void DrawMixViewButtons()
+    {
+        var spacing = ImGui.GetStyle().ItemSpacing.X;
+        var width = new Vector2((ImGui.GetContentRegionAvail().X - spacing * 4f) / 5f, 0f);
+        if (AlbumUi.Button("Body", FontAwesomeIcon.Male, "Show the whole body", width, disabled: _bounds == null) && _bounds is { } bounds)
+            Focus(bounds);
+        ImGui.SameLine();
+        if (AlbumUi.Button("Face", FontAwesomeIcon.Smile, "Look at the face", width, disabled: _posedFace == null) && _posedFace is { } face)
+        {
+            Focus(face);
+            Turn(FaceYaw);
+        }
+
+        ImGui.SameLine();
+        if (AlbumUi.Button("Pose", FontAwesomeIcon.Play, "Choose a pose or an animation", width))
+            ImGui.OpenPopup(PosePopupId);
+        ImGui.SetNextWindowSize(new Vector2(460f * ImGuiHelpers.GlobalScale, 0f));
+        using (var popup = ImRaii.Popup(PosePopupId))
+        {
+            if (popup)
+                DrawPoseRow();
+        }
+
+        ImGui.SameLine();
+        if (AlbumUi.Button("Place", FontAwesomeIcon.Image, "Choose what is behind the character", width))
+            OpenBackgroundPopup();
+        DrawBackgroundPopup();
+        ImGui.SameLine();
+        if (AlbumUi.Button("Fix", FontAwesomeIcon.Magic, _isClippingOpen
+                    ? "Hide the clipping fixer."
+                    : "Fix clipping: find skin that comes through the gear in different poses, and reshape the gear.", width,
+                _isClippingOpen ? AlbumButton.Primary : AlbumButton.Normal))
+            _isClippingOpen ^= true;
+    }
+}

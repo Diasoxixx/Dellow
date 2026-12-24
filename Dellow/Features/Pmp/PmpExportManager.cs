@@ -4,6 +4,7 @@ using Dellow.Common;
 using Dellow.Features.Pmp.Models;
 using Dellow.Features.Packaging;
 using Dellow.Features.Pmp.ChangedItems;
+using Dellow.Services.MaterialFixes;
 using Dellow.Services.RaceConversion;
 using Newtonsoft.Json.Linq;
 using Penumbra.GameData.Enums;
@@ -79,6 +80,9 @@ public class PmpExportManager : IPmpExportManager
             var effectiveFileMap = resolvedFileMap
                 .Where(kvp => !resolvedFileSwaps.ContainsKey(kvp.Key))
                 .ToDictionary(kvp => kvp.Key, kvp => kvp.Value, StringComparer.OrdinalIgnoreCase);
+            // Files that were picked already have the ones that belong to them.
+            if (fileMapOverride == null)
+                MaterialFixStore.Apply(paths, effectiveFileMap, resolvedFileSwaps);
 
             var excludedPaths = FileMapUtil.ResolveFileMap(snapshotInfo, fileMapId ?? snapshotInfo.CurrentFileMapId).Keys
                 .Concat(FileMapUtil.ResolveFileSwaps(snapshotInfo, fileMapId ?? snapshotInfo.CurrentFileMapId).Keys)

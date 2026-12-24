@@ -1,3 +1,4 @@
+using Dalamud.Interface.Textures.TextureWraps;
 using Dellow.Services.ModelViewer;
 using Dellow.Services.OutfitLab;
 using Dellow.Services.RaceConversion;
@@ -48,10 +49,10 @@ public sealed partial class ModelViewerWindow
     private bool _isSavingLab;
     private string? _labSpawnFolder;
 
-    private void OpenLab(Snapshot character)
+    private void OpenLab(Snapshot character, List<OutfitLabChoice>? choices = null)
     {
         _labCharacter = character;
-        _labChoices = [];
+        _labChoices = choices ?? [];
         _labWidthChange += LabPanelWidth;
         _labName = string.Empty;
         ReadLabSources();
@@ -73,6 +74,7 @@ public sealed partial class ModelViewerWindow
 
     private void ForgetLab()
     {
+        DiscardLabPhoto();
         _labCharacter = null;
         _labChoices = [];
         _labSources = [];
@@ -88,8 +90,8 @@ public sealed partial class ModelViewerWindow
     {
         var isOpen = _labCharacter != null;
         if (UiHelpers.ButtonEx(isOpen ? "Close outfit lab" : "Outfit lab", isOpen
-                ? "Go back to the snapshot. An outfit that you did not save is lost."
-                : "Build a new look on this character from pieces of all your snapshots.", default))
+                ? "Go back to the look. An outfit that you did not save is lost."
+                : "Build a new look on this character from pieces of all your looks.", default))
         {
             if (isOpen)
                 CloseLab();
@@ -164,7 +166,7 @@ public sealed partial class ModelViewerWindow
                 Im.Tooltip.OnHover("Turn it on with the Parts button to see it. It is still part of the outfit.");
         }
 
-        if (UiHelpers.IconButton(FontAwesomeIcon.ChevronLeft, "Previous snapshot", disabled: offers.Count == 0))
+        if (UiHelpers.IconButton(FontAwesomeIcon.ChevronLeft, "Previous look", disabled: offers.Count == 0))
             StepLabPart(part, offers, choice, -1);
         ImGui.SameLine(0f, ImGui.GetStyle().ItemInnerSpacing.X);
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - buttonWidth);
@@ -176,7 +178,7 @@ public sealed partial class ModelViewerWindow
             : source?.Pieces.GetValueOrDefault(part) ?? Path.GetFileName(choice.SnapshotPath);
         DrawLabCombo(part, preview, choice, offers);
         ImGui.SameLine(0f, ImGui.GetStyle().ItemInnerSpacing.X);
-        if (UiHelpers.IconButton(FontAwesomeIcon.ChevronRight, "Next snapshot", disabled: offers.Count == 0))
+        if (UiHelpers.IconButton(FontAwesomeIcon.ChevronRight, "Next look", disabled: offers.Count == 0))
             StepLabPart(part, offers, choice, 1);
     }
 
@@ -201,7 +203,7 @@ public sealed partial class ModelViewerWindow
         var own = GetLabSource(_labCharacter!.FullName)?.Pieces.GetValueOrDefault(part);
         Im.Tooltip.OnHover(choice switch
         {
-            null when part == RaceConversionParts.Outfit => "Takes all gear, accessories and weapons from one snapshot.",
+            null when part == RaceConversionParts.Outfit => "Takes all gear, accessories and weapons from one look.",
             null => own ?? "The character has nothing here.",
             { SnapshotPath: { } path } => $"{preview}\nFrom {Path.GetFileName(path)}{GetRaceNote(GetLabSource(path))}",
             _ => "Nothing is worn here."
@@ -218,7 +220,7 @@ public sealed partial class ModelViewerWindow
 
         var scale = ImGuiHelpers.GlobalScale;
         ImGui.SetNextItemWidth(360f * scale);
-        ImGui.InputTextWithHint("##Filter", "Search for a piece or a snapshot...", ref _labFilter, 64);
+        ImGui.InputTextWithHint("##Filter", "Search for a piece or a look...", ref _labFilter, 64);
         using var list = ImRaii.Child("##Offers", new Vector2(360f, 320f) * scale, false);
         if (!list)
             return;
@@ -272,7 +274,7 @@ public sealed partial class ModelViewerWindow
     private void DrawLabStatus()
     {
         if (_isReadingLabSources)
-            UiHelpers.DrawLoadingText("Looking through your snapshots...");
+            UiHelpers.DrawLoadingText("Looking through your looks...");
         else if (_labError != null)
             ImGui.TextWrapped(_labError);
         else if (_labLook is { Problems.Count: > 0 } look)
@@ -284,19 +286,14 @@ public sealed partial class ModelViewerWindow
                 Im.Tooltip.OnHover(string.Join('\n', look.Problems));
         }
         else
-            ImGui.TextDisabled("Your snapshots are not changed.");
+            ImGui.TextDisabled(_labPhoto != null ? "Your photo is added when you save." : "Your saved looks are not changed.");
     }
 
     private void DrawLabActions()
     {
-        var problem = _labChoices.Count == 0 ? "Pick at least one piece first."
-            : _labError != null ? "The outfit could not be put together."
-            : _labLook == null || _labChanged || _isLoading || _isUpdatingParts ? "The outfit is still being put together."
-            : _isSavingLab ? "The outfit is being saved..."
-            : _isChoosingClipping ? "The gear is being changed..."
-            : null;
+        var problem = GetLabProblem();
         var width = new Vector2(ImGui.GetContentRegionAvail().X, 0f);
-        if (UiHelpers.ButtonEx("Save as new snapshot...", problem ?? "Keep this look in your list.", width, problem != null))
+        if (UiHelpers.ButtonEx("Save as new look...", problem ?? "Keep this look in your list.", width, problem != null))
         {
             if (_labName.Length == 0)
                 _labName = $"{_labCharacter!.Name} outfit";
@@ -311,10 +308,18 @@ public sealed partial class ModelViewerWindow
             SpawnLab(ShownLabLook!);
     }
 
+    private string? GetLabProblem()
+        => _labChoices.Count == 0 ? "Pick at least one piece first."
+            : _labError != null ? "The outfit could not be put together."
+            : _labLook == null || _labChanged || _isLoading || _isUpdatingParts ? "The outfit is still being put together."
+            : _isSavingLab ? "The outfit is being saved..."
+            : _isChoosingClipping ? "The gear is being changed..."
+            : null;
+
     private string? GetSpawnProblem()
         => !PluginUtil.IsInGpose() ? "Enter GPose first."
             : !_dellow.IpcManager.CanSpawnBrioActors() ? "Brio is not loaded, or it is too old to spawn actors for Dellow."
-            : _mainWindow.IsLoadingSnapshot ? "Another snapshot is being loaded..."
+            : _mainWindow.IsLoadingSnapshot ? "Another look is being loaded..."
             : null;
 
     /// <param name="source"> What made the look, for the description of the snapshot. </param>
@@ -324,11 +329,11 @@ public sealed partial class ModelViewerWindow
         if (!popup)
             return;
 
-        Im.Text("Name of the new snapshot"u8);
+        Im.Text("Name of the new look"u8);
         ImGui.SetNextItemWidth(280f * ImGuiHelpers.GlobalScale);
         Im.Input.Text("##LabName", ref _labName);
         problem ??= _mainWindow.GetNewSnapshotNameProblem(_labName);
-        if (!UiHelpers.ButtonEx("Save", problem ?? "Create the new snapshot.", new Vector2(120f * ImGuiHelpers.GlobalScale, 0f), problem != null))
+        if (!UiHelpers.ButtonEx("Save", problem ?? "Create the new look.", new Vector2(120f * ImGuiHelpers.GlobalScale, 0f), problem != null))
             return;
 
         SaveLab(look!, _labName.Trim(), source);
@@ -339,13 +344,18 @@ public sealed partial class ModelViewerWindow
     {
         var workingDirectory = _dellow.Configuration.WorkingDirectory;
         _isSavingLab = true;
-        _dellow.ExecuteTrackedTask("Saving the outfit", task =>
+        var photo = _labPhoto;
+        _labPhoto = null;
+        _dellow.ExecuteTrackedTask("Saving the outfit", async task =>
         {
             try
             {
                 SnapshotMixResult result;
                 using (_dellow.SnapshotFileService.BlockChanges())
                     result = OutfitLabComposer.Save(look, workingDirectory, name, task.Report, source);
+                if (photo != null)
+                    await SaveLabPhotoAsync(result.SnapshotPath, photo).ConfigureAwait(false);
+                photo = null;
                 if (result.MissingFileCount > 0)
                     Notify.Warning($"Created '{name}', but {result.MissingFileCount} mod file(s) were already missing from the originals.");
                 else
@@ -360,11 +370,24 @@ public sealed partial class ModelViewerWindow
             }
             finally
             {
+                if (photo != null)
+                    SnapshotPreviewService.Discard(photo);
                 _dellow.QueueAction(() => _isSavingLab = false);
             }
-
-            return Task.CompletedTask;
         });
+    }
+
+    private static async Task SaveLabPhotoAsync(string snapshotPath, Task<IDalamudTextureWrap> photo)
+    {
+        try
+        {
+            await SnapshotPreviewService.SaveAsync(snapshotPath, photo).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Error($"[Outfit lab] Could not save the photo of '{snapshotPath}': {ex}");
+            Notify.Warning($"The look was saved, but its photo was not.\n{ex.Message}");
+        }
     }
 
     /// <summary>
@@ -504,6 +527,8 @@ public sealed partial class ModelViewerWindow
 
     private void ChangeLab(List<OutfitLabChoice> choices)
     {
+        // It shows the outfit before the change.
+        DiscardLabPhoto();
         _labChoices = choices;
         _labChanged = true;
     }
@@ -536,11 +561,12 @@ public sealed partial class ModelViewerWindow
         var version = ++_version;
         var entry = _chosenLook;
         var choices = _labChoices.ToArray();
+        var bodies = CreateBodyLibrary(character.FullName);
         _dellow.ExecuteBackgroundTask(async () =>
         {
             try
             {
-                var (reader, look) = await OpenLabReaderAsync(character.FullName, entry, choices).ConfigureAwait(false);
+                var (reader, look) = await OpenLabReaderAsync(character.FullName, entry, choices, bodies).ConfigureAwait(false);
                 Finish(version, () =>
                 {
                     _labError = null;
@@ -567,12 +593,12 @@ public sealed partial class ModelViewerWindow
     }
 
     private async Task<(SnapshotModelReader Reader, OutfitLabLook Look)> OpenLabReaderAsync(string characterPath,
-        GlamourerHistoryEntry? entry, IReadOnlyList<OutfitLabChoice> choices)
+        GlamourerHistoryEntry? entry, IReadOnlyList<OutfitLabChoice> choices, BodyLibrary bodies)
     {
         var (looks, shownLook) = await SnapshotModelReader.ReadLooksAsync(characterPath, entry).ConfigureAwait(false);
         var look = await _labComposer.ComposeAsync(characterPath, shownLook, choices).ConfigureAwait(false);
-        var reader = await SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), _changedItemService, look.Look, looks, shownLook)
-            .ConfigureAwait(false);
+        var reader = await SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), _changedItemService, look.Look, looks, shownLook,
+                bodies).ConfigureAwait(false);
         return (reader, look);
     }
 

@@ -159,9 +159,8 @@ internal sealed partial class CharacterAppearance
 
         // Mods may use the materials of another race or number.
         var match = MaterialNameRegex().Match(name);
-        var own = match.Success ? GetOwnPaths(match, name) : [];
         // Shorter names cannot be translated from one race to another.
-        var paths = match.Success ? GetMaterialPaths(model, $"/{name}").Concat(own) : own;
+        var paths = match.Success ? GetMaterialPaths(model, match, name) : [];
         return FindSecondClanMaterial(model, match, name, paths)
                ?? (model.IsTail ? null : paths.Concat(GetRenamedPaths(model, match, name)).FirstOrDefault(_files.IsModded))
                ?? paths.FirstOrDefault(_files.Exists)
@@ -171,22 +170,40 @@ internal sealed partial class CharacterAppearance
                       && path.EndsWith($"/{name}", StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary> Where the game looks for a material of the character. </summary>
+    public IEnumerable<string> GetMaterialPaths(CharacterModel model, string name)
+    {
+        name = GamePathUtil.Normalize(name);
+        var match = MaterialNameRegex().Match(name);
+        return match.Success
+            ? GetMaterialPaths(model, match, name).Concat(GetRenamedPaths(model, match, name)).Concat(GetSecondClanPaths(model, match, name))
+            : [];
+    }
+
     /// <summary>
     /// The second clan of a race can share the model of a face with the first one, but the game then looks for its materials
     /// at the number plus 100. Some of them can still be the ones of the first clan.
     /// </summary>
     private string? FindSecondClanMaterial(CharacterModel model, Match match, string name, IEnumerable<string> others)
     {
+        var paths = GetSecondClanPaths(model, match, name);
+        if (paths.Length == 0)
+            return null;
+
+        // What a mod has for either of the two was loaded by the game, so it was in use.
+        return paths.Concat(others).FirstOrDefault(_files.IsModded) ?? paths.FirstOrDefault(_files.Exists);
+    }
+
+    private string[] GetSecondClanPaths(CharacterModel model, Match match, string name)
+    {
         // Every second clan has an even number.
         if ((byte)_clan % 2 != 0 || model.Slot is not (HumanSlot.Face or HumanSlot.Ear) || !match.Success
             || match.Groups["slot"] is not { Value: "f" or "F" or "z" or "Z" } slot
             || ushort.Parse(match.Groups["id"].Value, CultureInfo.InvariantCulture) is var id && id > SecondClanOffset)
-            return null;
+            return [];
 
         var ownName = $"{name[..(slot.Index + 1)]}{id + SecondClanOffset:D4}{name[(slot.Index + 5)..]}";
-        var paths = GetOwnPaths(MaterialNameRegex().Match(ownName), ownName);
-        // What a mod has for either of the two was loaded by the game, so it was in use.
-        return paths.Concat(others).FirstOrDefault(_files.IsModded) ?? paths.FirstOrDefault(_files.Exists);
+        return GetOwnPaths(MaterialNameRegex().Match(ownName), ownName);
     }
 
     /// <summary> Whether an attribute is for a facial feature that the character does not have. </summary>
@@ -267,7 +284,10 @@ internal sealed partial class CharacterAppearance
         return ids;
     }
 
-    private IEnumerable<string> GetMaterialPaths(CharacterModel model, string fileName)
+    private IEnumerable<string> GetMaterialPaths(CharacterModel model, Match name, string fileName)
+        => GetMaterialPathsOfModel(model, $"/{fileName}").Concat(GetOwnPaths(name, fileName));
+
+    private IEnumerable<string> GetMaterialPathsOfModel(CharacterModel model, string fileName)
     {
         if (model.IsTail)
         {
@@ -358,7 +378,10 @@ internal sealed partial class CharacterAppearance
             RightEye = Get("RightEye", rightEye),
             LeftEye = Get("LeftEye", leftEye),
             Lips = GetToned("LipDiffuse", shared?.Lips, CustomizeIndex.LipColor, GetValue(CustomizeIndex.Lipstick) != 0),
-            FacePaint = GetToned("DecalColor", shared?.FacePaint, CustomizeIndex.FacePaintColor, true)
+            FacePaint = GetToned("DecalColor", shared?.FacePaint, CustomizeIndex.FacePaintColor, true),
+            LimbalRings = Vector2.Clamp(
+                new Vector2(ReadPercentage("RightLimbalIntensity") ?? 0f, ReadPercentage("LeftLimbalIntensity") ?? 0f),
+                Vector2.Zero, Vector2.One)
         };
 
         Vector3? Pick(Vector3[]? colors, CustomizeIndex index)
@@ -419,6 +442,13 @@ internal sealed partial class CharacterAppearance
         color = Vector3.Max(color, Vector3.Zero);
         return isLinear ? color : color * color;
     }
+
+    /// <summary> How much the muscles of the skin show. This is one unless the look changes it. </summary>
+    public float MuscleTone
+        => Math.Clamp(ReadPercentage("MuscleTone") ?? 1f, -3f, 3f);
+
+    private float? ReadPercentage(string name)
+        => _parameters?[name] is JObject value && IsSet(value["Apply"]) ? ReadNumber(value["Percentage"]) : null;
 
     private static Vector3? ReadColor(JObject value)
         => ReadNumber(value["Red"]) is { } red && ReadNumber(value["Green"]) is { } green && ReadNumber(value["Blue"]) is { } blue

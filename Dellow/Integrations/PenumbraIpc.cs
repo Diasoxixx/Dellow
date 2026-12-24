@@ -111,6 +111,22 @@ public sealed class PenumbraIpc : IpcSubscriber
         return GetTemporaryCollectionName(objIdx) != null;
     }
 
+    public Guid? GetCollectionId(int objIdx)
+    {
+        if (!IsReady()) return null;
+
+        try
+        {
+            var (valid, _, effectiveCollection) = _getCollectionForObject.Invoke(objIdx);
+            return valid ? effectiveCollection.Id : null;
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Debug($"[Penumbra] Failed to get the collection of object index {objIdx}: {ex.Message}");
+            return null;
+        }
+    }
+
     public string? GetTemporaryCollectionName(int objIdx)
     {
         if (!IsReady()) return null;
@@ -210,7 +226,9 @@ public sealed class PenumbraIpc : IpcSubscriber
                 return false;
             }
 
-            var assign = _assignTempCollection.Invoke(collection, idx.Value);
+            var assign = PenumbraWindowCollections.IsWindowCharacter(idx.Value)
+                ? AssignToWindowCharacter(collection, idx.Value)
+                : _assignTempCollection.Invoke(collection, idx.Value);
             PluginLog.Verbose("Assigned temp collection: " + assign);
             if (assign != PenumbraApiEc.Success)
             {
@@ -229,6 +247,22 @@ public sealed class PenumbraIpc : IpcSubscriber
             PluginLog.Error($"Failed to apply Penumbra temporary collection: {ex}");
             return false;
         }
+    }
+
+    private PenumbraApiEc AssignToWindowCharacter(Guid collectionId, int objectIndex)
+    {
+        if (!TryGetCollectionManager(out var manager, out _) || manager?.GetFoP("Temp") is not { } temporaryCollections
+                                                             || !TryInvokeCollectionById(temporaryCollections, "CollectionById",
+                                                                 collectionId, out var collection))
+            return PenumbraApiEc.CollectionMissing;
+
+        if (!PenumbraWindowCollections.Assign(temporaryCollections, collection!, objectIndex))
+            return PenumbraApiEc.UnknownError;
+
+        // Penumbra remembers the collection of each character until it is told that some collection is new.
+        if (_createTempCollection.Invoke("Dellow", "Dellow 3D viewer", out var newCollection) == PenumbraApiEc.Success)
+            TryDeleteCollection(newCollection, out _);
+        return PenumbraApiEc.Success;
     }
 
     private bool TryDeleteCollection(Guid collection, out PenumbraApiEc result)

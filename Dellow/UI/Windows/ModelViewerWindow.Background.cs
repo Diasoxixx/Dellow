@@ -35,13 +35,16 @@ public sealed partial class ModelViewerWindow
     private void DrawBackgroundButton()
     {
         if (UiHelpers.IconButton(FontAwesomeIcon.Image, "Choose what is behind the model"))
-        {
-            _backgroundFilter = string.Empty;
-            ReadBackgrounds();
-            ImGui.OpenPopup(BackgroundPopupId);
-        }
+            OpenBackgroundPopup();
 
         DrawBackgroundPopup();
+    }
+
+    private void OpenBackgroundPopup()
+    {
+        _backgroundFilter = string.Empty;
+        ReadBackgrounds();
+        ImGui.OpenPopup(BackgroundPopupId);
     }
 
     private void DrawBackgroundPopup()

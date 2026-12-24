@@ -1,5 +1,7 @@
+using Dellow.Services.GameView;
 using System.Collections.Concurrent;
 using System.Reflection;
+using System.Runtime.Loader;
 using System.Threading;
 using Dalamud.Game.Command;
 using Dalamud.Interface.ImGuiFileDialog;
@@ -30,6 +32,7 @@ public sealed partial class Dellow : IDalamudPlugin
     public Dellow(IDalamudPluginInterface pluginInterface)
     {
         ECommonsMain.Init(pluginInterface, this, Module.DalamudReflector);
+        LoadOwnLibraries(pluginInterface);
 
         Log = new Luna.MainLogger(Name);
         _imSharpContext = new Luna.ImSharpDalamudContext(
@@ -74,6 +77,7 @@ public sealed partial class Dellow : IDalamudPlugin
         RunInitialSnapshotMigration();
         RunStorageCleanup();
 
+        DellowTheme.LoadFonts();
         ConfigWindow = new ConfigWindow(this, Configuration, ActiveSnapshotManager, IpcManager);
         MainWindow = new MainWindow(this, ActorService, ActiveSnapshotManager, McdfManager, PcpManager, PmpManager,
             SnapshotChangedItemService, SnapshotApplicationService, SnapshotFileService, SnapshotIndexService,
@@ -87,6 +91,9 @@ public sealed partial class Dellow : IDalamudPlugin
         WindowSystem.AddWindow(MainWindow);
         WindowSystem.AddWindow(SceneWindow);
         ModelViewerWindow = new ModelViewerWindow(this, MainWindow, SnapshotChangedItemService);
+        // They are still changed if the game went down while it drew in the viewer.
+        if (Configuration.ChangedGameSettings.Count > 0)
+            Svc.Framework.RunOnTick(() => new GameViewSettings(Configuration).Update(false), TimeSpan.FromSeconds(5));
         WindowSystem.AddWindow(ModelViewerWindow);
 
         Svc.Commands.AddHandler(
@@ -103,6 +110,34 @@ public sealed partial class Dellow : IDalamudPlugin
         Svc.PluginInterface.UiBuilder.DisableGposeUiHide = true;
         Svc.PluginInterface.UiBuilder.OpenMainUi += ToggleMainUI;
         Svc.ClientState.Logout += OnLogout;
+    }
+
+    /// <summary>
+    /// The libraries would only be loaded when they are used for the first time. By then, the folder of a test version can
+    /// already be moved or have a newer version in it.
+    /// </summary>
+    private static void LoadOwnLibraries(IDalamudPluginInterface pluginInterface)
+    {
+        try
+        {
+            if (AssemblyLoadContext.GetLoadContext(typeof(Dellow).Assembly) is not { } context
+                || pluginInterface.AssemblyLocation.DirectoryName is not { } folder)
+                return;
+
+            foreach (var file in Directory.EnumerateFiles(folder, "*.dll"))
+                try
+                {
+                    context.LoadFromAssemblyName(new AssemblyName(Path.GetFileNameWithoutExtension(file)));
+                }
+                catch (Exception ex)
+                {
+                    PluginLog.Verbose($"Could not load {Path.GetFileName(file)} early: {ex.Message}");
+                }
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"Could not load the libraries early: {ex}");
+        }
     }
 
     public string Name => "Dellow";
@@ -160,6 +195,7 @@ public sealed partial class Dellow : IDalamudPlugin
         Svc.Commands.RemoveHandler(ShortCommandName);
         ModelViewerWindow.Dispose();
         MainWindow.Dispose();
+        DellowTheme.Dispose();
         ConfigWindow.Dispose();
         GPoseService.Dispose();
         (SnapshotChangedItemService as IDisposable)?.Dispose();

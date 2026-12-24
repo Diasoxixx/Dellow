@@ -71,6 +71,8 @@ public sealed unsafe partial class ModelRenderer
         public ComPtr<ID3D11SamplerState> PictureSampler;
         public ComPtr<ID3D11RasterizerState> MirroredOneSided;
         public ComPtr<ID3D11RasterizerState> MirroredTwoSided;
+        // Leaves out what is not in the scissor rectangle.
+        public ComPtr<ID3D11RasterizerState> PartOnly;
         public ComPtr<ID3D11DepthStencilState> NoDepth;
         public ComPtr<ID3D11BlendState> CutOutBlend;
         public ComPtr<ID3D11Buffer> Constants;
@@ -89,19 +91,25 @@ public sealed unsafe partial class ModelRenderer
             Constants.Dispose();
             CutOutBlend.Dispose();
             NoDepth.Dispose();
+            PartOnly.Dispose();
             MirroredTwoSided.Dispose();
             MirroredOneSided.Dispose();
             PictureSampler.Dispose();
-            PlaceLayout.Dispose();
-            PlaceShadowShader.Dispose();
-            PlaceShadowVertexShader.Dispose();
-            PlaceShader.Dispose();
-            PlaceVertexShader.Dispose();
-            SkyShader.Dispose();
-            CopyShader.Dispose();
-            PictureShader.Dispose();
-            ColorsShader.Dispose();
-            ScreenShader.Dispose();
+            DisposeShaders();
+        }
+
+        public void DisposeShaders()
+        {
+            Release(ref PlaceLayout);
+            Release(ref PlaceShadowShader);
+            Release(ref PlaceShadowVertexShader);
+            Release(ref PlaceShader);
+            Release(ref PlaceVertexShader);
+            Release(ref SkyShader);
+            Release(ref CopyShader);
+            Release(ref PictureShader);
+            Release(ref ColorsShader);
+            Release(ref ScreenShader);
         }
     }
 
@@ -355,9 +363,7 @@ public sealed unsafe partial class ModelRenderer
         }
 
         context->UpdateSubresource((ID3D11Resource*)Own.Background.Constants.Get(), 0, null, &constants, 0, 0);
-        context->VSSetConstantBuffers(2, 1, Own.Background.Constants.GetAddressOf());
-        context->PSSetConstantBuffers(2, 1, Own.Background.Constants.GetAddressOf());
-        context->PSSetSamplers(3, 1, Own.Background.PictureSampler.GetAddressOf());
+        SetBackgroundConstants(context);
         if (_isSoftPictureNew && BackgroundBlur > 0f)
             DrawSoftPicture(context);
         if (!IsPlace)
@@ -372,6 +378,13 @@ public sealed unsafe partial class ModelRenderer
 
         SetViewPlanes(constants.PlaceTurn * view.ViewProjection);
         _placeCamera = Vector3.TransformNormal(camera.Position, Matrix4x4.CreateRotationY(-BackgroundTurn));
+    }
+
+    private void SetBackgroundConstants(ID3D11DeviceContext* context)
+    {
+        context->VSSetConstantBuffers(2, 1, Own.Background.Constants.GetAddressOf());
+        context->PSSetConstantBuffers(2, 1, Own.Background.Constants.GetAddressOf());
+        context->PSSetSamplers(3, 1, Own.Background.PictureSampler.GetAddressOf());
     }
 
     private void DrawSoftPicture(ID3D11DeviceContext* context)
@@ -530,10 +543,11 @@ public sealed unsafe partial class ModelRenderer
         return !(sphere.W < Vector3.Distance(sphere.AsVector3(), _placeCamera) * MinimumPlaceSize);
     }
 
-    private void CreateBackgroundResources()
+    private void CreateBackgroundShaders()
     {
         ref var own = ref Own.Background;
-        var source = Encoding.UTF8.GetBytes(ReadSource("ModelViewer.hlsl") + '\n' + ReadSource("Scenery.hlsl"));
+        own.DisposeShaders();
+        var source = GetSource("ModelViewer.hlsl", "Scenery.hlsl");
         var device = Own.Device.Get();
         CreateVertexShader(source, "ScreenVertexMain", ref own.ScreenShader);
         CreatePixelShader(source, "ColorsMain", ref own.ColorsShader);
@@ -572,7 +586,12 @@ public sealed unsafe partial class ModelRenderer
             Check(device->CreateInputLayout(elements, 9, vertex->GetBufferPointer(), vertex->GetBufferSize(),
                 own.PlaceLayout.GetAddressOf()));
         }
+    }
 
+    private void CreateBackgroundResources()
+    {
+        ref var own = ref Own.Background;
+        var device = Own.Device.Get();
         var sampler = D3D11_SAMPLER_DESC.DEFAULT;
         sampler.Filter = D3D11_FILTER.D3D11_FILTER_MIN_MAG_MIP_LINEAR;
         Check(device->CreateSamplerState(&sampler, own.PictureSampler.GetAddressOf()));
@@ -583,6 +602,8 @@ public sealed unsafe partial class ModelRenderer
         Check(device->CreateRasterizerState(&rasterizer, own.MirroredOneSided.GetAddressOf()));
         rasterizer.CullMode = D3D11_CULL_MODE.D3D11_CULL_NONE;
         Check(device->CreateRasterizerState(&rasterizer, own.MirroredTwoSided.GetAddressOf()));
+        rasterizer.ScissorEnable = true;
+        Check(device->CreateRasterizerState(&rasterizer, own.PartOnly.GetAddressOf()));
 
         var depth = D3D11_DEPTH_STENCIL_DESC.DEFAULT;
         depth.DepthEnable = false;
@@ -591,6 +612,8 @@ public sealed unsafe partial class ModelRenderer
         // The edges of leaves cover only some of the samples of a pixel, which keeps them smooth.
         var blend = D3D11_BLEND_DESC.DEFAULT;
         blend.AlphaToCoverageEnable = true;
+        blend.IndependentBlendEnable = true;
+        blend.RenderTarget[1].RenderTargetWriteMask = 0;
         blend.RenderTarget[0].RenderTargetWriteMask = 7;
         Check(device->CreateBlendState(&blend, own.CutOutBlend.GetAddressOf()));
 

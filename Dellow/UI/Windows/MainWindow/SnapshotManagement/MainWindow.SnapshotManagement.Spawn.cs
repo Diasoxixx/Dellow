@@ -2,16 +2,16 @@ namespace Dellow.UI.Windows;
 
 public partial class MainWindow
 {
-    private void DrawSpawnButton(Snapshot snapshot)
+    private void DrawSpawnButton(Snapshot snapshot, Vector2 size)
     {
         var problem = !_ipcManager.CanSpawnBrioActors()
             ? "Brio is not loaded, or it is too old to spawn actors for Dellow."
             : _isSnapshotLoadInProgress
-                ? "Another snapshot is being loaded..."
+                ? "Another look is being loaded..."
                 : null;
-        if (UiHelpers.DrawStretchedIconButtonWithText(FontAwesomeIcon.UserPlus, "Spawn in GPose",
-                problem ?? $"Spawn a new actor with Brio and load the newest state of '{snapshot.Name}' onto it.",
-                problem != null))
+        if (AlbumUi.Button("Spawn in GPose", FontAwesomeIcon.UserPlus,
+                problem ?? $"Spawn a new actor with Brio and load the newest version of '{snapshot.Name}' onto it.",
+                size, disabled: problem != null))
             SpawnSnapshot(snapshot.FullName);
     }
 
@@ -22,7 +22,7 @@ public partial class MainWindow
     internal void SpawnSnapshot(string snapshotPath)
     {
         _isSnapshotLoadInProgress = true;
-        _dellow.ExecuteTrackedTask("Spawning snapshot", async _ =>
+        _dellow.ExecuteTrackedTask("Spawning look", async _ =>
         {
             try
             {
@@ -41,7 +41,7 @@ public partial class MainWindow
             }
             catch (Exception ex)
             {
-                Notify.Error($"Could not spawn the snapshot: {ex.Message}");
+                Notify.Error($"Could not spawn the look: {ex.Message}");
                 PluginLog.Error($"Failed to spawn snapshot '{snapshotPath}': {ex}");
             }
             finally

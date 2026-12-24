@@ -23,6 +23,7 @@ public sealed partial class ModelViewerWindow
     private bool _usesBodyShape = true;
     private WeaponPlace _weaponPlace = WeaponPlace.Carried;
     private float _speed = 1f;
+    private GazeKind _gaze;
     private string? _poseFolder;
     // Where a paused animation was, for the same one on the next snapshot.
     private float? _pausedTime;
@@ -55,7 +56,7 @@ public sealed partial class ModelViewerWindow
     {
         using var id = ImRaii.PushId("Pose");
         var spacing = ImGui.GetStyle().ItemSpacing.X;
-        var buttons = (ImGui.GetFrameHeight() + spacing) * 3f;
+        var buttons = (ImGui.GetFrameHeight() + spacing) * 4f;
         var width = Math.Max(ImGui.GetContentRegionAvail().X - buttons - spacing, 2f);
 
         ImGui.SetNextItemWidth(width * 0.55f);
@@ -76,22 +77,34 @@ public sealed partial class ModelViewerWindow
             animator!.IsPlaying = !isPlaying;
 
         ImGui.SameLine();
-        using (ImRaii.Disabled(!canPlay))
+        // The game keeps its own time.
+        if (_showsGamePicture)
+            duration = GameView.Duration;
+        var canMove = canPlay && duration > 0f;
+        using (ImRaii.Disabled(!canMove))
         {
             ImGui.SetNextItemWidth(width * 0.45f);
-            var time = canPlay ? Math.Clamp(animator!.Time, 0f, duration) : 0f;
-            if (ImGui.SliderFloat("##Time", ref time, 0f, canPlay ? duration : 1f, canPlay ? $"%.1f / {duration:F1} s" : "Still",
-                    ImGuiSliderFlags.AlwaysClamp) && canPlay)
+            var time = canMove ? Math.Clamp(_showsGamePicture ? GameView.Time : animator!.Time, 0f, duration) : 0f;
+            if (ImGui.SliderFloat("##Time", ref time, 0f, canMove ? duration : 1f, canMove ? $"%.1f / {duration:F1} s" : "Still",
+                    ImGuiSliderFlags.AlwaysClamp) && canMove)
             {
                 // Otherwise the picture would run away from the mouse.
                 animator!.IsPlaying = false;
-                animator.Time = time;
+                animator.Time = Math.Min(time, animator.Duration);
+                if (_showsGamePicture)
+                    GameView.Time = time;
                 _needsPose = true;
             }
         }
 
         ImGui.SameLine();
-        if (UiHelpers.IconButton(FontAwesomeIcon.Cog, "Speed, body shape and weapons"))
+        if (AlbumUi.IconButton(FontAwesomeIcon.Eye, _gaze == GazeKind.Natural
+                    ? "Head and eyes follow the camera, like \"Track Camera\" in group pose"
+                    : "Stop looking at the camera", _gaze == GazeKind.Natural ? AlbumButton.Normal : AlbumButton.Primary))
+            _gaze = _gaze == GazeKind.Natural ? GazeKind.HeadAndEyes : GazeKind.Natural;
+
+        ImGui.SameLine();
+        if (UiHelpers.IconButton(FontAwesomeIcon.Cog, "Speed, looking at the camera, body shape and weapons"))
             ImGui.OpenPopup(PoseSettingsPopupId);
         DrawPoseSettings();
     }
@@ -106,9 +119,17 @@ public sealed partial class ModelViewerWindow
         if (ImGui.SliderFloat("Speed", ref _speed, 0.1f, 2f, "%.1fx", ImGuiSliderFlags.AlwaysClamp))
             ApplyPoseSettings();
 
-        if (ImGui.Checkbox("Body shape", ref _usesBodyShape))
-            ApplyPoseSettings();
-        Im.Tooltip.OnHover("Uses the height, the bust size and the Customize+ profile of the snapshot."u8);
+        DrawGazeCombo();
+        if (_showsGamePicture)
+            DrawFaceSettings();
+
+        // The game always uses it.
+        using (ImRaii.Disabled(_showsGamePicture))
+        {
+            if (ImGui.Checkbox("Body shape", ref _usesBodyShape))
+                ApplyPoseSettings();
+            Im.Tooltip.OnHover("Uses the height, the bust size and the Customize+ profile of the look."u8);
+        }
 
         ImGui.SetNextItemWidth(160f * ImGuiHelpers.GlobalScale);
         using (var combo = ImRaii.Combo("Weapons", _hiddenParts.Contains(ViewerPart.Weapons) ? "Hidden" : GetName(_weaponPlace)))
@@ -130,6 +151,27 @@ public sealed partial class ModelViewerWindow
             }
         }
     }
+
+    private void DrawGazeCombo()
+    {
+        ImGui.SetNextItemWidth(160f * ImGuiHelpers.GlobalScale);
+        using var combo = ImRaii.Combo("Look at the camera", GetName(_gaze));
+        if (!combo)
+            return;
+
+        foreach (var kind in Enum.GetValues<GazeKind>())
+            if (ImGui.Selectable(GetName(kind), kind == _gaze))
+                _gaze = kind;
+    }
+
+    private static string GetName(GazeKind kind)
+        => kind switch
+        {
+            GazeKind.HeadAndEyes => "Head and eyes",
+            GazeKind.Head => "Only the head",
+            GazeKind.Eyes => "Only the eyes",
+            _ => "Off"
+        };
 
     private static string GetName(WeaponPlace place)
         => place switch
@@ -415,8 +457,9 @@ public sealed partial class ModelViewerWindow
         _poseError = null;
     }
 
+    /// <summary> The game can also play the animations that Dellow cannot read. </summary>
     private string? GetPoseProblem()
-        => _showsCharacter && (_poseError ?? _animator?.Error) is { } error ? $"Pose: {error}" : null;
+        => _showsCharacter && !_showsGamePicture && (_poseError ?? _animator?.Error) is { } error ? $"Pose: {error}" : null;
 
     /// <summary> Moves the model on, but not the view. Only makes a new picture if something moved. </summary>
     private void UpdatePose()
@@ -437,6 +480,8 @@ public sealed partial class ModelViewerWindow
             }
             else
             {
+                // Where the camera was in the last picture.
+                animator.Gaze = _shownArea == Vector2.Zero ? Gaze.Natural : new Gaze(_shownCamera.Position, _gaze);
                 _step += ImGui.GetIO().DeltaTime;
                 if (_step < MinimumStep && !_needsPose)
                     return;

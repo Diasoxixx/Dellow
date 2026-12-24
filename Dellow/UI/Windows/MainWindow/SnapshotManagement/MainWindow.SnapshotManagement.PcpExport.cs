@@ -100,7 +100,7 @@ public partial class MainWindow
                     flags: InputTextFlags.AutoSelectAll
                 );
                 Im.Tooltip.OnHover(
-                    "Name written to PCP's character.json Actor.PlayerName. Defaults to snapshot's Source Actor."u8);
+                    "Name written to PCP's character.json Actor.PlayerName. Defaults to look's Source Actor."u8);
 
                 ImGui.TableNextColumn();
                 ImGui.AlignTextToFramePadding();
@@ -112,8 +112,8 @@ public partial class MainWindow
                     ? ExcelWorldHelper.GetName((uint)swid2)
                     : null;
                 _pcpWorldSelector.EmptyName = !string.IsNullOrWhiteSpace(snapWorldName)
-                    ? $"Use snapshot's world ({snapWorldName})"
-                    : "Use snapshot's world";
+                    ? $"Use look's world ({snapWorldName})"
+                    : "Use look's world";
                 ImGui.SetNextItemWidth(-1);
                 _pcpWorldSelector.Draw(ref tmpWorldId);
                 _pcpSelectedWorldIdOverride = tmpWorldId == 0 ? null : tmpWorldId;

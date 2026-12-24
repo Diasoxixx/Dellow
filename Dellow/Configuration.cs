@@ -22,15 +22,28 @@ public class Configuration
     public int AutomaticBackupCopies { get; set; } = 3;
     public string AutomaticBackupDirectory { get; set; } = string.Empty;
     public SnapshotSortMode SnapshotSortMode { get; set; } = SnapshotSortMode.NameAscending;
+    /// <summary> The names of the snapshots with a heart. </summary>
+    public HashSet<string> FavoriteSnapshots { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public List<GroupScene> GroupScenes { get; set; } = new();
     public bool SpawnMissingSceneActors { get; set; } = true;
     public bool SpreadOutSceneActors { get; set; } = true;
     public RaceConversionSettings RaceConversion { get; set; } = new();
     public ViewerBackgroundSettings ViewerBackground { get; set; } = new();
+    public Services.ModelViewer.PhotoPreferences Photo { get; set; } = new();
     /// <summary> Only turned off after the game went down while it read a pose for the viewer. </summary>
     public bool ViewerStartsWithAnimation { get; set; } = true;
     /// <summary> Still set at the next start if the game went down in the meantime. </summary>
     public bool ViewerIsReadingPose { get; set; }
+    /// <summary> Whether the game itself draws the character in the viewer, where that works. </summary>
+    public bool ViewerUsesGameGraphics { get; set; } = true;
+    /// <summary> Whether anti-aliasing and depth of field of the game are off while it draws in the viewer. </summary>
+    public bool ViewerTurnsOffSmoothing { get; set; } = true;
+    /// <summary> What these settings of the game were before, by name. Empty when they are not changed. </summary>
+    public Dictionary<string, uint> ChangedGameSettings { get; set; } = [];
+    /// <summary> Still set at the next start if the game went down while it began to draw or stopped drawing. </summary>
+    public bool ViewerIsStartingGameGraphics { get; set; }
+    /// <summary> Set after that happened, until game graphics are turned on again. </summary>
+    public bool ViewerGameGraphicsFailed { get; set; }
 
     public bool IsValid()
     {

@@ -9,7 +9,7 @@ using Dalamud.Plugin.Services;
 
 namespace Dellow.UI.Windows;
 
-public partial class MainWindow : Window, IDisposable
+public partial class MainWindow : DellowWindow, IDisposable
 {
     private readonly IActiveSnapshotManager _activeSnapshotManager;
     private readonly IActorService _actorService;
@@ -93,13 +93,15 @@ public partial class MainWindow : Window, IDisposable
         ISnapshotApplicationService snapshotApplicationService, ISnapshotFileService snapshotFileService,
         ISnapshotIndexService snapshotIndexService, IIpcManager ipcManager)
         : base(
-            $"Dellow v{dellow.Version}",
+            $"Dellow v{dellow.Version}###DellowAlbum",
             ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse
         )
     {
+        Size = new Vector2(1320, 760);
+        SizeCondition = ImGuiCond.FirstUseEver;
         SizeConstraints = new WindowSizeConstraints
         {
-            MinimumSize = new Vector2(800, 500),
+            MinimumSize = new Vector2(1000, 560),
             MaximumSize = new Vector2(float.MaxValue, float.MaxValue)
         };
 
@@ -135,7 +137,7 @@ public partial class MainWindow : Window, IDisposable
         _pmpHistoryCombo = new HistoryEntryCombo<GlamourerHistoryEntry>(() => _glamourerHistory.Entries);
         _pmpHistoryCombo.SelectionChanged += _ => _pmpNeedsRebuild = true;
 
-        _pcpWorldSelector.EmptyName = "Use snapshot's world";
+        _pcpWorldSelector.EmptyName = "Use look's world";
         _pcpWorldSelector.DisplayCurrent = false;
         _renameSourceWorldSelector.EmptyName = "No world / clear";
         _renameSourceWorldSelector.DisplayCurrent = false;
@@ -193,61 +195,47 @@ public partial class MainWindow : Window, IDisposable
             return;
 
         RefreshSelectableActorsCacheIfNeeded();
+        SelectOwnActorIfNeeded();
         RebuildFilteredActorRowsIfNeeded();
         UpdateSelectedActorStateIfNeeded();
     }
 
+    public override void OnClose()
+        => _dellow.ModelViewerWindow.LeavePage();
+
     public override void Draw()
     {
         HandlePopups();
+        DrawNavigation();
 
-        var bottomBarHeight = ImGui.GetFrameHeight() + ImGui.GetStyle().WindowPadding.Y * 2;
-        var mainContentHeight = ImGui.GetContentRegionAvail().Y - bottomBarHeight;
-        var mainContentSize = new Vector2(0, mainContentHeight);
-
-        using (var table = ImRaii.Table("MainLayout", 2, ImGuiTableFlags.Resizable))
+        var bottomBarHeight = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.Y;
+        var height = ImGui.GetContentRegionAvail().Y - bottomBarHeight;
+        AlbumUi.DrawSinglePage(new Vector2(PeoplePanelWidth * ImGuiHelpers.GlobalScale, height), DrawPeoplePanel, "People");
+        ImGui.SameLine();
+        var bookSize = new Vector2(ImGui.GetContentRegionAvail().X, height);
+        switch (_page)
         {
-            if (!table)
-                return;
-
-            ImGui.TableSetupColumn(
-                "Left",
-                ImGuiTableColumnFlags.WidthFixed,
-                220 * ImGuiHelpers.GlobalScale
-            );
-            ImGui.TableSetupColumn("Right", ImGuiTableColumnFlags.WidthStretch);
-
-            ImGui.TableNextColumn();
-            using (var child = ImRaii.Child("LeftColumnChild", mainContentSize, false))
-            {
-                if (child)
-                {
-                    using var padding = ImRaii.PushStyle(
-                        ImGuiStyleVar.WindowPadding,
-                        new Vector2(8f, 8f) * ImGuiHelpers.GlobalScale
-                    );
-                    Im.Text("Actors"u8);
-                    ImGui.Separator();
-                    DrawPlayerSelector();
-                }
-            }
-
-            ImGui.TableNextColumn();
-            using (var child = ImRaii.Child("RightColumnChild", mainContentSize, false))
-            {
-                if (child)
-                {
-                    using var padding = ImRaii.PushStyle(
-                        ImGuiStyleVar.WindowPadding,
-                        new Vector2(8f, 8f) * ImGuiHelpers.GlobalScale
-                    );
-                    DrawSnapshotManagementPanel();
-                }
-            }
+            case AlbumPage.Album:
+                AlbumUi.DrawBook(bookSize, DrawAlbumPage, DrawLookPage);
+                break;
+            case AlbumPage.Mix:
+                DrawMixPages(bookSize);
+                break;
+            case AlbumPage.Race:
+                PrepareRacePages();
+                AlbumUi.DrawBook(bookSize, DrawRacePage, DrawRaceResultPage);
+                break;
+            case AlbumPage.Viewer:
+                DrawViewerPages(bookSize);
+                break;
+            case AlbumPage.Scenes:
+                AlbumUi.DrawSinglePage(bookSize, DrawScenesPage);
+                break;
+            case AlbumPage.Export:
+                AlbumUi.DrawBook(bookSize, DrawModPackPage, DrawCharacterExportPage);
+                break;
         }
 
-        ImGui.Separator();
-        MainWindowBottomBar.Draw(_dellow, _activeSnapshotManager);
+        MainWindowBottomBar.Draw(_dellow, _activeSnapshotManager, GetWearingText());
     }
-
 }

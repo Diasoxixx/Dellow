@@ -44,7 +44,7 @@ public partial class SnapshotApplicationService
         if (outfit == null)
         {
             Notify.Error(
-                $"Could not copy the outfit of {sourceName}. Dellow can only read the outfits of players that you could also save a snapshot of.");
+                $"Could not copy the outfit of {sourceName}. Dellow can only read the outfits of players that you could also save a look of.");
             return false;
         }
 

@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Dellow.Services.MaterialFixes;
 using Dellow.Services.RaceConversion;
 using Newtonsoft.Json.Linq;
 using Penumbra.GameData.Enums;
@@ -44,6 +45,9 @@ public static partial class SnapshotMixer
 
         /// <summary> Other snapshots that some of the files are in. </summary>
         public IReadOnlyList<SnapshotPaths> OtherPaths { get; init; } = [];
+
+        public bool HasFile(string hash)
+            => NewFiles.ContainsKey(hash) || OtherPaths.Prepend(Paths).Any(paths => paths.FindAnyExistingHashedFilePath(hash) != null);
 
         public byte[]? ReadFile(string hash)
             => NewFiles.GetValueOrDefault(hash)
@@ -205,8 +209,10 @@ public static partial class SnapshotMixer
             || manipulations == null)
             throw new InvalidDataException($"The mod settings of '{name}' could not be read.");
 
-        return new Look(paths, design, FileMapUtil.ResolveFileMap(info, fileMapId),
-            FileMapUtil.ResolveFileSwaps(info, fileMapId), manipulations,
+        var files = FileMapUtil.ResolveFileMap(info, fileMapId);
+        var swaps = FileMapUtil.ResolveFileSwaps(info, fileMapId);
+        MaterialFixStore.Apply(paths, files, swaps);
+        return new Look(paths, design, files, swaps, manipulations,
             FindCustomizePlus(entry, customizeHistory));
     }
 

@@ -2,6 +2,7 @@ using System.IO.Compression;
 using Newtonsoft.Json.Linq;
 using Dellow.Common;
 using Dellow.Features.Packaging;
+using Dellow.Services.MaterialFixes;
 
 namespace Dellow.Features.Pcp;
 
@@ -24,7 +25,7 @@ internal sealed class PcpExportService
             var snapshotInfo = await JsonUtil.DeserializeStateAsync<SnapshotInfo>(paths.SnapshotFile);
             if (snapshotInfo == null)
             {
-                Notify.Error("Failed to load snapshot info for PCP export");
+                Notify.Error("Failed to load look info for PCP export");
                 return;
             }
 
@@ -39,6 +40,7 @@ internal sealed class PcpExportService
             var resolvedFileSwaps = FileMapUtil.ResolveFileSwaps(snapshotInfo, fileMapId);
             foreach (var gamePath in resolvedFileSwaps.Keys)
                 resolvedFileMap.Remove(gamePath);
+            MaterialFixStore.Apply(paths, resolvedFileMap, resolvedFileSwaps);
             var resolvedManipulations = FileMapUtil.ResolveManipulation(snapshotInfo, fileMapId);
 
             var pcpOutputPath = Path.ChangeExtension(outputPath, ".pcp");
