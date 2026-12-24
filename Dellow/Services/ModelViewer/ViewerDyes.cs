@@ -11,6 +11,12 @@ namespace Dellow.Services.ModelViewer;
 /// <summary> Colors materials with the dyes and advanced dyes of a look. </summary>
 internal sealed class ViewerDyes(LookFiles files)
 {
+    // Which part of the character an advanced dye is for, as Glamourer saves it.
+    private const int NoOwner = 0;
+    private const int HumanOwner = 1;
+    private const int MainHandOwner = 2;
+    private const int OffHandOwner = 3;
+
     private readonly Lazy<StmFile<LegacyDyePack>?> _legacyTemplates =
         new(() => ReadTemplates(files, LegacyDyePack.DefaultStmPath, data => new StmFile<LegacyDyePack>(data)));
 
@@ -25,20 +31,21 @@ internal sealed class ViewerDyes(LookFiles files)
     {
         // Glasses are listed as head gear, but have none of its dyes.
         var (owner, slot) = piece.IsGlasses
-            ? (0, (int)HumanSlot.Glasses)
+            ? (HumanOwner, (int)HumanSlot.Glasses)
             : piece.Slot switch
             {
-                EquipSlot.Unknown => (-1, 0),
-                EquipSlot.MainHand => (1, 0),
-                EquipSlot.OffHand => (2, 0),
-                _ => (0, (int)piece.Slot.ToIndex())
+                EquipSlot.Unknown => (NoOwner, 0),
+                EquipSlot.MainHand => (MainHandOwner, 0),
+                EquipSlot.OffHand => (OffHandOwner, 0),
+                _ => (HumanOwner, (int)piece.Slot.ToIndex())
             };
         return GetRows(material, piece.IsGlasses ? [] : GetStains(piece.Slot), owner, slot, materialIndex);
     }
 
     /// <summary> The same for a part of the character, which can only have advanced dyes. </summary>
     public ViewerColorRow[]? GetRows(MtrlFile material, CharacterModel model, int materialIndex)
-        => GetRows(material, [], model.Slot == HumanSlot.Unknown ? -1 : 0, (int)model.Slot, materialIndex);
+        // Tails are in the same place as the long ears of Viera.
+        => GetRows(material, [], HumanOwner, (int)(model.IsTail ? HumanSlot.Ear : model.Slot), materialIndex);
 
     private ViewerColorRow[]? GetRows(MtrlFile material, StainId[] stains, int owner, int slot, int materialIndex)
     {
@@ -128,6 +135,9 @@ internal sealed class ViewerDyes(LookFiles files)
             row.Scalar7 = ReadNumber(value, "SpecularA") ?? row.Scalar7;
             row.Roughness = ReadNumber(value, "Roughness") ?? row.Roughness;
             row.Metalness = ReadNumber(value, "Metalness") ?? row.Metalness;
+            row.SheenRate = ReadNumber(value, "Sheen") ?? row.SheenRate;
+            row.SheenTintRate = ReadNumber(value, "SheenTint") ?? row.SheenTintRate;
+            row.SheenAperture = ReadNumber(value, "SheenAperture") ?? row.SheenAperture;
         }
     }
 
