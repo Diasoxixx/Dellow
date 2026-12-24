@@ -18,8 +18,7 @@ public sealed partial class ModelViewerWindow
     /// <summary> What was picked. With neither of them, the character stands still. </summary>
     private sealed record PoseChoice(AnimationEntry? Animation, string? FilePath);
 
-    // These stay when another snapshot is selected. Until something is picked, nothing is read with the code of the game,
-    // so that a problem in there can not keep the viewer from opening.
+    // These stay when another snapshot is selected. Until something is picked, the character stands as usual.
     private PoseChoice? _pose;
     private bool _usesBodyShape = true;
     private WeaponPlace _weaponPlace = WeaponPlace.Carried;
@@ -39,13 +38,18 @@ public sealed partial class ModelViewerWindow
     // Poses are read one after another. A higher number means that the ones before it are not needed anymore.
     private volatile int _poseVersion;
     private Task _poseTask = Task.CompletedTask;
+    private int _unfinishedPoses;
+    private bool _hasCheckedLastStart;
 
     private IReadOnlyList<string> _bones = [];
     private IReadOnlyList<ViewerWeapon> _weapons = [];
     private ViewerBounds? _posedFace;
-    private bool _isPosed;
     private bool _needsPose;
     private float _step;
+
+    /// <summary> Whether the character is in the pose of its models, because nothing may start by itself. </summary>
+    private bool StandsStill
+        => _pose == null && !_dellow.Configuration.ViewerStartsWithAnimation;
 
     private void DrawPoseRow()
     {
@@ -104,7 +108,7 @@ public sealed partial class ModelViewerWindow
 
         if (ImGui.Checkbox("Body shape", ref _usesBodyShape))
             ApplyPoseSettings();
-        Im.Tooltip.OnHover("Uses the height, the bust size and the Customize+ profile of the snapshot. Starts to work once a pose is picked."u8);
+        Im.Tooltip.OnHover("Uses the height, the bust size and the Customize+ profile of the snapshot."u8);
 
         ImGui.SetNextItemWidth(160f * ImGuiHelpers.GlobalScale);
         using (var combo = ImRaii.Combo("Weapons", _hiddenParts.Contains(ViewerPart.Weapons) ? "Hidden" : GetName(_weaponPlace)))
@@ -237,14 +241,16 @@ public sealed partial class ModelViewerWindow
         var filePath = _pose?.FilePath;
         _animation = _pose switch
         {
+            null => FindDefaultAnimation(),
             { Animation: { } wanted } => FindAnimation(wanted),
             _ => null
         };
         // Another animation would not be at the same point.
-        var pausedTime = _pose?.Animation?.Name == _animation?.Name ? _pausedTime : null;
+        var pausedTime = _pose == null || _pose.Animation?.Name == _animation?.Name ? _pausedTime : null;
         _pausedTime = null;
         _poseError = null;
 
+        BeginPose();
         var animation = _animation;
         var version = ++_poseVersion;
         var previous = _poseTask;
@@ -252,7 +258,10 @@ public sealed partial class ModelViewerWindow
         {
             await previous.ConfigureAwait(false);
             if (version != _poseVersion)
+            {
+                _dellow.QueueAction(() => FinishPose(false));
                 return;
+            }
 
             string? error = null;
             try
@@ -268,6 +277,7 @@ public sealed partial class ModelViewerWindow
 
             _dellow.QueueAction(() =>
             {
+                FinishPose(error == null && animation is { Group: AnimationCatalog.PoseGroup });
                 if (version != _poseVersion)
                     return;
 
@@ -279,6 +289,52 @@ public sealed partial class ModelViewerWindow
             });
         });
     }
+
+    /// <summary>
+    /// Poses are read with the code of the game, where a mistake would take the game down. This has to be on the disk before,
+    /// so that the viewer does not do the same thing again as soon as it opens.
+    /// </summary>
+    private void BeginPose()
+    {
+        if (++_unfinishedPoses > 1)
+            return;
+
+        _dellow.Configuration.ViewerIsReadingPose = true;
+        _dellow.Configuration.Save();
+    }
+
+    /// <param name="isStandingFine"> Whether one of the usual poses was read, so that the viewer can start with them again. </param>
+    private void FinishPose(bool isStandingFine)
+    {
+        --_unfinishedPoses;
+        var configuration = _dellow.Configuration;
+        var changes = isStandingFine && !configuration.ViewerStartsWithAnimation;
+        configuration.ViewerStartsWithAnimation |= isStandingFine;
+        if (_unfinishedPoses > 0 && !changes)
+            return;
+
+        configuration.ViewerIsReadingPose = _unfinishedPoses > 0;
+        configuration.Save();
+    }
+
+    private void CheckLastStart()
+    {
+        if (_hasCheckedLastStart)
+            return;
+
+        _hasCheckedLastStart = true;
+        var configuration = _dellow.Configuration;
+        if (!configuration.ViewerIsReadingPose)
+            return;
+
+        PluginLog.Warning("[Viewer] The game closed while it read a pose, so the viewer starts without one.");
+        configuration.ViewerIsReadingPose = false;
+        configuration.ViewerStartsWithAnimation = false;
+        configuration.Save();
+    }
+
+    private AnimationEntry? FindDefaultAnimation()
+        => _animations.FirstOrDefault(animation => animation.Group == AnimationCatalog.PoseGroup);
 
     private AnimationEntry? FindAnimation(AnimationEntry wanted)
         => _animations.FirstOrDefault(animation => animation == wanted)
@@ -292,6 +348,7 @@ public sealed partial class ModelViewerWindow
         if (_animator != null || _isOpeningAnimator || _reader != reader)
             return;
 
+        CheckLastStart();
         _isOpeningAnimator = true;
         _dellow.ExecuteBackgroundTask(() =>
         {
@@ -323,7 +380,7 @@ public sealed partial class ModelViewerWindow
                 _animator = animator;
                 _animations = animations;
                 ApplyPoseSettings();
-                if (_pose != null)
+                if (!StandsStill)
                     StartPose();
             });
             return Task.CompletedTask;
@@ -364,7 +421,6 @@ public sealed partial class ModelViewerWindow
                 _needsPose = false;
                 _renderer.SetPose([]);
                 _posedFace = _face;
-                _isPosed = false;
             }
             else
             {
@@ -380,7 +436,6 @@ public sealed partial class ModelViewerWindow
                 var skinning = animator.GetSkinning(_bones, _weapons);
                 _renderer.SetPose(skinning);
                 _posedFace = MoveFace(skinning);
-                _isPosed = skinning.Length > 0;
             }
 
             _needsPose = false;

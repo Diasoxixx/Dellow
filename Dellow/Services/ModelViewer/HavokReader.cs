@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using FFXIVClientStructs.Havok.Animation;
 using FFXIVClientStructs.Havok.Animation.Animation;
+using FFXIVClientStructs.Havok.Animation.Mapper;
 using FFXIVClientStructs.Havok.Animation.Playback;
 using FFXIVClientStructs.Havok.Animation.Playback.Control;
 using FFXIVClientStructs.Havok.Animation.Playback.Control.Default;
@@ -43,6 +44,7 @@ internal static unsafe class HavokReader
 
     private const uint PapMagic = 0x20706170; // "pap "
     private const int PapHeaderSize = 26;
+    private const int PapRaceOffset = 10;
     private const int PapEntrySize = 40;
     private const int PapNameSize = 32;
 
@@ -69,9 +71,12 @@ internal static unsafe class HavokReader
     /// Movements that can not be read are left out, and it only throws if none could be read.
     /// Only on the framework thread.
     /// </summary>
-    /// <param name="sklb"> The skeleton that the movements were made for. </param>
+    /// <param name="skeletons">
+    /// The skeleton of the character comes first, and then others that the movements may be for. All of them can also have the
+    /// bones of races that they share movements with.
+    /// </param>
     /// <param name="nameFilter"> The whole name of the only movement to read, or null for all of them. </param>
-    public static IReadOnlyList<AnimationClip> ReadAnimations(byte[] pap, byte[] sklb, string? nameFilter = null)
+    public static IReadOnlyList<AnimationClip> ReadAnimations(byte[] pap, IReadOnlyList<byte[]> skeletons, string? nameFilter = null)
     {
         RequireReady();
         var (allEntries, papData) = ParsePap(pap);
@@ -81,15 +86,34 @@ internal static unsafe class HavokReader
         if (entries.Count == 0)
             return [];
 
-        var skeletonData = SkeletonData(sklb);
-        hkResource* skeletonResource = null;
-        hkResource* papResource = null;
+        var resources = new List<nint>();
         try
         {
-            skeletonResource = Load(skeletonData);
-            var skeleton = FirstSkeleton(skeletonResource);
-            var bones = ReadBones(skeleton);
-            papResource = Load(papData);
+            var race = ReadAnimationRace(pap);
+            var bodies = new List<Body>();
+            Body? character = null;
+            foreach (var sklb in skeletons)
+            {
+                try
+                {
+                    var resource = Load(SkeletonData(sklb));
+                    resources.Add((nint)resource);
+                    var skeleton = FirstSkeleton(resource);
+                    bodies.AddRange(ReadBodies(resource, sklb, race));
+                    // Mods can move bones that only the character has, and still have the lengths of the other body.
+                    if (character != null)
+                        bodies.Add(WithRest(character, ReadBones(skeleton)));
+                    else
+                        character = new Body((nint)skeleton, ReadBones(skeleton));
+                }
+                catch (Exception ex) when (character != null)
+                {
+                    PluginLog.Warning($"[Viewer] The skeleton of another race could not be read: {ex.Message}");
+                }
+            }
+
+            var papResource = Load(papData);
+            resources.Add((nint)papResource);
             var bindings = Items(FindAnimationContainer(papResource)->Bindings, MaxAnimations, "animations");
 
             var clips = new List<AnimationClip>(entries.Count);
@@ -102,7 +126,9 @@ internal static unsafe class HavokReader
                     if (entry.HavokIndex < 0 || entry.HavokIndex >= bindings.Length)
                         throw new InvalidDataException("It is not in the Havok data.");
 
-                    var clip = Sample(entry.Name, bindings[entry.HavokIndex].ptr, skeleton, bones, room);
+                    var binding = bindings[entry.HavokIndex].ptr;
+                    var body = FindBody(entry.Name, binding, bodies);
+                    var clip = Sample(entry.Name, binding, (hkaSkeleton*)body.Skeleton, body.Bones, room);
                     room -= clip.Frames.Length;
                     clips.Add(clip);
                 }
@@ -120,16 +146,84 @@ internal static unsafe class HavokReader
         }
         finally
         {
-            if (papResource != null)
-                papResource->RemoveReference();
-            if (skeletonResource != null)
-                skeletonResource->RemoveReference();
+            for (var i = resources.Count - 1; i >= 0; --i)
+                ((hkResource*)resources[i])->RemoveReference();
         }
+    }
+
+    /// <summary> Bones that a movement may have been made for. </summary>
+    /// <param name="Skeleton"> Only valid until its file is released. </param>
+    private sealed record Body(nint Skeleton, IReadOnlyList<ViewerBone> Bones);
+
+    /// <summary> The bones in a skeleton file, starting with the ones of the race that a movement says it is for. </summary>
+    private static List<Body> ReadBodies(hkResource* resource, byte[] sklb, ushort race)
+    {
+        var skeleton = FirstSkeleton(resource);
+        var result = new List<Body> { new((nint)skeleton, ReadBones(skeleton)) };
+        foreach (var parent in ParentSkeletons(resource))
+            result.Add(new Body(parent, ReadBones((hkaSkeleton*)parent)));
+
+        var first = FindParent(sklb, race) + 1;
+        if (first > 0 && first < result.Count)
+        {
+            var body = result[first];
+            result.RemoveAt(first);
+            result.Insert(0, body);
+        }
+
+        return result;
+    }
+
+    /// <summary> The bones of a character, but as far apart as in another skeleton. </summary>
+    private static Body WithRest(Body body, IReadOnlyList<ViewerBone> bones)
+    {
+        var other = new ViewerSkeleton(bones);
+        return body with
+        {
+            Bones = body.Bones
+                .Select(bone => other.Find(bone.Name) is var number and >= 0 ? bone with { Rest = other.Bones[number].Rest } : bone)
+                .ToList()
+        };
+    }
+
+    /// <summary> Finds the body that a movement was made for. </summary>
+    /// <remarks>
+    /// Neither the folder of a file nor the race inside is reliable with mods, as many copy one file for all races, and some
+    /// skeletons have the races in another order. But most bones only turn, so their distances tell the bodies apart.
+    /// </remarks>
+    private static Body FindBody(string name, hkaAnimationBinding* binding, IReadOnlyList<Body> bodies)
+    {
+        Body? best = null;
+        var bestCount = -1;
+        Exception? problem = null;
+        foreach (var body in bodies)
+        {
+            try
+            {
+                var start = Sample(name, binding, (hkaSkeleton*)body.Skeleton, body.Bones, MaxTransforms, 1);
+                if (start.IsAdditive)
+                    return body;
+
+                var count = start.CountFittingBones();
+                if (count > bestCount)
+                    (best, bestCount) = (body, count);
+            }
+            catch (Exception ex)
+            {
+                problem ??= ex;
+            }
+        }
+
+        return best ?? throw new InvalidDataException(problem?.Message ?? "There is no skeleton for it.", problem);
     }
 
     /// <summary> The names of the movements in a pap file. Does not use the game, so it works on every thread. </summary>
     public static IReadOnlyList<string> ReadAnimationNames(byte[] pap)
         => ParsePap(pap).Entries.Select(e => e.Name).ToList();
+
+    /// <summary> The race that a pap file says it is for, which can be another one than its folder. </summary>
+    public static ushort ReadAnimationRace(byte[] pap)
+        => pap.Length < PapHeaderSize ? (ushort)0 : BinaryPrimitives.ReadUInt16LittleEndian(pap.AsSpan(PapRaceOffset));
 
     #region Files
 
@@ -170,6 +264,23 @@ internal static unsafe class HavokReader
             throw new InvalidDataException("This is not a sklb file.");
 
         return new SklbFile(sklb).Skeleton;
+    }
+
+    /// <summary> Which one of the races that a skeleton shares movements with this is, or -1. </summary>
+    internal static int FindParent(byte[] sklb, ushort race)
+    {
+        // Magic, version, two offsets, the bone that it hangs on, its own race, and then up to four others.
+        // The older kinds of files are different, but the characters of players do not have them.
+        const int start = 24, count = 4;
+        if (sklb.Length < start + count * sizeof(uint)
+            || (SklbFile.SklbVersion)BinaryPrimitives.ReadUInt32LittleEndian(sklb.AsSpan(4))
+                is not (SklbFile.SklbVersion.V1300 or SklbFile.SklbVersion.V1301))
+            return -1;
+
+        for (var i = 0; i < count; ++i)
+            if (BinaryPrimitives.ReadUInt32LittleEndian(sklb.AsSpan(start + i * sizeof(uint))) == race)
+                return i;
+        return -1;
     }
 
     /// <summary> Whether data starts like one of the two kinds of Havok files that the game has. </summary>
@@ -296,6 +407,34 @@ internal static unsafe class HavokReader
         return skeleton;
     }
 
+    /// <summary>
+    /// The bones of the other races, from what the file has to bring their movements over to this one.
+    /// There are two for every race, and both start from the same bones.
+    /// </summary>
+    private static List<nint> ParentSkeletons(hkResource* resource)
+    {
+        var registry = hkBuiltinTypeRegistry.Instance();
+        Check(registry, "type registry");
+        var root = (hkRootLevelContainer*)resource->GetContentsPointer("hkRootLevelContainer", registry->GetTypeInfoRegistry());
+        Check(root, "root");
+
+        var result = new List<nint>();
+        var number = 0;
+        foreach (var variant in Items(root->NamedVariants, MaxVariants, "contents"))
+        {
+            if (ReadName(variant.ClassName) != "hkaSkeletonMapper" || number++ % 2 != 0)
+                continue;
+
+            var mapper = (hkaSkeletonMapper*)variant.Variant.ptr;
+            Check(mapper, "mapper");
+            var skeleton = mapper->Mapping.SkeletonA.ptr;
+            Check(skeleton, "skeleton of another race");
+            result.Add((nint)skeleton);
+        }
+
+        return result;
+    }
+
     #endregion
 
     #region Reading
@@ -322,7 +461,7 @@ internal static unsafe class HavokReader
 
     /// <summary> Reads out one movement. Expects a skeleton that <see cref="ReadBones"/> accepted. </summary>
     private static AnimationClip Sample(string name, hkaAnimationBinding* binding, hkaSkeleton* skeleton,
-        IReadOnlyList<ViewerBone> bones, int room)
+        IReadOnlyList<ViewerBone> bones, int room, int maxFrames = int.MaxValue)
     {
         Check(binding, "binding");
         var animation = binding->Animation.ptr;
@@ -347,7 +486,7 @@ internal static unsafe class HavokReader
         if (tracks.Length == 0)
             throw new InvalidDataException("It does not move any bones.");
 
-        var frameCount = (int)(MathF.Min(duration, MaxSeconds) * SampleRate + 0.01f) + 1;
+        var frameCount = Math.Min((int)(MathF.Min(duration, MaxSeconds) * SampleRate + 0.01f) + 1, maxFrames);
         if ((long)frameCount * tracks.Length > room)
             throw new InvalidDataException("The file has too many movements to read them all at once.");
 
@@ -363,7 +502,7 @@ internal static unsafe class HavokReader
             var frames = new BoneTransform[frameCount * tracks.Length];
             SampleFrames(binding, skeleton, duration, tracks, bones.Count, floatSlots, frames);
             return new AnimationClip(name, SampleRate, Array.ConvertAll(tracks, t => bones[t].Name), frames,
-                hint is not hkaAnimationBinding.BlendHintEnum.Normal);
+                hint is not hkaAnimationBinding.BlendHintEnum.Normal, Array.ConvertAll(tracks, t => bones[t].Rest));
         }
         finally
         {

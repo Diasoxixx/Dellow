@@ -10,6 +10,9 @@ public sealed class ViewerPose
     private readonly BoneTransform[] _posed;
     private readonly Matrix4x4[] _inverseRest;
     private readonly BoneTransform[] _rest;
+    // The bone that each bone of the model follows, as looking for a close one takes a while.
+    private readonly Dictionary<string, int> _closest = new(StringComparer.Ordinal);
+    private readonly bool[] _isBelow;
     private BodyShape? _shape;
     private bool _isCurrent;
 
@@ -19,6 +22,7 @@ public sealed class ViewerPose
         _local = skeleton.Bones.Select(bone => bone.Rest).ToArray();
         _posed = new BoneTransform[_local.Length];
         _rest = new BoneTransform[_local.Length];
+        _isBelow = new bool[_local.Length];
         Compose(_rest);
         _inverseRest = _rest.Select(rest => Matrix4x4.Invert(ToMatrix(rest), out var inverse) ? inverse : Matrix4x4.Identity)
             .ToArray();
@@ -35,15 +39,18 @@ public sealed class ViewerPose
     }
 
     /// <summary> Take the pose at a time in seconds. Starts again after the end. Bones that it does not name stay. </summary>
-    /// <param name="keepsOwnProportions"> Whether the clip was made for another race, so that only its turns fit. </param>
-    public void ApplyClip(AnimationClip clip, float time, bool keepsOwnProportions)
+    /// <remarks>
+    /// Takes what differs from how the bones rest in the body that the clip was made for, like the game. Another body does not
+    /// only have other lengths, but some bones also rest in other directions.
+    /// </remarks>
+    public void ApplyClip(AnimationClip clip, float time)
     {
         var count = clip.FrameCount;
         if (count == 0)
             return;
 
         var (first, second, amount) = GetFrames(clip, count, time);
-        var ratio = keepsOwnProportions ? GetClipRatio(clip, first) : 1f;
+        var legRatio = GetClipRatio(clip);
         for (var i = 0; i < clip.Bones.Count; ++i)
         {
             var number = Skeleton.Find(clip.Bones[i]);
@@ -54,18 +61,19 @@ public sealed class ViewerPose
             var b = clip.Frames[second * clip.Bones.Count + i];
             var frame = new BoneTransform(Vector3.Lerp(a.Position, b.Position, amount),
                 Normalize(Quaternion.Slerp(a.Rotation, b.Rotation, amount)), Vector3.Lerp(a.Scale, b.Scale, amount));
-            var keepsPosition = keepsOwnProportions && !CenterBones.Contains(clip.Bones[i]);
+            var (own, other) = (Skeleton.Bones[number].Rest, clip.Rest[i]);
+            var isCenter = CenterBones.Contains(clip.Bones[i]);
+            var ratio = isCenter ? legRatio : GetRatio(own.Position.Length(), other.Position.Length());
+            if (!clip.IsAdditive)
+                frame = Retarget(frame, other, own, ratio, isCenter);
+
             var current = _local[number];
             if (clip.IsAdditive)
                 _local[number] = new BoneTransform(
-                    keepsPosition ? current.Position : current.Position + Vector3.Transform(frame.Position * ratio, current.Rotation),
-                    Normalize(current.Rotation * frame.Rotation),
-                    keepsOwnProportions ? current.Scale : current.Scale * frame.Scale);
+                    current.Position + Vector3.Transform(frame.Position * ratio, current.Rotation),
+                    Normalize(current.Rotation * frame.Rotation), current.Scale * frame.Scale);
             else
-                _local[number] = new BoneTransform(
-                    keepsPosition ? Skeleton.Bones[number].Rest.Position : frame.Position * ratio,
-                    frame.Rotation,
-                    keepsOwnProportions ? Skeleton.Bones[number].Rest.Scale : frame.Scale);
+                _local[number] = frame;
         }
 
         _isCurrent = false;
@@ -100,7 +108,7 @@ public sealed class ViewerPose
                 if (saved.Position is { } position)
                 {
                     if (isFace ? isSameFace : isSameBody)
-                        result = result with { Position = position };
+                        result = result with { Position = GetSavedPosition(file, bone, parent, result.Position, position) };
                     else if (CenterBones.Contains(bone.Name))
                         result = result with { Position = position * ratio };
                 }
@@ -111,6 +119,23 @@ public sealed class ViewerPose
         }
 
         _isCurrent = false;
+    }
+
+    /// <summary> Where a bone of a file of the same body goes, compared to where its parent went. </summary>
+    /// <remarks>
+    /// Files that were saved with Customize+ on have what it moved in them already. That would happen a second time with the
+    /// shape, and for example make the neck long, so these bones stay where they are compared to their parents.
+    /// </remarks>
+    private Vector3 GetSavedPosition(PoseFile file, ViewerBone bone, BoneTransform parent, Vector3 own, Vector3 saved)
+    {
+        if (_shape != null && _shape.Bones.TryGetValue(bone.Name, out var changes)
+            && changes.Any(change => change.Translation != Vector3.Zero))
+            return own;
+        if (bone.Parent < 0
+            || file.Bones.GetValueOrDefault(Skeleton.Bones[bone.Parent].Name) is not { Position: { } origin, Rotation: { } turn })
+            return saved;
+
+        return parent.Position + Vector3.Transform(Vector3.Transform(saved - origin, Quaternion.Conjugate(turn)), parent.Rotation);
     }
 
     /// <summary> Give the body another shape. It stays when the pose changes. </summary>
@@ -157,8 +182,8 @@ public sealed class ViewerPose
             var number = Skeleton.Find(name);
             if (number < 0 && followed != null && followed.TryGetValue(name, out var other))
                 number = Skeleton.Find(other);
-            if (number < 0)
-                number = SkeletonBuilder.FindClosest(Skeleton, name);
+            if (number < 0 && !_closest.TryGetValue(name, out number))
+                _closest[name] = number = SkeletonBuilder.FindClosest(Skeleton, name);
             result[i] = number < 0 ? height : _inverseRest[number] * ToMatrix(_posed[number]) * height;
         }
 
@@ -215,21 +240,27 @@ public sealed class ViewerPose
         var rotation = change.TurnsChildren ? turned : old.Rotation;
         var scale = change.ScalesChildren ? change.ChildScale : Vector3.One;
         var back = Quaternion.Conjugate(old.Rotation);
-        var isBelow = new bool[_posed.Length];
-        isBelow[number] = true;
+        Array.Clear(_isBelow);
+        _isBelow[number] = true;
         for (var i = number + 1; i < _posed.Length; ++i)
         {
             var parent = Skeleton.Bones[i].Parent;
-            if (parent < 0 || !isBelow[parent])
+            if (parent < 0 || !_isBelow[parent])
                 continue;
 
-            isBelow[i] = true;
+            _isBelow[i] = true;
             var child = _posed[i];
             _posed[i] = new BoneTransform(
                 origin + Vector3.Transform(Vector3.Transform(child.Position - old.Position, back) * scale, rotation),
                 Normalize(rotation * back * child.Rotation), child.Scale * scale);
         }
     }
+
+    /// <summary> Bring the transform of a bone over from another race. One that rests there also rests here. </summary>
+    private static BoneTransform Retarget(BoneTransform frame, BoneTransform other, BoneTransform own, float ratio, bool isCenter)
+        => new(isCenter ? frame.Position * ratio : own.Position + (frame.Position - other.Position) * ratio,
+            Normalize(own.Rotation * Quaternion.Conjugate(other.Rotation) * frame.Rotation),
+            Divide(own.Scale * frame.Scale, other.Scale));
 
     private static (int First, int Second, float Amount) GetFrames(AnimationClip clip, int count, float time)
     {
@@ -246,7 +277,7 @@ public sealed class ViewerPose
     }
 
     /// <summary> How long the legs are compared to the ones that the movement was made for. </summary>
-    private float GetClipRatio(AnimationClip clip, int frame)
+    private float GetClipRatio(AnimationClip clip)
     {
         float own = 0, other = 0;
         for (var i = 0; i < clip.Bones.Count && !clip.IsAdditive; ++i)
@@ -256,7 +287,7 @@ public sealed class ViewerPose
                 continue;
 
             own += Skeleton.Bones[number].Rest.Position.Length();
-            other += clip.Frames[frame * clip.Bones.Count + i].Position.Length();
+            other += clip.Rest[i].Position.Length();
         }
 
         return GetRatio(own, other);
@@ -324,9 +355,11 @@ public sealed class ViewerPose
         var back = Quaternion.Conjugate(parent.Rotation);
         return new BoneTransform(Divide(Vector3.Transform(child.Position - parent.Position, back), parent.Scale),
             Normalize(back * child.Rotation), Divide(child.Scale, parent.Scale));
+    }
 
-        static Vector3 Divide(Vector3 value, Vector3 by)
-            => new(Divided(value.X, by.X), Divided(value.Y, by.Y), Divided(value.Z, by.Z));
+    private static Vector3 Divide(Vector3 value, Vector3 by)
+    {
+        return new Vector3(Divided(value.X, by.X), Divided(value.Y, by.Y), Divided(value.Z, by.Z));
 
         static float Divided(float value, float by)
             => Math.Abs(by) < 1e-6f ? value : value / by;

@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text.RegularExpressions;
+using Dellow.Common;
 using Dellow.Features.Pmp;
 using Dellow.Features.Pmp.ChangedItems;
 using Dellow.Services.RaceConversion;
@@ -31,6 +32,10 @@ public sealed partial class SnapshotModelReader
     // Glamourer uses the highest numbers for slots with nothing in them.
     private const uint FirstEmptyItemId = uint.MaxValue - 1024;
     private const float WeaponDistance = 0.12f;
+    private const uint AlphaThresholdId = 0x29AC0223;
+    private const uint EmissiveColorId = 0x38A64362;
+    private const uint WhiteEyeColorId = 0x11C90091;
+    private const uint ReflectionSamplerId = 0xFEA0F3D2;
     private const string TileNormalsPath = "chara/common/texture/tile_norm_array.tex";
     private const string TileOrbPath = "chara/common/texture/tile_orb_array.tex";
 
@@ -66,6 +71,7 @@ public sealed partial class SnapshotModelReader
     private readonly List<string> _bones = [];
     private readonly Dictionary<string, ushort> _boneNumbers = new(StringComparer.Ordinal);
     private List<string> _problems = [];
+    private readonly List<string> _report = [];
 
     /// <summary> A model with everything that depends on what it is. </summary>
     /// <param name="Slot"> Where it is on the character. </param>
@@ -81,7 +87,7 @@ public sealed partial class SnapshotModelReader
         _race = SnapshotRaceConverter.GetGenderRace(files.Look.Design);
         _dyes = new ViewerDyes(files);
         _appearance = new CharacterAppearance(files, _race);
-        _deformers = new Lazy<PbdFile>(files.Game.ReadDeformers);
+        _deformers = new Lazy<PbdFile>(files.ReadDeformers);
         Pieces = FindPieces(worn);
         _worn = FindWorn();
         Parts = Enum.GetValues<ViewerPart>().Where(HasPart).ToArray();
@@ -92,14 +98,29 @@ public sealed partial class SnapshotModelReader
     /// <summary> The parts of the whole character that this look has. </summary>
     public IReadOnlyList<ViewerPart> Parts { get; }
 
+    /// <summary> All looks that the snapshot has saved, from the oldest to the newest. </summary>
+    public IReadOnlyList<GlamourerHistoryEntry> Looks { get; private init; } = [];
+
+    /// <summary> The one of <see cref="Looks"/> that this reads. </summary>
+    public GlamourerHistoryEntry? ShownLook { get; private init; }
+
+    /// <param name="chosenLook"> The look to read. The newest one is used without it, or if it is not in the snapshot anymore. </param>
     public static async Task<SnapshotModelReader> OpenAsync(GameRaceData game, ISnapshotChangedItemService changedItemService,
-        string snapshotPath)
+        string snapshotPath, GlamourerHistoryEntry? chosenLook = null)
     {
-        var look = await SnapshotMixer.ReadLookAsync(snapshotPath).ConfigureAwait(false);
+        var history = await JsonUtil.DeserializeStateAsync<GlamourerHistory>(SnapshotPaths.From(snapshotPath).GlamourerHistoryFile)
+            .ConfigureAwait(false);
+        var looks = history?.Entries ?? [];
+        var shownLook = looks.LastOrDefault(entry => IsSame(entry, chosenLook)) ?? looks.LastOrDefault();
+        var look = await SnapshotMixer.ReadLookAsync(snapshotPath, shownLook).ConfigureAwait(false);
         var worn = GlamourerDesignUtil.TryEncodeDesignJson(look.Design, out var design)
             ? await changedItemService.GetWornItemsAsync(design).ConfigureAwait(false)
             : new Dictionary<EquipSlot, WornItem>();
-        return new SnapshotModelReader(new LookFiles(game, look), worn);
+        return new SnapshotModelReader(new LookFiles(game, look), worn) { Looks = looks, ShownLook = shownLook };
+
+        // The name can change in the meantime.
+        static bool IsSame(GlamourerHistoryEntry entry, GlamourerHistoryEntry? other)
+            => entry.Timestamp == other?.Timestamp && entry.GlamourerString == other.GlamourerString;
     }
 
     private List<ViewerPiece> FindPieces(IReadOnlyDictionary<EquipSlot, WornItem> worn)
@@ -218,12 +239,16 @@ public sealed partial class SnapshotModelReader
     public ViewerModel ReadCharacter(IReadOnlySet<ViewerPart> shown)
     {
         _problems = [.. _appearance.Problems];
+        _report.Clear();
         var pieces = _worn.Where(item => item.Key != ViewerPart.Weapons && shown.Contains(item.Key))
             .SelectMany(item => item.Value).ToList();
         foreach (var slot in SkinSlots)
             if (pieces.All(piece => piece.Slot != slot))
             {
                 var path = FindGearModel(default, slot);
+                // Snapshots may lack the setting that says which race the body of a mod is for.
+                if (!_files.IsModded(path))
+                    path = Pieces.FirstOrDefault(piece => piece.IsModded && piece.Gear == new GearModel(default, slot))?.ModelPath ?? path;
                 if (_files.Exists(path))
                     pieces.Add(new ViewerPiece("Body", new GearModel(default, slot), slot, new Variant(1), path,
                         _files.IsModded(path)));
@@ -237,13 +262,21 @@ public sealed partial class SnapshotModelReader
             ids[GetHumanSlot(piece)] = piece.Gear.Id;
         var rules = new OutfitRules(_files, _race, ids);
 
+        Report($"race {_race}, skin clan {SnapshotRaceConverter.GetClan(_files.Look.Design).Clan}, {rules.Describe()}");
+        Report(string.Create(CultureInfo.InvariantCulture,
+            $"left eye {_appearance.Colors.LeftEye:0.###}, right eye {_appearance.Colors.RightEye:0.###}, face paint {_appearance.FacePaintPath ?? "none"} {_appearance.Colors.FacePaint:0.###}"));
+        foreach (var piece in pieces)
+            Report($"{GetHumanSlot(piece)}: {piece.ModelPath}{(piece.IsModded ? " modded" : "")}, variant {piece.Variant?.Id.ToString(CultureInfo.InvariantCulture) ?? "unknown"}, "
+                   + $"parts {FindImc(piece)?.AttributeMask.ToString("X3", CultureInfo.InvariantCulture) ?? "all"}"
+                   + $"{(rules.IsHidden(GetHumanSlot(piece)) ? ", HIDDEN" : "")}");
+
         var sources = new List<Source>();
         foreach (var piece in pieces.Where(piece => !rules.IsHidden(GetHumanSlot(piece))))
             TryAdd(piece.Name, () => CreateSource(piece, attribute => rules.IsHidden(GetHumanSlot(piece), attribute)));
         foreach (var model in _appearance.Models)
         {
-            var isShown = model.IsTail ? !rules.IsTailHidden : !rules.IsHidden(model.Slot);
-            if (isShown && (model.Slot == HumanSlot.Face || shown.Contains(IsTailPart(model) ? ViewerPart.Tail : ViewerPart.Hair)))
+            var isShown = model.IsTail ? !rules.IsTailHidden : model.IsNeck ? !rules.IsNeckHidden : !rules.IsHidden(model.Slot);
+            if (isShown && (model.Slot == HumanSlot.Face || model.IsNeck || shown.Contains(IsTailPart(model) ? ViewerPart.Tail : ViewerPart.Hair)))
                 TryAdd(Path.GetFileName(model.ModelPath), () => CreateSource(model, rules));
         }
 
@@ -280,6 +313,7 @@ public sealed partial class SnapshotModelReader
             Bones = [.. _bones],
             Weapons = weapons,
             Character = character,
+            Report = string.Join('\n', _report),
             TileNormals = ReadTiles(meshes, TileNormalsPath),
             TileOrb = ReadTiles(meshes, TileOrbPath)
         };
@@ -359,7 +393,9 @@ public sealed partial class SnapshotModelReader
 
     private Source CreateSource(CharacterModel model, OutfitRules rules)
         => new(model.ModelPath, ReadModel(model.ModelPath), model.Slot,
-            attribute => _appearance.IsHidden(model, attribute) || rules.IsHidden(model.Slot, attribute),
+            attribute => model.IsNeck
+                ? attribute != CharacterModel.NeckAttribute
+                : _appearance.IsHidden(model, attribute) || rules.IsHidden(model.Slot, attribute),
             name => SkinMaterialNameRegex().Match(GamePathUtil.Normalize(name)) is { Success: true } skin
                 ? FindSkinMaterial(skin.Groups["suffix"].Value)
                 : _appearance.FindMaterial(model, name),
@@ -423,13 +459,19 @@ public sealed partial class SnapshotModelReader
                 hiddenAttributes |= 1u << i;
 
         var shapes = model.Shapes.Where(shape => isShapeShown(shape.ShapeName)).ToArray();
+        Report($"{Path.GetFileName(source.Path)}: hides [{string.Join(' ', model.Attributes.Where((_, i) => i < 32 && (hiddenAttributes & (1u << i)) != 0))}], "
+               + $"shapes [{string.Join(' ', shapes.Select(shape => shape.ShapeName))}]");
         var result = new List<ViewerMesh>();
         foreach (var meshIndex in GetMeshIndices(model))
         {
             var mesh = model.Meshes[meshIndex];
             var indices = ReadIndices(model, meshIndex, hiddenAttributes, shapes, ref hiddenPartCount);
+            Report($"  {meshIndex}: {(mesh.MaterialIndex < model.Materials.Length ? model.Materials[mesh.MaterialIndex] : "no material")}, "
+                   + $"{indices.Length} of {mesh.IndexCount}");
             if (indices.Length == 0 || mesh.VertexCount == 0 || ReadMaterial(source, mesh.MaterialIndex) is not { } material)
                 continue;
+
+            Report($"    {material.Description}");
 
             var vertices = GetVertices(source, meshIndex);
             TurnForward(vertices, indices);
@@ -536,8 +578,10 @@ public sealed partial class SnapshotModelReader
         var position = RacialModelDeformer.Find(elements, MdlFile.VertexUsage.Position)
                        ?? throw new InvalidDataException("The model has a mesh without positions.");
         var normal = RacialModelDeformer.Find(elements, MdlFile.VertexUsage.Normal);
+        var upward = RacialModelDeformer.Find(elements, MdlFile.VertexUsage.Tangent1);
         var uvs = RacialModelDeformer.ReadUvs(model, mesh, elements, 0);
         var secondUvs = RacialModelDeformer.ReadSecondUvs(model, mesh, elements, 0);
+        var color = RacialModelDeformer.Find(elements, MdlFile.VertexUsage.Color);
         var result = new ViewerVertex[mesh.VertexCount];
         for (var i = 0; i < result.Length; ++i)
         {
@@ -547,11 +591,37 @@ public sealed partial class SnapshotModelReader
                 direction = value.AsVector3();
             var place = RacialModelDeformer
                 .ReadVector(RacialModelDeformer.LocateElement(model, mesh, 0, position, i), position.Type).AsVector3();
-            // Characters look along the third axis, so their left side is where the first one is positive.
-            result[i] = new ViewerVertex(place, direction, uvs[i], secondUvs[i], place.X > 0f ? 1f : 0f);
+            result[i] = new ViewerVertex(place, direction, GetUpward(i), uvs[i], secondUvs[i], GetEyeSides(place, i));
         }
 
         return result;
+
+        // Pieces that meet, such as the face and the body, only look the same at the border with the directions of the model.
+        Vector4 GetUpward(int vertex)
+        {
+            if (upward is not { } element || !RacialModelDeformer.TryReadDirection(
+                    RacialModelDeformer.LocateElement(model, mesh, 0, element, vertex), element.Type, out var value))
+                return Vector4.Zero;
+
+            // Mods can also have something else here, which is not a direction.
+            var length = value.AsVector3().Length();
+            return length is > 0.9f and < 1.1f && MathF.Abs(value.W) > 0.5f
+                ? new Vector4(value.AsVector3() / length, MathF.Sign(value.W))
+                : Vector4.Zero;
+        }
+
+        // The game mixes the colors of both eyes by the red and green of the model, wherever the eye is. Modded faces often
+        // have the same there for both eyes, and then both of them get the same color.
+        Vector2 GetEyeSides(Vector3 place, int vertex)
+        {
+            // Characters look along the third axis, so their left side is where the first one is positive.
+            if (color is not { Type: (byte)MdlFile.VertexType.NByte4 } sides)
+                return place.X > 0f ? Vector2.UnitX : Vector2.UnitY;
+
+            var data = RacialModelDeformer.LocateElement(model, mesh, 0, sides, vertex);
+            var amounts = new Vector2(data[0], data[1]) / byte.MaxValue;
+            return amounts * amounts;
+        }
     }
 
     private static ushort[] ReadIndices(MdlFile model, int meshIndex, uint hiddenAttributes,
@@ -656,14 +726,23 @@ public sealed partial class SnapshotModelReader
         {
             var path = source.FindMaterial(name) ?? throw new FileNotFoundException("The material is missing.");
             var material = new MtrlFile(_files.Read(path) ?? throw new FileNotFoundException("The material is missing."));
-            var result = CreateMaterial(material, source, source.GetRows(material, index));
+            var result = CreateMaterial(material, path, source, source.GetRows(material, index));
+            if (result != null)
+                result = result with { Description = Describe(path, material, result) };
             _materials[key] = (result, [.. _problems]);
             return result;
         }
         catch (Exception ex)
         {
-            // The shape is still worth showing.
             AddProblem(name, ex);
+            // These lie in front of the eyes, which would be hidden without a material that says what to leave out.
+            if (source.Slot == HumanSlot.Face && FaceDetailMaterialNameRegex().IsMatch(name))
+            {
+                _materials[key] = (null, [.. _problems]);
+                return null;
+            }
+
+            // The shape is still worth showing.
             return ViewerMaterial.Unknown;
         }
         finally
@@ -673,6 +752,18 @@ public sealed partial class SnapshotModelReader
                     others.Add(problem);
             _problems = others;
         }
+    }
+
+    private string Describe(string path, MtrlFile material, ViewerMaterial result)
+    {
+        var textures = material.ShaderPackage.Samplers.Where(sampler => sampler.TextureIndex < material.Textures.Length)
+            .Select(sampler => $"{sampler.SamplerId:X8} {material.Textures[sampler.TextureIndex].Path}");
+        var constants = material.ShaderPackage.Constants
+            .Select(constant => $"{constant.Id:X8}={string.Join('/', material.GetConstantValue<float>(constant).ToArray())}");
+        var keys = material.ShaderPackage.ShaderKeys.Select(key => $"{key.Key:X8}={key.Value:X8}");
+        return $"{path}{(_files.IsModded(path) ? " modded" : "")}, {material.ShaderPackage.Name} as {result.Surface}, flags {material.ShaderPackage.Flags:X}, "
+               + $"textures [{string.Join(", ", textures)}], settings [{string.Join(' ', constants)}], keys [{string.Join(' ', keys)}], "
+               + $"normal {result.Normal?.Format}, diffuse {result.Diffuse?.Format}, mask {result.Mask?.Format}, colors {result.Rows != null}";
     }
 
     private string? FindMaterial(string name, ViewerPiece piece, byte? materialId)
@@ -722,28 +813,41 @@ public sealed partial class SnapshotModelReader
         // Some clans, such as Xaela, use the second body for their own skin.
         var clan = SnapshotRaceConverter.GetClan(_files.Look.Design).Clan;
         string[] bodies = clan == SubRace.Xaela ? ["0101", "0001"] : ["0001", "0101"];
-        var paths = races.Distinct().Select(race => race.ToRaceCode())
-            .SelectMany(race => bodies.Select(body
-                => $"chara/human/c{race}/obj/body/b{body}/material/v0001/mt_c{race}b{body}_{suffix}.mtrl"))
-            .ToArray();
-        return paths.FirstOrDefault(_files.IsModded)
-               ?? FindModded(path => SnapshotRaceConverter.SkinMaterialRegex().Match(path) is { Success: true } match
-                                     && string.Equals(match.Groups["suffix"].Value, suffix, StringComparison.OrdinalIgnoreCase))
-               ?? paths.FirstOrDefault(_files.Exists)
+        foreach (var body in bodies)
+        {
+            var paths = races.Distinct().Select(race => race.ToRaceCode())
+                .Select(race => $"chara/human/c{race}/obj/body/b{body}/material/v0001/mt_c{race}b{body}_{suffix}.mtrl").ToArray();
+            if ((paths.FirstOrDefault(_files.IsModded) ?? paths.FirstOrDefault(_files.Exists)) is { } found)
+                return found;
+        }
+
+        // Mods can bring the skins of many races, so the ones of the same gender come first.
+        var isFemale = _race.Split().Item1 == Gender.Female;
+        return _files.Look.Files.Keys.Concat(_files.Look.Swaps.Keys)
+                   .Select(path => (Path: path, Match: SnapshotRaceConverter.SkinMaterialRegex().Match(path)))
+                   .Where(item => item.Match.Success
+                                  && string.Equals(item.Match.Groups["suffix"].Value, suffix, StringComparison.OrdinalIgnoreCase))
+                   .OrderByDescending(item => GetGender(item.Path) == isFemale)
+                   .Select(item => item.Path).FirstOrDefault()
                // Mods for a body that is not in the snapshot still have the usual skin.
                ?? (suffix != "a" ? FindSkinMaterial("a") : null);
+
+        static bool? GetGender(string path)
+            => HumanRaceRegex().Match(path) is { Success: true } match
+                ? ushort.Parse(match.Groups["race"].Value, CultureInfo.InvariantCulture) / 100 % 2 == 0
+                : null;
     }
 
     private string? FindModded(Func<string, bool> isMatch)
         => _files.Look.Files.Keys.Concat(_files.Look.Swaps.Keys).FirstOrDefault(isMatch);
 
-    private ViewerMaterial? CreateMaterial(MtrlFile material, Source source, ViewerColorRow[]? rows)
+    private ViewerMaterial? CreateMaterial(MtrlFile material, string path, Source source, ViewerColorRow[]? rows)
     {
-        // These only darken or reflect what is behind them.
-        if (material.ShaderPackage.Name is "characterocclusion.shpk" or "characterreflection.shpk")
+        // These only darken what is behind them.
+        if (material.ShaderPackage.Name == "characterocclusion.shpk")
             return null;
 
-        var surface = CharacterAppearance.GetSurface(material, _race);
+        var surface = CharacterAppearance.GetSurface(material, _race, path);
         // Only faces have lips.
         if (surface == ViewerSurface.Face && source.Slot != HumanSlot.Face)
             surface = ViewerSurface.Skin;
@@ -758,17 +862,36 @@ public sealed partial class SnapshotModelReader
             Index = index,
             Mask = ReadTexture(material, ShpkFile.MaskSamplerId),
             Diffuse = ReadTexture(material, ShpkFile.DiffuseSamplerId),
-            Specular = ReadTexture(material, ShpkFile.SpecularSamplerId),
+            Specular = ReadTexture(material, surface == ViewerSurface.Reflection ? ReflectionSamplerId : ShpkFile.SpecularSamplerId),
             FacePaint = surface == ViewerSurface.Face && _appearance.FacePaintPath is { } paint ? ReadTexture(paint) : null,
             LegacyTattoo = surface == ViewerSurface.Skin && _appearance.LegacyTattooPath is { } tattoo
                 ? ReadTexture(tattoo)
                 : null,
             MirrorsFacePaint = _appearance.MirrorsFacePaint,
+            AlphaThreshold = ReadConstant(material, AlphaThresholdId) is { Length: > 0 } threshold
+                ? threshold[0]
+                : ViewerMaterial.DefaultAlphaThreshold,
+            Glow = surface is ViewerSurface.Eye or ViewerSurface.Reflection || CharacterAppearance.IsGlowingSkin(material)
+                ? ReadColor(material, EmissiveColorId) ?? Vector3.Zero
+                : Vector3.Zero,
+            EyeWhite = ReadColor(material, WhiteEyeColorId) ?? Vector3.One,
             Rows = rows,
             HasIndexRows = index != null,
             Colors = _appearance.Colors
         };
     }
+
+    /// <summary> A setting of the shader, or nothing if the material does not have it. </summary>
+    private static ReadOnlySpan<float> ReadConstant(MtrlFile material, uint id)
+    {
+        foreach (var constant in material.ShaderPackage.Constants)
+            if (constant.Id == id)
+                return material.GetConstantValue<float>(constant);
+        return [];
+    }
+
+    private static Vector3? ReadColor(MtrlFile material, uint id)
+        => ReadConstant(material, id) is { Length: >= 3 } value ? Vector3.Max(new Vector3(value), Vector3.Zero) : null;
 
     private ViewerTexture? ReadTexture(MtrlFile material, uint samplerId)
     {
@@ -821,7 +944,8 @@ public sealed partial class SnapshotModelReader
         }
         catch (Exception ex)
         {
-            AddProblem(path, ex);
+            // The fabric is only smooth without them, so this is not worth a warning.
+            PluginLog.Debug($"[Viewer] Could not read '{path}': {ex}");
             return _textureArrays[path] = null;
         }
     }
@@ -847,6 +971,9 @@ public sealed partial class SnapshotModelReader
     internal IEnumerable<(PrimaryId Id, bool IsOffHand)> Weapons
         => _worn.GetValueOrDefault(ViewerPart.Weapons, []).Select(piece => (piece.Gear.Id, piece.Slot == EquipSlot.OffHand));
 
+    private void Report(string line)
+        => _report.Add(line);
+
     private string AddProblem(string name, Exception exception)
     {
         var problem = $"{Path.GetFileName(name)}: {exception.Message}";
@@ -863,6 +990,12 @@ public sealed partial class SnapshotModelReader
 
     [GeneratedRegex(@"^mt_c\d{4}b\d{4}_(?<suffix>.+)\.mtrl$", RegexOptions.IgnoreCase)]
     private static partial Regex SkinMaterialNameRegex();
+
+    [GeneratedRegex(@"^chara/human/c(?<race>\d{4})/", RegexOptions.IgnoreCase)]
+    private static partial Regex HumanRaceRegex();
+
+    [GeneratedRegex(@"_etc_[a-z]\.mtrl$", RegexOptions.IgnoreCase)]
+    private static partial Regex FaceDetailMaterialNameRegex();
 
     [GeneratedRegex(@"/c(?<race>\d{4})[ea]\d{4}_[a-z]{3}\.mdl$", RegexOptions.IgnoreCase)]
     private static partial Regex GearRaceRegex();

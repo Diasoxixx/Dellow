@@ -20,6 +20,9 @@ public sealed record ViewerModel(IReadOnlyList<ViewerMesh> Meshes, ViewerBounds 
     /// <summary> Around the character without its weapons, or null without a character. </summary>
     public ViewerBounds? Character { get; init; }
 
+    /// <summary> What was read and what was left out, to find out why something looks wrong. Has no names of characters. </summary>
+    public string Report { get; init; } = string.Empty;
+
     /// <summary> The fabric patterns that the rows of colors pick from, as normal maps. Gear is smooth without them. </summary>
     public ViewerTextureArray? TileNormals { get; init; }
 
@@ -45,9 +48,14 @@ public sealed record ViewerMesh(ViewerVertex[] Vertices, ushort[] Indices, Viewe
 
 /// <summary> The layout has to match the input of the vertex shader. </summary>
 /// <param name="SecondUv"> Where face paint and tattoos are on the texture. </param>
-/// <param name="LeftEye"> One for the left eye of the character, and zero for the right one. Only used for eyes. </param>
+/// <param name="Upward">
+/// The direction along the surface in which the texture goes up. The last number is 1 or -1, for whether the texture is
+/// mirrored. All of it is zero if the model does not say.
+/// </param>
+/// <param name="EyeSides"> How much of the color of the left and of the right eye it has. Only used for eyes. </param>
 [StructLayout(LayoutKind.Sequential)]
-public readonly record struct ViewerVertex(Vector3 Position, Vector3 Normal, Vector2 Uv, Vector2 SecondUv, float LeftEye)
+public readonly record struct ViewerVertex(Vector3 Position, Vector3 Normal, Vector4 Upward, Vector2 Uv, Vector2 SecondUv,
+    Vector2 EyeSides)
 {
     public ViewerBoneWeights Weights { get; init; }
 }
@@ -92,7 +100,11 @@ public enum ViewerSurface
     FaceHair = 5,
     Eye = 6,
     /// <summary> Moles and tattoos on their own layer. </summary>
-    Tattoo = 7
+    Tattoo = 7,
+    /// <summary> Thin fabric over skin, which are both one surface. </summary>
+    Stockings = 8,
+    /// <summary> Shows a picture of a shiny ball, which moves with the camera. The picture is in the specular texture. </summary>
+    Reflection = 9
 }
 
 /// <summary>
@@ -135,6 +147,11 @@ public struct ViewerColors
 /// <summary> How a surface looks. Textures that are missing are null. </summary>
 public sealed record ViewerMaterial(ViewerSurface Surface, bool IsTransparent, bool HidesBackfaces)
 {
+    public const float DefaultAlphaThreshold = 0.5f;
+
+    /// <summary> Where it is from, for the report. </summary>
+    public string Description { get; init; } = "not read";
+
     public ViewerTexture? Normal { get; init; }
     public ViewerTexture? Index { get; init; }
     public ViewerTexture? Mask { get; init; }
@@ -149,6 +166,15 @@ public sealed record ViewerMaterial(ViewerSurface Surface, bool IsTransparent, b
 
     /// <summary> Whether the face paint is on the other side. </summary>
     public bool MirrorsFacePaint { get; init; }
+
+    /// <summary> Gear is cut out where its opacity is lower than this. </summary>
+    public float AlphaThreshold { get; init; } = DefaultAlphaThreshold;
+
+    /// <summary> The color in which the glowing parts of eyes and skin glow. Black if there are none. </summary>
+    public Vector3 Glow { get; init; }
+
+    /// <summary> The color of the white part of eyes. </summary>
+    public Vector3 EyeWhite { get; init; } = Vector3.One;
 
     /// <summary> The table of colors, or null. </summary>
     public ViewerColorRow[]? Rows { get; init; }
@@ -177,5 +203,9 @@ public struct ViewerColorRow
     public Vector4 TileTransform;
     /// <summary> How strong the pattern is, from zero to one. </summary>
     public float TileAlpha;
+    /// <summary> How much fabric glows at its edges, how much of that has its own color, and how narrow it is. </summary>
+    public Vector3 Sheen;
+    /// <summary> Whether the mask texture has the roughness, from zero to one. Older materials have something else there. </summary>
+    public float MaskRoughness;
     private readonly Vector3 _unused;
 }

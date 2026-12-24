@@ -34,9 +34,27 @@ public sealed class ViewerSkeleton
 /// <param name="Bones"> The names of the bones that it moves. </param>
 /// <param name="Frames"> The transforms of all of these bones for the first frame, then for the second one, and so on. </param>
 /// <param name="IsAdditive"> Whether it only says how to change another pose. </param>
+/// <param name="Rest"> How these bones rest in the skeleton that the movement was made for. </param>
 public sealed record AnimationClip(string Name, float FramesPerSecond, IReadOnlyList<string> Bones, BoneTransform[] Frames,
-    bool IsAdditive)
+    bool IsAdditive, IReadOnlyList<BoneTransform> Rest)
 {
     public int FrameCount
         => Bones.Count == 0 ? 0 : Frames.Length / Bones.Count;
+
+    /// <summary>
+    /// How many bones start as far from their parents as they rest. Most bones only turn, so it is almost all of them for the
+    /// body that the movement was made for.
+    /// </summary>
+    public int CountFittingBones()
+    {
+        var result = 0;
+        for (var i = 0; i < Bones.Count && i < Frames.Length; ++i)
+        {
+            var length = Rest[i].Position.Length();
+            if (length > 0.01f && Math.Abs(Frames[i].Position.Length() - length) < Math.Max(length * 0.005f, 0.0002f))
+                ++result;
+        }
+
+        return result;
+    }
 }

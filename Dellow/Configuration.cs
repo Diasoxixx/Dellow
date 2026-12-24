@@ -25,6 +25,11 @@ public class Configuration
     public List<GroupScene> GroupScenes { get; set; } = new();
     public bool SpawnMissingSceneActors { get; set; } = true;
     public bool SpreadOutSceneActors { get; set; } = true;
+    public ViewerBackgroundSettings ViewerBackground { get; set; } = new();
+    /// <summary> Only turned off after the game went down while it read a pose for the viewer. </summary>
+    public bool ViewerStartsWithAnimation { get; set; } = true;
+    /// <summary> Still set at the next start if the game went down in the meantime. </summary>
+    public bool ViewerIsReadingPose { get; set; }
 
     public bool IsValid()
     {

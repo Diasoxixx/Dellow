@@ -178,18 +178,18 @@ public static partial class SnapshotMixer
         }
     }
 
-    internal static async Task<Look> ReadLookAsync(string snapshotPath)
+    /// <param name="entry"> One of the looks that the snapshot has saved, or null for the newest one. </param>
+    internal static async Task<Look> ReadLookAsync(string snapshotPath, GlamourerHistoryEntry? entry = null)
     {
         var name = Path.GetFileName(snapshotPath);
         var paths = SnapshotPaths.From(snapshotPath);
         var info = await JsonUtil.DeserializeStateAsync<SnapshotInfo>(paths.SnapshotFile).ConfigureAwait(false)
                    ?? throw new InvalidDataException($"'{name}' could not be read.");
-        var glamourerHistory = await JsonUtil.DeserializeStateAsync<GlamourerHistory>(paths.GlamourerHistoryFile)
-            .ConfigureAwait(false);
+        entry ??= (await JsonUtil.DeserializeStateAsync<GlamourerHistory>(paths.GlamourerHistoryFile).ConfigureAwait(false))
+            ?.Entries.LastOrDefault();
         var customizeHistory = await JsonUtil.DeserializeStateAsync<CustomizeHistory>(paths.CustomizeHistoryFile)
             .ConfigureAwait(false);
 
-        var entry = glamourerHistory?.Entries.LastOrDefault();
         if (entry == null || !GlamourerDesignUtil.TryDecodeDesignJson(entry.GlamourerString, out var design)
                           || design?["Equipment"] is not JObject || design["Customize"] is not JObject)
             throw new InvalidDataException($"'{name}' has no complete Glamourer look.");

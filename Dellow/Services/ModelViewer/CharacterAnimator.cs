@@ -24,10 +24,9 @@ public sealed class CharacterAnimator
     private const float EndGap = 0.001f;
 
     /// <summary> What the character does. </summary>
-    /// <param name="KeepsOwnProportions"> Whether the clip is for the body of another race. </param>
-    private sealed record Content(string? Name, AnimationClip? Clip, bool KeepsOwnProportions, bool IsLoop, PoseFile? File)
+    private sealed record Content(string? Name, AnimationClip? Clip, bool IsLoop, PoseFile? File)
     {
-        public static readonly Content Rest = new(null, null, false, false, null);
+        public static readonly Content Rest = new(null, null, false, null);
 
         public float Duration
             => Clip is { FrameCount: > 1 } clip ? (clip.FrameCount - 1) / clip.FramesPerSecond : 0f;
@@ -44,6 +43,10 @@ public sealed class CharacterAnimator
 
     private ViewerPose? _pose;
     private Content? _appliedContent;
+    // What the time was set for, so that something new can start at another point than the beginning.
+    private Content? _timedContent;
+    private readonly Dictionary<string, Matrix4x4> _attached = new(StringComparer.Ordinal);
+    private float _time;
     private float _appliedTime;
     private bool _isPlaying;
     private bool _hasChanged = true;
@@ -54,12 +57,27 @@ public sealed class CharacterAnimator
         _race = reader.Race;
         var skeletons = reader.CreateSkeletons();
         _skeletonFiles = skeletons.Read();
-        _shape = BodyShape.FromLook(_files);
-        Animations = AnimationCatalog.Read(_files, _race);
+        // Damaged data for one of these is no reason to lose the others.
+        _shape = Try("The body shape", () => BodyShape.FromLook(_files)) ?? BodyShape.None;
+        Animations = Try("The animations", () => AnimationCatalog.Read(_files, _race)) ?? [];
         foreach (var (id, isOffHand) in reader.Weapons)
             foreach (var isDrawn in (bool[])[false, true])
-                if (skeletons.GetWeaponPlacement(id, isOffHand, isDrawn) is { } placement)
+                if (Try("The place of a weapon", () => skeletons.GetWeaponPlacement(id, isOffHand, isDrawn)) is { } placement)
                     _placements[(id, isOffHand, isDrawn)] = placement;
+    }
+
+    private T? Try<T>(string name, Func<T?> read) where T : class
+    {
+        try
+        {
+            return read();
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"[Viewer] {name} could not be read: {ex}");
+            Error = $"{name}: {ex.Message}";
+            return null;
+        }
     }
 
     /// <summary> Finds what the character can do. Slow, and uses the reader, so nothing else may do so at the same time. </summary>
@@ -79,7 +97,15 @@ public sealed class CharacterAnimator
     public float Duration
         => _content.Duration;
 
-    public float Time { get; set; }
+    public float Time
+    {
+        get => _time;
+        set
+        {
+            _time = value;
+            _timedContent = _content;
+        }
+    }
 
     public float Speed { get; set; } = 1f;
 
@@ -129,38 +155,26 @@ public sealed class CharacterAnimator
         // The first one is the main one. Others in the same file are for example for other weapons.
         var name = HavokReader.ReadAnimationNames(data).FirstOrDefault()
                    ?? throw new InvalidDataException("The animation is empty.");
-        Exception? problem = null;
-        // Mods for skeletons with more bones only fit the one of the character.
-        foreach (var race in new[] { entry.Race, _race }.Distinct())
-        {
-            var path = GamePaths.Sklb.Customization(race, "base", 1);
-            if (!_files.Exists(path) || _files.Read(path) is not { } skeleton)
-                continue;
+        // The skeleton of the character also has the bones of the races that it shares movements with. The ones of the other
+        // races help when they are missing there.
+        var skeletons = new[] { _race, (GenderRace)HavokReader.ReadAnimationRace(data), entry.Race }.Distinct()
+            .Select(ReadBaseSkeleton).OfType<byte[]>().ToArray();
+        if (skeletons.Length == 0)
+            throw new FileNotFoundException("The skeleton is missing.");
 
-            try
-            {
-                var clips = await Svc.Framework.RunOnFrameworkThread(() => HavokReader.ReadAnimations(data, skeleton, name))
-                    .ConfigureAwait(false);
-                if (clips.Count == 0)
-                    continue;
-
-                _content = new Content(entry.Name, clips[0], race != _race, entry.IsLoop, null);
-                return;
-            }
-            catch (Exception ex)
-            {
-                problem ??= ex;
-            }
-        }
-
-        throw new InvalidDataException($"{entry.Name}: {problem?.Message ?? "The skeleton is missing."}", problem);
+        var clips = await Svc.Framework.RunOnFrameworkThread(() => HavokReader.ReadAnimations(data, skeletons, name))
+            .ConfigureAwait(false);
+        _content = new Content(entry.Name, clips[0], entry.IsLoop, null);
     }
+
+    private byte[]? ReadBaseSkeleton(GenderRace race)
+        => GamePaths.Sklb.Customization(race, "base", 1) is var path && _files.Exists(path) ? _files.Read(path) : null;
 
     /// <summary> Takes the pose of a file from another program. </summary>
     public async Task LoadPoseAsync(string filePath)
     {
         await ReadSkeletonAsync().ConfigureAwait(false);
-        _content = new Content(Path.GetFileNameWithoutExtension(filePath), null, false, false, PoseFile.Load(filePath));
+        _content = new Content(Path.GetFileNameWithoutExtension(filePath), null, false, PoseFile.Load(filePath));
     }
 
     private async Task ReadSkeletonAsync()
@@ -195,37 +209,37 @@ public sealed class CharacterAnimator
             return false;
 
         var content = _content;
-        if (content != _appliedContent)
-            Time = 0f;
-        else if (IsPlaying && content.Duration > 0f)
-            Time += deltaSeconds * Speed;
+        if (content != _appliedContent && content != _timedContent)
+            _time = 0f;
+        else if (content == _appliedContent && IsPlaying && content.Duration > 0f)
+            _time += deltaSeconds * Speed;
 
         var duration = content.Duration;
         if (duration <= 0f)
         {
-            Time = 0f;
+            _time = 0f;
         }
         else if (content.IsLoop)
         {
-            Time %= duration;
+            _time %= duration;
         }
-        else if (Time >= duration - EndGap)
+        else if (_time >= duration - EndGap)
         {
-            Time = duration - EndGap;
+            _time = duration - EndGap;
             _isPlaying = false;
         }
 
-        if (_pose != null && content == _appliedContent && Time == _appliedTime && !_hasChanged)
+        if (_pose != null && content == _appliedContent && _time == _appliedTime && !_hasChanged)
             return false;
 
         _pose ??= new ViewerPose(skeleton);
         _pose.Reset();
         _pose.ApplyShape(UsesBodyShape ? _shape : BodyShape.None);
         if (content.Clip is { } clip)
-            _pose.ApplyClip(clip, Time, content.KeepsOwnProportions);
+            _pose.ApplyClip(clip, _time);
         if (content.File is { } file)
             _pose.ApplyFile(file, true);
-        (_appliedContent, _appliedTime, _hasChanged) = (content, Time, false);
+        (_appliedContent, _appliedTime, _hasChanged) = (content, _time, false);
         return true;
     }
 
@@ -235,14 +249,14 @@ public sealed class CharacterAnimator
         if (_pose is not { } pose)
             return [];
 
-        var attached = new Dictionary<string, Matrix4x4>();
+        _attached.Clear();
         foreach (var weapon in weapons)
             // Without a known place, they stay next to the character.
-            attached[weapon.Bone] = WeaponPlace != WeaponPlace.Beside
+            _attached[weapon.Bone] = WeaponPlace != WeaponPlace.Beside
                                     && _placements.TryGetValue((weapon.Id, weapon.IsOffHand, WeaponPlace == WeaponPlace.InHands),
                                         out var placement)
                 ? Matrix4x4.CreateTranslation(-weapon.Shift) * placement.Offset * pose.GetModelMatrix(placement.Bone)
                 : Matrix4x4.Identity;
-        return pose.GetSkinning(bones, attached);
+        return pose.GetSkinning(bones, _attached);
     }
 }

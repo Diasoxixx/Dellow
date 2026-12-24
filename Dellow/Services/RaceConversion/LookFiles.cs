@@ -1,6 +1,7 @@
 using Dellow.Services.SnapshotManager;
 using Penumbra.GameData.Data;
 using Penumbra.GameData.Enums;
+using Penumbra.GameData.Files;
 using Penumbra.GameData.Structs;
 using Penumbra.Meta.Manipulations;
 
@@ -26,6 +27,22 @@ internal sealed class LookFiles(GameRaceData game, SnapshotMixer.Look look)
         if (look.Files.TryGetValue(gamePath, out var hash))
             return look.ReadFile(hash);
         return game.ReadFile(look.Swaps.GetValueOrDefault(gamePath, gamePath));
+    }
+
+    /// <summary> Skeleton mods add bones, and bring a file along that says how to reshape them. </summary>
+    public PbdFile ReadDeformers()
+    {
+        try
+        {
+            if (IsModded(GamePaths.Pbd.Path) && Read(GamePaths.Pbd.Path) is { } data)
+                return new PbdFile(data);
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"Could not read the bones of the look: {ex}");
+        }
+
+        return game.ReadDeformers();
     }
 
     public EqdpEntryInternal GetEqdp(EqdpIdentifier identifier)

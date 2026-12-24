@@ -22,8 +22,6 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
     private const int SizeStep = 16;
     private const int MaximumSize = 4096;
 
-    private static readonly Vector3 Background = new(0.27f, 0.28f, 0.31f);
-
     // Everything else is worn, or held.
     private static readonly ViewerPart[] BodyParts = [ViewerPart.Hair, ViewerPart.Tail];
 
@@ -35,9 +33,13 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
     private volatile int _version;
     private string? _snapshotPath;
     private SnapshotModelReader? _reader;
+    // The newest look of the snapshot without one.
+    private GlamourerHistoryEntry? _chosenLook;
+    private IReadOnlyList<GlamourerHistoryEntry> _looks = [];
     private bool _isLoading;
     private string? _error;
     private IReadOnlyList<string> _problems = [];
+    private string _report = string.Empty;
 
     // These stay when another snapshot is selected.
     private bool _showsCharacter = true;
@@ -95,13 +97,18 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         }
 
         if (_snapshotPath != snapshot.FullName)
+        {
+            _chosenLook = null;
+            _looks = [];
             OpenSnapshot(snapshot.FullName);
+        }
 
         if (_partsChanged && !_isLoading && !_isUpdatingParts)
             UpdateParts();
 
         DrawControls(snapshot);
         UpdatePose();
+        UpdateBackground();
         DrawStatus();
         DrawView();
     }
@@ -109,6 +116,8 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
     private void DrawControls(Snapshot snapshot)
     {
         Im.Text(snapshot.Name);
+        if (_looks.Count > 1)
+            DrawLookCombo(snapshot);
 
         var buttonWidth = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X;
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - buttonWidth * 2);
@@ -126,10 +135,41 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         if (_showsCharacter)
             DrawPoseRow();
 
+        DrawBackgroundButton();
+        ImGui.SameLine();
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - buttonWidth * 2);
         if (ImGui.SliderFloat("Light##Brightness", ref _brightness, 0.3f, 3f, "%.1f"))
             _needsDrawing = true;
     }
+
+    /// <summary> Picks one of the looks that were saved for the same character. </summary>
+    private void DrawLookCombo(Snapshot snapshot)
+    {
+        var shown = _chosenLook ?? _looks[^1];
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
+        using var combo = ImRaii.Combo("##Look", GetName(shown));
+        if (!combo)
+        {
+            if (ImGui.IsItemHovered())
+                Im.Tooltip.OnHover($"Choose which of the {_looks.Count} saved looks to show");
+            return;
+        }
+
+        // The newest one is the first, as in the main window.
+        for (var i = _looks.Count - 1; i >= 0; --i)
+        {
+            using var id = ImRaii.PushId(i);
+            var isSelected = _looks[i] == shown;
+            if (!ImGui.Selectable(GetName(_looks[i]), isSelected) || isSelected)
+                continue;
+
+            _chosenLook = _looks[i];
+            OpenSnapshot(snapshot.FullName);
+        }
+    }
+
+    private static string GetName(GlamourerHistoryEntry look)
+        => string.IsNullOrWhiteSpace(look.Description) ? look.Timestamp : look.Description;
 
     private void DrawPieceCombo()
     {
@@ -247,6 +287,10 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         {
             UiHelpers.DrawLoadingText("Changing the parts...");
         }
+        else if (_backgroundLoading != null && _error == null)
+        {
+            UiHelpers.DrawLoadingText("Loading the background...");
+        }
         else if (_error != null)
         {
             ImGui.TextWrapped(_error);
@@ -256,9 +300,18 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         {
             ImGui.AlignTextToFramePadding();
             ImGui.TextDisabled("Drag to turn, right-drag to move, scroll to zoom.");
+            if (_report.Length > 0)
+            {
+                ImGui.SameLine();
+                if (UiHelpers.IconButton(FontAwesomeIcon.Bug,
+                        "Something looks wrong? Copy a report that says what the viewer read. It has the paths of mods, but no character names."))
+                    CopyReport();
+            }
         }
 
-        IReadOnlyList<string> problems = GetPoseProblem() is { } poseProblem ? [.. _problems, poseProblem] : _problems;
+        var problems = _problems.Concat(GetBackgroundProblems()).ToList();
+        if (GetPoseProblem() is { } poseProblem)
+            problems.Add(poseProblem);
         if (problems.Count == 0)
             return;
 
@@ -266,6 +319,13 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         UiHelpers.DrawStatusIcon(FontAwesomeIcon.ExclamationTriangle, new Vector4(1f, 0.75f, 0.2f, 1f));
         if (ImGui.IsItemHovered())
             Im.Tooltip.OnHover($"Some of it could not be read, so it may look different:\n{string.Join('\n', problems)}");
+    }
+
+    private void CopyReport()
+    {
+        var problems = _problems.Count > 0 ? string.Join('\n', _problems) : "none";
+        ImGui.SetClipboardText($"Dellow {typeof(ModelViewerWindow).Assembly.GetName().Version} 3D viewer\nproblems: {problems}\n{_report}");
+        Notify.Success("Copied the report.");
     }
 
     private void DrawView()
@@ -277,16 +337,14 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         var topLeft = ImGui.GetCursorScreenPos();
         ImGui.InvisibleButton("##View", area, ImGuiButtonFlags.MouseButtonLeft | ImGuiButtonFlags.MouseButtonRight);
         HandleMouse(bounds, area);
+        LimitToGround(area);
 
         var size = (GetPictureSize(area.X), GetPictureSize(area.Y));
         if (_needsDrawing || size != _drawnSize)
             try
             {
-                // Everything has to be within reach, also while looking at only a small part of it.
-                // A pose can reach further than the bounds, which are the ones without it.
-                var range = Vector3.Distance(_target, bounds.Center) + bounds.Radius * (_isPosed ? 2f : 1.1f);
                 _renderer.Draw(size.Item1, size.Item2,
-                    new ViewerCamera(_target + GetBackward() * GetDistance(area), _target, range, _brightness), Background);
+                    new ViewerCamera(_target + GetBackward() * GetDistance(area), _target, _brightness));
                 _drawnSize = size;
                 _needsDrawing = false;
             }
@@ -407,15 +465,19 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         _snapshotPath = path;
         _reader = null;
         ForgetAnimator();
+        var look = _chosenLook;
         _dellow.ExecuteBackgroundTask(async () =>
         {
             try
             {
-                var reader = await SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), _changedItemService, path)
+                var reader = await SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), _changedItemService, path, look)
                     .ConfigureAwait(false);
                 Finish(version, () =>
                 {
                     _reader = reader;
+                    _looks = reader.Looks;
+                    // Stays on the newest one if that was shown, also after a new one is saved.
+                    _chosenLook = reader.ShownLook == reader.Looks.LastOrDefault() ? null : reader.ShownLook;
                     // Another snapshot is most useful to compare with if it shows the same slot.
                     var piece = _showsCharacter
                         ? null
@@ -502,10 +564,11 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         {
             _renderer ??= new ModelRenderer(Svc.PluginInterface.UiBuilder.DeviceHandle);
             _problems = [.. model.Problems, .. _renderer.SetModel(model)];
+            _report = model.Report;
             _error = model.Meshes.Count > 0 ? null : "There is nothing to show, because all parts are turned off.";
             // Weapons are only next to the character if they were asked to be.
             _bounds = model.Meshes.Count == 0 ? null
-                : _pose == null || _weaponPlace == WeaponPlace.Beside ? model.Bounds : model.Character ?? model.Bounds;
+                : StandsStill || _weaponPlace == WeaponPlace.Beside ? model.Bounds : model.Character ?? model.Bounds;
             _face = _posedFace = model.Face;
             _bones = model.Bones;
             _weapons = model.Weapons;
@@ -556,6 +619,7 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         _bones = [];
         _weapons = [];
         _problems = [];
+        _report = string.Empty;
         _partsChanged = false;
         _isUpdatingParts = false;
     }
@@ -565,8 +629,11 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         ++_version;
         _snapshotPath = null;
         _reader = null;
+        _chosenLook = null;
+        _looks = [];
         ForgetAnimator();
         ForgetModel();
+        ForgetBackground();
         _isLoading = false;
         _renderer?.Dispose();
         _renderer = null;

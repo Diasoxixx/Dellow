@@ -47,8 +47,16 @@ internal sealed class OutfitRules
         ReadCustomEntries();
     }
 
+    /// <summary> Whether the ring of skin between the head and the body is hidden. </summary>
+    public bool IsNeckHidden
+        => _hiddenAttributes.Contains((HumanSlot.Body, "atr_nek"));
+
     public bool IsTailHidden
         => !Has(EqpEntry.BodyShowTail) || !Has(EqpEntry.LegsShowTail);
+
+    /// <summary> The settings of all pieces together, for the report. </summary>
+    public string Describe()
+        => $"gear settings {(ulong)_entry:X16}, hidden [{string.Join(' ', _hiddenSlots)}]";
 
     /// <summary> Whether the whole model in a slot is not shown. </summary>
     public bool IsHidden(HumanSlot slot)
@@ -308,8 +316,9 @@ internal sealed class OutfitRules
             _gameShapes.Add((HumanSlot.Feet, "shp_lpd"));
         }
 
+        // Many short boots only have the setting for the knee, which does nothing without the one for the calf.
         var isMedium = Has(EqpEntry.FeetHideCalf);
-        var isLong = Has(EqpEntry.FeetHideKnee);
+        var isLong = isMedium && Has(EqpEntry.FeetHideKnee);
         if (Has(isMedium ? EqpEntry.LegsHideBootsM : EqpEntry.LegsHideBootsS))
         {
             _hiddenAttributes.Add((HumanSlot.Feet, "atr_leg"));
@@ -326,7 +335,7 @@ internal sealed class OutfitRules
             _gameShapes.Add((HumanSlot.Legs, "shp_mom"));
         else if (isMedium)
             _gameShapes.Add((HumanSlot.Legs, "shp_hiz"));
-        else if (Has(EqpEntry.FeetHideAnkle))
+        else if (Has(EqpEntry.FeetHideAnkle) || Has(EqpEntry.FeetHideKnee))
             _gameShapes.Add((HumanSlot.Legs, "shp_sne"));
     }
 
