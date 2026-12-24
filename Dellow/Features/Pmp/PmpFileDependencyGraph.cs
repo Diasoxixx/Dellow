@@ -1,3 +1,4 @@
+using System.Text;
 using Penumbra.GameData.Data;
 using Penumbra.GameData.Files;
 
@@ -5,6 +6,9 @@ namespace Dellow.Features.Pmp;
 
 public sealed class PmpFileDependencyGraph
 {
+    private static readonly byte[][] NamedExtensions =
+        [".avfx"u8.ToArray(), ".scd"u8.ToArray(), ".tmb"u8.ToArray(), ".pap"u8.ToArray(), ".atex"u8.ToArray()];
+
     private readonly Dictionary<string, HashSet<string>> _dependencies =
         new(StringComparer.OrdinalIgnoreCase);
 
@@ -64,7 +68,13 @@ public sealed class PmpFileDependencyGraph
                         graph.AddMaterialDependencies(entry, File.ReadAllBytes(blobPath), files);
                         break;
                     case ".avfx":
-                        graph.AddVfxDependencies(entry, File.ReadAllBytes(blobPath), files);
+                        var vfx = File.ReadAllBytes(blobPath);
+                        graph.AddNamedFiles(entry, vfx, files);
+                        graph.AddVfxDependencies(entry, vfx, files);
+                        break;
+                    case ".pap":
+                    case ".tmb":
+                        graph.AddNamedFiles(entry, File.ReadAllBytes(blobPath), files);
                         break;
                 }
             }
@@ -157,6 +167,23 @@ public sealed class PmpFileDependencyGraph
         foreach (var texture in vfx.Textures)
             AddResolvedDependency(vfxEntry.NormalizedPath,
                 ResolveRelativeGamePath(vfxDirectory, texture), files);
+    }
+
+    /// <summary> Animations and effects have the full paths of the effects and sounds that they start somewhere in them. </summary>
+    private void AddNamedFiles(FileEntry entry, ReadOnlySpan<byte> bytes, IReadOnlyDictionary<string, FileEntry> files)
+    {
+        foreach (var extension in NamedExtensions)
+        {
+            var end = 0;
+            while (bytes[end..].IndexOf(extension) is var offset and >= 0)
+            {
+                var start = end + offset;
+                end = start + extension.Length;
+                while (start > 0 && bytes[start - 1] is > (byte)' ' and < 0x7F)
+                    --start;
+                AddResolvedDependency(entry.NormalizedPath, Encoding.ASCII.GetString(bytes[start..end]), files);
+            }
+        }
     }
 
     private void AddResolvedDependency(string parent, string dependency,

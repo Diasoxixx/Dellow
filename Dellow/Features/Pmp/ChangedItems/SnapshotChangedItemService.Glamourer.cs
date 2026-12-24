@@ -8,22 +8,19 @@ namespace Dellow.Features.Pmp.ChangedItems;
 public sealed partial class SnapshotChangedItemService
 {
     public async Task<IReadOnlySet<string>> GetEquippedItemKeysAsync(string? glamourerBase64)
-    {
-        var items = await FindEquippedItemsAsync(glamourerBase64);
-        return items.Select(item => item.Item.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-    }
+        => (await FindEquippedItemsAsync(glamourerBase64)).Select(item => item.Item.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     public async Task<IReadOnlyDictionary<EquipSlot, WornItem>> GetWornItemsAsync(string? glamourerBase64)
     {
         var result = new Dictionary<EquipSlot, WornItem>();
         foreach (var (slot, item) in await FindEquippedItemsAsync(glamourerBase64))
-            result.TryAdd(slot, new WornItem(item.PrimaryId, item.Variant, item.Name, item.SecondaryId));
+            result.TryAdd(slot, item);
         return result;
     }
 
-    private async Task<List<(EquipSlot Slot, EquipItem Item)>> FindEquippedItemsAsync(string? glamourerBase64)
+    private async Task<List<(EquipSlot Slot, WornItem Item)>> FindEquippedItemsAsync(string? glamourerBase64)
     {
-        var result = new List<(EquipSlot Slot, EquipItem Item)>();
+        var result = new List<(EquipSlot Slot, WornItem Item)>();
         if (string.IsNullOrWhiteSpace(glamourerBase64))
             return result;
 
@@ -31,10 +28,12 @@ public sealed partial class SnapshotChangedItemService
             return result;
 
         var equipped = GlamourerEquipmentParser.ExtractEquippedItems(design);
-        if (equipped.Count == 0)
+        var glassesId = GlamourerEquipmentParser.ExtractGlasses(design);
+        if (equipped.Count == 0 && glassesId == null)
             return result;
 
         var itemData = await _gameDataProvider.GetItemDataAsync();
+        var identifier = await _gameDataProvider.GetIdentifierAsync();
         foreach (var (slot, itemId) in equipped)
         {
             if (itemId == 0)
@@ -42,12 +41,36 @@ public sealed partial class SnapshotChangedItemService
 
             // Models without an item have their numbers in here instead.
             if (new CustomItemId(itemId) is { IsCustom: true, IsBonusItem: false } custom)
-                result.Add((slot, EquipItem.FromId(custom)));
+                AddCustom(slot, EquipItem.FromId(custom), variant
+                    => identifier.Identify(custom.Split.Model, custom.Split.WeaponType, variant,
+                        slot == EquipSlot.LFinger ? EquipSlot.RFinger : slot));
             else if (itemId <= uint.MaxValue && itemData.TryGetValue(new ItemId((uint)itemId), slot, out var equipItem))
-                result.Add((slot, equipItem));
+                Add(slot, equipItem, equipItem.Name);
+        }
+
+        if (glassesId is { IsCustom: true })
+        {
+            var (model, variant, slot) = glassesId.Value.SplitBonus;
+            if (model.Id > 0)
+                AddCustom(WornItem.GlassesSlot, EquipItem.FromBonusIds(BonusItemId.Invalid, 0, model, variant, slot), other
+                    => identifier.Identify(model, other, slot));
+        }
+        else if (glassesId != null && itemData.TryGetBonus(glassesId.Value.BonusItem, out var glasses) && glasses.PrimaryId.Id > 0)
+        {
+            Add(WornItem.GlassesSlot, glasses, glasses.Name);
         }
 
         return result;
+
+        // The files are listed under the names of real items with the same model, so this has to use one of these names too.
+        void AddCustom(EquipSlot slot, EquipItem item, Func<Variant, IEnumerable<EquipItem>> identify)
+            => Add(slot, item, FindName(identify(item.Variant)) ?? FindName(identify(Variant.None)) ?? item.Name);
+
+        void Add(EquipSlot slot, EquipItem item, string name)
+            => result.Add((slot, new WornItem(item.PrimaryId, item.Variant, name, item.SecondaryId)));
+
+        static string? FindName(IEnumerable<EquipItem> items)
+            => items.Select(item => item.Name).Order(StringComparer.Ordinal).FirstOrDefault();
     }
 }
 
@@ -99,6 +122,13 @@ internal static class GlamourerEquipmentParser
         WalkToken(design, results);
         return results;
     }
+
+    /// <summary> The glasses are not a normal piece of gear, so they are stored in another place. </summary>
+    public static CustomItemId? ExtractGlasses(JObject design)
+        => (design["Bonus"] as JObject)?["Glasses"] is JObject glasses && glasses["BonusId"] is { } token
+                                                                       && TryReadId(token, out var id) && id != 0
+            ? new CustomItemId(id)
+            : null;
 
     private static void WalkToken(JToken token, HashSet<(EquipSlot Slot, ulong ItemId)> results)
     {

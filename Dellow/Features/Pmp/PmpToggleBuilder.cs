@@ -14,7 +14,11 @@ namespace Dellow.Features.Pmp;
 /// <param name="Variant"> The variant of the model that the item uses. </param>
 /// <param name="Name"> The name of the item. </param>
 /// <param name="Body"> The second number of the model of weapons, otherwise zero. </param>
-public readonly record struct WornItem(PrimaryId Id, Variant Variant, string Name, SecondaryId Body = default);
+public readonly record struct WornItem(PrimaryId Id, Variant Variant, string Name, SecondaryId Body = default)
+{
+    /// <summary> Glasses have no slot of their own in Penumbra, but can be worn together with a hat. </summary>
+    public const EquipSlot GlassesSlot = EquipSlot.All;
+}
 
 /// <summary>
 /// Recreates the options of a mod that show and hide parts of a model. A snapshot has the whole model, and separately the
@@ -45,36 +49,20 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
     /// <summary> What all models of an item have in common, since there may be one for each race. </summary>
     private sealed class ItemParts
     {
-        public readonly SortedDictionary<int, Part> Variants = [];
-        public readonly SortedDictionary<string, Part> Attributes = new(NaturalComparer);
+        public readonly SortedDictionary<int, ModelPart> Variants = [];
+        public readonly SortedDictionary<string, ModelPart> Attributes = new(NaturalComparer);
 
         /// <summary> The pieces that have no toggle in the original mod. </summary>
-        public readonly SortedDictionary<string, Part> Pieces = new(StringComparer.Ordinal);
+        public readonly SortedDictionary<string, ModelPart> Pieces = new(StringComparer.Ordinal);
         public readonly SortedSet<string> Shapes = new(StringComparer.Ordinal);
-    }
-
-    /// <summary> What helps with telling the parts apart. </summary>
-    private sealed class Part
-    {
-        public readonly SortedSet<string> Materials = new(StringComparer.OrdinalIgnoreCase);
-        public readonly PartLocator Location = new();
-
-        /// <summary> What the creator of the mod called the material, or null for names such as "a". </summary>
-        public string? GetLabel()
-        {
-            if (Materials.Count != 1 || MaterialNameRegex().Match(Materials.Min!) is not { Success: true } match)
-                return null;
-
-            var words = match.Groups["name"].Value.Split('_', StringSplitOptions.RemoveEmptyEntries).Where(word => word.Length > 1);
-            return string.Join(' ', words).ToLowerInvariant() is { Length: > 0 } label ? label : null;
-        }
     }
 
     /// <summary>
     /// Adds the option groups for all exported gear, except for parts that other options already control.
     /// </summary>
     /// <param name="showAll"> Show every part unless the user turns it off, instead of only those that were visible. </param>
-    public void AddTo(PmpExportPlan plan, bool showAll)
+    /// <returns> How many pieces of gear have no option at all. </returns>
+    public int AddTo(PmpExportPlan plan, bool showAll)
     {
         var defaults = plan.Manipulations;
         var claimedVariants = plan.ClaimedManipulations.OfType<ImcIdentifier>()
@@ -83,8 +71,11 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
             .Select(identifier => identifier.Attribute.ToString()).ToHashSet();
         var claimedShapes = plan.ClaimedManipulations.OfType<ShpIdentifier>()
             .Select(identifier => identifier.Shape.ToString()).ToHashSet();
+        var claimedGear = plan.ClaimedPaths.Select(GearModel.Parse).ToHashSet();
+        var withoutOptions = 0;
         foreach (var (gear, parts) in ReadGear(plan.GetModels()))
         {
+            var groupCount = plan.Groups.Count;
             if (claimedVariants.Contains(gear))
                 parts.Variants.Clear();
             foreach (var attribute in claimedAttributes)
@@ -98,13 +89,15 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
                 continue;
 
             AddGroup(CreateAttributeGroup($"{name} - Extra Parts", gear.Id, gear.Slot, parts.Attributes, defaults, showAll,
-                (_, attribute) => GetReadableName(attribute, AttributePrefix)));
+                attribute => GetReadableName(attribute, AttributePrefix)));
             AddGroup(CreateAttributeGroup($"{name} - Pieces", gear.Id, gear.Slot, parts.Pieces, defaults, showAll,
-                (index, _) => $"Piece {index + 1}"));
+                _ => null));
             AddGroup(CreateShapeGroup(name, gear.Id, gear.Slot, parts, defaults));
+            if (plan.Groups.Count == groupCount && !claimedVariants.Contains(gear) && !claimedGear.Contains(gear))
+                ++withoutOptions;
         }
 
-        return;
+        return withoutOptions;
 
         void AddGroup(JObject? group)
         {
@@ -202,10 +195,10 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
 
                 continue;
 
-                void AddPart<TKey>(SortedDictionary<TKey, Part> known, TKey key) where TKey : notnull
+                void AddPart<TKey>(SortedDictionary<TKey, ModelPart> known, TKey key) where TKey : notnull
                 {
                     if (!known.TryGetValue(key, out var part))
-                        known[key] = part = new Part();
+                        known[key] = part = new ModelPart();
                     if (material.Length > 0)
                         part.Materials.Add(material);
                     part.Location.Add(model, meshIndex, subMesh);
@@ -251,6 +244,7 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
         var options = new JArray();
         var defaultSettings = 0ul;
         var toggled = 0;
+        var names = PartNames.Create(parts.Variants.Values, false);
         foreach (var (index, part) in parts.Variants)
         {
             var mask = 1 << index;
@@ -258,7 +252,7 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
             if (visible || showAll)
                 defaultSettings |= 1ul << options.Count;
             toggled |= mask;
-            var option = CreateOption($"Part {(char)('A' + index)}", visible, part, parts.Variants.Values);
+            var option = CreateOption(null, $"Part {(char)('A' + index)}", visible, part, names);
             option["AttributeMask"] = mask;
             options.Add(option);
         }
@@ -292,10 +286,11 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
 
     /// <summary> Parts with a custom attribute. Penumbra shows them unless a mod says otherwise. </summary>
     private JObject? CreateAttributeGroup(string name, PrimaryId id, EquipSlot slot,
-        SortedDictionary<string, Part> parts, MetaDictionary defaults, bool showAll, Func<int, string, string> getName)
+        SortedDictionary<string, ModelPart> parts, MetaDictionary defaults, bool showAll, Func<string, string?> getName)
     {
         var options = new JArray();
         var defaultSettings = 0ul;
+        var names = PartNames.Create(parts.Values, parts.Keys.Any(attribute => getName(attribute) != null));
         foreach (var (attribute, part) in parts.Take(MaximumOptionCount))
         {
             if (!ShapeAttributeString.TryRead(attribute, out var key))
@@ -314,7 +309,7 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
                                                                           && GetModelSlots(slot).Contains(identifier.Slot)).ToArray())
                 defaults.Remove(identifier);
 
-            var option = CreateOption(getName(options.Count, attribute), visible, part, parts.Values);
+            var option = CreateOption(getName(attribute), $"Piece {options.Count + 1}", visible, part, names);
             var manipulations = new JArray();
             foreach (var modelSlot in GetModelSlots(slot))
             {
@@ -399,20 +394,26 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
             ["Options"] = options
         };
 
-    private static JObject CreateOption(string name, bool visible, Part part, IReadOnlyCollection<Part> all)
+    /// <param name="name"> What the creator of the mod called the part, if that is known. </param>
+    /// <param name="number"> What to call it if nothing else tells it apart from the others. </param>
+    /// <param name="visible"> Whether the character showed it. </param>
+    /// <param name="part"> The part itself. </param>
+    /// <param name="names"> What all parts of the group look like. </param>
+    private static JObject CreateOption(string? name, string number, bool visible, ModelPart part, IReadOnlyDictionary<ModelPart, string?> names)
     {
-        // The material only helps if it is not the same for everything.
-        var label = part.GetLabel();
-        if (all.All(other => other.GetLabel() == label))
-            label = null;
-        var location = part.Location.GetName();
+        var look = names[part];
+        if (name != null)
+            name = look == null ? name : $"{name} - {look}";
+        else if (look == null)
+            name = number;
+        else
+            name = char.ToUpperInvariant(look[0]) + look[1..] + (names.Values.Count(other => other == look) > 1 ? $" ({number})" : string.Empty);
         var description = visible
             ? "This part was visible when the snapshot was saved."
             : "This part was hidden when the snapshot was saved.";
+        description += $"\n{number}";
         if (part.Materials.Count > 0)
             description += $"\nMaterials: {string.Join(", ", part.Materials)}";
-        if (label != null || location != null)
-            name = $"{name} - {string.Join(" on ", new[] { label, location }.OfType<string>())}";
         return new JObject
         {
             ["Name"] = visible ? name : $"{name} (was hidden)",
@@ -462,8 +463,4 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
 
     [GeneratedRegex(@"\d+")]
     private static partial Regex NumberRegex();
-
-    [GeneratedRegex(@"^mt_[cw]\d{4}[a-z]\d{4}_(?:(?:met|top|glv|dwn|sho|ear|nek|wrs|rir|ril)(?:_|$))?(?<name>.*)$",
-        RegexOptions.IgnoreCase)]
-    private static partial Regex MaterialNameRegex();
 }

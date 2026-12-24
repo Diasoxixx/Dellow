@@ -39,6 +39,12 @@ public sealed class PmpExportPlan(IReadOnlyDictionary<string, string> files, IRe
     /// <summary> Paths that belong to an option, so that no other option may change them. </summary>
     public HashSet<string> ClaimedPaths { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary> What to tell the user after the export. </summary>
+    public List<string> Notes { get; } = [];
+
+    /// <summary> Whether something went wrong, but the mod can still be used. </summary>
+    public bool IsIncomplete { get; init; }
+
     public HashSet<IMetaIdentifier> ClaimedManipulations { get; } = [];
 
     /// <summary> The models that the mod can show, with all options. </summary>

@@ -5,6 +5,7 @@ using Dellow.Features.Pmp.Models;
 using Dellow.Features.Packaging;
 using Dellow.Features.Pmp.ChangedItems;
 using Dellow.Services.RaceConversion;
+using Newtonsoft.Json.Linq;
 using Penumbra.GameData.Enums;
 using Penumbra.Meta.Manipulations;
 
@@ -98,12 +99,19 @@ public class PmpExportManager : IPmpExportManager
                 ModPackageBuilder.AddSnapshotFiles(archive, snapshotInfo, paths.FilesDirectory, modData.Files,
                     plan.Files, useReadableArchivePaths, progress);
 
-                plan.Write(archive, ModMetadataBuilder.BuildSnapshotMetadata(snapshotName), modData);
+                plan.Write(archive, ModMetadataBuilder.BuildSnapshotMetadata(Path.GetFileNameWithoutExtension(pmpOutputPath)), modData);
             }
 
             AtomicFileUtil.Complete(temporaryOutput, pmpOutputPath);
             temporaryOutput = null;
-            Notify.Success($"Successfully exported {snapshotName} to {pmpOutputPath}");
+
+            var options = plan.Groups.Sum(group => (group["Options"] as JArray)?.Count ?? 0);
+            var message = string.Join('\n',
+                plan.Notes.Prepend($"Exported '{Path.GetFileName(pmpOutputPath)}' with {options} option(s) in {plan.Groups.Count} group(s)."));
+            if (plan.IsIncomplete)
+                Notify.Warning(message);
+            else
+                Notify.Success(message);
         }
         catch (Exception e)
         {
@@ -163,30 +171,35 @@ public class PmpExportManager : IPmpExportManager
             {
                 var mods = new InstalledModOptions(plan, state, modelNames).Add(_getModDirectory());
                 if (mods.Count > 0)
-                    Notify.Info($"Added the options of installed mods: {string.Join(", ", mods)}");
+                    plan.Notes.Add($"It has the options of these installed mods: {string.Join(", ", mods)}.");
             }
 
             if (_configuration.UseOtherSavesInPmp)
             {
                 var count = await new SavedVersionOptions(plan, worn).AddAsync(snapshotPath, _configuration.WorkingDirectory);
                 if (count > 0)
-                    Notify.Info($"Added {count} other version(s) of the exported gear from your snapshots.");
+                    plan.Notes.Add($"It has {count} other version(s) of the gear from your snapshots.");
             }
 
             if (_configuration is { RebuildTogglesInPmp: true, SplitPiecesInPmp: true })
                 new ModelPieceMarker(temporaryDirectory).Mark(plan);
 
-            if (_configuration.RebuildTogglesInPmp)
-                builder.AddTo(plan, _configuration.ShowHiddenPartsInPmp);
+            if (_configuration.RebuildTogglesInPmp
+                && builder.AddTo(plan, _configuration.ShowHiddenPartsInPmp) is var withoutOptions and > 0
+                && !_configuration.SplitPiecesInPmp)
+                plan.Notes.Add($"{withoutOptions} item(s) have no toggles. \"Toggles for every piece\" may be able to add some.");
             return plan;
         }
         catch (Exception ex)
         {
             PluginLog.Error($"[PMP] Failed to recreate the options: {ex}");
-            Notify.Warning("The options of the mods could not be recreated. The export does not have them.");
             return new PmpExportPlan(files, swaps,
                 PenumbraMetaCodec.TryParse(exported, out var unchanged) && unchanged != null ? unchanged : new MetaDictionary(),
-                filesDirectory);
+                filesDirectory)
+            {
+                IsIncomplete = true,
+                Notes = { "Its options could not be recreated, so it only looks like the snapshot." }
+            };
         }
     }
 }
