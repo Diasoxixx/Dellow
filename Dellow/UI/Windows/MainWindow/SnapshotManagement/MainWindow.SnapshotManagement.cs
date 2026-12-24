@@ -18,6 +18,9 @@ public partial class MainWindow
             DrawActionButtons();
         }
 
+        if (_selectedSnapshot != null && PluginUtil.IsInGpose())
+            DrawSpawnButton(_selectedSnapshot);
+
         ImGui.Spacing();
 
         if (_selectedSnapshot != null)
