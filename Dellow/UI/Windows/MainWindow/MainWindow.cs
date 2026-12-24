@@ -118,9 +118,14 @@ public partial class MainWindow : Window, IDisposable
         _snapshotCombo.SelectionChanged += OnSnapshotSelectionChanged;
 
         _mixOutfitCombo = new SnapshotCombo(() => _snapshotList, _previewCache);
+        _mixOutfitCombo.SelectionChanged += (_, selection)
+            => ReadRace(_mixOutfitCombo, selection, race => _mixOutfitRace = race);
         _mixCharacterCombo = new SnapshotCombo(() => _snapshotList, _previewCache);
+        _mixCharacterCombo.SelectionChanged += (_, selection)
+            => ReadRace(_mixCharacterCombo, selection, race => _mixCharacterRace = race);
         _raceWearerCombo = new SnapshotCombo(() => _snapshotList, _previewCache);
-        _raceWearerCombo.SelectionChanged += OnRaceWearerChanged;
+        _raceWearerCombo.SelectionChanged += (_, selection)
+            => ReadRace(_raceWearerCombo, selection, race => _raceWearer = race);
 
         _pcpGlamourerCombo = new HistoryEntryCombo<GlamourerHistoryEntry>(
             () => _glamourerHistory.Entries, "Use latest entry");

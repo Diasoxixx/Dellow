@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798086010,
-    "Changelog": "PMP export: finds glasses, Viera ears and gear without an item, and brings the effects and sounds of emotes and the physics of clothes along. Options have better names, such as Left ear or Strap on chest, and the mod no longer names other characters.",
+    "Changelog": "Mix and match can take single pieces, fits modded gear to the race of the character and can load the result right away. Gear converted between female and male is smoother, and hats show on Viera and Hrothgar.",
     "DownloadCount": 70
   }
 ]
