@@ -48,9 +48,14 @@ public sealed record ViewerMesh(ViewerVertex[] Vertices, ushort[] Indices, Viewe
 
 /// <summary> The layout has to match the input of the vertex shader. </summary>
 /// <param name="SecondUv"> Where face paint and tattoos are on the texture. </param>
+/// <param name="Upward">
+/// The direction along the surface in which the texture goes up. The last number is 1 or -1, for whether the texture is
+/// mirrored. All of it is zero if the model does not say.
+/// </param>
 /// <param name="EyeSides"> How much of the color of the left and of the right eye it has. Only used for eyes. </param>
 [StructLayout(LayoutKind.Sequential)]
-public readonly record struct ViewerVertex(Vector3 Position, Vector3 Normal, Vector2 Uv, Vector2 SecondUv, Vector2 EyeSides)
+public readonly record struct ViewerVertex(Vector3 Position, Vector3 Normal, Vector4 Upward, Vector2 Uv, Vector2 SecondUv,
+    Vector2 EyeSides)
 {
     public ViewerBoneWeights Weights { get; init; }
 }

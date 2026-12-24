@@ -87,7 +87,7 @@ public sealed partial class SnapshotModelReader
         _race = SnapshotRaceConverter.GetGenderRace(files.Look.Design);
         _dyes = new ViewerDyes(files);
         _appearance = new CharacterAppearance(files, _race);
-        _deformers = new Lazy<PbdFile>(files.Game.ReadDeformers);
+        _deformers = new Lazy<PbdFile>(files.ReadDeformers);
         Pieces = FindPieces(worn);
         _worn = FindWorn();
         Parts = Enum.GetValues<ViewerPart>().Where(HasPart).ToArray();
@@ -578,6 +578,7 @@ public sealed partial class SnapshotModelReader
         var position = RacialModelDeformer.Find(elements, MdlFile.VertexUsage.Position)
                        ?? throw new InvalidDataException("The model has a mesh without positions.");
         var normal = RacialModelDeformer.Find(elements, MdlFile.VertexUsage.Normal);
+        var upward = RacialModelDeformer.Find(elements, MdlFile.VertexUsage.Tangent1);
         var uvs = RacialModelDeformer.ReadUvs(model, mesh, elements, 0);
         var secondUvs = RacialModelDeformer.ReadSecondUvs(model, mesh, elements, 0);
         var color = RacialModelDeformer.Find(elements, MdlFile.VertexUsage.Color);
@@ -590,10 +591,24 @@ public sealed partial class SnapshotModelReader
                 direction = value.AsVector3();
             var place = RacialModelDeformer
                 .ReadVector(RacialModelDeformer.LocateElement(model, mesh, 0, position, i), position.Type).AsVector3();
-            result[i] = new ViewerVertex(place, direction, uvs[i], secondUvs[i], GetEyeSides(place, i));
+            result[i] = new ViewerVertex(place, direction, GetUpward(i), uvs[i], secondUvs[i], GetEyeSides(place, i));
         }
 
         return result;
+
+        // Pieces that meet, such as the face and the body, only look the same at the border with the directions of the model.
+        Vector4 GetUpward(int vertex)
+        {
+            if (upward is not { } element || !RacialModelDeformer.TryReadDirection(
+                    RacialModelDeformer.LocateElement(model, mesh, 0, element, vertex), element.Type, out var value))
+                return Vector4.Zero;
+
+            // Mods can also have something else here, which is not a direction.
+            var length = value.AsVector3().Length();
+            return length is > 0.9f and < 1.1f && MathF.Abs(value.W) > 0.5f
+                ? new Vector4(value.AsVector3() / length, MathF.Sign(value.W))
+                : Vector4.Zero;
+        }
 
         // The game mixes the colors of both eyes by the red and green of the model, wherever the eye is. Modded faces often
         // have the same there for both eyes, and then both of them get the same color.

@@ -89,7 +89,7 @@ public sealed partial class SnapshotRaceConverter
             throw new InvalidOperationException(
                 "Both looks already have the same race and gender. Use mix and match to combine them.");
 
-        _deformers = ReadDeformers();
+        _deformers = _originalFiles.ReadDeformers();
         _deformer = new RacialModelDeformer(_deformers, _from, _to);
         if (wearer == null)
         {
@@ -886,22 +886,6 @@ public sealed partial class SnapshotRaceConverter
             PluginLog.Warning($"Could not convert '{path}' from {_from} to {_to}: {ex}");
             return false;
         }
-    }
-
-    /// <summary> Skeleton mods add bones, and bring a file along that says how to reshape them. </summary>
-    private PbdFile ReadDeformers()
-    {
-        try
-        {
-            if (IsModded(GamePaths.Pbd.Path) && Read(GamePaths.Pbd.Path) is { } data)
-                return new PbdFile(data);
-        }
-        catch (Exception ex)
-        {
-            PluginLog.Warning($"Could not read the bones of the look: {ex}");
-        }
-
-        return _game.ReadDeformers();
     }
 
     private MdlFile ReadModel(string gamePath)

@@ -129,6 +129,8 @@ struct VertexInput
 {
     float3 Position : POSITION;
     float3 Normal : NORMAL;
+    // The direction in which the texture goes up, and whether it is mirrored. Zero if the model does not say.
+    float4 Upward : BINORMAL;
     float2 Uv : TEXCOORD0;
     float2 SecondUv : TEXCOORD1;
     float2 EyeSides : TEXCOORD2;
@@ -143,16 +145,20 @@ struct PixelInput
     float4 Position : SV_Position;
     float3 WorldPosition : TEXCOORD3;
     float3 Normal : NORMAL;
+    // The directions in which the texture goes to the right and up. Zero if the model does not say.
+    float3 Rightward : TANGENT;
+    float3 Upward : BINORMAL;
     float2 Uv : TEXCOORD0;
     float2 SecondUv : TEXCOORD1;
     float2 EyeSides : TEXCOORD2;
 };
 
 // Moves a point along with its bones. Without any, it stays where it is.
-void ApplyPose(VertexInput input, out float3 position, out float3 normal)
+void ApplyPose(VertexInput input, out float3 position, out float3 normal, out float3 upward)
 {
     position = input.Position;
     normal = input.Normal;
+    upward = input.Upward.xyz;
     float total = dot(input.Amounts0, 1.0) + dot(input.Amounts1, 1.0);
     if (HasPose == 0.0 || total <= 0.0)
         return;
@@ -173,12 +179,15 @@ void ApplyPose(VertexInput input, out float3 position, out float3 normal)
     normal = mul(input.Normal, turn);
     // Normals that the model leaves out are zero, and have to stay that way.
     normal *= rsqrt(max(dot(normal, normal), 0.000001)) * length(input.Normal);
+    upward = mul(input.Upward.xyz, (float3x3)movement);
+    upward *= rsqrt(max(dot(upward, upward), 0.000001)) * length(input.Upward.xyz);
 }
 
 PixelInput VertexMain(VertexInput input)
 {
     PixelInput output;
-    ApplyPose(input, output.WorldPosition, output.Normal);
+    ApplyPose(input, output.WorldPosition, output.Normal, output.Upward);
+    output.Rightward = cross(output.Upward, output.Normal) * input.Upward.w;
     output.Position = mul(float4(output.WorldPosition, 1.0), ViewProjection);
     output.Uv = input.Uv;
     output.SecondUv = input.SecondUv;
@@ -195,8 +204,8 @@ struct ShadowInput
 ShadowInput ShadowVertexMain(VertexInput input)
 {
     ShadowInput output;
-    float3 position, normal;
-    ApplyPose(input, position, normal);
+    float3 position, normal, upward;
+    ApplyPose(input, position, normal, upward);
     output.Position = mul(float4(position, 1.0), ShadowProjection);
     output.Uv = input.Uv;
     return output;
@@ -205,8 +214,8 @@ ShadowInput ShadowVertexMain(VertexInput input)
 // Seen from the floor upward.
 float4 HeightVertexMain(VertexInput input) : SV_Position
 {
-    float3 position, normal;
-    ApplyPose(input, position, normal);
+    float3 position, normal, upward;
+    ApplyPose(input, position, normal, upward);
     float3 offset = position - Floor;
     // What reaches into the floor touches it.
     return float4(offset.xz / FloorRadius, max(offset.y, 0.0) / FloorShadowHeight, 1.0);
@@ -230,7 +239,7 @@ struct Shading
     float3 Emissive;
     float Metalness;
     float3 Normal;
-    // The direction of the triangle itself, toward the camera.
+    // The direction of the model without the normal map, toward the camera.
     float3 Surface;
     // How much light from the room gets here.
     float Occlusion;
@@ -311,7 +320,7 @@ float3 ReadStrand(float3 normal, float3 position, float2 uvDx, float2 uvDy)
     return size > 1e-20 ? strand * rsqrt(size) : normalize(down + 0.0001);
 }
 
-// Works out the directions of the texture from how it lies on the screen, since tangents in mods are not reliable.
+// Works out the directions of the texture from how it lies on the screen.
 float3 ApplySlope(float3 normal, float3 position, float2 uvDx, float2 uvDy, float2 slope)
 {
     float3 dx = ddx(position);
@@ -328,6 +337,16 @@ float3 ApplySlope(float3 normal, float3 position, float2 uvDx, float2 uvDy, floa
     float inverse = rsqrt(scale) * sign(dot(cross(dx, dy), normal));
     float depth = sqrt(saturate(1.0 - dot(slope, slope)));
     return normalize(tangent * (slope.x * inverse) - bitangent * (slope.y * inverse) + normal * max(depth, 0.05));
+}
+
+// Follows the directions of the model like the game, so that the light does not change where two pieces meet.
+float3 ApplyNormalMap(PixelInput input, float3 normal, float2 slope)
+{
+    if (dot(input.Upward, input.Upward) < 0.01 || dot(input.Rightward, input.Rightward) < 0.01)
+        return ApplySlope(normal, input.WorldPosition, ddx(input.Uv), ddy(input.Uv), slope);
+
+    float depth = sqrt(saturate(1.0 - dot(slope, slope)));
+    return normalize(normalize(input.Rightward) * slope.x + normalize(input.Upward) * slope.y + normal * max(depth, 0.05));
 }
 
 // Adds the fabric pattern of a row to the normal, and returns how much light reaches the inside of it.
@@ -407,8 +426,9 @@ Shading ReadMaterial(PixelInput input, bool isFront)
     if (dot(normal, normal) < 0.0001)
         normal = cross(ddx(input.WorldPosition), ddy(input.WorldPosition));
     normal = normalize(normal);
+    float3 plainNormal = normal;
     result.Strand = ReadStrand(normal, input.WorldPosition, ddx(input.Uv), ddy(input.Uv));
-    float3 mapped = ApplySlope(normal, input.WorldPosition, ddx(input.Uv), ddy(input.Uv), normalMap.rg * 2.0 - 1.0);
+    float3 mapped = ApplyNormalMap(input, normal, normalMap.rg * 2.0 - 1.0);
     if (Has(HAS_NORMAL))
         normal = mapped;
     float tileLight = 1.0;
@@ -420,8 +440,10 @@ Shading ReadMaterial(PixelInput input, bool isFront)
     float3 right = normalize(cross(Up, view) + float3(0.00001, 0.0, 0.0));
     float2 ball = float2(dot(result.Normal, right), -dot(result.Normal, cross(view, right))) * 0.49 + 0.5;
     float4 reflection = SpecularMap.Sample(WrapSampler, ball);
-    float3 flat = normalize(cross(ddx(input.WorldPosition), ddy(input.WorldPosition)));
-    result.Surface = dot(flat, CameraPosition - input.WorldPosition) < 0.0 ? -flat : flat;
+    // The triangles themselves would show as edges in the shadows. Some mods have normals that point the wrong way.
+    float3 flat = cross(ddx(input.WorldPosition), ddy(input.WorldPosition));
+    flat *= sign(dot(flat, CameraPosition - input.WorldPosition));
+    result.Surface = dot(plainNormal, flat) < 0.0 ? -plainNormal : plainNormal;
     result.Occlusion = tileLight;
 
     // Textures have colors as they look on the screen, but light has to be added up in their squares.

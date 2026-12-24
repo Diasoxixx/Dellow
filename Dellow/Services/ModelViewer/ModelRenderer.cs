@@ -900,21 +900,22 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         CreatePixelShader(source, "FloorMain", ref Own.FloorShader);
 
         fixed (byte* position = "POSITION\0"u8, normal = "NORMAL\0"u8, uv = "TEXCOORD\0"u8, bones = "BLENDINDICES\0"u8,
-               amounts = "BLENDWEIGHT\0"u8)
+               amounts = "BLENDWEIGHT\0"u8, upward = "BINORMAL\0"u8)
         {
             var elements = stackalloc D3D11_INPUT_ELEMENT_DESC[]
             {
                 CreateElement(position, DXGI_FORMAT.DXGI_FORMAT_R32G32B32_FLOAT, 0),
                 CreateElement(normal, DXGI_FORMAT.DXGI_FORMAT_R32G32B32_FLOAT, 12),
-                CreateElement(uv, DXGI_FORMAT.DXGI_FORMAT_R32G32_FLOAT, 24),
-                CreateElement(uv, DXGI_FORMAT.DXGI_FORMAT_R32G32_FLOAT, 32, 1),
-                CreateElement(uv, DXGI_FORMAT.DXGI_FORMAT_R32G32_FLOAT, 40, 2),
-                CreateElement(bones, DXGI_FORMAT.DXGI_FORMAT_R16G16B16A16_UINT, 48),
-                CreateElement(bones, DXGI_FORMAT.DXGI_FORMAT_R16G16B16A16_UINT, 56, 1),
-                CreateElement(amounts, DXGI_FORMAT.DXGI_FORMAT_R8G8B8A8_UNORM, 64),
-                CreateElement(amounts, DXGI_FORMAT.DXGI_FORMAT_R8G8B8A8_UNORM, 68, 1)
+                CreateElement(upward, DXGI_FORMAT.DXGI_FORMAT_R32G32B32A32_FLOAT, 24),
+                CreateElement(uv, DXGI_FORMAT.DXGI_FORMAT_R32G32_FLOAT, 40),
+                CreateElement(uv, DXGI_FORMAT.DXGI_FORMAT_R32G32_FLOAT, 48, 1),
+                CreateElement(uv, DXGI_FORMAT.DXGI_FORMAT_R32G32_FLOAT, 56, 2),
+                CreateElement(bones, DXGI_FORMAT.DXGI_FORMAT_R16G16B16A16_UINT, 64),
+                CreateElement(bones, DXGI_FORMAT.DXGI_FORMAT_R16G16B16A16_UINT, 72, 1),
+                CreateElement(amounts, DXGI_FORMAT.DXGI_FORMAT_R8G8B8A8_UNORM, 80),
+                CreateElement(amounts, DXGI_FORMAT.DXGI_FORMAT_R8G8B8A8_UNORM, 84, 1)
             };
-            Check(device->CreateInputLayout(elements, 9, vertex->GetBufferPointer(), vertex->GetBufferSize(),
+            Check(device->CreateInputLayout(elements, 10, vertex->GetBufferPointer(), vertex->GetBufferSize(),
                 Own.InputLayout.GetAddressOf()));
         }
     }
