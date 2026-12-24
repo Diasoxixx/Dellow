@@ -59,12 +59,15 @@ public static partial class SnapshotMixer
 
     /// <param name="parts"> The pieces to take from the outfit. The character keeps their own for the others. </param>
     public static async Task<SnapshotMixResult> CreateAsync(GameRaceData game, string workingDirectory,
-        string outfitPath, string characterPath, string name, RaceConversionParts parts, Action<float>? progress = null)
+        string outfitPath, string characterPath, string name, RaceConversionParts parts, SkeletonLibrary? skeletons = null,
+        Action<float>? progress = null)
     {
         var outfit = await ReadLookAsync(outfitPath).ConfigureAwait(false);
         var character = await ReadLookAsync(characterPath).ConfigureAwait(false);
         var newFiles = new NewFiles();
         var (mix, _) = PutOn(game, outfit, character, parts, newFiles);
+        ExtraBones.Keep(game, skeletons, outfit, character,
+            mix with { NewFiles = newFiles, OtherPaths = [outfit.Paths] }, newFiles);
         if (!GlamourerDesignUtil.TryEncodeDesignJson(mix.Design, out var design))
             throw new InvalidDataException("The combined Glamourer look could not be saved.");
 

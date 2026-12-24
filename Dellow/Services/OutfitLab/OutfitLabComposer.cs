@@ -48,8 +48,9 @@ public sealed class OutfitLabComposer(Func<GameRaceData> createGameData)
 
     /// <param name="character"> The look of the character to use, or null for the newest one. </param>
     /// <param name="choices"> At most one for each part, from the first to the last one that was made. </param>
+    /// <param name="skeletons"> Where to find the bones that mods add. </param>
     public async Task<OutfitLabLook> ComposeAsync(string characterPath, GlamourerHistoryEntry? character,
-        IReadOnlyList<OutfitLabChoice> choices)
+        IReadOnlyList<OutfitLabChoice> choices, SkeletonLibrary? skeletons = null)
     {
         await _gate.WaitAsync().ConfigureAwait(false);
         try
@@ -75,7 +76,7 @@ public sealed class OutfitLabComposer(Func<GameRaceData> createGameData)
                 ++kept;
             _results.RemoveRange(kept + 1, _results.Count - kept - 1);
             foreach (var step in steps.Skip(kept))
-                _results.Add((step, await ApplyAsync(_results[^1].Result, step).ConfigureAwait(false)));
+                _results.Add((step, await ApplyAsync(_results[^1].Result, step, skeletons).ConfigureAwait(false)));
             return _results[^1].Result;
         }
         finally
@@ -115,7 +116,7 @@ public sealed class OutfitLabComposer(Func<GameRaceData> createGameData)
                 group.Aggregate(RaceConversionParts.None, (parts, item) => parts | item.Item.Part)))
             .ToList();
 
-    private async Task<OutfitLabLook> ApplyAsync(OutfitLabLook previous, Step step)
+    private async Task<OutfitLabLook> ApplyAsync(OutfitLabLook previous, Step step, SkeletonLibrary? skeletons)
     {
         _game ??= createGameData();
         var wearer = previous.Look;
@@ -138,11 +139,17 @@ public sealed class OutfitLabComposer(Func<GameRaceData> createGameData)
         {
             (result, _) = SnapshotMixer.PutOn(_game, source, wearer, parts, newFiles);
             result = result with { NewFiles = newFiles, OtherPaths = [.. wearer.OtherPaths, source.Paths] };
+            if (ExtraBones.Keep(_game, skeletons, source, wearer, result, newFiles) is { } problem)
+                problems = [problem];
             parts &= ~RaceConversionParts.Outfit;
         }
 
         if (parts != RaceConversionParts.None)
-            (result, problems) = SnapshotRaceConverter.PutOn(_game, source, result, parts, newFiles);
+        {
+            (result, var otherProblems) = SnapshotRaceConverter.PutOn(_game, source, result, parts, newFiles, skeletons);
+            problems = [.. problems.Union(otherProblems)];
+        }
+
         return new OutfitLabLook(result with
         {
             NewFiles = newFiles,

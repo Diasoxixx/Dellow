@@ -13,7 +13,7 @@ namespace Dellow.Services.RaceConversion;
 public sealed class GameRaceData(Func<string, byte[]?> readFile, Func<SubRace, bool, IReadOnlyCollection<ushort>> getHairstyles,
     Func<string, bool>? fileExists = null, Func<ushort, GameRaceData.Glasses?>? getGlasses = null,
     Func<IReadOnlyDictionary<ushort, FullEquipType>>? getWeaponTypes = null,
-    Func<IReadOnlyList<GameRaceData.EmoteAnimation>>? getEmotes = null)
+    Func<IReadOnlyList<GameRaceData.EmoteAnimation>>? getEmotes = null, Func<uint, PrimaryId>? getGearModel = null)
 {
     private readonly Dictionary<string, byte[]> _tables = [];
     private readonly Lazy<IReadOnlyDictionary<ushort, FullEquipType>> _weaponTypes =
@@ -23,7 +23,7 @@ public sealed class GameRaceData(Func<string, byte[]?> readFile, Func<SubRace, b
     public static GameRaceData FromGame()
         => new(ReadGameFile,
             (clan, female) => ReadHairstyleIcons(clan, female).Keys.ToArray(), Svc.Data.FileExists, ReadGlasses,
-            ReadWeaponTypes, ReadEmotes);
+            ReadWeaponTypes, ReadEmotes, ReadGearModel);
 
     private static byte[]? ReadGameFile(string path)
     {
@@ -50,6 +50,13 @@ public sealed class GameRaceData(Func<string, byte[]?> readFile, Func<SubRace, b
         => Svc.Data.GetExcelSheet<Lumina.Excel.Sheets.Glasses>().GetRowOrDefault(id) is { } row
             ? new Glasses(new PrimaryId((ushort)row.Model), new Variant((byte)(row.Model >> 16)), row.Name.ExtractText())
             : null;
+
+    /// <summary> The model of a piece of gear, or zero if there is nothing to see. </summary>
+    public PrimaryId GetGearModel(CustomItemId id)
+        => id.IsItem ? getGearModel?.Invoke(id.Item.Id) ?? default : id is { IsCustom: true, IsBonusItem: false } ? id.Split.Model : default;
+
+    private static PrimaryId ReadGearModel(uint id)
+        => Svc.Data.GetExcelSheet<Item>().GetRowOrDefault(id) is { } row ? new PrimaryId((ushort)row.ModelMain) : default;
 
     /// <summary> What kind of weapon a model is, or Unknown if no item uses it. </summary>
     public FullEquipType GetWeaponType(PrimaryId id)

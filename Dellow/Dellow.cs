@@ -14,6 +14,7 @@ using Dellow.Features.Pcp;
 using Dellow.Features.Pmp;
 using Dellow.Features.Pmp.ChangedItems;
 using Dellow.Services;
+using Dellow.Services.RaceConversion;
 using Dellow.Services.SnapshotManager;
 using Dellow.UI.Windows;
 using Module = ECommons.Module;
@@ -169,6 +170,10 @@ public sealed partial class Dellow : IDalamudPlugin
     internal MainWindow MainWindow { get; }
     internal SceneWindow SceneWindow { get; }
     internal ModelViewerWindow ModelViewerWindow { get; }
+
+    /// <summary> Has the modded skeletons of all looks and installed mods. </summary>
+    internal SkeletonLibrary CreateSkeletonLibrary()
+        => new(Configuration.WorkingDirectory, IpcManager.PenumbraGetModDirectory());
 
     public void Dispose()
     {

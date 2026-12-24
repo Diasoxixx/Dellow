@@ -1,10 +1,6 @@
-using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
-using Dellow.Common;
-using Dellow.Features.Mods;
-using Dellow.Features.Pmp;
+using Dellow.Services.SnapshotManager;
 using Penumbra.GameData.Enums;
-using Penumbra.GameData.Files;
 
 namespace Dellow.Services.ModelViewer;
 
@@ -20,11 +16,7 @@ internal sealed record StoredBody(EquipSlot Slot, GenderRace Race, string Source
 /// </summary>
 public sealed partial class BodyLibrary(string snapshotPath, string workingDirectory, string modDirectory)
 {
-    private const int MaximumThreads = 4;
-
-    // Reading all mods takes a while, and they rarely change.
-    private static readonly ConcurrentDictionary<string, (DateTime Changed, StoredBody[] Bodies)> Known =
-        new(StringComparer.OrdinalIgnoreCase);
+    private static readonly StoredFileSearch Files = new(BodyRegex(), "e0000_", "e0279_");
 
     private IReadOnlyList<StoredBody>? _bodies;
 
@@ -33,78 +25,23 @@ public sealed partial class BodyLibrary(string snapshotPath, string workingDirec
         => (_bodies ??= Search()).Where(body => body.Slot == slot);
 
     private StoredBody[] Search()
-    {
-        var snapshots = GetFolders(workingDirectory)
-            .OrderByDescending(path => string.Equals(path, snapshotPath, StringComparison.OrdinalIgnoreCase)).ToArray();
-        return Search(snapshots, FindInSnapshot).Concat(Search(GetFolders(modDirectory), FindInMod))
-            .DistinctBy(body => (body.Slot, body.Race, body.FilePath.ToLowerInvariant())).ToArray();
-    }
-
-    private static string[] GetFolders(string directory)
-        => Directory.Exists(directory) ? Directory.GetDirectories(directory) : [];
-
-    private static StoredBody[] Search(string[] folders, Func<string, IEnumerable<StoredBody>> find)
-        => folders.AsParallel().AsOrdered().WithDegreeOfParallelism(MaximumThreads).SelectMany(folder =>
+        => Files.Find(snapshotPath, workingDirectory, modDirectory).Select(file =>
         {
-            try
-            {
-                var changed = Directory.EnumerateFiles(folder, "*.json").Select(File.GetLastWriteTimeUtc)
-                    .DefaultIfEmpty().Max();
-                if (Known.TryGetValue(folder, out var known) && known.Changed == changed)
-                    return known.Bodies;
+            var (slot, race) = Parse(file.GamePath);
+            return new StoredBody(slot, race, file.Source, file.Folder, file.FilePath);
+        }).DistinctBy(body => (body.Slot, body.Race, body.FilePath.ToLowerInvariant())).ToArray();
 
-                var bodies = find(folder).ToArray();
-                Known[folder] = (changed, bodies);
-                return bodies;
-            }
-            catch (Exception ex)
-            {
-                PluginLog.Verbose($"[Viewer] No bodies were read from '{folder}': {ex.Message}");
-                return [];
-            }
-        }).ToArray();
-
-    private static IEnumerable<StoredBody> FindInSnapshot(string folder)
+    private static (EquipSlot Slot, GenderRace Race) Parse(string gamePath)
     {
-        var paths = SnapshotPaths.From(folder);
-        if (!File.Exists(paths.SnapshotFile) || File.ReadAllText(paths.SnapshotFile) is not { } text || !MayHaveBody(text)
-            || JsonConvert.DeserializeObject<SnapshotInfo>(text) is not { } info)
-            yield break;
-
-        // Everything that was ever saved, starting with the newest version.
-        foreach (var (gamePath, hash) in new[] { info.FileReplacements }
-                     .Concat((info.FileMaps ?? []).AsEnumerable().Reverse().Select(map => map.Changes))
-                     .SelectMany(GamePathUtil.NormalizeFileMap))
-            if (Parse(gamePath) is var (slot, race) && paths.FindAnyExistingHashedFilePath(hash) is { } file)
-                yield return new StoredBody(slot, race, $"the look {Path.GetFileName(folder)}", folder, file);
+        var groups = BodyRegex().Match(gamePath).Groups;
+        return (groups["slot"].Value.ToLowerInvariant() switch
+        {
+            "top" => EquipSlot.Body,
+            "glv" => EquipSlot.Hands,
+            "dwn" => EquipSlot.Legs,
+            _ => EquipSlot.Feet
+        }, (GenderRace)ushort.Parse(groups["race"].Value, CultureInfo.InvariantCulture));
     }
-
-    private static IEnumerable<StoredBody> FindInMod(string folder)
-    {
-        // Most mods have nothing to do with bodies, so they do not have to be read in full.
-        if (!Directory.EnumerateFiles(folder, "*.json").Any(file => MayHaveBody(File.ReadAllText(file)))
-            || InstalledMod.Read(folder) is not { } mod)
-            yield break;
-
-        foreach (var container in mod.Containers)
-            foreach (var (gamePath, target) in PmpExportPlan.GetPaths(container, "Files"))
-                if (Parse(gamePath) is var (slot, race) && mod.GetFilePath(target) is { } file && File.Exists(file))
-                    yield return new StoredBody(slot, race, $"the mod {mod.Info.Name}", folder, file);
-    }
-
-    private static bool MayHaveBody(string text)
-        => text.Contains("e0000_", StringComparison.OrdinalIgnoreCase) || text.Contains("e0279_", StringComparison.OrdinalIgnoreCase);
-
-    private static (EquipSlot Slot, GenderRace Race)? Parse(string gamePath)
-        => BodyRegex().Match(gamePath) is { Success: true } match
-            ? (match.Groups["slot"].Value.ToLowerInvariant() switch
-                {
-                    "top" => EquipSlot.Body,
-                    "glv" => EquipSlot.Hands,
-                    "dwn" => EquipSlot.Legs,
-                    _ => EquipSlot.Feet
-                }, (GenderRace)ushort.Parse(match.Groups["race"].Value, CultureInfo.InvariantCulture))
-            : null;
 
     // The first set is what characters wear when they wear nothing. The Emperor's New gear cannot be seen, so body mods are in
     // both of them.
