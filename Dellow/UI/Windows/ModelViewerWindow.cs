@@ -33,6 +33,9 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
     private volatile int _version;
     private string? _snapshotPath;
     private SnapshotModelReader? _reader;
+    // The newest look of the snapshot without one.
+    private GlamourerHistoryEntry? _chosenLook;
+    private IReadOnlyList<GlamourerHistoryEntry> _looks = [];
     private bool _isLoading;
     private string? _error;
     private IReadOnlyList<string> _problems = [];
@@ -93,7 +96,11 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         }
 
         if (_snapshotPath != snapshot.FullName)
+        {
+            _chosenLook = null;
+            _looks = [];
             OpenSnapshot(snapshot.FullName);
+        }
 
         if (_partsChanged && !_isLoading && !_isUpdatingParts)
             UpdateParts();
@@ -108,6 +115,8 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
     private void DrawControls(Snapshot snapshot)
     {
         Im.Text(snapshot.Name);
+        if (_looks.Count > 1)
+            DrawLookCombo(snapshot);
 
         var buttonWidth = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X;
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - buttonWidth * 2);
@@ -131,6 +140,35 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         if (ImGui.SliderFloat("Light##Brightness", ref _brightness, 0.3f, 3f, "%.1f"))
             _needsDrawing = true;
     }
+
+    /// <summary> Picks one of the looks that were saved for the same character. </summary>
+    private void DrawLookCombo(Snapshot snapshot)
+    {
+        var shown = _chosenLook ?? _looks[^1];
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
+        using var combo = ImRaii.Combo("##Look", GetName(shown));
+        if (!combo)
+        {
+            if (ImGui.IsItemHovered())
+                Im.Tooltip.OnHover($"Choose which of the {_looks.Count} saved looks to show");
+            return;
+        }
+
+        // The newest one is the first, as in the main window.
+        for (var i = _looks.Count - 1; i >= 0; --i)
+        {
+            using var id = ImRaii.PushId(i);
+            var isSelected = _looks[i] == shown;
+            if (!ImGui.Selectable(GetName(_looks[i]), isSelected) || isSelected)
+                continue;
+
+            _chosenLook = _looks[i];
+            OpenSnapshot(snapshot.FullName);
+        }
+    }
+
+    private static string GetName(GlamourerHistoryEntry look)
+        => string.IsNullOrWhiteSpace(look.Description) ? look.Timestamp : look.Description;
 
     private void DrawPieceCombo()
     {
@@ -412,15 +450,19 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         _snapshotPath = path;
         _reader = null;
         ForgetAnimator();
+        var look = _chosenLook;
         _dellow.ExecuteBackgroundTask(async () =>
         {
             try
             {
-                var reader = await SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), _changedItemService, path)
+                var reader = await SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), _changedItemService, path, look)
                     .ConfigureAwait(false);
                 Finish(version, () =>
                 {
                     _reader = reader;
+                    _looks = reader.Looks;
+                    // Stays on the newest one if that was shown, also after a new one is saved.
+                    _chosenLook = reader.ShownLook == reader.Looks.LastOrDefault() ? null : reader.ShownLook;
                     // Another snapshot is most useful to compare with if it shows the same slot.
                     var piece = _showsCharacter
                         ? null
@@ -570,6 +612,8 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         ++_version;
         _snapshotPath = null;
         _reader = null;
+        _chosenLook = null;
+        _looks = [];
         ForgetAnimator();
         ForgetModel();
         ForgetBackground();

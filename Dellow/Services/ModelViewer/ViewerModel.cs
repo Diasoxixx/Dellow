@@ -137,6 +137,8 @@ public struct ViewerColors
 /// <summary> How a surface looks. Textures that are missing are null. </summary>
 public sealed record ViewerMaterial(ViewerSurface Surface, bool IsTransparent, bool HidesBackfaces)
 {
+    public const float DefaultAlphaThreshold = 0.5f;
+
     public ViewerTexture? Normal { get; init; }
     public ViewerTexture? Index { get; init; }
     public ViewerTexture? Mask { get; init; }
@@ -151,6 +153,9 @@ public sealed record ViewerMaterial(ViewerSurface Surface, bool IsTransparent, b
 
     /// <summary> Whether the face paint is on the other side. </summary>
     public bool MirrorsFacePaint { get; init; }
+
+    /// <summary> Gear is cut out where its opacity is lower than this. </summary>
+    public float AlphaThreshold { get; init; } = DefaultAlphaThreshold;
 
     /// <summary> The table of colors, or null. </summary>
     public ViewerColorRow[]? Rows { get; init; }

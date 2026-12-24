@@ -21,9 +21,24 @@ public sealed class GameRaceData(Func<string, byte[]?> readFile, Func<SubRace, b
     private readonly Lazy<IReadOnlyList<EmoteAnimation>> _emotes = new(() => getEmotes?.Invoke() ?? []);
 
     public static GameRaceData FromGame()
-        => new(path => Svc.Data.FileExists(path) ? Svc.Data.GetFile(path)?.Data : null,
+        => new(ReadGameFile,
             (clan, female) => ReadHairstyleIcons(clan, female).Keys.ToArray(), Svc.Data.FileExists, ReadGlasses,
             ReadWeaponTypes, ReadEmotes);
+
+    private static byte[]? ReadGameFile(string path)
+    {
+        if (!Svc.Data.FileExists(path))
+            return null;
+
+        try
+        {
+            return Svc.Data.GetFile(path)?.Data;
+        }
+        catch (ArgumentException) when (path.EndsWith(".tex", StringComparison.OrdinalIgnoreCase))
+        {
+            return GameTextureStream.Read(Svc.Data.GameData, path);
+        }
+    }
 
     /// <summary> The model of a pair of glasses, or null if there is none with this number. </summary>
     public Glasses? GetGlasses(ushort id)

@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798070883,
-    "Changelog": "Choose what is behind the character in the 3D viewer: colors, portrait backgrounds and loading screens of the game, your own picture, or a place such as the ones from the character creation. Characters now start with their standing animation, and eyes, hair, skin, stockings and fabric look closer to the game.",
+    "Changelog": "Legs are no longer cut out above some short boots in the 3D viewer, and you can pick which saved look of a character it shows. Choose what is behind the character in the 3D viewer: colors, portrait backgrounds and loading screens of the game, your own picture, or a place such as the ones from the character creation. Characters now start with their standing animation, and eyes, hair, skin, stockings and fabric look closer to the game.",
     "DownloadCount": 67
   }
 ]

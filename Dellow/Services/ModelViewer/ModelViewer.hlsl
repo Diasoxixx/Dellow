@@ -213,8 +213,9 @@ void ShadowMain(ShadowInput input)
 {
     float4 normalMap = NormalMap.Sample(WrapSampler, input.Uv);
     float opacity = Surface == SURFACE_HAIR ? normalMap.a : Surface == 0 ? normalMap.b : 1.0;
+    // See-through parts have a higher limit, but still make a shadow.
     if ((Flags & HAS_NORMAL) != 0)
-        clip(opacity - 0.5);
+        clip(opacity - min(SolidOpacity, 0.5));
 }
 
 struct Shading

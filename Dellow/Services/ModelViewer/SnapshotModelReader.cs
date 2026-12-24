@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text.RegularExpressions;
+using Dellow.Common;
 using Dellow.Features.Pmp;
 using Dellow.Features.Pmp.ChangedItems;
 using Dellow.Services.RaceConversion;
@@ -31,6 +32,7 @@ public sealed partial class SnapshotModelReader
     // Glamourer uses the highest numbers for slots with nothing in them.
     private const uint FirstEmptyItemId = uint.MaxValue - 1024;
     private const float WeaponDistance = 0.12f;
+    private const uint AlphaThresholdId = 0x29AC0223;
     private const string TileNormalsPath = "chara/common/texture/tile_norm_array.tex";
     private const string TileOrbPath = "chara/common/texture/tile_orb_array.tex";
 
@@ -92,14 +94,29 @@ public sealed partial class SnapshotModelReader
     /// <summary> The parts of the whole character that this look has. </summary>
     public IReadOnlyList<ViewerPart> Parts { get; }
 
+    /// <summary> All looks that the snapshot has saved, from the oldest to the newest. </summary>
+    public IReadOnlyList<GlamourerHistoryEntry> Looks { get; private init; } = [];
+
+    /// <summary> The one of <see cref="Looks"/> that this reads. </summary>
+    public GlamourerHistoryEntry? ShownLook { get; private init; }
+
+    /// <param name="chosenLook"> The look to read. The newest one is used without it, or if it is not in the snapshot anymore. </param>
     public static async Task<SnapshotModelReader> OpenAsync(GameRaceData game, ISnapshotChangedItemService changedItemService,
-        string snapshotPath)
+        string snapshotPath, GlamourerHistoryEntry? chosenLook = null)
     {
-        var look = await SnapshotMixer.ReadLookAsync(snapshotPath).ConfigureAwait(false);
+        var history = await JsonUtil.DeserializeStateAsync<GlamourerHistory>(SnapshotPaths.From(snapshotPath).GlamourerHistoryFile)
+            .ConfigureAwait(false);
+        var looks = history?.Entries ?? [];
+        var shownLook = looks.LastOrDefault(entry => IsSame(entry, chosenLook)) ?? looks.LastOrDefault();
+        var look = await SnapshotMixer.ReadLookAsync(snapshotPath, shownLook).ConfigureAwait(false);
         var worn = GlamourerDesignUtil.TryEncodeDesignJson(look.Design, out var design)
             ? await changedItemService.GetWornItemsAsync(design).ConfigureAwait(false)
             : new Dictionary<EquipSlot, WornItem>();
-        return new SnapshotModelReader(new LookFiles(game, look), worn);
+        return new SnapshotModelReader(new LookFiles(game, look), worn) { Looks = looks, ShownLook = shownLook };
+
+        // The name can change in the meantime.
+        static bool IsSame(GlamourerHistoryEntry entry, GlamourerHistoryEntry? other)
+            => entry.Timestamp == other?.Timestamp && entry.GlamourerString == other.GlamourerString;
     }
 
     private List<ViewerPiece> FindPieces(IReadOnlyDictionary<EquipSlot, WornItem> worn)
@@ -764,10 +781,19 @@ public sealed partial class SnapshotModelReader
                 ? ReadTexture(tattoo)
                 : null,
             MirrorsFacePaint = _appearance.MirrorsFacePaint,
+            AlphaThreshold = ReadAlphaThreshold(material),
             Rows = rows,
             HasIndexRows = index != null,
             Colors = _appearance.Colors
         };
+    }
+
+    private static float ReadAlphaThreshold(MtrlFile material)
+    {
+        foreach (var constant in material.ShaderPackage.Constants)
+            if (constant.Id == AlphaThresholdId && material.GetConstantValue<float>(constant) is { Length: > 0 } value)
+                return value[0];
+        return ViewerMaterial.DefaultAlphaThreshold;
     }
 
     private ViewerTexture? ReadTexture(MtrlFile material, uint samplerId)
@@ -821,7 +847,8 @@ public sealed partial class SnapshotModelReader
         }
         catch (Exception ex)
         {
-            AddProblem(path, ex);
+            // The fabric is only smooth without them, so this is not worth a warning.
+            PluginLog.Debug($"[Viewer] Could not read '{path}': {ex}");
             return _textureArrays[path] = null;
         }
     }

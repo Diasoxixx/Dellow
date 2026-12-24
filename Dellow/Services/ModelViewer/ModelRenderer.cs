@@ -662,7 +662,9 @@ public sealed unsafe partial class ModelRenderer : IDisposable
             {
                 ViewerSurface.Tattoo => NeverSolidOpacity,
                 ViewerSurface.Hair => SolidOpacity,
-                _ => result.IsTransparent ? TransparentSolidOpacity : SolidOpacity
+                _ when result.IsTransparent => TransparentSolidOpacity,
+                ViewerSurface.Gear => source.AlphaThreshold,
+                _ => SolidOpacity
             },
             Colors = source.Colors
         };
