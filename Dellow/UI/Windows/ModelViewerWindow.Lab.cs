@@ -293,21 +293,24 @@ public sealed partial class ModelViewerWindow
             ImGui.OpenPopup(LabSavePopupId);
         }
 
-        DrawLabSavePopup(problem);
+        DrawSavePopup(LabSavePopupId, problem, ShownLabLook, "Outfit lab");
 
-        var spawnProblem = problem
-                           ?? (!PluginUtil.IsInGpose() ? "Enter GPose first."
-                               : !_dellow.IpcManager.CanSpawnBrioActors() ? "Brio is not loaded, or it is too old to spawn actors for Dellow."
-                               : _mainWindow.IsLoadingSnapshot ? "Another snapshot is being loaded..."
-                               : null);
+        var spawnProblem = problem ?? GetSpawnProblem();
         if (UiHelpers.ButtonEx("Spawn in GPose", spawnProblem ?? "Spawn a new actor with Brio that wears this, without saving it.",
                 width, spawnProblem != null))
-            SpawnLab(_labLook!);
+            SpawnLab(ShownLabLook!);
     }
 
-    private void DrawLabSavePopup(string? problem)
+    private string? GetSpawnProblem()
+        => !PluginUtil.IsInGpose() ? "Enter GPose first."
+            : !_dellow.IpcManager.CanSpawnBrioActors() ? "Brio is not loaded, or it is too old to spawn actors for Dellow."
+            : _mainWindow.IsLoadingSnapshot ? "Another snapshot is being loaded..."
+            : null;
+
+    /// <param name="source"> What made the look, for the description of the snapshot. </param>
+    private void DrawSavePopup(string popupId, string? problem, OutfitLabLook? look, string source)
     {
-        using var popup = ImRaii.Popup(LabSavePopupId);
+        using var popup = ImRaii.Popup(popupId);
         if (!popup)
             return;
 
@@ -318,11 +321,11 @@ public sealed partial class ModelViewerWindow
         if (!UiHelpers.ButtonEx("Save", problem ?? "Create the new snapshot.", new Vector2(120f * ImGuiHelpers.GlobalScale, 0f), problem != null))
             return;
 
-        SaveLab(_labLook!, _labName.Trim());
+        SaveLab(look!, _labName.Trim(), source);
         ImGui.CloseCurrentPopup();
     }
 
-    private void SaveLab(OutfitLabLook look, string name)
+    private void SaveLab(OutfitLabLook look, string name, string source)
     {
         var workingDirectory = _dellow.Configuration.WorkingDirectory;
         _isSavingLab = true;
@@ -332,7 +335,7 @@ public sealed partial class ModelViewerWindow
             {
                 SnapshotMixResult result;
                 using (_dellow.SnapshotFileService.BlockChanges())
-                    result = OutfitLabComposer.Save(look, workingDirectory, name, task.Report);
+                    result = OutfitLabComposer.Save(look, workingDirectory, name, task.Report, source);
                 if (result.MissingFileCount > 0)
                     Notify.Warning($"Created '{name}', but {result.MissingFileCount} mod file(s) were already missing from the originals.");
                 else

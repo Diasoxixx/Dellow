@@ -165,6 +165,7 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
     private void DrawViewer(Snapshot snapshot)
     {
         DrawControls(snapshot);
+        DrawClipping(snapshot);
         UpdatePose();
         UpdateBackground();
         DrawStatus();
@@ -174,6 +175,8 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
     private void DrawControls(Snapshot snapshot)
     {
         DrawLabButton(snapshot);
+        ImGui.SameLine();
+        DrawClippingButton();
         ImGui.SameLine();
         ImGui.AlignTextToFramePadding();
         Im.Text(snapshot.Name);
@@ -641,6 +644,7 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
     {
         try
         {
+            model = ApplyClippingFix(model);
             _renderer ??= new ModelRenderer(Svc.PluginInterface.UiBuilder.DeviceHandle);
             _problems = [.. model.Problems, .. _renderer.SetModel(model)];
             _report = model.Report;
@@ -708,6 +712,8 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
     private void Reset()
     {
         ++_version;
+        StopClipping();
+        _clippingFix = null;
         _snapshotPath = null;
         _reader = null;
         _chosenLook = null;
