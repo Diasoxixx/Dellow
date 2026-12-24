@@ -102,18 +102,7 @@ public partial class MainWindow
         ImGui.SetNextItemWidth(width);
         Im.Input.Text("##RaceName", ref _raceName);
 
-        var canLoad = _isActorModifiable && TryGetSelectedActor(out _);
-        using (ImRaii.Disabled(!canLoad))
-        {
-            var load = _raceLoad && canLoad;
-            if (ImGui.Checkbox("Load it on the selected actor", ref load))
-                _raceLoad = load;
-        }
-
-        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip(canLoad
-                ? "Loads the converted snapshot as soon as it is ready."
-                : "Select an actor in GPose first.");
+        DrawLoadCheckbox(ref _raceLoad);
 
         ImGui.Spacing();
         using (ImRaii.TextWrapPos(ImGui.GetCursorPosX() + width))
@@ -135,6 +124,22 @@ public partial class MainWindow
         ImGui.SameLine();
         if (Im.Button("Cancel", new Vector2(120, 0)))
             ImGui.CloseCurrentPopup();
+    }
+
+    private void DrawLoadCheckbox(ref bool load)
+    {
+        var canLoad = _isActorModifiable && TryGetSelectedActor(out _);
+        using (ImRaii.Disabled(!canLoad))
+        {
+            var isChecked = load && canLoad;
+            if (ImGui.Checkbox("Load it on the selected actor", ref isChecked))
+                load = isChecked;
+        }
+
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip(canLoad
+                ? "Loads the new snapshot as soon as it is ready."
+                : "Select an actor in GPose first.");
     }
 
     private void DrawRaceSelection(float width)
@@ -260,9 +265,11 @@ public partial class MainWindow
         return _raceSlots;
     }
 
-    private void OnRaceWearerChanged(IFileSystemData<Snapshot>? old, IFileSystemData<Snapshot>? selection)
+    /// <summary> Reads the race of a snapshot that was just selected. It is null until then, or if there is none. </summary>
+    private void ReadRace(SnapshotCombo combo, IFileSystemData<Snapshot>? selection,
+        Action<(SubRace Clan, bool Female)?> setRace)
     {
-        _raceWearer = null;
+        setRace(null);
         if (selection == null)
             return;
 
@@ -278,8 +285,8 @@ public partial class MainWindow
 
                 _dellow.QueueAction(() =>
                 {
-                    if (ReferenceEquals(_raceWearerCombo.Selection, selection))
-                        _raceWearer = (clan, female);
+                    if (ReferenceEquals(combo.Selection, selection))
+                        setRace((clan, female));
                 });
             }
             catch (Exception ex)
@@ -343,15 +350,43 @@ public partial class MainWindow
         return GetNewSnapshotNameProblem(_raceName);
     }
 
-    private void LoadConvertedSnapshot(ICharacter actor, string? actorName, int objIdx, string snapshotPath)
+    /// <summary> Remembers the selected actor, to load a snapshot on it that is not ready yet. </summary>
+    /// <returns> Loads the snapshot at a path. Null if there is no actor or nothing should be loaded. </returns>
+    private Action<string>? PrepareLoad(bool load)
+    {
+        if (!load || !_isActorModifiable || !TryGetSelectedActor(out var actor) || _objIdxSelected is not { } objIdx)
+            return null;
+
+        var actorName = actor.Name.TextValue;
+        return snapshotPath => _dellow.QueueAction(() => LoadNewSnapshot(actor, actorName, objIdx, snapshotPath));
+    }
+
+    private void LoadNewSnapshot(ICharacter actor, string actorName, int objIdx, string snapshotPath)
     {
         var current = Svc.Objects[objIdx];
         if (current?.Address != actor.Address || current.Name.TextValue != actorName)
-            Notify.Warning("The converted snapshot was not loaded, because the actor is no longer there.");
+            Notify.Warning("The new snapshot was not loaded, because the actor is no longer there.");
         else if (_isSnapshotLoadInProgress)
-            Notify.Warning("The converted snapshot was not loaded, because another one is still loading.");
+            Notify.Warning("The new snapshot was not loaded, because another one is still loading.");
         else
             LoadSnapshotOnto(actor, objIdx, snapshotPath, null, SnapshotLoadComponents.All, SnapshotLookPart.All);
+    }
+
+    private static void NotifyConverted(string name, RaceConversionResult result)
+    {
+        var summary =
+            $"Created '{name}'. Reshaped {result.ReshapedCount} model(s), and {result.ReusedCount} more fit(s) without changes."
+            + (result.RefinedCount > 0 ? $" Refined the fit of {result.RefinedCount}." : string.Empty);
+        var warnings = new List<string>();
+        if (result.Problems.Count > 0)
+            warnings.Add($"Could not convert:\n{string.Join('\n', result.Problems.Take(5))}"
+                         + (result.Problems.Count > 5 ? $"\nand {result.Problems.Count - 5} more" : string.Empty));
+        if (result.MissingFileCount > 0)
+            warnings.Add($"{result.MissingFileCount} mod file(s) were already missing from the original.");
+        if (warnings.Count > 0)
+            Notify.Warning($"{summary}\n{string.Join('\n', warnings)}");
+        else
+            Notify.Success(summary);
     }
 
     private void ConvertRace(Snapshot source, string name)
@@ -361,9 +396,7 @@ public partial class MainWindow
         var options = new RaceConversionOptions(_raceClan, _raceFemale,
             _raceUseWearer ? _raceWearerCombo.Selection!.Value.FullName : null, GetRaceParts(),
             GetSelectedSlot(_raceHairSlot, slots?.Hairstyles), GetSelectedSlot(_raceTailSlot, slots?.Tails), _raceRefine);
-        var actor = _raceLoad && _isActorModifiable && TryGetSelectedActor(out var selected) ? selected : null;
-        var actorName = actor?.Name.TextValue;
-        var objIdx = _objIdxSelected;
+        var load = PrepareLoad(_raceLoad);
         _raceConversionInProgress = true;
         _dellow.ExecuteTrackedTask("Converting race", async task =>
         {
@@ -374,23 +407,9 @@ public partial class MainWindow
                     result = await SnapshotRaceConverter.CreateAsync(GameRaceData.FromGame(), workingDirectory,
                         source.FullName, name, options, task.Report).ConfigureAwait(false);
 
-                var summary =
-                    $"Created '{name}'. Reshaped {result.ReshapedCount} model(s), and {result.ReusedCount} more fit(s) without changes."
-                    + (result.RefinedCount > 0 ? $" Refined the fit of {result.RefinedCount}." : string.Empty);
-                var warnings = new List<string>();
-                if (result.Problems.Count > 0)
-                    warnings.Add($"Could not convert:\n{string.Join('\n', result.Problems.Take(5))}"
-                                 + (result.Problems.Count > 5 ? $"\nand {result.Problems.Count - 5} more" : string.Empty));
-                if (result.MissingFileCount > 0)
-                    warnings.Add($"{result.MissingFileCount} mod file(s) were already missing from the original.");
-                if (warnings.Count > 0)
-                    Notify.Warning($"{summary}\n{string.Join('\n', warnings)}");
-                else
-                    Notify.Success(summary);
+                NotifyConverted(name, result);
                 _dellow.InvokeSnapshotsUpdated();
-                if (actor != null && objIdx != null)
-                    _dellow.QueueAction(() => LoadConvertedSnapshot(actor, actorName, objIdx.Value,
-                        Path.Combine(workingDirectory, name)));
+                load?.Invoke(Path.Combine(workingDirectory, name));
             }
             catch (Exception ex)
             {

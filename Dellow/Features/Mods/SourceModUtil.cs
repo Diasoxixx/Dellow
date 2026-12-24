@@ -59,14 +59,19 @@ public static class SourceModUtil
     }
 
     /// <summary> Takes over what other snapshots know about the files with the given hashes. </summary>
-    public static List<SourceMod> Collect(IEnumerable<string> hashes, IEnumerable<SnapshotInfo> sources)
+    /// <param name="originals"> The files that changed ones were made from, which know the mod. </param>
+    public static List<SourceMod> Collect(IEnumerable<string> hashes, IEnumerable<SnapshotInfo> sources,
+        IReadOnlyDictionary<string, string> originals)
     {
         var used = hashes.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var changed = originals.Where(item => used.Contains(item.Key)).ToLookup(item => item.Value, item => item.Key,
+            StringComparer.OrdinalIgnoreCase);
         var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var result = new List<SourceMod>();
         foreach (var mod in sources.SelectMany(source => source.SourceMods))
         {
-            var files = mod.Files.Where(key => used.Contains(GetHash(key)) && known.Add(key)).ToArray();
+            var files = mod.Files.Where(key => used.Contains(GetHash(key)))
+                .Concat(mod.Files.SelectMany(key => changed[GetHash(key)])).Where(known.Add).ToArray();
             if (files.Length > 0)
                 Add(result, new ModInfo(mod.Name, mod.Author, mod.Website), files);
         }

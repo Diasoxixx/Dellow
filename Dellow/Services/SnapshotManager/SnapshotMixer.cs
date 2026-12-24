@@ -18,7 +18,6 @@ public static partial class SnapshotMixer
 {
     // The parts of a Glamourer design that belong to the outfit. Materials are the advanced dyes of the equipment.
     private static readonly string[] OutfitDesignKeys = ["Equipment", "Bonus", "Materials"];
-    private static readonly string[] AccessoryDesignKeys = ["Ears", "Neck", "Wrists", "RFinger", "LFinger"];
 
     private enum PathOwner
     {
@@ -38,30 +37,31 @@ public static partial class SnapshotMixer
         Dictionary<string, string> Files,
         Dictionary<string, string> Swaps,
         MetaDictionary Manipulations,
-        CustomizeHistoryEntry? CustomizePlus);
+        CustomizeHistoryEntry? CustomizePlus)
+    {
+        /// <summary> Files that are not in the snapshot, by their content hash. </summary>
+        public IReadOnlyDictionary<string, byte[]> NewFiles { get; init; } = new Dictionary<string, byte[]>();
 
+        public byte[]? ReadFile(string hash)
+            => NewFiles.GetValueOrDefault(hash)
+               ?? (Paths.FindAnyExistingHashedFilePath(hash) is { } path ? File.ReadAllBytes(path) : null);
+    }
+
+    /// <param name="parts"> The pieces to take from the outfit. The character keeps their own for the others. </param>
     public static async Task<SnapshotMixResult> CreateAsync(GameRaceData game, string workingDirectory,
-        string outfitPath, string characterPath, string name, Action<float>? progress = null)
+        string outfitPath, string characterPath, string name, RaceConversionParts parts, Action<float>? progress = null)
     {
         var outfit = await ReadLookAsync(outfitPath).ConfigureAwait(false);
         var character = await ReadLookAsync(characterPath).ConfigureAwait(false);
-        if (!GlamourerDesignUtil.TryEncodeDesignJson(MixDesigns(outfit.Design, character.Design), out var design))
+        var newFiles = new NewFiles();
+        var (mix, _) = PutOn(game, outfit, character, parts, newFiles);
+        if (!GlamourerDesignUtil.TryEncodeDesignJson(mix.Design, out var design))
             throw new InvalidDataException("The combined Glamourer look could not be saved.");
-
-        var files = MixPaths(outfit.Files, character.Files, character.Swaps);
-        var swaps = MixPaths(outfit.Swaps, character.Swaps, character.Files);
-        var manipulations = MixManipulations(outfit.Manipulations, character.Manipulations);
-
-        var newFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
-        var textures = new LookTextures(outfit, files, swaps, newFiles, game.ReadFile, game.FileExists);
-        foreach (var isAccessory in new[] { false, true })
-            textures.KeepOutfit(isAccessory);
-        textures.KeepBody(character);
 
         var description =
             $"Outfit from {Path.GetFileName(outfitPath)}, character from {Path.GetFileName(characterPath)}";
-        return WriteSnapshot(workingDirectory, name, description, design, files, swaps, manipulations,
-            character.CustomizePlus, [outfit.Paths, character.Paths], newFiles, progress);
+        return WriteSnapshot(workingDirectory, name, description, design, mix.Files, mix.Swaps, mix.Manipulations,
+            mix.CustomizePlus, [outfit.Paths, character.Paths], newFiles, progress);
     }
 
     /// <summary> Creates a snapshot from parts of others. </summary>
@@ -70,7 +70,7 @@ public static partial class SnapshotMixer
     internal static SnapshotMixResult WriteSnapshot(string workingDirectory, string name, string description,
         string design, Dictionary<string, string> files, Dictionary<string, string> swaps, MetaDictionary manipulations,
         CustomizeHistoryEntry? customizePlus, IReadOnlyList<SnapshotPaths> sources,
-        IReadOnlyDictionary<string, byte[]> newFiles, Action<float>? progress)
+        NewFiles newFiles, Action<float>? progress)
     {
         var stagingPath = SnapshotStagingUtil.Create(workingDirectory);
         try
@@ -84,7 +84,7 @@ public static partial class SnapshotMixer
                 manipulations.Count == 0 ? string.Empty : PenumbraMetaCodec.CompressV1(manipulations), files, swaps);
             info.SourceMods = SourceModUtil.Collect(files.Values, sources
                 .Select(source => JsonUtil.DeserializeAsync<SnapshotInfo>(source.SnapshotFile).GetAwaiter().GetResult())
-                .OfType<SnapshotInfo>());
+                .OfType<SnapshotInfo>(), newFiles.Originals);
 
             var glamourerHistory = new GlamourerHistory();
             glamourerHistory.Entries.Add(GlamourerHistoryEntry.Create(design, description, info.CurrentFileMapId,
@@ -221,78 +221,6 @@ public static partial class SnapshotMixer
                };
     }
 
-    /// <summary>
-    /// A look whose outfit has the gear of one look and the accessories of another. Everything else, including weapons,
-    /// goes with the gear.
-    /// </summary>
-    internal static Look MixAccessories(Look gear, Look accessories)
-    {
-        var design = (JObject)gear.Design.DeepClone();
-        ReplaceAccessories("Equipment", key => AccessoryDesignKeys.Contains(key));
-        ReplaceAccessories("Materials", IsAccessoryMaterial);
-
-        var manipulations = new MetaDictionary();
-        foreach (var (look, isAccessory) in new[] { (gear, false), (accessories, true) })
-        {
-            foreach (var (id, entry) in look.Manipulations.Imc)
-                if (id.ObjectType is ObjectType.Accessory == isAccessory)
-                    manipulations.TryAdd(id, entry);
-            foreach (var (id, entry) in look.Manipulations.Eqdp)
-                if (id.Slot.IsAccessory() == isAccessory)
-                    manipulations.TryAdd(id, entry);
-            foreach (var (id, entry) in look.Manipulations.Shp)
-                if (IsAccessorySlot(id.Slot) == isAccessory)
-                    manipulations.TryAdd(id, entry);
-            foreach (var (id, entry) in look.Manipulations.Atr)
-                if (IsAccessorySlot(id.Slot) == isAccessory)
-                    manipulations.TryAdd(id, entry);
-        }
-
-        foreach (var (id, entry) in gear.Manipulations.Eqp)
-            manipulations.TryAdd(id, entry);
-        foreach (var (id, entry) in gear.Manipulations.Est)
-            manipulations.TryAdd(id, entry);
-        foreach (var (id, entry) in gear.Manipulations.Gmp)
-            manipulations.TryAdd(id, entry);
-        foreach (var (id, entry) in gear.Manipulations.Rsp)
-            manipulations.TryAdd(id, entry);
-        foreach (var (id, entry) in gear.Manipulations.Atch)
-            manipulations.TryAdd(id, entry);
-        foreach (var id in gear.Manipulations.GlobalEqp)
-            manipulations.TryAdd(id);
-
-        return gear with
-        {
-            Design = design,
-            Files = MixAccessoryPaths(gear.Files, accessories.Files, gear.Swaps),
-            Swaps = MixAccessoryPaths(gear.Swaps, accessories.Swaps, gear.Files),
-            Manipulations = manipulations
-        };
-
-        void ReplaceAccessories(string section, Func<string, bool> isAccessory)
-        {
-            if (design[section] is not JObject target)
-                design[section] = target = [];
-            foreach (var property in target.Properties().Where(property => isAccessory(property.Name)).ToArray())
-                property.Remove();
-            foreach (var property in (accessories.Design[section] as JObject)?.Properties() ?? [])
-                if (isAccessory(property.Name))
-                    target[property.Name] = property.Value.DeepClone();
-        }
-    }
-
-    private static Dictionary<string, string> MixAccessoryPaths(Dictionary<string, string> gear,
-        Dictionary<string, string> accessories, Dictionary<string, string> otherGearPaths)
-    {
-        var result = gear.Where(item => !IsAccessoryPath(item.Key)).ToDictionary(StringComparer.OrdinalIgnoreCase);
-        foreach (var (path, value) in accessories)
-            // Accessories can also use textures from anywhere else, which must not change the gear.
-            if (IsAccessoryPath(path)
-                || (path.EndsWith(".tex", StringComparison.OrdinalIgnoreCase) && !otherGearPaths.ContainsKey(path)))
-                result.TryAdd(path, value);
-        return result;
-    }
-
     private static bool IsAccessoryPath(string path)
         => path.StartsWith("chara/accessory/", StringComparison.OrdinalIgnoreCase);
 
@@ -304,15 +232,11 @@ public static partial class SnapshotMixer
         => path.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase) && OutfitPathRegex().IsMatch(path)
                                                                       && IsAccessoryPath(path) == isAccessory;
 
-    /// <summary> The keys of advanced dyes are hexadecimal numbers with the slot in the third byte. </summary>
-    private static bool IsAccessoryMaterial(string key)
-        => uint.TryParse(key, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var value)
-           && ((value >> 16) & 0xFF) is >= 5 and <= 9;
+    /// <summary> Models name most materials relative to their own folder, but some mods use the full path. </summary>
+    internal static bool IsFullPath(string materialName)
+        => materialName.StartsWith("chara/", StringComparison.OrdinalIgnoreCase);
 
-    internal static bool IsAccessorySlot(HumanSlot slot)
-        => slot is HumanSlot.Ears or HumanSlot.Neck or HumanSlot.Wrists or HumanSlot.RFinger or HumanSlot.LFinger;
-
-    internal static JObject MixDesigns(JObject outfit, JObject character)
+    private static JObject MixDesigns(JObject outfit, JObject character)
     {
         var result = (JObject)character.DeepClone();
         foreach (var key in OutfitDesignKeys)
@@ -325,7 +249,7 @@ public static partial class SnapshotMixer
         return result;
     }
 
-    internal static Dictionary<string, string> MixPaths(Dictionary<string, string> outfit,
+    private static Dictionary<string, string> MixPaths(Dictionary<string, string> outfit,
         Dictionary<string, string> character, Dictionary<string, string> otherCharacterPaths)
     {
         var result = character
@@ -360,7 +284,7 @@ public static partial class SnapshotMixer
             : PathOwner.Character;
     }
 
-    internal static MetaDictionary MixManipulations(MetaDictionary outfit, MetaDictionary character)
+    private static MetaDictionary MixManipulations(MetaDictionary outfit, MetaDictionary character)
     {
         var result = new MetaDictionary();
         foreach (var (id, entry) in outfit.Imc)
@@ -401,29 +325,32 @@ public static partial class SnapshotMixer
     }
 
     private static int CopyFiles(Dictionary<string, string> files, IReadOnlyList<SnapshotPaths> sources,
-        IReadOnlyDictionary<string, byte[]> newFiles, SnapshotPaths target, Action<float>? progress)
+        NewFiles newFiles, SnapshotPaths target, Action<float>? progress)
     {
         var missing = 0;
+        // Looking for each file on its own would search the whole folder every time.
+        var existing = sources.SelectMany(paths => SnapshotBlobUtil.FindAllManagedBlobPaths(paths.FilesDirectory))
+            .DistinctBy(file => file.BlobId, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(file => file.BlobId, file => file.Path, StringComparer.OrdinalIgnoreCase);
+        var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (gamePath, hash) in files.ToArray().WithProgress(progress))
         {
             if (newFiles.TryGetValue(hash, out var content))
             {
-                if (target.FindAnyExistingHashedFilePath(hash) == null)
+                if (written.Add(hash))
                     File.WriteAllBytes(target.GetPreferredHashedFilePath(hash, gamePath), content);
                 continue;
             }
 
             // Files are named after their content, so it does not matter which snapshot a shared one comes from.
-            var source = sources.Select(paths => paths.FindAnyExistingHashedFilePath(hash))
-                .FirstOrDefault(path => path != null);
-            if (source == null)
+            if (!existing.TryGetValue(hash, out var source))
             {
                 files.Remove(gamePath);
                 missing++;
                 continue;
             }
 
-            if (target.FindAnyExistingHashedFilePath(hash) == null)
+            if (written.Add(hash))
                 File.Copy(source, target.GetPreferredHashedFilePath(hash, gamePath));
         }
 

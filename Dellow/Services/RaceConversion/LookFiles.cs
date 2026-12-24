@@ -24,7 +24,7 @@ internal sealed class LookFiles(GameRaceData game, SnapshotMixer.Look look)
     public byte[]? Read(string gamePath)
     {
         if (look.Files.TryGetValue(gamePath, out var hash))
-            return look.Paths.FindAnyExistingHashedFilePath(hash) is { } path ? File.ReadAllBytes(path) : null;
+            return look.ReadFile(hash);
         return game.ReadFile(look.Swaps.GetValueOrDefault(gamePath, gamePath));
     }
 
