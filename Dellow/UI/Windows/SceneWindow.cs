@@ -143,7 +143,7 @@ public sealed partial class SceneWindow : Window
             "Spawns an actor for every look that nobody is there for. Needs Brio.\nYour own character only gets a look if the scene names it. Without this, it is used last.");
 
         var spreadOut = _dellow.Configuration.SpreadOutSceneActors;
-        if (ImGui.Checkbox("Spread out overlapping actors after loading a scene", ref spreadOut))
+        if (ImGui.Checkbox("Spread out overlapping actors after loading a scene or spawning a snapshot", ref spreadOut))
         {
             _dellow.Configuration.SpreadOutSceneActors = spreadOut;
             _dellow.Configuration.Save();

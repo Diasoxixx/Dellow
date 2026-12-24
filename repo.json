@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798111393,
-    "Changelog": "Race conversion: change the size and position of the converted hair and tail by hand, open the result in the 3D viewer, and replace the last result to try other settings. Mix and match can open its result in the 3D viewer too.",
+    "Changelog": "New button in GPose: Spawn in GPose adds a new actor with Brio and loads the selected snapshot onto it.",
     "DownloadCount": 77
   }
 ]

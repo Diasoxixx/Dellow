@@ -130,6 +130,29 @@ public sealed class GroupSceneService(
                 $"Loaded scene '{sceneName}' onto {loaded} of {total} character(s).\n{string.Join('\n', problems)}");
     }
 
+    /// <summary> Spawns an actor and loads the newest state of a snapshot onto it. Can be called from any thread. </summary>
+    /// <param name="onSpawned"> Called with the new actor before the look is loaded. </param>
+    public async Task SpawnSnapshotAsync(string snapshotPath, Action<GroupSceneActor> onSpawned)
+    {
+        if (await SpawnActorAsync().ConfigureAwait(false) is not { } actor)
+        {
+            Notify.Error("Brio could not spawn an actor.");
+            return;
+        }
+
+        onSpawned(actor);
+        await snapshotApplicationService.LoadSnapshotAsync(actor.Character, actor.ObjectIndex, snapshotPath)
+            .ConfigureAwait(false);
+
+        // Last, because loading the look redraws the actor. New actors appear inside the own character.
+        if (!configuration.SpreadOutSceneActors)
+            return;
+
+        var result = await Svc.Framework.RunOnFrameworkThread(actorSpreader.SpreadOut).ConfigureAwait(false);
+        if (result.Failed > 0)
+            Notify.Warning($"{result.Failed} overlapping actor(s) could not be moved. This needs an up to date Brio.");
+    }
+
     private async Task<GroupSceneActor?> SpawnActorAsync()
     {
         var actor = await Svc.Framework.RunOnFrameworkThread(() =>
