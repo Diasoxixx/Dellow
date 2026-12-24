@@ -24,10 +24,9 @@ public sealed class CharacterAnimator
     private const float EndGap = 0.001f;
 
     /// <summary> What the character does. </summary>
-    /// <param name="KeepsOwnProportions"> Whether the clip is for the body of another race. </param>
-    private sealed record Content(string? Name, AnimationClip? Clip, bool KeepsOwnProportions, bool IsLoop, PoseFile? File)
+    private sealed record Content(string? Name, AnimationClip? Clip, bool IsLoop, PoseFile? File)
     {
-        public static readonly Content Rest = new(null, null, false, false, null);
+        public static readonly Content Rest = new(null, null, false, null);
 
         public float Duration
             => Clip is { FrameCount: > 1 } clip ? (clip.FrameCount - 1) / clip.FramesPerSecond : 0f;
@@ -156,39 +155,16 @@ public sealed class CharacterAnimator
         // The first one is the main one. Others in the same file are for example for other weapons.
         var name = HavokReader.ReadAnimationNames(data).FirstOrDefault()
                    ?? throw new InvalidDataException("The animation is empty.");
-        Exception? problem = null;
-        var isForOther = entry.Race != _race;
-        // The skeleton of the character also has the bones of the races that it shares movements with, and the game uses those.
-        // Mods for skeletons with more bones only fit these, as the other race may still have the skeleton of the game.
-        foreach (var (race, parent) in isForOther
-                     ? new (GenderRace, ushort?)[] { (_race, (ushort)entry.Race), (entry.Race, null), (_race, null) }
-                     : [(_race, null)])
-        {
-            if (ReadBaseSkeleton(race) is not { } skeleton)
-                continue;
+        // The skeleton of the character also has the bones of the races that it shares movements with. The ones of the other
+        // races help when they are missing there.
+        var skeletons = new[] { _race, (GenderRace)HavokReader.ReadAnimationRace(data), entry.Race }.Distinct()
+            .Select(ReadBaseSkeleton).OfType<byte[]>().ToArray();
+        if (skeletons.Length == 0)
+            throw new FileNotFoundException("The skeleton is missing.");
 
-            try
-            {
-                var clips = await Svc.Framework
-                    .RunOnFrameworkThread(() => HavokReader.ReadAnimations(data, skeleton, name, parent)).ConfigureAwait(false);
-                if (clips.Count == 0)
-                    continue;
-
-                var clip = clips[0];
-                // The bones are the ones of the character here, but how long they are in the movement is not.
-                if (isForOther && race == _race && parent == null && ReadBaseSkeleton(entry.Race) is { } other)
-                    clip = clip.WithRest(new ViewerSkeleton(await Svc.Framework
-                        .RunOnFrameworkThread(() => HavokReader.ReadSkeleton(other)).ConfigureAwait(false)));
-                _content = new Content(entry.Name, clip, isForOther, entry.IsLoop, null);
-                return;
-            }
-            catch (Exception ex)
-            {
-                problem ??= ex;
-            }
-        }
-
-        throw new InvalidDataException($"{entry.Name}: {problem?.Message ?? "The skeleton is missing."}", problem);
+        var clips = await Svc.Framework.RunOnFrameworkThread(() => HavokReader.ReadAnimations(data, skeletons, name))
+            .ConfigureAwait(false);
+        _content = new Content(entry.Name, clips[0], entry.IsLoop, null);
     }
 
     private byte[]? ReadBaseSkeleton(GenderRace race)
@@ -198,7 +174,7 @@ public sealed class CharacterAnimator
     public async Task LoadPoseAsync(string filePath)
     {
         await ReadSkeletonAsync().ConfigureAwait(false);
-        _content = new Content(Path.GetFileNameWithoutExtension(filePath), null, false, false, PoseFile.Load(filePath));
+        _content = new Content(Path.GetFileNameWithoutExtension(filePath), null, false, PoseFile.Load(filePath));
     }
 
     private async Task ReadSkeletonAsync()
@@ -260,7 +236,7 @@ public sealed class CharacterAnimator
         _pose.Reset();
         _pose.ApplyShape(UsesBodyShape ? _shape : BodyShape.None);
         if (content.Clip is { } clip)
-            _pose.ApplyClip(clip, _time, content.KeepsOwnProportions);
+            _pose.ApplyClip(clip, _time);
         if (content.File is { } file)
             _pose.ApplyFile(file, true);
         (_appliedContent, _appliedTime, _hasChanged) = (content, _time, false);

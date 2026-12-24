@@ -41,11 +41,20 @@ public sealed record AnimationClip(string Name, float FramesPerSecond, IReadOnly
     public int FrameCount
         => Bones.Count == 0 ? 0 : Frames.Length / Bones.Count;
 
-    /// <summary> The same movement, but made for a body with the bones of this skeleton. </summary>
-    public AnimationClip WithRest(ViewerSkeleton skeleton)
-        => this with
+    /// <summary>
+    /// How many bones start as far from their parents as they rest. Most bones only turn, so it is almost all of them for the
+    /// body that the movement was made for.
+    /// </summary>
+    public int CountFittingBones()
+    {
+        var result = 0;
+        for (var i = 0; i < Bones.Count && i < Frames.Length; ++i)
         {
-            Rest = Bones.Select((bone, i) => skeleton.Find(bone) is var number and >= 0 ? skeleton.Bones[number].Rest : Rest[i])
-                .ToArray()
-        };
+            var length = Rest[i].Position.Length();
+            if (length > 0.01f && Math.Abs(Frames[i].Position.Length() - length) < Math.Max(length * 0.005f, 0.0002f))
+                ++result;
+        }
+
+        return result;
+    }
 }

@@ -39,18 +39,18 @@ public sealed class ViewerPose
     }
 
     /// <summary> Take the pose at a time in seconds. Starts again after the end. Bones that it does not name stay. </summary>
-    /// <param name="keepsOwnProportions">
-    /// Whether the clip was made for another race. The game then takes what differs from how the bones of that race rest,
-    /// as the two do not only have other lengths, but some bones also rest in other directions.
-    /// </param>
-    public void ApplyClip(AnimationClip clip, float time, bool keepsOwnProportions)
+    /// <remarks>
+    /// Takes what differs from how the bones rest in the body that the clip was made for, like the game. Another body does not
+    /// only have other lengths, but some bones also rest in other directions.
+    /// </remarks>
+    public void ApplyClip(AnimationClip clip, float time)
     {
         var count = clip.FrameCount;
         if (count == 0)
             return;
 
         var (first, second, amount) = GetFrames(clip, count, time);
-        var legRatio = keepsOwnProportions ? GetClipRatio(clip) : 1f;
+        var legRatio = GetClipRatio(clip);
         for (var i = 0; i < clip.Bones.Count; ++i)
         {
             var number = Skeleton.Find(clip.Bones[i]);
@@ -61,16 +61,11 @@ public sealed class ViewerPose
             var b = clip.Frames[second * clip.Bones.Count + i];
             var frame = new BoneTransform(Vector3.Lerp(a.Position, b.Position, amount),
                 Normalize(Quaternion.Slerp(a.Rotation, b.Rotation, amount)), Vector3.Lerp(a.Scale, b.Scale, amount));
-            var ratio = 1f;
-            if (keepsOwnProportions)
-            {
-                var (own, other) = (Skeleton.Bones[number].Rest, clip.Rest[i]);
-                ratio = CenterBones.Contains(clip.Bones[i])
-                    ? legRatio
-                    : GetRatio(own.Position.Length(), other.Position.Length());
-                if (!clip.IsAdditive)
-                    frame = Retarget(frame, other, own, ratio, CenterBones.Contains(clip.Bones[i]));
-            }
+            var (own, other) = (Skeleton.Bones[number].Rest, clip.Rest[i]);
+            var isCenter = CenterBones.Contains(clip.Bones[i]);
+            var ratio = isCenter ? legRatio : GetRatio(own.Position.Length(), other.Position.Length());
+            if (!clip.IsAdditive)
+                frame = Retarget(frame, other, own, ratio, isCenter);
 
             var current = _local[number];
             if (clip.IsAdditive)
