@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798110739,
-    "Changelog": "Legs are no longer cut out above some short boots in the 3D viewer, and you can pick which saved look of a character it shows. Advanced dyes and face paint now show there too. Choose what is behind the character: colors, portrait backgrounds and loading screens of the game, your own picture, or a place such as the ones from the character creation. Characters now start with their standing animation, poses no longer stretch the neck, there is no seam between face and body, and eyes, hair, skin, stockings, shiny outfits and fabric look closer to the game.",
+    "Changelog": "Race conversion: change the size and position of the converted hair and tail by hand, open the result in the 3D viewer, and replace the last result to try other settings. Mix and match can open its result in the 3D viewer too.",
     "DownloadCount": 75
   }
 ]

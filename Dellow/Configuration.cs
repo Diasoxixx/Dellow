@@ -25,6 +25,7 @@ public class Configuration
     public List<GroupScene> GroupScenes { get; set; } = new();
     public bool SpawnMissingSceneActors { get; set; } = true;
     public bool SpreadOutSceneActors { get; set; } = true;
+    public RaceConversionSettings RaceConversion { get; set; } = new();
     public ViewerBackgroundSettings ViewerBackground { get; set; } = new();
     /// <summary> Only turned off after the game went down while it read a pose for the viewer. </summary>
     public bool ViewerStartsWithAnimation { get; set; } = true;

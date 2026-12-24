@@ -26,12 +26,16 @@ public partial class MainWindow
     private bool _raceGear = true;
     private bool _raceAccessories = true;
     private bool _raceRefine = true;
-    private bool _raceLoad;
     private string _raceName = string.Empty;
     private (SubRace Clan, bool Female)? _raceWearer;
     private RaceSlots? _raceSlots;
     private ushort? _raceHairSlot;
     private ushort? _raceTailSlot;
+    private PartAdjustment _raceHairAdjustment = PartAdjustment.None;
+    private PartAdjustment _raceTailAdjustment = PartAdjustment.None;
+    private (string SourcePath, string ResultPath)? _lastRaceConversion;
+    private bool _canReplaceRaceResult;
+    private bool _replaceRaceResult;
 
     /// <summary> What the converted hair and tail can replace on a race. </summary>
     private sealed record RaceSlots((SubRace Clan, bool Female) Race, IReadOnlyList<ushort> Hairstyles,
@@ -58,11 +62,7 @@ public partial class MainWindow
                           && SnapshotRaceConverter.TryGetRace(entry.GlamourerString, out var clan, out var female)
                 ? (clan, female)
                 : null;
-            _raceFemale = _raceSource?.Female ?? false;
-            _raceWearerCombo.SetSelection(null);
-            _raceHairSlot = null;
-            _raceTailSlot = null;
-            _raceName = GetFreeRaceName();
+            PrepareRacePopup();
             ImGui.OpenPopup(RacePopupId);
         }
 
@@ -91,6 +91,7 @@ public partial class MainWindow
         Im.Text("What to convert"u8);
         DrawRaceParts();
         DrawRaceSlots(width);
+        DrawRaceAdjustments(width);
 
         ImGui.Spacing();
         ImGui.Checkbox("Refine the fit with the game's own models", ref _raceRefine);
@@ -99,10 +100,23 @@ public partial class MainWindow
 
         ImGui.Spacing();
         Im.Text("Name of the new snapshot"u8);
-        ImGui.SetNextItemWidth(width);
-        Im.Input.Text("##RaceName", ref _raceName);
+        var replace = _canReplaceRaceResult && _replaceRaceResult;
+        using (ImRaii.Disabled(replace))
+        {
+            ImGui.SetNextItemWidth(width);
+            var name = replace ? Path.GetFileName(_lastRaceConversion!.Value.ResultPath) : _raceName;
+            if (Im.Input.Text("##RaceName", ref name) && !replace)
+                _raceName = name;
+        }
 
-        DrawLoadCheckbox(ref _raceLoad);
+        if (_canReplaceRaceResult)
+        {
+            ImGui.Checkbox("Replace the last result", ref _replaceRaceResult);
+            Im.Tooltip.OnHover(
+                $"Useful to try other settings. '{Path.GetFileName(_lastRaceConversion!.Value.ResultPath)}' moves to the recycle bin, where you can restore it.");
+        }
+
+        DrawResultOptions();
 
         ImGui.Spacing();
         using (ImRaii.TextWrapPos(ImGui.GetCursorPosX() + width))
@@ -110,7 +124,7 @@ public partial class MainWindow
                 (_raceUseWearer
                     ? "The character keeps their own version of what is not selected."
                     : "What is not selected stays as it is, so mods made only for the old race do not show there.")
-                + " Uses the newest state of the snapshot and does not change it. Faces, ears and horns are not converted. Small gaps or clipping are possible, most of all around horns and between genders.");
+                + " Uses the newest state of the snapshot and does not change it. Faces, horns and ears that are not part of a tail mod are not converted. Small gaps or clipping are possible, most of all around horns and between genders.");
         ImGui.Separator();
 
         var problem = GetRaceProblem(source);
@@ -126,14 +140,99 @@ public partial class MainWindow
             ImGui.CloseCurrentPopup();
     }
 
-    private void DrawLoadCheckbox(ref bool load)
+    /// <summary> Keeps the choices if the same snapshot is converted again, since that is to change some of them. </summary>
+    private void PrepareRacePopup()
     {
+        var settings = _dellow.Configuration.RaceConversion;
+        _raceClan = settings.Clan;
+        _raceRefine = settings.Refine;
+        _raceName = GetFreeRaceName();
+
+        var isSameSource = _lastRaceConversion is { } last && last.SourcePath == _selectedSnapshot?.FullName;
+        _canReplaceRaceResult = isSameSource && Directory.Exists(_lastRaceConversion!.Value.ResultPath);
+        // The list may have been read again since then.
+        var wearerPath = isSameSource ? _raceWearerCombo.Selection?.Value.FullName : null;
+        _raceWearerCombo.SetSelection(Array.Find(_snapshotList, item => item.Value.FullName == wearerPath));
+        if (isSameSource)
+            return;
+
+        _raceFemale = _raceSource?.Female ?? false;
+        _raceHairSlot = null;
+        _raceTailSlot = null;
+        _raceHairAdjustment = PartAdjustment.None;
+        _raceTailAdjustment = PartAdjustment.None;
+        _replaceRaceResult = false;
+    }
+
+    private void DrawRaceAdjustments(float width)
+    {
+        var hasTail = _raceTail && GetTailProblem() == null;
+        if (!_raceHair && !hasTail)
+            return;
+
+        ImGui.Spacing();
+        using var tree = ImRaii.TreeNode("Adjust by hand");
+        Im.Tooltip.OnHover(
+            "Changes the size and position after the conversion, for example if hair floats above the head or goes into it. Convert once without changes to see if you need this.");
+        if (!tree)
+            return;
+
+        if (_raceHair)
+            DrawAdjustment("Hair", ref _raceHairAdjustment, width);
+        if (hasTail)
+            DrawAdjustment("Tail", ref _raceTailAdjustment, width);
+    }
+
+    private static void DrawAdjustment(string name, ref PartAdjustment adjustment, float width)
+    {
+        using var id = ImRaii.PushId(name);
+        Im.Text(name);
+        if (adjustment != PartAdjustment.None)
+        {
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Reset"))
+                adjustment = PartAdjustment.None;
+        }
+
+        var (size, sideways, up, forward) = adjustment;
+        DrawSlider("Size", ref size, 0.01f, 70f, 130f, "%.0f%%");
+        DrawSlider("Width", ref sideways, 0.01f, 80f, 120f, "%.0f%%");
+        DrawSlider("Down / up", ref up, 0.01f, -10f, 10f, "%.1f cm");
+        DrawSlider("Back / front", ref forward, 0.01f, -10f, 10f, "%.1f cm");
+        adjustment = new PartAdjustment(size, sideways, up, forward);
+        return;
+
+        void DrawSlider(string label, ref float value, float unit, float minimum, float maximum, string format)
+        {
+            var shown = value / unit;
+            ImGui.SetNextItemWidth(width * 0.6f);
+            if (ImGui.SliderFloat(label, ref shown, minimum, maximum, format, ImGuiSliderFlags.AlwaysClamp))
+                value = shown * unit;
+        }
+    }
+
+    /// <summary> What to do with a snapshot that is about to be made. </summary>
+    private void DrawResultOptions()
+    {
+        var settings = _dellow.Configuration.RaceConversion;
+        var show = settings.Show;
+        if (ImGui.Checkbox("Open it in the 3D viewer", ref show))
+        {
+            settings.Show = show;
+            _dellow.Configuration.Save();
+        }
+
+        Im.Tooltip.OnHover("Shows the new snapshot as soon as it is ready, without loading it.");
+
         var canLoad = _isActorModifiable && TryGetSelectedActor(out _);
         using (ImRaii.Disabled(!canLoad))
         {
-            var isChecked = load && canLoad;
-            if (ImGui.Checkbox("Load it on the selected actor", ref isChecked))
-                load = isChecked;
+            var load = settings.Load && canLoad;
+            if (ImGui.Checkbox("Load it on the selected actor", ref load))
+            {
+                settings.Load = load;
+                _dellow.Configuration.Save();
+            }
         }
 
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
@@ -172,8 +271,8 @@ public partial class MainWindow
                 _raceTail = tail;
         }
 
-        if (tailProblem != null && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip(tailProblem);
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip(tailProblem ?? "Many tail mods also contain ears. These are converted together with the tail.");
         ImGui.SameLine();
         ImGui.Checkbox("Gear", ref _raceGear);
         ImGui.SameLine();
@@ -347,18 +446,29 @@ public partial class MainWindow
             return "The snapshot already has this race and gender.";
         }
 
-        return GetNewSnapshotNameProblem(_raceName);
+        if (!_canReplaceRaceResult || !_replaceRaceResult)
+            return GetNewSnapshotNameProblem(_raceName);
+        return _raceUseWearer && _raceWearerCombo.Selection!.Value.FullName == _lastRaceConversion!.Value.ResultPath
+            ? "The last result cannot replace itself. Select another character."
+            : null;
     }
 
-    /// <summary> Remembers the selected actor, to load a snapshot on it that is not ready yet. </summary>
-    /// <returns> Loads the snapshot at a path. Null if there is no actor or nothing should be loaded. </returns>
-    private Action<string>? PrepareLoad(bool load)
+    /// <summary> Remembers the options and the selected actor for a snapshot that is not ready yet. </summary>
+    /// <returns> Shows and loads the snapshot at a path, as far as this was chosen. </returns>
+    private Action<string> PrepareResult()
     {
-        if (!load || !_isActorModifiable || !TryGetSelectedActor(out var actor) || _objIdxSelected is not { } objIdx)
-            return null;
-
-        var actorName = actor.Name.TextValue;
-        return snapshotPath => _dellow.QueueAction(() => LoadNewSnapshot(actor, actorName, objIdx, snapshotPath));
+        var settings = _dellow.Configuration.RaceConversion;
+        var show = settings.Show;
+        var actor = settings.Load && _isActorModifiable && TryGetSelectedActor(out var selected) ? selected : null;
+        var actorName = actor?.Name.TextValue ?? string.Empty;
+        var objIdx = _objIdxSelected;
+        return snapshotPath => _dellow.QueueAction(() =>
+        {
+            if (show)
+                _dellow.ModelViewerWindow.Show(snapshotPath);
+            if (actor != null && objIdx is { } index)
+                LoadNewSnapshot(actor, actorName, index, snapshotPath);
+        });
     }
 
     private void LoadNewSnapshot(ICharacter actor, string actorName, int objIdx, string snapshotPath)
@@ -391,12 +501,21 @@ public partial class MainWindow
 
     private void ConvertRace(Snapshot source, string name)
     {
+        var settings = _dellow.Configuration.RaceConversion;
+        settings.Clan = _raceClan;
+        settings.Refine = _raceRefine;
+        _dellow.Configuration.Save();
+
+        var replacedPath = _canReplaceRaceResult && _replaceRaceResult ? _lastRaceConversion!.Value.ResultPath : null;
+        if (replacedPath != null)
+            name = Path.GetFileName(replacedPath);
         var workingDirectory = _dellow.Configuration.WorkingDirectory;
         var slots = GetRaceSlots();
         var options = new RaceConversionOptions(_raceClan, _raceFemale,
             _raceUseWearer ? _raceWearerCombo.Selection!.Value.FullName : null, GetRaceParts(),
-            GetSelectedSlot(_raceHairSlot, slots?.Hairstyles), GetSelectedSlot(_raceTailSlot, slots?.Tails), _raceRefine);
-        var load = PrepareLoad(_raceLoad);
+            GetSelectedSlot(_raceHairSlot, slots?.Hairstyles), GetSelectedSlot(_raceTailSlot, slots?.Tails), _raceRefine,
+            _raceHairAdjustment, _raceTailAdjustment);
+        var useResult = PrepareResult();
         _raceConversionInProgress = true;
         _dellow.ExecuteTrackedTask("Converting race", async task =>
         {
@@ -404,12 +523,27 @@ public partial class MainWindow
             {
                 RaceConversionResult result;
                 using (_snapshotFileService.BlockChanges())
-                    result = await SnapshotRaceConverter.CreateAsync(GameRaceData.FromGame(), workingDirectory,
-                        source.FullName, name, options, task.Report).ConfigureAwait(false);
+                {
+                    var replaced = replacedPath != null && Directory.Exists(replacedPath)
+                        ? SnapshotRecycleBin.MoveToBin(replacedPath, DateTime.UtcNow)
+                        : null;
+                    try
+                    {
+                        result = await SnapshotRaceConverter.CreateAsync(GameRaceData.FromGame(), workingDirectory,
+                            source.FullName, name, options, task.Report).ConfigureAwait(false);
+                    }
+                    catch when (replaced != null)
+                    {
+                        SnapshotRecycleBin.Restore(workingDirectory, replaced);
+                        throw;
+                    }
+                }
 
+                var resultPath = Path.Combine(workingDirectory, name);
                 NotifyConverted(name, result);
                 _dellow.InvokeSnapshotsUpdated();
-                load?.Invoke(Path.Combine(workingDirectory, name));
+                useResult(resultPath);
+                _dellow.QueueAction(() => _lastRaceConversion = (source.FullName, resultPath));
             }
             catch (Exception ex)
             {

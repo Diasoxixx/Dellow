@@ -68,6 +68,30 @@ public sealed class RacialModelDeformer
             foreach (var lod in Enumerable.Range(0, meshes.Count).GroupBy(i => meshes[i].Lod))
                 Smooth(model, lod.Select(i => (meshes[i], matrices[i])).ToArray());
 
+        DeformMeshes(model, meshes, matrices, fitter);
+    }
+
+    /// <summary> Moves a model in place, or only what follows some of its bones. </summary>
+    /// <param name="bones"> The bones to move, or null for all. </param>
+    public static void Transform(MdlFile model, TransformMatrix matrix, IReadOnlySet<string>? bones)
+    {
+        var meshes = ReadMeshes(model);
+        DeformMeshes(model, meshes, meshes.Select(mesh => mesh.Weights.Select(GetMatrix).ToArray()).ToArray(), null);
+        return;
+
+        TransformMatrix GetMatrix(List<(string Bone, float Weight)> weights)
+        {
+            if (bones == null || weights.All(item => bones.Contains(item.Bone)))
+                return matrix;
+
+            var part = weights.Where(item => bones.Contains(item.Bone)).Sum(item => item.Weight) / weights.Sum(item => item.Weight);
+            return matrix * part + TransformMatrix.Identity * (1f - part);
+        }
+    }
+
+    private static void DeformMeshes(MdlFile model, IReadOnlyList<MeshData> meshes, TransformMatrix[][] matrices,
+        ExampleFitter? fitter)
+    {
         var bounds = new Bounds();
         for (var i = 0; i < meshes.Count; ++i)
             DeformMesh(model, meshes[i], matrices[i], fitter, bounds);

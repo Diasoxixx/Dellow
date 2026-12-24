@@ -32,6 +32,8 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
     // Loading runs in the background. A higher number means that what is loading is not needed anymore.
     private volatile int _version;
     private string? _snapshotPath;
+    // Shown until another snapshot is selected in the main window.
+    private (Snapshot Snapshot, string? SelectedPath)? _opened;
     private SnapshotModelReader? _reader;
     // The newest look of the snapshot without one.
     private GlamourerHistoryEntry? _chosenLook;
@@ -83,11 +85,34 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         => Reset();
 
     public override void OnClose()
-        => Reset();
+    {
+        _opened = null;
+        Reset();
+    }
+
+    /// <summary> Shows a snapshot without selecting it in the main window. </summary>
+    internal void Show(string snapshotPath)
+    {
+        _opened = (new Snapshot(snapshotPath), _mainWindow.SelectedSnapshot?.FullName);
+        // The files can be new, even if the path is not.
+        _snapshotPath = null;
+        IsOpen = true;
+        BringToFront();
+    }
+
+    private Snapshot? GetSnapshot()
+    {
+        var selected = _mainWindow.SelectedSnapshot;
+        if (_opened is { } opened && opened.SelectedPath == selected?.FullName)
+            return opened.Snapshot;
+
+        _opened = null;
+        return selected;
+    }
 
     public override void Draw()
     {
-        var snapshot = _mainWindow.SelectedSnapshot;
+        var snapshot = GetSnapshot();
         if (snapshot == null)
         {
             if (_snapshotPath != null)

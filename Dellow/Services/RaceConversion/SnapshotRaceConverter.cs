@@ -19,8 +19,11 @@ namespace Dellow.Services.RaceConversion;
 /// <param name="HairSlot"> The hairstyle of the new race that the hair replaces, or null to pick one automatically. </param>
 /// <param name="Refine"> Whether to fit hair, and gear between genders, with unmodded models as examples. </param>
 /// <param name="TailSlot"> The tail of the new race that the tail replaces, or null to pick one automatically. </param>
+/// <param name="Hair"> Changes to the reshaped hair, or null for none. </param>
+/// <param name="Tail"> Changes to the reshaped tail, or null for none. </param>
 public sealed record RaceConversionOptions(SubRace Clan, bool Female, string? WearerPath, RaceConversionParts Parts,
-    ushort? HairSlot = null, ushort? TailSlot = null, bool Refine = true);
+    ushort? HairSlot = null, ushort? TailSlot = null, bool Refine = true, PartAdjustment? Hair = null,
+    PartAdjustment? Tail = null);
 
 /// <summary> The parts of a look that can be put on another character. </summary>
 [Flags]
@@ -75,6 +78,8 @@ public sealed partial class SnapshotRaceConverter
     private int _reusedCount;
     private int _refinedCount;
     private bool _refine;
+    private PartAdjustment _hairAdjustment = PartAdjustment.None;
+    private PartAdjustment _tailAdjustment = PartAdjustment.None;
     private readonly Dictionary<EquipSlot, ExampleFitter?> _gearFitters = [];
 
     private SnapshotRaceConverter(GameRaceData game, Look source, Look? wearer, SubRace clan, bool female,
@@ -127,7 +132,12 @@ public sealed partial class SnapshotRaceConverter
             : await SnapshotMixer.ReadLookAsync(options.WearerPath).ConfigureAwait(false);
         var (clan, female) = wearer == null ? (options.Clan, options.Female) : GetClan(wearer.Design);
 
-        var converter = new SnapshotRaceConverter(game, source, wearer, clan, female, options.Parts) { _refine = options.Refine };
+        var converter = new SnapshotRaceConverter(game, source, wearer, clan, female, options.Parts)
+        {
+            _refine = options.Refine,
+            _hairAdjustment = options.Hair ?? PartAdjustment.None,
+            _tailAdjustment = options.Tail ?? PartAdjustment.None
+        };
         converter.ConvertGear(options.Parts, value => progress?.Invoke(value * convertPart));
         if (wearer == null || (options.Parts & RaceConversionParts.Outfit) != 0)
             converter.ConvertSkin();
@@ -476,17 +486,19 @@ public sealed partial class SnapshotRaceConverter
         for (var i = 0; i < model.Materials.Length; ++i)
             model.Materials[i] = CopyHairMaterial(model.Materials[i], race, sourceId, id, materials);
 
-        if (hasOwnVersion)
+        if (hasOwnVersion && _hairAdjustment == PartAdjustment.None)
         {
             CopyPath(target, target);
         }
         else
         {
-            var fitter = _refine ? CreateHairFitter() : null;
-            _deformer.Apply(model, "j_kao", null, fitter);
+            var fitter = _refine && !hasOwnVersion ? CreateHairFitter() : null;
+            if (!hasOwnVersion)
+                _deformer.Apply(model, "j_kao", null, fitter);
             if (fitter != null)
                 ++_refinedCount;
-            AddModel(target, model, path);
+            _hairAdjustment.Apply(model, "j_kao");
+            AddModel(target, model, hasOwnVersion ? target : path);
         }
 
         var skeleton = GetEst(new EstIdentifier(sourceId, EstType.Hair, race));
@@ -715,6 +727,7 @@ public sealed partial class SnapshotRaceConverter
         }
 
         _deformer.Apply(model, "j_kosi", GetTailMatrices(sourceId, target));
+        _tailAdjustment.Apply(model, TailFitter.FirstBone, TailFitter.IsTailBone);
         AddModel(target, model, path);
     }
 
