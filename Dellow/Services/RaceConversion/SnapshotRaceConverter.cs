@@ -792,10 +792,19 @@ public sealed partial class SnapshotRaceConverter
         return GamePaths.Mtrl.Tail(race, secondId, name, new Variant(1), out _);
     }
 
-    /// <summary> Hrothgar have one set of materials for all tails, with a variant for each. </summary>
+    /// <summary>
+    /// Hrothgar have one set of materials for all tails, with a variant for each. The game puts the race and number of the
+    /// tail into the name, so tails of mods can still have the names of another one. The names it uses are first.
+    /// </summary>
     internal static IEnumerable<string> GetTailMaterialPaths(GenderRace race, PrimaryId id, string fileName)
-        => Enumerable.Range(1, race is GenderRace.HrothgarMale or GenderRace.HrothgarFemale ? 5 : 1)
-            .Select(variant => GamePaths.Mtrl.Tail(race, id, fileName, new Variant((byte)variant), out _));
+    {
+        GamePaths.Mtrl.Tail(race, id, fileName, new Variant(1), out var materialId);
+        var name = TailMaterialRegex().Replace(fileName, $"/mt_c{race.ToRaceCode()}t{materialId.Id:D4}_");
+        var count = race is GenderRace.HrothgarMale or GenderRace.HrothgarFemale ? 5 : 1;
+        return new[] { name, fileName }.SelectMany(_ => Enumerable.Range(1, count),
+                (item, variant) => GamePaths.Mtrl.Tail(race, id, item, new Variant((byte)variant), out var _))
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+    }
 
     private void RemoveFolder(string folder)
     {
