@@ -15,7 +15,6 @@ public partial class MainWindow
     private (SubRace Clan, bool Female)? _mixCharacterRace;
     private RaceConversionParts _mixParts = RaceConversionParts.Outfit;
     private bool _mixFit = true;
-    private bool _mixLoad;
     private bool _openMixPopup;
     private bool _mixInProgress;
     private string _mixName = string.Empty;
@@ -73,7 +72,7 @@ public partial class MainWindow
                 "The two characters have a different race or gender. This reshapes the modded gear and accessories, so that they fit and show on the character. Small gaps or clipping are possible.");
         }
 
-        DrawLoadCheckbox(ref _mixLoad);
+        DrawResultOptions();
 
         ImGui.Spacing();
         using (ImRaii.TextWrapPos(ImGui.GetCursorPosX() + width))
@@ -154,7 +153,7 @@ public partial class MainWindow
         var parts = _mixParts;
         // Weapons are the same for all races.
         var fit = _mixFit && UseDifferentMixRaces() && parts != RaceConversionParts.Weapons;
-        var load = PrepareLoad(_mixLoad);
+        var useResult = PrepareResult();
         _mixInProgress = true;
         _dellow.ExecuteTrackedTask("Mixing snapshots", async task =>
         {
@@ -171,7 +170,7 @@ public partial class MainWindow
                             outfit.FullName, character.FullName, name, parts, task.Report).ConfigureAwait(false));
 
                 _dellow.InvokeSnapshotsUpdated();
-                load?.Invoke(Path.Combine(workingDirectory, name));
+                useResult(Path.Combine(workingDirectory, name));
             }
             catch (Exception ex)
             {

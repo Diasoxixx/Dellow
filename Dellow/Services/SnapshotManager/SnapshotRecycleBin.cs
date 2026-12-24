@@ -17,7 +17,8 @@ public static class SnapshotRecycleBin
     public const string DirectoryName = ".dellow_recycle_bin";
     private const string TimestampFormat = "yyyyMMdd'T'HHmmss'Z'";
 
-    public static void MoveToBin(string snapshotPath, DateTime nowUtc)
+    /// <returns> The new entry, to restore it if needed. </returns>
+    public static RecycledSnapshot MoveToBin(string snapshotPath, DateTime nowUtc)
     {
         var workingDirectory = Path.GetDirectoryName(Path.GetFullPath(snapshotPath))!;
         var timestamp = nowUtc.ToString(TimestampFormat, CultureInfo.InvariantCulture);
@@ -25,7 +26,9 @@ public static class SnapshotRecycleBin
         Directory.CreateDirectory(entryPath);
         try
         {
-            Directory.Move(snapshotPath, Path.Combine(entryPath, Path.GetFileName(snapshotPath)));
+            var recycledPath = Path.Combine(entryPath, Path.GetFileName(snapshotPath));
+            Directory.Move(snapshotPath, recycledPath);
+            return new RecycledSnapshot(entryPath, recycledPath, nowUtc);
         }
         catch
         {

@@ -11,9 +11,10 @@ namespace Dellow.Services.RaceConversion;
 public static class TailFitter
 {
     private const string BonePrefix = "n_sippo_";
+    internal const string FirstBone = BonePrefix + "a";
     private const float MinimumLength = 1e-3f;
 
-    private static bool IsTailBone(string bone)
+    internal static bool IsTailBone(string bone)
         => bone.StartsWith(BonePrefix, StringComparison.OrdinalIgnoreCase);
 
     /// <summary> The matrix for each bone that moves the tail. Empty if the tails cannot be compared. </summary>
@@ -45,38 +46,24 @@ public static class TailFitter
     /// <summary> The start of each bone, and the end of the last one. </summary>
     private static Vector3[]? FindJoints(IReadOnlyList<RacialModelDeformer.Vertex> vertices, string[] bones)
     {
-        var centers = bones.Select(bone => GetCenter(vertices, vertex => vertex.GetWeight(bone))!.Value).ToArray();
+        var centers = bones.Select(bone => PartAdjustment.GetCenter(vertices, vertex => vertex.GetWeight(bone))!.Value).ToArray();
         var result = new Vector3[bones.Length + 1];
         for (var i = 1; i < bones.Length; ++i)
         {
             var (last, next) = (bones[i - 1], bones[i]);
-            result[i] = GetCenter(vertices, vertex => vertex.GetWeight(last) * vertex.GetWeight(next))
+            result[i] = PartAdjustment.GetCenter(vertices, vertex => vertex.GetWeight(last) * vertex.GetWeight(next))
                         ?? (centers[i - 1] + centers[i]) / 2f;
         }
 
         // Bones start and end equally far from their center.
         result[^1] = bones.Length > 1 ? 2f * centers[^1] - result[^2] : centers[0];
-        var start = GetCenter(vertices,
+        var start = PartAdjustment.GetCenter(vertices,
             vertex => vertex.GetWeight(bones[0]) * vertex.Weights.Where(item => !IsTailBone(item.Bone)).Sum(item => item.Weight));
         if (start == null && bones.Length == 1)
             return null;
 
         result[0] = start ?? 2f * centers[0] - result[1];
         return result.Zip(result.Skip(1), Vector3.Distance).Any(length => length < MinimumLength) ? null : result;
-    }
-
-    private static Vector3? GetCenter(IEnumerable<RacialModelDeformer.Vertex> vertices,
-        Func<RacialModelDeformer.Vertex, float> getWeight)
-    {
-        var (sum, total) = (Vector3.Zero, 0f);
-        foreach (var vertex in vertices)
-        {
-            var weight = getWeight(vertex);
-            sum += vertex.Position * weight;
-            total += weight;
-        }
-
-        return total > 0f ? sum / total : null;
     }
 
     private static float GetLength(Vector3[] joints)
