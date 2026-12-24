@@ -110,7 +110,7 @@ public static partial class SnapshotMixer
                     (glamourerHistory, paths.GlamourerHistoryFile),
                     (customizeHistory, paths.CustomizeHistoryFile),
                     (info, paths.SnapshotFile)))
-                throw new IOException("The new snapshot could not be written.");
+                throw new IOException("The new look could not be written.");
 
             var targetPath = Path.Combine(workingDirectory, name);
             Directory.Move(paths.RootPath, targetPath);

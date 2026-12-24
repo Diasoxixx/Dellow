@@ -125,7 +125,7 @@ public sealed class SavedVersionOptions(PmpExportPlan plan, IReadOnlyDictionary<
         {
             ["Version"] = 0,
             ["Name"] = $"{item.Gear.GetName(worn)} - Saved Versions",
-            ["Description"] = "Other versions of this item that Dellow found in your snapshots.",
+            ["Description"] = "Other versions of this item that Dellow found in your looks.",
             ["Priority"] = 0,
             ["Type"] = "Single",
             ["DefaultSettings"] = 0,

@@ -97,7 +97,7 @@ public static class SnapshotPreviewService
         {
             // The snapshot may have been renamed or deleted meanwhile; do not recreate its folder.
             if (!Directory.Exists(snapshotPath))
-                throw new DirectoryNotFoundException("The snapshot no longer exists.");
+                throw new DirectoryNotFoundException("The look no longer exists.");
 
             var previewFile = SnapshotPaths.From(snapshotPath).PreviewFile;
             var temporaryPath = AtomicFileUtil.CreateTemporaryOutputPath(previewFile);

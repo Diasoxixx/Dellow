@@ -64,7 +64,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
             return false;
         }
 
-        if (!await ApplyLoadPlanAsync(characterApplyTo, objIdx, target, plan, "load snapshot").ConfigureAwait(false))
+        if (!await ApplyLoadPlanAsync(characterApplyTo, objIdx, target, plan, "load the look").ConfigureAwait(false))
             return false;
 
         var snapshotName = Path.GetFileName(path);
@@ -271,7 +271,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
         var snapshotInfo = JsonUtil.DeserializeStateAsync<SnapshotInfo>(paths.SnapshotFile).GetAwaiter().GetResult();
         if (snapshotInfo == null)
         {
-            errorMessage = $"Could not load snapshot: {Constants.SnapshotFileName} not found or invalid in {path}";
+            errorMessage = $"Could not load the look: {Constants.SnapshotFileName} not found or invalid in {path}";
             return false;
         }
 
@@ -296,7 +296,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
                     out glamourerString))
             {
                 errorMessage =
-                    "Could not load snapshot: Glamourer has no complete look for this entry or for the character.";
+                    "Could not load the look: Glamourer has no complete look for this entry or for the character.";
                 return false;
             }
         }
@@ -340,7 +340,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
                          || customizePlusAvailable;
         if (!hasAnyData)
         {
-            errorMessage = "Could not load snapshot: No data (files, glamour, C+) to apply.";
+            errorMessage = "Could not load the look: No data (files, glamour, C+) to apply.";
             return false;
         }
 
@@ -380,7 +380,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
         if (applyFiles && part != SnapshotLookPart.All
                        && !TryKeepCurrentMods(objIdx, part, ref moddedPaths, ref resolvedManipulations))
         {
-            errorMessage = "Could not load snapshot: The mod settings could not be combined with the current ones.";
+            errorMessage = "Could not load the look: The mod settings could not be combined with the current ones.";
             return false;
         }
 

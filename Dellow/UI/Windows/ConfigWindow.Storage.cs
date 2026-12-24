@@ -185,7 +185,7 @@ public sealed partial class ConfigWindow
                 _dellow.SnapshotFileService.BlockChanges, task.Report, _storageCancellation.Token);
             if (result.SkippedNames.Count > 0)
                 PluginLog.Information(
-                    $"Skipped existing snapshots during restore: {string.Join(", ", result.SkippedNames)}");
+                    $"Skipped looks that already exist: {string.Join(", ", result.SkippedNames)}");
 
             Notify.Success(result.SkippedNames.Count == 0
                 ? $"Restored {result.RestoredCount} look(s)."

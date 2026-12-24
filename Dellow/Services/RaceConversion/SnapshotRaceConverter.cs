@@ -1175,7 +1175,7 @@ public sealed partial class SnapshotRaceConverter
         var (clan, female) = GetClan(design);
         var result = GetGenderRace(clan, female);
         return result == GenderRace.Unknown
-            ? throw new InvalidDataException("The snapshot does not say which race it is.")
+            ? throw new InvalidDataException("The look does not say which race it is.")
             : result;
     }
 

@@ -186,7 +186,7 @@ public class PmpExportManager : IPmpExportManager
             {
                 var count = await new SavedVersionOptions(plan, worn).AddAsync(snapshotPath, _configuration.WorkingDirectory);
                 if (count > 0)
-                    plan.Notes.Add($"It has {count} other version(s) of the gear from your snapshots.");
+                    plan.Notes.Add($"It has {count} other version(s) of the gear from your looks.");
             }
 
             if (_configuration is { RebuildTogglesInPmp: true, SplitPiecesInPmp: true })
@@ -206,7 +206,7 @@ public class PmpExportManager : IPmpExportManager
                 filesDirectory)
             {
                 IsIncomplete = true,
-                Notes = { "Its options could not be recreated, so it only looks like the snapshot." }
+                Notes = { "Its options could not be recreated, so it only looks like the saved look." }
             };
         }
     }

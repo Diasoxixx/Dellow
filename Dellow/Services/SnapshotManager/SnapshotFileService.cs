@@ -641,7 +641,7 @@ public class SnapshotFileService : ISnapshotFileService
             var (info, glamourerHistory, customizeHistory) = await ReadStateAsync(snapshotPath).ConfigureAwait(false);
             change(info, glamourerHistory, customizeHistory);
             if (!SaveSnapshotToDiskCore(snapshotPath, info, glamourerHistory, customizeHistory))
-                throw new IOException("Could not save the updated snapshot state.");
+                throw new IOException("Could not save the changed look.");
         }
         finally
         {
@@ -707,7 +707,7 @@ public class SnapshotFileService : ISnapshotFileService
         }
 
         if (!SaveSnapshotToDiskCore(snapshotPath, updatedSnapshotInfo, glamourerHistory, customizeHistory))
-            return new HistoryEntryDeletionResult(false, ErrorMessage: "Could not save the updated snapshot state.");
+            return new HistoryEntryDeletionResult(false, ErrorMessage: "Could not save the changed look.");
 
         if (!deleteUniqueGlamourerFiles || !cleanupPlanned)
             return new HistoryEntryDeletionResult(true, CleanupSkippedReason: cleanupSkippedReason);
