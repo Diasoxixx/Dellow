@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798124688,
-    "Changelog": "Parts that you hide or show in the 3D viewer stay that way when you mix outfits in the outfit lab. A hidden part is marked in the lab.",
+    "Changelog": "New in the 3D viewer: Fix clipping finds skin that comes through clothes, gloves and shoes in different poses, and reshapes the gear. Choose which pieces to fix, compare before and after, then save it as a new snapshot or spawn it in GPose.",
     "DownloadCount": 85
   }
 ]
