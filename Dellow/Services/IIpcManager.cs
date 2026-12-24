@@ -5,6 +5,10 @@ public interface IIpcManager : IDisposable
     bool PenumbraRemoveTemporaryCollection(Guid collectionId);
     void PenumbraRedraw(int objIdx);
     string PenumbraGetModDirectory();
+
+    /// <summary> Shows an installed mod in the window of Penumbra. Returns false if that is not possible. </summary>
+    bool PenumbraOpenMod(string folder, string name);
+
     string GetMetaManipulations(int objIdx);
     Dictionary<string, HashSet<string>> PenumbraGetGameObjectResourcePaths(int objIdx);
     Dictionary<string, string> PenumbraGetCollectionResolvedFiles(int objIdx);

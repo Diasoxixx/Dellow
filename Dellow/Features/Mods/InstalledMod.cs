@@ -11,6 +11,14 @@ public sealed record InstalledMod(string Directory, ModInfo Info, JObject Defaul
     public IEnumerable<JObject> Containers
         => Groups.SelectMany(PmpExportPlan.GetContainers).Prepend(Default);
 
+    /// <summary> The full path of a file that the mod uses, or null if it is outside of the mod. </summary>
+    public string? GetFilePath(string target)
+    {
+        var root = Path.GetFullPath(Directory) + Path.DirectorySeparatorChar;
+        var path = Path.GetFullPath(Path.Combine(root, target.Replace('\\', '/').TrimStart('/')));
+        return path.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? path : null;
+    }
+
     /// <summary> Returns null if there is no mod in the folder, or only one that Dellow made from a snapshot. </summary>
     public static ModInfo? ReadInfo(string directory)
         => ReadMeta(directory) is { } meta ? CreateInfo(directory, meta) : null;
@@ -31,9 +39,9 @@ public sealed record InstalledMod(string Directory, ModInfo Info, JObject Defaul
         else
         {
             var defaultFile = Path.Combine(directory, "default_mod.json");
-            defaults = File.Exists(defaultFile) ? JObject.Parse(File.ReadAllText(defaultFile)) : null;
+            defaults = File.Exists(defaultFile) ? ReadJson(defaultFile) : null;
             groups = System.IO.Directory.EnumerateFiles(directory, "group_*.json").Order(StringComparer.OrdinalIgnoreCase)
-                .Select(file => JObject.Parse(File.ReadAllText(file))).ToList();
+                .Select(file => ReadJson(file)).ToList();
         }
 
         return new InstalledMod(directory, CreateInfo(directory, meta), defaults ?? [], groups);
@@ -45,7 +53,7 @@ public sealed record InstalledMod(string Directory, ModInfo Info, JObject Defaul
         if (!File.Exists(metaFile))
             return null;
 
-        var meta = JObject.Parse(File.ReadAllText(metaFile));
+        var meta = ReadJson(metaFile);
         return meta["Author"]?.ToString() == ModMetadataBuilder.ExportAuthor ? null : meta;
     }
 
@@ -53,6 +61,15 @@ public sealed record InstalledMod(string Directory, ModInfo Info, JObject Defaul
     {
         var name = meta["Name"]?.ToString();
         return new ModInfo(string.IsNullOrWhiteSpace(name) ? Path.GetFileName(directory) : name.Trim(),
-            meta["Author"]?.ToString().Trim() ?? string.Empty, meta["Website"]?.ToString().Trim() ?? string.Empty);
+            meta["Author"]?.ToString().Trim() ?? string.Empty, meta["Website"]?.ToString().Trim() ?? string.Empty,
+            Path.GetFileName(directory));
+    }
+
+    /// <summary> Like Penumbra, this does not mind if there is something left after the end. </summary>
+    private static JObject ReadJson(string filePath)
+    {
+        using var text = File.OpenText(filePath);
+        using var reader = new JsonTextReader(text);
+        return JObject.Load(reader);
     }
 }

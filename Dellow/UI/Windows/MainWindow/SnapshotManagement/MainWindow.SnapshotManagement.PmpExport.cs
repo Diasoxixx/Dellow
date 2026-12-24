@@ -45,7 +45,7 @@ public partial class MainWindow
     {
         if (_selectedSnapshotInfo == null || _selectedSnapshot == null)
         {
-            Im.Text(noSnapshotText);
+            Im.Text(_selectedSnapshot == null ? noSnapshotText : "Reading the snapshot...");
             return false;
         }
 

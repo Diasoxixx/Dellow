@@ -179,13 +179,16 @@ public class SnapshotFileService : ISnapshotFileService
         // Mare users often pause sounds/animations/emotes; those hashes stay in character data
         // but are absent from the local cache. Skip them instead of aborting the whole capture.
         var skippedMissingFiles = new List<string>();
+        // Looking for each file on its own takes long when there are thousands.
+        var existingHashes = Directory.EnumerateFiles(paths.FilesDirectory).Select(Path.GetFileNameWithoutExtension)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var (gamePath, hash) in snapshotData.FileReplacements.ToList()
                      .WithProgress(progress, ReadProgressShare))
         {
-            var existingFilePath = paths.FindAnyExistingHashedFilePath(hash);
-            var hashedFilePath = existingFilePath ?? paths.GetPreferredHashedFilePath(hash, gamePath);
-            if (File.Exists(hashedFilePath))
+            if (existingHashes.Contains(hash))
                 continue;
+
+            var hashedFilePath = paths.GetPreferredHashedFilePath(hash, gamePath);
 
             string? sourceFile = null;
             if (capture.UseMareFileCache)
@@ -196,6 +199,7 @@ public class SnapshotFileService : ISnapshotFileService
             if (!string.IsNullOrEmpty(sourceFile) && File.Exists(sourceFile))
             {
                 File.Copy(sourceFile, hashedFilePath, true);
+                existingHashes.Add(hash);
                 continue;
             }
 
@@ -216,9 +220,11 @@ public class SnapshotFileService : ISnapshotFileService
 
         snapshotInfo.ManipulationString = snapshotData.Manipulation;
 
-        var savedHashes = snapshotData.FileReplacements.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        SourceModUtil.Remember(snapshotInfo, snapshotData.ResolvedPaths.Where(file => savedHashes.Contains(file.Key)),
-            capture.ModDirectory);
+        // The files of synced players are not from the installed mods.
+        if (capture.UseLiveData)
+            SourceModUtil.Remember(snapshotInfo, snapshotData.FileReplacements, capture.UseResourcePaths
+                ? capture.PenumbraPaths.ResourcePaths.SelectMany(file => file.Value.Select(path => KeyValuePair.Create(path, file.Key)))
+                : capture.PenumbraPaths.CollectionFiles, capture.ModDirectory);
 
         var b64Customize = string.IsNullOrEmpty(snapshotData.Customize)
             ? ""

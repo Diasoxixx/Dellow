@@ -11,14 +11,30 @@ public partial class MainWindow
 {
     private const int MaximumListedMods = 8;
 
+    private readonly ModFinder _modFinder = new(GameFileExists);
+
     /// <summary> The pieces that were last searched for. The list of mods belongs to them. </summary>
     private SnapshotChangedItemSet? _modSearchItems;
 
-    private IReadOnlyList<LookPiece> _lookPieces = [];
+    private ModSearchResult _modSearchResult = ModSearchResult.Empty;
     private CancellationTokenSource? _modSearch;
     private float _modSearchProgress;
     private bool _modSearchHasModFolder;
     private string? _modSearchError;
+    private string _modFilter = string.Empty;
+
+    private static bool GameFileExists(string gamePath)
+    {
+        try
+        {
+            return Svc.Data.FileExists(gamePath);
+        }
+        catch (Exception)
+        {
+            // Some made-up paths cannot be read as a path of the game.
+            return false;
+        }
+    }
 
     private void DrawModsTab()
     {
@@ -34,12 +50,6 @@ public partial class MainWindow
             return;
         }
 
-        if (_modSearchError != null)
-        {
-            using var _ = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudRed);
-            Im.TextWrapped(_modSearchError);
-        }
-
         if (Im.Button("Search Again"))
         {
             SearchMods();
@@ -48,13 +58,39 @@ public partial class MainWindow
 
         Im.Tooltip.OnHover("Look through your installed mods again, for example after you installed another one.");
         ImGui.SameLine();
-        ImGui.AlignTextToFramePadding();
-        using (ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudGrey))
-            Im.Text(_modSearchHasModFolder
-                ? $"Found the mod for {_lookPieces.Count(piece => piece.Mods.Count > 0)} of {_lookPieces.Count} pieces"
-                : "Penumbra is not available, so only mods that were saved with the snapshot are shown");
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
+        Im.Input.Text("##ModFilter", ref _modFilter, "Filter by piece, mod or creator...");
 
+        if (_modSearchError != null)
+        {
+            using var _ = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudRed);
+            Im.TextWrapped(_modSearchError);
+            return;
+        }
+
+        DrawModSearchSummary();
         DrawLookPieces();
+    }
+
+    private void DrawModSearchSummary()
+    {
+        var pieces = _modSearchResult.Pieces;
+        var text = $"Found the mod for {pieces.Count(piece => piece.IsFound)} of {pieces.Count} pieces";
+        if (pieces.Count(piece => piece.Probably != null) is > 0 and var guesses)
+            text += $", and a likely one for {guesses}";
+        if (!_modSearchHasModFolder)
+            text += ". Penumbra is not available, so only names that were saved with the snapshot are shown";
+
+        using (ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudGrey))
+            Im.TextWrapped($"{text}.");
+
+        var unreadable = _modSearchResult.UnreadableMods;
+        if (unreadable.Count == 0)
+            return;
+
+        using (ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudYellow))
+            Im.Text(unreadable.Count == 1 ? "1 mod could not be read." : $"{unreadable.Count} mods could not be read.");
+        Im.Tooltip.OnHover(ListNames("These folders have broken or locked files, so pieces from them may be missing here:", unreadable));
     }
 
     private void DrawLookPieces()
@@ -68,33 +104,26 @@ public partial class MainWindow
         ImGui.TableSetupColumn("Piece", ImGuiTableColumnFlags.WidthStretch, 1f);
         ImGui.TableSetupColumn("Mod", ImGuiTableColumnFlags.WidthStretch, 1.4f);
         ImGui.TableSetupColumn("Creator", ImGuiTableColumnFlags.WidthStretch, 0.8f);
-        ImGui.TableSetupColumn("##Link", ImGuiTableColumnFlags.WidthFixed | ImGuiTableColumnFlags.NoResize, ImGui.GetFrameHeight());
+        ImGui.TableSetupColumn("##Buttons", ImGuiTableColumnFlags.WidthFixed | ImGuiTableColumnFlags.NoResize,
+            ImGui.GetFrameHeight() * 2 + ImGui.GetStyle().ItemSpacing.X);
         ImGui.TableSetupScrollFreeze(0, 1);
         ImGui.TableHeadersRow();
 
-        for (var i = 0; i < _lookPieces.Count; i++)
+        for (var i = 0; i < _modSearchResult.Pieces.Count; i++)
         {
-            using var id = ImRaii.PushId(i);
-            var piece = _lookPieces[i];
-            if (piece.Mods.Count == 0)
-            {
-                DrawPieceName(piece);
-                ImGui.TableNextColumn();
-                ImGui.AlignTextToFramePadding();
-                using (ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudGrey))
-                    Im.Text("Not found"u8);
-                Im.Tooltip.OnHover("None of your installed mods has these files. The mod may not be installed, or its files were changed.");
+            var piece = _modSearchResult.Pieces[i];
+            if (!MatchesModFilter(piece))
                 continue;
-            }
+
+            using var id = ImRaii.PushId(i);
+            DrawPieceName(piece);
+            if (!piece.IsFound)
+                DrawUnknownMod(piece);
 
             for (var j = 0; j < piece.Mods.Count; j++)
             {
                 using var modId = ImRaii.PushId(j);
-                if (j == 0)
-                {
-                    DrawPieceName(piece);
-                }
-                else
+                if (j > 0 || !piece.IsFound)
                 {
                     ImGui.TableNextRow();
                     ImGui.TableNextColumn();
@@ -103,6 +132,20 @@ public partial class MainWindow
                 DrawPieceMod(piece, piece.Mods[j]);
             }
         }
+    }
+
+    private bool MatchesModFilter(LookPiece piece)
+    {
+        var filter = _modFilter.Trim();
+        return filter.Length == 0 || Contains(piece.Name) || Contains(piece.Details)
+               || (piece.Probably != null && ContainsMod(piece.Probably))
+               || piece.Mods.Any(mod => ContainsMod(mod.Mod) || mod.Others.Any(ContainsMod));
+
+        bool ContainsMod(ModInfo mod)
+            => Contains(mod.Name) || Contains(mod.Author);
+
+        bool Contains(string text)
+            => text.Contains(filter, StringComparison.OrdinalIgnoreCase);
     }
 
     private static void DrawPieceName(LookPiece piece)
@@ -114,22 +157,61 @@ public partial class MainWindow
         Im.Tooltip.OnHover(piece.Details.Length > 0 ? $"{piece.Name}\n{piece.Details}" : piece.Name);
     }
 
-    private static void DrawPieceMod(LookPiece piece, PieceMod mod)
+    /// <summary> The first row of a piece when only the mods of its skin or some textures are known, or none at all. </summary>
+    private void DrawUnknownMod(LookPiece piece)
     {
         ImGui.TableNextColumn();
         ImGui.AlignTextToFramePadding();
-        Im.Text(mod.Others.Count > 0 ? $"{mod.Mod.Name} (+{mod.Others.Count})" : mod.Mod.Name);
+        if (piece.Probably is not { } mod)
+        {
+            using (ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudGrey))
+                Im.Text("Not found"u8);
+            Im.Tooltip.OnHover(_modSearchHasModFolder
+                ? "None of your installed mods has the files of this piece.\nThe mod may not be installed, or its files were changed."
+                : "No name was saved for this piece, and your installed mods cannot be searched without Penumbra.");
+            return;
+        }
+
+        using (ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudYellow))
+            Im.Text($"Probably {mod.Name}");
+        Im.Tooltip.OnHover(
+            $"{mod.Name}\nThe files are different, but this is your only installed mod that uses the same paths.\nIt could be another version of it, or a mod that is based on it.");
+        DrawModDetails(mod);
+    }
+
+    private void DrawPieceMod(LookPiece piece, PieceMod mod)
+    {
+        ImGui.TableNextColumn();
+        ImGui.AlignTextToFramePadding();
+        var name = mod.Others.Count switch
+        {
+            0 => mod.Mod.Name,
+            1 => $"{mod.Mod.Name} or 1 other",
+            var count => $"{mod.Mod.Name} or {count} others"
+        };
+        using (ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudGrey, mod.IsOnlyShared || !piece.IsFound))
+            Im.Text(mod.IsOnlyShared || !piece.IsFound ? $"Also uses {name}" : name);
         if (ImGui.IsItemHovered())
             Im.Tooltip.OnHover(GetPieceModTooltip(piece, mod));
 
+        DrawModDetails(mod.Mod);
+    }
+
+    private void DrawModDetails(ModInfo mod)
+    {
         ImGui.TableNextColumn();
         ImGui.AlignTextToFramePadding();
-        Im.Text(mod.Mod.Author);
-        if (mod.Mod.Author.Length > 0)
-            Im.Tooltip.OnHover(mod.Mod.Author);
+        Im.Text(mod.Author);
+        if (mod.Author.Length > 0)
+            Im.Tooltip.OnHover(mod.Author);
 
         ImGui.TableNextColumn();
-        var link = mod.Mod.Link;
+        if (UiHelpers.IconButton(FontAwesomeIcon.Search, "Show this mod in Penumbra.")
+            && !_ipcManager.PenumbraOpenMod(mod.Folder, mod.Name))
+            Notify.Warning($"Penumbra could not show '{mod.Name}'. It may not be installed anymore.");
+
+        ImGui.SameLine();
+        var link = mod.Link;
         if (UiHelpers.IconButton(FontAwesomeIcon.ExternalLinkAlt,
                 link == null ? "The creator did not add a link to this mod." : $"Open the page of this mod:\n{link}",
                 default, link == null))
@@ -138,16 +220,24 @@ public partial class MainWindow
 
     private static string GetPieceModTooltip(LookPiece piece, PieceMod mod)
     {
-        var text = new StringBuilder($"{mod.Mod.Name}\n{mod.FileCount} of {piece.FileCount} file(s) of this piece are from this mod.\n");
-        text.Append(mod.IsSaved ? "The name was saved with the snapshot." : "Found by comparing the files with your installed mods.");
-        if (mod.Others.Count == 0)
-            return text.ToString();
+        var text = $"{mod.Mod.Name}\n{mod.FileCount} of {piece.FileCount} file(s) of this piece are from this mod.";
+        if (mod.IsOnlyShared)
+            text += "\nOther pieces use them as well, such as the skin.";
+        if (mod.ResavedCount > 0)
+            text += $"\n{mod.ResavedCount} of them were saved again in another form, such as a smaller texture.";
+        text += mod.IsSaved
+            ? "\nThe name was saved with the snapshot."
+            : "\nFound by comparing the files with your installed mods.";
+        return mod.Others.Count == 0 ? text : $"{text}\n\n{ListNames("The same files are also in:", mod.Others.Select(other => other.Name).ToArray())}";
+    }
 
-        text.Append("\n\nThe same files are also in:");
-        foreach (var other in mod.Others.Take(MaximumListedMods))
-            text.Append($"\n- {other.Name}");
-        if (mod.Others.Count > MaximumListedMods)
-            text.Append($"\n- {mod.Others.Count - MaximumListedMods} more");
+    private static string ListNames(string title, IReadOnlyList<string> names)
+    {
+        var text = new StringBuilder(title);
+        foreach (var name in names.Take(MaximumListedMods))
+            text.Append($"\n- {name}");
+        if (names.Count > MaximumListedMods)
+            text.Append($"\n- {names.Count - MaximumListedMods} more");
         return text.ToString();
     }
 
@@ -155,7 +245,7 @@ public partial class MainWindow
     {
         CancelModSearch();
         _modSearchItems = _pmpChangedItems;
-        _lookPieces = [];
+        _modSearchResult = ModSearchResult.Empty;
         _modSearchError = null;
         if (_pmpChangedItems is not { } items || _selectedSnapshotInfo is not { } info || _selectedSnapshot is not { } snapshot)
             return;
@@ -168,11 +258,11 @@ public partial class MainWindow
         var search = _modSearch = new CancellationTokenSource();
         _dellow.ExecuteBackgroundTask(() =>
         {
-            IReadOnlyList<LookPiece> pieces = [];
+            var result = ModSearchResult.Empty;
             string? error = null;
             try
             {
-                pieces = ModFinder.Find(items, FileMapUtil.ResolveFileMap(info, fileMapId), filesDirectory, info.SourceMods,
+                result = _modFinder.Find(items, FileMapUtil.ResolveFileMap(info, fileMapId), filesDirectory, info.SourceMods,
                     modDirectory, progress => Volatile.Write(ref _modSearchProgress, progress), search.Token);
             }
             catch (OperationCanceledException)
@@ -191,7 +281,7 @@ public partial class MainWindow
                     return;
 
                 _modSearch = null;
-                _lookPieces = pieces;
+                _modSearchResult = result;
                 _modSearchError = error;
             });
             return Task.CompletedTask;
