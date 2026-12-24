@@ -554,6 +554,9 @@ public partial class MainWindow
                     var replaced = replacedPath != null && Directory.Exists(replacedPath)
                         ? SnapshotRecycleBin.MoveToBin(replacedPath, DateTime.UtcNow)
                         : null;
+                    if (replaced != null)
+                        _dellow.QueueAction(() =>
+                            _activeSnapshotManager.OnSnapshotMoved(replacedPath!, replaced.SnapshotPath));
                     try
                     {
                         result = await SnapshotRaceConverter.CreateAsync(GameRaceData.FromGame(), workingDirectory,
@@ -561,7 +564,9 @@ public partial class MainWindow
                     }
                     catch when (replaced != null)
                     {
-                        SnapshotRecycleBin.Restore(workingDirectory, replaced);
+                        var restoredPath = SnapshotRecycleBin.Restore(workingDirectory, replaced);
+                        _dellow.QueueAction(() =>
+                            _activeSnapshotManager.OnSnapshotMoved(replaced.SnapshotPath, restoredPath));
                         throw;
                     }
                 }

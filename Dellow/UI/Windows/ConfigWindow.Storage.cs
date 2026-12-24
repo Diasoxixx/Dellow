@@ -272,6 +272,7 @@ public sealed partial class ConfigWindow
                 ChangeRecycleBin("restore the look", () =>
                 {
                     var restoredPath = SnapshotRecycleBin.Restore(_configuration.WorkingDirectory, entry);
+                    _activeSnapshotManager.OnSnapshotMoved(entry.SnapshotPath, restoredPath);
                     Notify.Success($"Restored '{Path.GetFileName(restoredPath)}'.");
                     _dellow.InvokeSnapshotsUpdated();
                 });

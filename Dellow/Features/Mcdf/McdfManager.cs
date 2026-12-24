@@ -106,13 +106,15 @@ public class McdfManager : IMcdfManager
                                    new CustomizeHistory();
 
             var glamourerEntry = selectedGlamourer ?? glamourerHistory.Entries.LastOrDefault();
-            var customizeEntry = selectedCustomize ?? customizeHistory.Entries.LastOrDefault();
+            var customizeEntry = selectedCustomize
+                                 ?? HistoryEntryUtil.FindCustomizeEntry(customizeHistory.Entries, glamourerEntry);
             var fileMapId = glamourerEntry?.FileMapId ?? snapshotInfo.CurrentFileMapId;
             var resolvedFileMap = FileMapUtil.ResolveFileMap(snapshotInfo, fileMapId);
             var resolvedFileSwaps = FileMapUtil.ResolveFileSwaps(snapshotInfo, fileMapId);
             foreach (var gamePath in resolvedFileSwaps.Keys)
                 resolvedFileMap.Remove(gamePath);
             MaterialFixStore.Apply(paths, resolvedFileMap, resolvedFileSwaps);
+            var missingFiles = SnapshotBlobUtil.RemoveMissingFiles(paths.FilesDirectory, resolvedFileMap);
             var resolvedManipulations = FileMapUtil.ResolveManipulation(snapshotInfo, fileMapId);
 
             var files = BuildMcdfFiles(paths.FilesDirectory, resolvedFileMap);
@@ -120,7 +122,7 @@ public class McdfManager : IMcdfManager
             {
                 Description = Path.GetFileName(snapshotPath),
                 GlamourerData = glamourerEntry?.GlamourerString ?? string.Empty,
-                CustomizePlusData = ResolveCustomizePlusData(customizeEntry, glamourerEntry),
+                CustomizePlusData = customizeEntry?.CustomizeData ?? string.Empty,
                 ManipulationData = resolvedManipulations,
                 Files = files.Select(file => file.Data).ToList(),
                 FileSwaps = BuildMcdfFileSwaps(resolvedFileSwaps)
@@ -140,7 +142,10 @@ public class McdfManager : IMcdfManager
 
             AtomicFileUtil.Complete(temporaryOutput, mcdfOutputPath);
             temporaryOutput = null;
-            Notify.Success($"Successfully exported MCDF: {mcdfOutputPath}");
+            if (missingFiles == null)
+                Notify.Success($"Successfully exported MCDF: {mcdfOutputPath}");
+            else
+                Notify.Warning($"Exported MCDF: {mcdfOutputPath}\n{missingFiles}");
         }
         catch (Exception ex)
         {
@@ -352,14 +357,6 @@ public class McdfManager : IMcdfManager
 
         if (source.ReadByte() != -1)
             throw new IOException($"MCDF export blob '{sourcePath}' changed while being exported.");
-    }
-
-    private static string ResolveCustomizePlusData(CustomizeHistoryEntry? customizeEntry,
-        GlamourerHistoryEntry? glamourerEntry)
-    {
-        if (!string.IsNullOrWhiteSpace(customizeEntry?.CustomizeData))
-            return customizeEntry.CustomizeData;
-        return !string.IsNullOrWhiteSpace(glamourerEntry?.CustomizeData) ? glamourerEntry.CustomizeData : string.Empty;
     }
 
     private static string DecodeCustomizeData(string customizeData)

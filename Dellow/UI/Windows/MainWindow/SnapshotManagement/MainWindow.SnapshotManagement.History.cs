@@ -7,17 +7,36 @@ public partial class MainWindow
 {
     private void SetHistoryEntryDescription(HistoryEntryBase entry, string newDescription)
     {
-        var previousDescription = entry.Description;
-        entry.Description = newDescription;
-        if (!SaveHistory())
-        {
-            entry.Description = previousDescription;
-            Notify.Error("Failed to save the renamed history entry.");
-            return;
-        }
-
-        Notify.Success("History entry renamed.");
         _historyEntryToRename = null;
+        if (_selectedSnapshot?.FullName is not { } snapshotPath)
+            return;
+
+        // The file may have newer entries than the list that is shown.
+        var previousEntry = entry with { };
+        entry.Description = newDescription;
+        _dellow.ExecuteTrackedTask("Renaming entry", async _ =>
+        {
+            try
+            {
+                await _snapshotFileService.ChangeSnapshotAsync(snapshotPath, (_, glamourerHistory, customizeHistory) =>
+                {
+                    var saved = previousEntry is GlamourerHistoryEntry
+                        ? glamourerHistory.Entries.Find(other => other == previousEntry)
+                        : customizeHistory.Entries.Find(other => other == previousEntry) as HistoryEntryBase;
+                    if (saved == null)
+                        throw new InvalidDataException("The entry no longer exists.");
+
+                    saved.Description = newDescription;
+                }).ConfigureAwait(false);
+                Notify.Success("History entry renamed.");
+            }
+            catch (Exception ex)
+            {
+                _dellow.QueueAction(() => entry.Description = previousEntry.Description);
+                Notify.Error($"Failed to save the renamed history entry.\n{ex.Message}");
+                PluginLog.Error($"Failed to rename a history entry of '{snapshotPath}': {ex}");
+            }
+        });
     }
 
     private static readonly (HistorySortMode Mode, FontAwesomeIcon Icon, string Label)[] HistorySortModes =

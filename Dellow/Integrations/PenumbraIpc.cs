@@ -9,6 +9,7 @@ namespace Dellow.Integrations;
 
 public sealed class PenumbraIpc : IpcSubscriber
 {
+    private const string TemporaryModTag = "Snap";
     private readonly AddTemporaryMod _addTempMod;
     private readonly AssignTemporaryCollection _assignTempCollection;
     private readonly CreateTemporaryCollection _createTempCollection;
@@ -217,7 +218,7 @@ public sealed class PenumbraIpc : IpcSubscriber
             foreach (var m in mods)
                 PluginLog.Verbose(m.Key + " => " + m.Value);
 
-            var addModResult = _addTempMod.Invoke("Snap", collection, mods, manips, 0);
+            var addModResult = _addTempMod.Invoke(TemporaryModTag, collection, mods, manips, 0);
             PluginLog.Verbose("Set temp mods result: " + addModResult);
             if (addModResult != PenumbraApiEc.Success)
             {
@@ -247,6 +248,27 @@ public sealed class PenumbraIpc : IpcSubscriber
             PluginLog.Error($"Failed to apply Penumbra temporary collection: {ex}");
             return false;
         }
+    }
+
+    /// <summary> Penumbra has one temporary mod for each tag, so adding it again replaces it. </summary>
+    public bool ReplaceTemporaryMods(Guid collection, Dictionary<string, string> mods, string manips)
+    {
+        if (!IsReady()) return false;
+
+        try
+        {
+            var result = _addTempMod.Invoke(TemporaryModTag, collection, mods, manips, 0);
+            if (result == PenumbraApiEc.Success)
+                return true;
+
+            PluginLog.Error($"Failed to replace the temporary mod: {result}");
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Error($"Failed to replace the temporary mod: {ex}");
+        }
+
+        return false;
     }
 
     private PenumbraApiEc AssignToWindowCharacter(Guid collectionId, int objectIndex)

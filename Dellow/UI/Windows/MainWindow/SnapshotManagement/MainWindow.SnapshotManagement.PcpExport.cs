@@ -37,7 +37,7 @@ public partial class MainWindow
         using (var grey = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudGrey))
         {
             Im.TextWrapped(
-                "Pick Glamourer / Customize+ entries to include. Leave as latest to use the newest for each.");
+                "Pick the design to include, or leave it to use the newest one. Its Customize+ profile is included unless you pick another.");
         }
 
         ImGui.Separator();
@@ -72,7 +72,7 @@ public partial class MainWindow
                     ImGui.GetContentRegionAvail().X);
 
                 Im.Tooltip.OnHover(
-                    "Pick a specific Customize+ profile/template to include in the export. If not selected, the latest entry will be used.");
+                    "Pick a specific Customize+ profile/template to include in the export. If not selected, the one that belongs to the design will be used.");
             }
         }
 

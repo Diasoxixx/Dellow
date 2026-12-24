@@ -33,19 +33,26 @@ public sealed class GlamourerIpc : IpcSubscriber
         _unlockState = new UnlockState(Svc.PluginInterface);
     }
 
-    public void ApplyState(string? base64, ICharacter obj)
+    /// <summary> Returns whether Glamourer accepted the state. </summary>
+    public bool ApplyState(string? base64, ICharacter obj)
     {
-        if (!IsReady() || string.IsNullOrEmpty(base64)) return;
+        if (!IsReady() || string.IsNullOrEmpty(base64)) return false;
 
         try
         {
             PluginLog.Verbose($"Glamourer applying state with lock key {Constants.GlamourerLockKey:X} for {obj.Address:X}");
-            _apply.Invoke(base64, obj.ObjectIndex, Constants.GlamourerLockKey);
+            var result = _apply.Invoke(base64, obj.ObjectIndex, Constants.GlamourerLockKey);
+            if (result is GlamourerApiEc.Success or GlamourerApiEc.NothingDone)
+                return true;
+
+            PluginLog.Warning($"Glamourer did not apply the state for object index {obj.ObjectIndex}: {result}");
         }
         catch (Exception ex)
         {
             PluginLog.Error($"Failed to apply Glamourer state: {ex.Message}");
         }
+
+        return false;
     }
 
     /// <summary>

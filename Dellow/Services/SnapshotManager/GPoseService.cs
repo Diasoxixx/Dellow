@@ -52,14 +52,19 @@ public class GPoseService : IGPoseService
 
         try
         {
-            var uiModule = Framework.Instance()->UIModule;
+            var framework = Framework.Instance();
+            var uiModule = framework == null ? null : framework->UIModule;
+            if (uiModule == null)
+                return;
+
+            // Set first, because an error would only be repeated in every frame.
+            _initialized = true;
             var exitGPoseAddress = (IntPtr)uiModule->VirtualTable->ExitGPose;
             _exitGPoseHook = Svc.Hook.HookFromAddress<ExitGPoseDelegate>(
                 exitGPoseAddress,
                 ExitGPoseDetour
             );
             _exitGPoseHook.Enable();
-            _initialized = true;
             PluginLog.Debug("GPoseService initialized with ExitGPose hook.");
         }
         catch (Exception ex)
@@ -70,10 +75,19 @@ public class GPoseService : IGPoseService
 
     private unsafe void ExitGPoseDetour(UIModule* uiModule)
     {
-        PluginLog.Debug("GPose exit detected via hook. Running automatic revert logic.");
-        _activeSnapshotManager.RevertAllSnapshotsOnGposeExit();
-        OnGPoseExited();
-        GPoseExited?.Invoke();
+        try
+        {
+            PluginLog.Debug("GPose exit detected via hook. Running automatic revert logic.");
+            _activeSnapshotManager.RevertAllSnapshotsOnGposeExit();
+            OnGPoseExited();
+            GPoseExited?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            // The game would crash, or GPose would stay open.
+            PluginLog.Error($"Failed to revert looks when GPose was closed: {ex}");
+        }
+
         _exitGPoseHook!.Original(uiModule);
     }
 

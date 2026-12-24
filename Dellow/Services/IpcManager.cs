@@ -83,6 +83,11 @@ public class IpcManager : IIpcManager, IDisposable
         return _penumbra.SetTemporaryMods(character, idx, mods, manips, out collectionId);
     }
 
+    public bool PenumbraReplaceTempMods(Guid collectionId, Dictionary<string, string> mods, string manips)
+    {
+        return _penumbra.ReplaceTemporaryMods(collectionId, mods, manips);
+    }
+
     // Glamourer passthroughs
     public string GetGlamourerState(ICharacter c)
     {
@@ -94,9 +99,9 @@ public class IpcManager : IIpcManager, IDisposable
         return _glamourer.GetCharacterCustomization(c, false);
     }
 
-    public void ApplyGlamourerState(string? base64, ICharacter c)
+    public bool ApplyGlamourerState(string? base64, ICharacter c)
     {
-        _glamourer.ApplyState(base64, c);
+        return _glamourer.ApplyState(base64, c);
     }
 
     public Action? ApplyTemporaryGlamourerState(string base64, ICharacter c)

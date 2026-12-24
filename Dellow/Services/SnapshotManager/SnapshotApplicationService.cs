@@ -204,8 +204,9 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
         var appliedGlamourerState = false;
         if (!string.IsNullOrEmpty(plan.GlamourerString))
         {
-            _ipcManager.ApplyGlamourerState(plan.GlamourerString, characterApplyTo);
-            appliedGlamourerState = true;
+            appliedGlamourerState = _ipcManager.ApplyGlamourerState(plan.GlamourerString, characterApplyTo);
+            if (!appliedGlamourerState)
+                Notify.Warning($"Glamourer did not accept the design for {characterApplyTo.Name.TextValue}.");
         }
 
         var shouldRedraw = plan.ApplyFiles || appliedGlamourerState;
@@ -228,6 +229,12 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
             hasGlamourerState)
         {
             IsOutfitReadable = isOutfitReadable,
+            ModdedPaths = plan.ApplyFiles
+                ? plan.ModdedPaths
+                : existingSnapshot?.ModdedPaths ?? new Dictionary<string, string>(),
+            Manipulations = plan.ApplyFiles
+                ? plan.ResolvedManipulations
+                : existingSnapshot?.Manipulations ?? string.Empty,
             GlamourerSnapshotPath = changedLook
                 ? plan.AppliedGlamourerTimestamp != null ? plan.SnapshotPath : null
                 : existingSnapshot?.GlamourerSnapshotPath,
@@ -305,18 +312,8 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
             }
             else if (applyGlamourer && glamourerToApply != null)
             {
-                if (glamourerToApply.CustomizeData != null)
-                {
-                    customizeDataToApply = glamourerToApply.CustomizeData;
-                    customizeEntryApplied =
-                        FindCustomizeEntryByData(customizeHistory.Entries, glamourerToApply.CustomizeData);
-                }
-                else
-                {
-                    customizeEntryApplied =
-                        FindClosestCustomizeEntry(customizeHistory.Entries, glamourerToApply);
-                    customizeDataToApply = customizeEntryApplied?.CustomizeData;
-                }
+                customizeEntryApplied = HistoryEntryUtil.FindCustomizeEntry(customizeHistory.Entries, glamourerToApply);
+                customizeDataToApply = customizeEntryApplied?.CustomizeData;
             }
             else
             {
@@ -388,7 +385,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
         }
 
         var appliedGlamourerTimestamp = part == SnapshotLookPart.All ? glamourerToApply?.Timestamp : null;
-        string? appliedCustomizeTimestamp = applyCustomize ? customizeEntryApplied?.Timestamp : null;
+        var appliedCustomizeTimestamp = customizeEntryApplied is { Timestamp.Length: > 0 } applied ? applied.Timestamp : null;
 
         plan = new SnapshotLoadPlan(glamourerString, customizeDataToApply, moddedPaths,
             resolvedManipulations, applyFiles, customizePlusAvailable, missingFileCount, Path.GetFullPath(path),
@@ -447,44 +444,4 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
         string? AppliedCustomizeTimestamp,
         bool ReplacesOutfit,
         bool OutfitMayNotFit);
-
-    private static CustomizeHistoryEntry? FindClosestCustomizeEntry(IReadOnlyList<CustomizeHistoryEntry> entries,
-        GlamourerHistoryEntry glamourerEntry)
-    {
-        if (entries.Count == 0)
-            return null;
-
-        if (!HistoryEntryUtil.TryParseTimestamp(glamourerEntry.Timestamp, out var glamourerTimestamp))
-            return entries.LastOrDefault();
-
-        CustomizeHistoryEntry? closest = null;
-        var closestDelta = TimeSpan.MaxValue;
-        foreach (var entry in entries)
-        {
-            if (!HistoryEntryUtil.TryParseTimestamp(entry.Timestamp, out var entryTimestamp))
-                continue;
-
-            var delta = (entryTimestamp - glamourerTimestamp).Duration();
-            if (delta < closestDelta)
-            {
-                closestDelta = delta;
-                closest = entry;
-            }
-        }
-
-        return closest ?? entries.LastOrDefault();
-    }
-
-    private static CustomizeHistoryEntry? FindCustomizeEntryByData(IReadOnlyList<CustomizeHistoryEntry> entries,
-        string customizeData)
-    {
-        for (var i = entries.Count - 1; i >= 0; i--)
-        {
-            if (string.Equals(entries[i].CustomizeData, customizeData, StringComparison.Ordinal))
-                return entries[i];
-        }
-
-        return null;
-    }
-
 }

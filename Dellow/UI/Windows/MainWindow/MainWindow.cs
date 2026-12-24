@@ -67,6 +67,9 @@ public partial class MainWindow : DellowWindow, IDisposable
     private bool _openRenameActorPopup;
     private Snapshot? _selectedSnapshot;
 
+    /// <summary> Selected as soon as the looks were read again. </summary>
+    private string? _pathToSelect;
+
     internal Snapshot? SelectedSnapshot
         => _selectedSnapshot;
 
@@ -132,7 +135,7 @@ public partial class MainWindow : DellowWindow, IDisposable
         _pcpGlamourerCombo = new HistoryEntryCombo<GlamourerHistoryEntry>(
             () => _glamourerHistory.Entries, "Use latest entry");
         _pcpCustomizeCombo = new HistoryEntryCombo<CustomizeHistoryEntry>(
-            () => _customizeHistory.Entries, "Use latest entry");
+            () => _customizeHistory.Entries, "Use the one of the design");
 
         _pmpHistoryCombo = new HistoryEntryCombo<GlamourerHistoryEntry>(() => _glamourerHistory.Entries);
         _pmpHistoryCombo.SelectionChanged += _ => _pmpNeedsRebuild = true;
