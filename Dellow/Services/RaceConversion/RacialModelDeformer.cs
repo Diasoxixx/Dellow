@@ -51,8 +51,9 @@ public sealed class RacialModelDeformer
     /// <param name="defaultBone"> The bone to follow for parts that are not connected to any bone the game can deform. </param>
     /// <param name="ownMatrices"> Bones that move in their own way instead of the one of the game. </param>
     /// <param name="fitter"> Moves the vertices after they were reshaped. </param>
+    /// <param name="smooth"> Whether to even out differences between neighboring vertices. The game does not do this. </param>
     public void Apply(MdlFile model, string defaultBone, IReadOnlyDictionary<string, TransformMatrix>? ownMatrices = null,
-        ExampleFitter? fitter = null)
+        ExampleFitter? fitter = null, bool smooth = false)
     {
         ownMatrices ??= NoMatrices;
         if (_steps.Count == 0 && ownMatrices.Count == 0 && fitter == null)
@@ -61,9 +62,15 @@ public sealed class RacialModelDeformer
         var meshes = ReadMeshes(model);
         // Shared by all meshes, so that parts that belong together do not come apart.
         var bones = ResolveBones(meshes, defaultBone, ownMatrices);
+        var matrices = meshes.Select(mesh => mesh.Weights
+            .Select(weights => Blend(weights, bones, defaultBone, ownMatrices)).ToArray()).ToArray();
+        if (smooth)
+            foreach (var lod in Enumerable.Range(0, meshes.Count).GroupBy(i => meshes[i].Lod))
+                Smooth(model, lod.Select(i => (meshes[i], matrices[i])).ToArray());
+
         var bounds = new Bounds();
-        foreach (var mesh in meshes)
-            DeformMesh(model, mesh, bones, defaultBone, ownMatrices, fitter, bounds);
+        for (var i = 0; i < meshes.Count; ++i)
+            DeformMesh(model, meshes[i], matrices[i], fitter, bounds);
 
         if (bounds.IsEmpty)
             return;
@@ -163,10 +170,62 @@ public sealed class RacialModelDeformer
         return (position, positions);
     }
 
-    private void DeformMesh(MdlFile model, MeshData data, Dictionary<string, string> bones, string defaultBone,
-        IReadOnlyDictionary<string, TransformMatrix> ownMatrices, ExampleFitter? fitter, Bounds bounds)
+    /// <summary> Smooths all meshes of one level of detail together, so that they stay connected. </summary>
+    private static void Smooth(MdlFile model, (MeshData Mesh, TransformMatrix[] Matrices)[] meshes)
     {
-        var (mesh, lod, elements, position, positions, _, weights) = data;
+        var positions = meshes.SelectMany(item => item.Mesh.Positions).ToArray();
+        var matrices = meshes.SelectMany(item => item.Matrices).ToArray();
+        var triangles = new List<(int, int, int)>();
+        var replacements = new List<SurfaceSmoother.Replacement>();
+        var start = 0;
+        foreach (var (mesh, own) in meshes)
+        {
+            var indices = ReadIndices(model, mesh);
+            for (var i = 0; i + 2 < indices.Length; i += 3)
+                if (Math.Max(indices[i], Math.Max(indices[i + 1], indices[i + 2])) < own.Length)
+                    triangles.Add((start + indices[i], start + indices[i + 1], start + indices[i + 2]));
+
+            foreach (var shape in model.ShapeMeshes.Where(shape => shape.MeshIndexOffset == mesh.Mesh.StartIndex))
+                foreach (var value in model.ShapeValues.Skip((int)shape.ShapeValueOffset).Take((int)shape.ShapeValueCount))
+                {
+                    int corner = value.BaseIndicesIndex;
+                    var first = corner - corner % 3;
+                    if (first + 2 >= indices.Length || value.ReplacingVertexIndex >= own.Length
+                                                    || indices.AsSpan(first, 3).ContainsAnyExceptInRange((ushort)0, (ushort)(own.Length - 1)))
+                        continue;
+
+                    replacements.Add(new SurfaceSmoother.Replacement(start + indices[corner], start + value.ReplacingVertexIndex,
+                        start + indices[first + (corner + 1) % 3], start + indices[first + (corner + 2) % 3]));
+                }
+
+            start += own.Length;
+        }
+
+        SurfaceSmoother.Smooth(positions, triangles, replacements, matrices);
+        start = 0;
+        foreach (var (_, own) in meshes)
+        {
+            Array.Copy(matrices, start, own, 0, own.Length);
+            start += own.Length;
+        }
+    }
+
+    /// <summary> The corners of all triangles, or nothing if the model does not contain them. </summary>
+    private static ushort[] ReadIndices(MdlFile model, MeshData mesh)
+    {
+        var start = model.IndexOffset[mesh.Lod] + 2L * mesh.Mesh.StartIndex;
+        if (start + 2L * mesh.Mesh.IndexCount > model.RemainingData.Length)
+            return [];
+
+        var result = new ushort[mesh.Mesh.IndexCount];
+        for (var i = 0; i < result.Length; ++i)
+            result[i] = BinaryPrimitives.ReadUInt16LittleEndian(model.RemainingData.AsSpan((int)start + 2 * i));
+        return result;
+    }
+
+    private static void DeformMesh(MdlFile model, MeshData data, TransformMatrix[] matrices, ExampleFitter? fitter, Bounds bounds)
+    {
+        var (mesh, lod, elements, position, positions, _, _) = data;
         var directions = elements.Where(element => (MdlFile.VertexUsage)element.Usage
             is MdlFile.VertexUsage.Normal or MdlFile.VertexUsage.Tangent1 or MdlFile.VertexUsage.Tangent2).ToArray();
 
@@ -174,7 +233,7 @@ public sealed class RacialModelDeformer
         var results = new (Vector3 Position, TransformMatrix Matrix)[positions.Length];
         Parallel.For(0, positions.Length, i =>
         {
-            var matrix = Blend(weights[i], bones, defaultBone, ownMatrices);
+            var matrix = matrices[i];
             var moved = matrix * positions[i];
             if (fitter != null)
             {

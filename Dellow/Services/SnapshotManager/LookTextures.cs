@@ -13,15 +13,31 @@ namespace Dellow.Services.SnapshotManager;
 /// <param name="swaps"> The swaps of the combined look, which this changes. </param>
 /// <param name="newFiles"> Gets the changed materials by their content hash. </param>
 internal sealed class LookTextures(Look look, Dictionary<string, string> files, Dictionary<string, string> swaps,
-    Dictionary<string, byte[]> newFiles, Func<string, byte[]?> readGameFile, Func<string, bool> gameFileExists)
+    NewFiles newFiles, Func<string, byte[]?> readGameFile, Func<string, bool> gameFileExists)
 {
-    /// <summary> Keeps the textures of all gear and weapons, or of all accessories. </summary>
-    public void KeepOutfit(bool isAccessory)
+    /// <summary> Keeps the textures of all gear, accessories and weapons. </summary>
+    public void KeepOutfit()
     {
-        foreach (var path in look.Files.Keys.Concat(look.Swaps.Keys)
-                     .Where(path => SnapshotMixer.IsOutfitMaterial(path, isAccessory)))
-            Keep(path, [path]);
+        foreach (var isAccessory in new[] { false, true })
+            foreach (var path in look.Files.Keys.Concat(look.Swaps.Keys)
+                         .Where(path => SnapshotMixer.IsOutfitMaterial(path, isAccessory)))
+                Keep(path, [path]);
     }
+
+    /// <summary> Keeps the textures of these materials where the combined look still has them. </summary>
+    public void Keep(IEnumerable<string> materials)
+    {
+        foreach (var path in materials)
+            if (files.GetValueOrDefault(path) == look.Files.GetValueOrDefault(path)
+                && swaps.GetValueOrDefault(path) == look.Swaps.GetValueOrDefault(path))
+                Keep(path, [path]);
+    }
+
+    /// <summary> A path that no other look uses for something else. </summary>
+    public static string GetPrivatePath(Look look, string path)
+        => look.Files.TryGetValue(path, out var hash)
+            ? $"chara/dellow/{hash[..Math.Min(hash.Length, 16)]}/{Path.GetFileName(path)}"
+            : $"chara/dellow/{look.Swaps.GetValueOrDefault(path, path)}";
 
     /// <summary>
     /// Keeps the textures of body materials that gear brought along, such as nails and piercings. Those that the other look
@@ -68,9 +84,7 @@ internal sealed class LookTextures(Look look, Dictionary<string, string> files, 
         if (!isChanged)
             return;
 
-        var content = material.Write();
-        var hash = PluginUtil.GetFileHash(content);
-        newFiles[hash] = content;
+        var hash = newFiles.Add(material.Write(), look.Files.GetValueOrDefault(source));
         foreach (var target in targets)
         {
             files[target] = hash;
@@ -99,7 +113,7 @@ internal sealed class LookTextures(Look look, Dictionary<string, string> files, 
                 return null;
             }
 
-            path = $"chara/dellow/{hash[..Math.Min(hash.Length, 16)]}/{Path.GetFileName(path)}";
+            path = GetPrivatePath(look, path);
             files[path] = hash;
             return path;
         }
@@ -108,7 +122,7 @@ internal sealed class LookTextures(Look look, Dictionary<string, string> files, 
         if (swaps.GetValueOrDefault(path, path) == original && !files.ContainsKey(path))
             return null;
 
-        path = $"chara/dellow/{original}";
+        path = GetPrivatePath(look, path);
         swaps[path] = original;
         return path;
     }
@@ -127,7 +141,7 @@ internal sealed class LookTextures(Look look, Dictionary<string, string> files, 
     private byte[]? Read(string path)
     {
         if (look.Files.TryGetValue(path, out var hash))
-            return look.Paths.FindAnyExistingHashedFilePath(hash) is { } file ? File.ReadAllBytes(file) : null;
+            return look.ReadFile(hash);
         return readGameFile(look.Swaps.GetValueOrDefault(path, path));
     }
 }
