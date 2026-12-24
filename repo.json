@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798112601,
-    "Changelog": "New button in GPose: Spawn in GPose adds a new actor with Brio and loads the selected snapshot onto it.",
+    "Changelog": "New in the 3D viewer: Outfit lab builds a new look from pieces of all your snapshots, to save or to spawn in GPose. Ears, tails, hair and faces from more mods load, hiding parts keeps the modded body, and dresses no longer show two pairs of legs.",
     "DownloadCount": 78
   }
 ]
