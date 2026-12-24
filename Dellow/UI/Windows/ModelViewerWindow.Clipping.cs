@@ -2,6 +2,7 @@ using System.Threading;
 using Dellow.Services.ClippingFix;
 using Dellow.Services.ModelViewer;
 using Dellow.Services.OutfitLab;
+using Penumbra.GameData.Enums;
 
 namespace Dellow.UI.Windows;
 
@@ -23,14 +24,22 @@ public sealed partial class ModelViewerWindow
 
     /// <summary> Gear that was reshaped, but is not saved. </summary>
     /// <param name="Reader"> The look that it is for. </param>
-    /// <param name="Look"> The same look with the new gear, or null if there was nothing to fix. </param>
-    private sealed record ClippingFix(SnapshotModelReader Reader, ClippingResult Result, OutfitLabLook? Look);
+    /// <param name="Result"> What is shown, without the gear that was left out since then. </param>
+    /// <param name="Look"> The same look with the new gear, or null if nothing changes. </param>
+    /// <param name="Unchanged"> The gear that was left out when the fix was made, so that it has none. </param>
+    /// <param name="CanFix"> Whether moving any gear helps. </param>
+    private sealed record ClippingFix(SnapshotModelReader Reader, ClippingResult Result, OutfitLabLook? Look,
+        IReadOnlySet<string> Unchanged, bool CanFix);
 
     private bool _isClippingOpen;
     // In centimeters.
     private float _clippingMove = 2f;
     private ClippingFix? _clippingFix;
     private bool _showsClippingFix = true;
+    // The slots of the gear that keeps its shape. Stays while the window is open, also when the outfit changes.
+    private readonly HashSet<EquipSlot> _unfixedSlots = [];
+    private bool _isChoosingClipping;
+    private int _clippingChoice;
     private string? _clippingError;
     private SnapshotModelReader? _clippingErrorReader;
 
@@ -77,6 +86,9 @@ public sealed partial class ModelViewerWindow
         var problem = _isLoading || _isUpdatingParts ? "The look is still loading..."
             : _isOpeningAnimator ? "The poses are still loading..."
             : _reader == null || _animator == null || !_showsCharacter ? "Show the whole character first."
+            : _isChoosingClipping ? "The gear is being changed..."
+            : _reader.WornClothes is { Count: > 0 } clothes && clothes.All(piece => _unfixedSlots.Contains(piece.Slot))
+                ? "Tick the gear to fix first."
             : null;
         if (UiHelpers.ButtonEx(_clippingFix == null ? "Start" : "Start again", problem
                 ?? "Checks standing, sitting and lying poses, and the pose that is shown now. Your snapshot is not changed.",
@@ -87,11 +99,99 @@ public sealed partial class ModelViewerWindow
         ImGui.SliderFloat("##Move", ref _clippingMove, 0.3f, 3f, "Move the gear by up to %.1f cm", ImGuiSliderFlags.AlwaysClamp);
         Im.Tooltip.OnHover("Lower values keep the shape of the gear. Higher values also fix gear that was made for another body."u8);
 
+        if (_reader != null)
+            DrawClippingGear(_reader);
         if (_clippingError != null)
             ImGui.TextWrapped(_clippingError);
         else if (_clippingFix is { } fix)
             DrawClippingResult(snapshot, fix);
         ImGui.Separator();
+    }
+
+    /// <summary> Picks which gear is fixed. After a fix, this gives a piece its old shape back or takes the new one again. </summary>
+    private void DrawClippingGear(SnapshotModelReader reader)
+    {
+        var pieces = reader.WornClothes;
+        if (pieces.Count == 0)
+            return;
+
+        Im.Text("Gear to fix"u8);
+        foreach (var (index, piece) in pieces.Index())
+        {
+            using var id = ImRaii.PushId(index);
+            var isChosen = !_unfixedSlots.Contains(piece.Slot);
+            if (ImGui.Checkbox(piece.Name, ref isChosen))
+            {
+                if (isChosen)
+                    _unfixedSlots.Remove(piece.Slot);
+                else
+                    _unfixedSlots.Add(piece.Slot);
+                if (_clippingFix is { } old)
+                    ChooseClippingGear(old);
+            }
+
+            Im.Tooltip.OnHover("Untick it to keep the shape of this piece as it is."u8);
+            if (_clippingFix is not { } fix)
+                continue;
+
+            var area = fix.Result.Gear.GetValueOrDefault(piece.ModelPath);
+            var count = fix.Result.Areas.Count;
+            ImGui.SameLine();
+            ImGui.TextDisabled(isChosen && fix.Unchanged.Contains(piece.ModelPath) ? "press Start again to fix it"
+                : area.Before / count < SmallestClipping && area.After / count < SmallestClipping ? "nothing comes through"
+                : !isChosen ? $"{FormatArea(area.After / count)}, not fixed"
+                : $"{FormatArea(area.Before / count)} before, {FormatArea(area.After / count)} after");
+        }
+    }
+
+    private HashSet<string> GetUnfixedModels(SnapshotModelReader reader)
+        => reader.WornClothes.Where(piece => _unfixedSlots.Contains(piece.Slot)).Select(piece => piece.ModelPath)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary> Uses the fix that is there for the gear that is ticked now, which is much quicker than a new one. </summary>
+    private void ChooseClippingGear(ClippingFix fix)
+    {
+        var reader = fix.Reader;
+        var unchanged = GetUnfixedModels(reader);
+        var problems = _labLook?.Problems ?? [];
+        var choice = ++_clippingChoice;
+        _isChoosingClipping = true;
+        _dellow.ExecuteBackgroundTask(() =>
+        {
+            try
+            {
+                var result = fix.Result.KeepUnchanged(unchanged);
+                OutfitLabLook? look = null;
+                if (fix.CanFix && result.Moves.Count > 0)
+                    lock (reader)
+                        look = GearReshaper.Apply(reader, result.Moves, problems);
+                Finish(() =>
+                {
+                    _clippingFix = fix with { Result = result, Look = look };
+                    _partsChanged = true;
+                });
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Error($"[Clipping] The gear could not be changed: {ex}");
+                Finish(() => (_clippingError, _clippingErrorReader) = ($"This does not work: {ex.Message}", reader));
+            }
+
+            return Task.CompletedTask;
+        });
+        return;
+
+        void Finish(Action action)
+            => _dellow.QueueAction(() =>
+            {
+                // Something else was picked in the meantime.
+                if (choice != _clippingChoice)
+                    return;
+
+                _isChoosingClipping = false;
+                if (_clippingFix?.Reader == reader && _reader == reader)
+                    action();
+            });
     }
 
     private void DrawClippingResult(Snapshot snapshot, ClippingFix fix)
@@ -101,7 +201,8 @@ public sealed partial class ModelViewerWindow
         {
             ImGui.TextWrapped(result.CoveredArea <= 0f ? "This look has no skin below its gear, so nothing can come through."
                 : result.Before < SmallestClipping ? "No skin comes through the gear in these poses."
-                : "Some skin comes through the gear, but moving the gear does not make it better.");
+                : fix.CanFix ? "None of the ticked gear has a fix."
+                : "Some skin comes through the gear, but moving the ticked gear does not make it better.");
             return;
         }
 
@@ -121,7 +222,7 @@ public sealed partial class ModelViewerWindow
             return;
         }
 
-        var problem = _isSavingLab ? "The look is being saved..." : null;
+        var problem = _isSavingLab ? "The look is being saved..." : _isChoosingClipping ? "The gear is being changed..." : null;
         ImGui.SameLine();
         if (UiHelpers.ButtonEx("Save as new snapshot...", problem ?? "Keep the look with the fixed gear in your list.", default, problem != null))
         {
@@ -146,7 +247,12 @@ public sealed partial class ModelViewerWindow
         if (_clippingReader != null && _clippingReader != _reader)
             StopClipping();
         if (_clippingFix != null && _clippingFix.Reader != _reader)
+        {
             _clippingFix = null;
+            ++_clippingChoice;
+            _isChoosingClipping = false;
+        }
+
         if (_clippingError != null && _clippingErrorReader != _reader)
             _clippingError = null;
     }
@@ -169,7 +275,8 @@ public sealed partial class ModelViewerWindow
         _clippingProgress = 0f;
         var source = _clippingCancellation = new CancellationTokenSource();
         var cancellation = source.Token;
-        var options = new ClippingOptions(_clippingMove / 100f);
+        var unchanged = GetUnfixedModels(reader);
+        var options = new ClippingOptions(_clippingMove / 100f, unchanged);
         var problems = _labLook?.Problems ?? [];
         var animations = ClippingPoses.Select(name => _animations.FirstOrDefault(animation
             => animation.Group == AnimationCatalog.PoseGroup && animation.Name == name)).OfType<AnimationEntry>().ToArray();
@@ -206,12 +313,13 @@ public sealed partial class ModelViewerWindow
                 var result = ClippingFixer.Fix(model, samples.Select(sample => new ClippingPose(sample.Name, sample.Bones)).ToArray(),
                     options, progress => _clippingProgress = progress, cancellation);
                 OutfitLabLook? look = null;
-                if (result.Moves.Count > 0 && result.Before - result.After >= SmallestClipping)
+                var canFix = result.Moves.Count > 0 && result.Before - result.After >= SmallestClipping;
+                if (canFix)
                     lock (reader)
                         look = GearReshaper.Apply(reader, result.Moves, problems);
                 Finish(() =>
                 {
-                    _clippingFix = new ClippingFix(reader, result, look);
+                    _clippingFix = new ClippingFix(reader, result, look, unchanged, canFix);
                     _showsClippingFix = true;
                     _partsChanged |= look != null;
                 });

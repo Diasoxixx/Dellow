@@ -284,6 +284,7 @@ public sealed partial class ModelViewerWindow
             : _labError != null ? "The outfit could not be put together."
             : _labLook == null || _labChanged || _isLoading || _isUpdatingParts ? "The outfit is still being put together."
             : _isSavingLab ? "The outfit is being saved..."
+            : _isChoosingClipping ? "The gear is being changed..."
             : null;
         var width = new Vector2(ImGui.GetContentRegionAvail().X, 0f);
         if (UiHelpers.ButtonEx("Save as new snapshot...", problem ?? "Keep this look in your list.", width, problem != null))

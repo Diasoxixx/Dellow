@@ -8,16 +8,27 @@ namespace Dellow.Services.ClippingFix;
 public sealed record ClippingPose(string Name, Matrix4x4[] Bones);
 
 /// <param name="MaximumMove"> How far the gear may move, in meters. </param>
-public sealed record ClippingOptions(float MaximumMove);
+/// <param name="Unchanged"> The paths of the models that keep their shape. </param>
+public sealed record ClippingOptions(float MaximumMove, IReadOnlySet<string>? Unchanged = null);
 
 /// <summary> How much skin comes through the gear in a pose, in square meters. </summary>
 public readonly record struct ClippingArea(string Pose, float Before, float After);
+
+/// <summary> How much skin comes through one piece of gear, in square meters for all poses together. </summary>
+public readonly record struct ClippingGearArea(float Before, float After);
 
 /// <param name="Moves"> How far each point of a mesh moves. Only has the meshes that change. </param>
 /// <param name="CoveredArea"> How much skin is below gear, in square meters. </param>
 public sealed record ClippingResult(IReadOnlyDictionary<MeshKey, Vector3[]> Moves, IReadOnlyList<ClippingArea> Areas,
     float CoveredArea)
 {
+    /// <summary> The gear that skin comes through, by the path of its model. </summary>
+    public required IReadOnlyDictionary<string, ClippingGearArea> Gear { get; init; }
+
+    /// <summary> Gives some of the gear its old shape back, and measures what comes through then. </summary>
+    /// <remarks> Always starts from everything that was fixed. Takes a moment, and can be used from any thread. </remarks>
+    public required Func<IReadOnlySet<string>, ClippingResult> KeepUnchanged { get; init; }
+
     public float Before
         => Areas.Sum(area => area.Before);
 
@@ -74,6 +85,8 @@ public sealed class ClippingFixer
     private readonly Vector3[] _outward;
     // From zero to one, how much of what a point of the gear should move it does.
     private readonly float[] _trust;
+    // The places that may not move, for the first of all points in the same place.
+    private readonly bool[] _pinned;
     // The points of each part that keeps its shape.
     private readonly int[][] _rigidPieces;
     // The ones of them that go around something, such as bracelets. They have skin on all sides, so they stay where they are.
@@ -101,6 +114,7 @@ public sealed class ClippingFixer
         _positions = (Vector3[])_scene.Positions.Clone();
         _trust = new float[_positions.Length];
         Array.Fill(_trust, 1f);
+        _pinned = FindPinned(options.Unchanged);
         _outward = FindOutward();
         _rigidPieces = _scene.ClothPoints.Where(point => _scene.IsRigid[_scene.Piece[point]]).GroupBy(point => _scene.Piece[point])
             .Select(piece => piece.ToArray()).ToArray();
@@ -120,34 +134,88 @@ public sealed class ClippingFixer
 
     private ClippingResult Run(Action<float>? progress, CancellationToken cancellation)
     {
-        var contacts = Measure();
-        var before = contacts.Select(GetArea).ToArray();
-        var original = contacts;
-        var best = (Area: before.Sum(), Areas: before, Positions: (Vector3[])_positions.Clone());
+        var original = Measure(_positions);
+        var contacts = original;
+        var best = (Area: GetArea(original), Contacts: original, Positions: (Vector3[])_positions.Clone());
         for (var i = 0; i < Rounds && best.Area > 0f; ++i)
         {
             cancellation.ThrowIfCancellationRequested();
             progress?.Invoke((i + 1f) / (Rounds + 1f));
             var previous = (Vector3[])_positions.Clone();
-            Push(contacts);
-            var next = Measure();
+            if (!Push(contacts))
+                break;
+
+            var next = Measure(_positions);
             var isLastFree = i == FreeRounds - 1;
             if (i >= FreeRounds - 1 && UndoWorse(isLastFree ? original : contacts, next, isLastFree ? _scene.Positions : previous))
-                next = Measure();
+                next = Measure(_positions);
 
             contacts = next;
-            var areas = contacts.Select(GetArea).ToArray();
-            if (areas.Sum() < best.Area)
-                best = (areas.Sum(), areas, (Vector3[])_positions.Clone());
+            if (GetArea(contacts) is var area && area < best.Area)
+                best = (area, contacts, (Vector3[])_positions.Clone());
         }
 
-        best.Positions.CopyTo(_positions, 0);
-        return new ClippingResult(CollectMoves(),
-            _poses.Select((pose, i) => new ClippingArea(pose.Name, before[i], best.Areas[i])).ToArray(),
-            _covered.Sum(item => _scene.Samples[item.Sample].Area));
+        return CreateResult(best.Positions, best.Contacts);
 
-        static float GetArea(List<Contact> pose)
-            => pose.Sum(contact => contact.Area);
+        ClippingResult CreateResult(Vector3[] positions, List<Contact>[] after)
+            => new(CollectMoves(positions),
+                _poses.Select((pose, i) => new ClippingArea(pose.Name, original[i].Sum(contact => contact.Area),
+                    after[i].Sum(contact => contact.Area))).ToArray(),
+                _covered.Sum(item => _scene.Samples[item.Sample].Area))
+            {
+                Gear = GetGearAreas(original, after),
+                KeepUnchanged = Keep
+            };
+
+        // From all of the fixes again, so that gear that was left out before can come back.
+        ClippingResult Keep(IReadOnlySet<string> unchanged)
+        {
+            var pinned = FindPinned(unchanged);
+            var kept = best.Positions.Select((position, i) => pinned[_scene.Same[i]] ? _scene.Positions[i] : position).ToArray();
+            return CreateResult(kept, Measure(kept));
+        }
+
+        static float GetArea(List<Contact>[] contacts)
+            => contacts.Sum(pose => pose.Sum(contact => contact.Area));
+    }
+
+    private Dictionary<string, ClippingGearArea> GetGearAreas(List<Contact>[] before, List<Contact>[] after)
+    {
+        var result = new Dictionary<string, ClippingGearArea>(StringComparer.OrdinalIgnoreCase);
+        foreach (var contact in before.SelectMany(pose => pose))
+        {
+            var path = GetPart(contact);
+            var known = result.GetValueOrDefault(path);
+            result[path] = known with { Before = known.Before + contact.Area };
+        }
+
+        foreach (var contact in after.SelectMany(pose => pose))
+        {
+            var path = GetPart(contact);
+            var known = result.GetValueOrDefault(path);
+            result[path] = known with { After = known.After + contact.Area };
+        }
+
+        return result;
+
+        string GetPart(Contact contact)
+        {
+            var point = _scene.Cloth[contact.Triangle * 3];
+            return _scene.Parts.Last(part => part.Start <= point).Key.ModelPath;
+        }
+    }
+
+    /// <summary> Gear that meets other gear that stays has to stay there too, or there would be a gap between them. </summary>
+    private bool[] FindPinned(IReadOnlySet<string>? unchanged)
+    {
+        var result = new bool[_scene.Positions.Length];
+        if (unchanged is not { Count: > 0 })
+            return result;
+
+        foreach (var part in _scene.Parts.Where(part => !part.Mesh.IsSkin && unchanged.Contains(part.Key.ModelPath)))
+            for (var i = 0; i < part.Mesh.Vertices.Length; ++i)
+                result[_scene.Same[part.Start + i]] = true;
+        return result;
     }
 
     private bool IsWrapped(int[] piece)
@@ -360,12 +428,12 @@ public sealed class ClippingFixer
     }
 
     /// <summary> Finds the skin that comes through the gear in each pose. </summary>
-    private List<Contact>[] Measure()
+    private List<Contact>[] Measure(Vector3[] shape)
     {
         var result = new List<Contact>[_poses.Count];
         Parallel.For(0, _poses.Count, Threads, number =>
         {
-            var positions = PoseCloth(_poses[number]);
+            var positions = PoseCloth(shape, _poses[number]);
             var contacts = new List<Contact>();
             for (var i = 0; i < _covered.Length; ++i)
             {
@@ -388,11 +456,11 @@ public sealed class ClippingFixer
         return known > 0;
     }
 
-    private Vector3[] PoseCloth(ClippingPose pose)
+    private Vector3[] PoseCloth(Vector3[] shape, ClippingPose pose)
     {
         var result = new Vector3[_positions.Length];
         foreach (var point in _scene.ClothPoints)
-            result[point] = Vector3.Transform(_positions[point], Blend(_scene.Weights[point], pose.Bones));
+            result[point] = Vector3.Transform(shape[point], Blend(_scene.Weights[point], pose.Bones));
         return result;
     }
 
@@ -413,7 +481,8 @@ public sealed class ClippingFixer
     }
 
     /// <summary> Moves the gear out of the skin, and what is around it a little less. </summary>
-    private void Push(List<Contact>[] contacts)
+    /// <returns> Whether there was anything that may move. </returns>
+    private bool Push(List<Contact>[] contacts)
     {
         // In the shape of the model, since that is what gets saved. The pose that needs the most decides.
         var needs = new Dictionary<int, Vector3>();
@@ -422,7 +491,8 @@ public sealed class ClippingFixer
                 for (var i = 0; i < 3; ++i)
                 {
                     var point = _scene.Cloth[contact.Triangle * 3 + i];
-                    if (!Matrix4x4.Invert(Blend(_scene.Weights[point], _poses[number].Bones), out var back))
+                    if (_pinned[_scene.Same[point]]
+                        || !Matrix4x4.Invert(Blend(_scene.Weights[point], _poses[number].Bones), out var back))
                         continue;
 
                     var need = Vector3.TransformNormal(contact.Direction * (contact.Depth + Margin), back);
@@ -430,6 +500,9 @@ public sealed class ClippingFixer
                     if (!needs.TryGetValue(key, out var known) || need.LengthSquared() > known.LengthSquared())
                         needs[key] = need;
                 }
+
+        if (needs.Count == 0)
+            return false;
 
         var places = needs.Keys.Select(point => _scene.Positions[point]).ToArray();
         var values = needs.Values.ToArray();
@@ -450,7 +523,7 @@ public sealed class ClippingFixer
                 length = MathF.Max(length, values[index].Length() * share);
             });
 
-            if (direction.LengthSquared() > 1e-16f)
+            if (direction.LengthSquared() > 1e-16f && !_pinned[_scene.Same[point]])
                 moves[point] = Vector3.Normalize(direction) * length * _trust[point];
         });
 
@@ -460,7 +533,8 @@ public sealed class ClippingFixer
             var sum = piece.Aggregate(Vector3.Zero, (total, point) => total + moves[point]);
             var length = piece.Sum(point => moves[point].Length());
             var farthest = piece.Max(point => moves[point].Length());
-            var move = length <= 0f || _wrapped.Contains(_scene.Piece[piece[0]]) || sum.Length() < length * SmallestAgreement
+            var move = length <= 0f || _wrapped.Contains(_scene.Piece[piece[0]])
+                                       || piece.Any(point => _pinned[_scene.Same[point]]) || sum.Length() < length * SmallestAgreement
                 ? Vector3.Zero
                 : Vector3.Normalize(sum) * MathF.Max(sum.Length() / piece.Length, farthest / 2f);
             foreach (var point in piece)
@@ -476,6 +550,7 @@ public sealed class ClippingFixer
         }
 
         Smooth(needs.Keys);
+        return true;
     }
 
     private int[][] FindNeighbors()
@@ -516,7 +591,7 @@ public sealed class ClippingFixer
                 var sum = Vector3.Zero;
                 foreach (var other in _neighbors[i])
                     sum += moves[other];
-                next[i] = _neighbors[i].Length == 0 ? moves[i] : (moves[i] + sum / _neighbors[i].Length) / 2f;
+                next[i] = _pinned[i] ? Vector3.Zero : _neighbors[i].Length == 0 ? moves[i] : (moves[i] + sum / _neighbors[i].Length) / 2f;
             }
 
             (moves, next) = (next, moves);
@@ -531,10 +606,10 @@ public sealed class ClippingFixer
         }
     }
 
-    private Dictionary<MeshKey, Vector3[]> CollectMoves()
+    private Dictionary<MeshKey, Vector3[]> CollectMoves(Vector3[] positions)
         => _scene.Parts.Where(part => !part.Mesh.IsSkin)
             .Select(part => (part.Key, Moves: Enumerable.Range(part.Start, part.Mesh.Vertices.Length)
-                .Select(point => _positions[point] - _scene.Positions[point]).ToArray()))
+                .Select(point => positions[point] - _scene.Positions[point]).ToArray()))
             .Where(item => item.Moves.Any(move => move != Vector3.Zero))
             .DistinctBy(item => item.Key).ToDictionary(item => item.Key, item => item.Moves);
 

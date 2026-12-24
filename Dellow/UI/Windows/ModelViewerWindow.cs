@@ -714,6 +714,9 @@ public sealed partial class ModelViewerWindow : Window, IDisposable
         ++_version;
         StopClipping();
         _clippingFix = null;
+        ++_clippingChoice;
+        _isChoosingClipping = false;
+        _unfixedSlots.Clear();
         _snapshotPath = null;
         _reader = null;
         _chosenLook = null;

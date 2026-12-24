@@ -100,6 +100,11 @@ public sealed partial class SnapshotModelReader
     /// <summary> The parts of the whole character that this look has. </summary>
     public IReadOnlyList<ViewerPart> Parts { get; }
 
+    /// <summary> The pieces that are worn over the skin. </summary>
+    internal IReadOnlyList<ViewerPiece> WornClothes
+        => SkinSlots.Select(slot => GearParts.First(item => item.Slot == slot).Part)
+            .SelectMany(part => _worn.GetValueOrDefault(part) ?? []).ToArray();
+
     /// <summary> All looks that the snapshot has saved, from the oldest to the newest. </summary>
     public IReadOnlyList<GlamourerHistoryEntry> Looks { get; private init; } = [];
 
