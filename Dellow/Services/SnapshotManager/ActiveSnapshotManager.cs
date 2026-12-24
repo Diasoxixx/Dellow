@@ -42,11 +42,11 @@ public class ActiveSnapshotManager : IActiveSnapshotManager
             return;
 
         if (revertedCount > 0)
-            Notify.Success($"Reverted {revertedCount} active snapshot(s).");
+            Notify.Success($"Reverted {revertedCount} active look(s).");
         if (HasActiveSnapshots)
-            Notify.Error("Some snapshots could not be reverted. Please try again.");
+            Notify.Error("Some looks could not be reverted. Please try again.");
         else if (revertedCount == 0)
-            Notify.Info("No active snapshots to revert.");
+            Notify.Info("No active looks to revert.");
     }
 
     public void RevertAllSnapshotsOnGposeExit()
@@ -82,9 +82,9 @@ public class ActiveSnapshotManager : IActiveSnapshotManager
             }
 
         if (snapshotsToRevert.Any(s => _activeSnapshots.Contains(s)))
-            Notify.Error($"Could not fully revert snapshot for {character.Name.TextValue}. Please try again.");
+            Notify.Error($"Could not fully revert look for {character.Name.TextValue}. Please try again.");
         else
-            Notify.Success($"Reverted snapshot for {character.Name.TextValue}.");
+            Notify.Success($"Reverted look for {character.Name.TextValue}.");
     }
 
     public bool IsActorLockedByDellow(ICharacter character)

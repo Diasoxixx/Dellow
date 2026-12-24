@@ -67,7 +67,12 @@ float ReadNoise(float2 pixel)
 
 float4 AddNoise(float3 color, float2 pixel)
 {
+#ifdef HDR
+    // The finished picture gets it instead.
+    return float4(FinishScreenColor(color), 1.0);
+#else
     return float4(color + (ReadNoise(pixel) - 0.5) / 255.0, 1.0);
+#endif
 }
 
 float4 ColorsMain(ScreenInput input) : SV_Target
@@ -88,7 +93,7 @@ float4 PictureMain(ScreenInput input) : SV_Target
         color += BehindPicture.Sample(PictureSampler, uv - dx * 1.5 + dy * 0.5).rgb;
         color += BehindPicture.Sample(PictureSampler, uv + dx * 1.5 - dy * 0.5).rgb;
         color += BehindPicture.Sample(PictureSampler, uv - dx * 0.5 - dy * 1.5).rgb;
-        return float4(color / 4.0, 1.0);
+        return float4(FinishScreenColor(color / 4.0), 1.0);
     }
 
     float2 reach = ddx(uv).x / PixelSize * PictureBlur * 0.05 * float2(1.0, ddy(uv).y / max(ddx(uv).x, 0.000001));
@@ -264,11 +269,11 @@ float4 ShadePlace(PlaceInput input, bool isFront)
     float3 room = 0.12 + lerp(horizon * 0.45, lerp(horizon, sky, 0.5), normal.y * 0.5 + 0.5) * 0.85;
     color *= room + float3(1.0, 0.95, 0.86) * lit * sun * 1.15;
     color *= 1.0 - ReadContact(input.WorldPosition, smooth);
-    color = Finish(color * Brightness);
+    color = ToneMap(color * Brightness);
 
     float distance = length(offset) / FogDistance;
     color = lerp(color, HorizonColor, 1.0 - exp(-distance * distance));
-    return float4(color, opacity);
+    return float4(FinishScreenColor(color), opacity);
 }
 
 float4 PlaceMain(PlaceInput input, bool isFront : SV_IsFrontFace) : SV_Target

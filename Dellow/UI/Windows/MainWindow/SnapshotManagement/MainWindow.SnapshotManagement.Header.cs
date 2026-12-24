@@ -1,108 +1,7 @@
-using Dalamud.Utility;
-
 namespace Dellow.UI.Windows;
 
 public partial class MainWindow
 {
-    private void DrawSnapshotHeader()
-    {
-        ImGui.AlignTextToFramePadding();
-        Im.Text("Snapshot"u8);
-        ImGui.SameLine();
-
-        var buttonsDisabled = _selectedSnapshot == null;
-
-        if (_isRenamingSnapshot)
-        {
-            UiHelpers.DrawInlineRename("SnapshotRename", ref _tempSnapshotName, HandleSnapshotRename,
-                () => _isRenamingSnapshot = false);
-        }
-        else
-        {
-            var iconBarWidth = (ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X) * 8;
-            var comboWidth =
-                ImGui.GetContentRegionAvail().X - iconBarWidth - ImGui.GetStyle().ItemSpacing.X;
-
-            using (ImRaii.Disabled(_snapshotList.Length == 0))
-            {
-                _snapshotCombo.Draw(
-                    "##SnapshotSelector",
-                    _selectedSnapshot?.Name ?? "Select a Snapshot...",
-                    comboWidth
-                );
-            }
-
-            if (ImGui.IsItemHovered() && ImGui.IsItemClicked(ImGuiMouseButton.Right)) ClearSnapshotSelection();
-            Im.Tooltip.OnHover("Right-click to clear selection.");
-
-            if (ImGui.IsItemHovered() && _snapshotList.Length == 0)
-                Im.Tooltip.OnHover("No snapshots exist yet. Save one first."u8);
-
-            ImGui.SameLine();
-            DrawSnapshotSortButton();
-
-            ImGui.SameLine();
-            if (
-                UiHelpers.IconButton(
-                    FontAwesomeIcon.Sync,
-                    "Refresh List",
-                    default,
-                    false
-                )
-            )
-                _dellow.InvokeSnapshotsUpdated();
-
-            ImGui.SameLine();
-            DrawMixButton();
-
-            ImGui.SameLine();
-            DrawRaceButton();
-
-            ImGui.SameLine();
-            if (UiHelpers.IconButton(FontAwesomeIcon.Users,
-                    "Group scenes: load the looks of a whole group in GPose with one click."))
-                _dellow.SceneWindow.Toggle();
-
-            ImGui.SameLine();
-            if (UiHelpers.IconButton(FontAwesomeIcon.Cube,
-                    "3D viewer: look at the gear of the selected snapshot from all sides, without loading it."))
-                _dellow.ModelViewerWindow.Toggle();
-
-            ImGui.SameLine();
-            if (
-                UiHelpers.IconButton(
-                    FontAwesomeIcon.Pen,
-                    buttonsDisabled
-                        ? "Select a snapshot to rename"
-                        : "Rename Snapshot",
-                    default,
-                    buttonsDisabled
-                )
-            )
-            {
-                if (_selectedSnapshot != null)
-                {
-                    _isRenamingSnapshot = true;
-                    _tempSnapshotName = _selectedSnapshot.Name;
-                    ImGui.SetKeyboardFocusHere(-1);
-                }
-            }
-
-            ImGui.SameLine();
-            if (
-                UiHelpers.IconButton(
-                    FontAwesomeIcon.Trash,
-                    buttonsDisabled
-                        ? "Select a snapshot to delete"
-                        : "Delete Snapshot",
-                    default,
-                    buttonsDisabled
-                )
-            )
-                _openDeleteSnapshotPopup = true;
-        }
-    }
-
     private static readonly (SnapshotSortMode Mode, FontAwesomeIcon Icon, string Label)[] SnapshotSortModes =
     [
         (SnapshotSortMode.NameAscending, FontAwesomeIcon.SortAlphaDown, "Name (A to Z)"),
@@ -112,13 +11,6 @@ public partial class MainWindow
         (SnapshotSortMode.ModifiedNewestFirst, FontAwesomeIcon.SortNumericDown, "Modified (newest first)"),
         (SnapshotSortMode.ModifiedOldestFirst, FontAwesomeIcon.SortNumericUpAlt, "Modified (oldest first)")
     ];
-
-    private void DrawSnapshotSortButton()
-    {
-        if (UiHelpers.DrawSortButton("SnapshotSortPopup", "Sort snapshots", SnapshotSortModes,
-                _dellow.Configuration.SnapshotSortMode, out var newMode))
-            SetSnapshotSortMode(newMode);
-    }
 
     private void HandleSnapshotRename()
     {
@@ -133,7 +25,7 @@ public partial class MainWindow
         var oldPath = _selectedSnapshot.FullName;
         var newName = _tempSnapshotName;
 
-        _dellow.ExecuteTrackedTask("Renaming snapshot", async _ =>
+        _dellow.ExecuteTrackedTask("Renaming look", async _ =>
         {
             await Task.Run(() => _snapshotFileService.RenameSnapshot(oldPath, newName));
             _dellow.QueueAction(() =>
@@ -144,6 +36,11 @@ public partial class MainWindow
                 {
                     _dellow.GroupSceneService.OnSnapshotRenamed(Path.GetFileName(oldPath), newName);
                     _dellow.SceneWindow.OnSnapshotRenamed(Path.GetFileName(oldPath), newName);
+                    if (IsFavorite(Path.GetFileName(oldPath)))
+                    {
+                        SetFavorite(Path.GetFileName(oldPath), false);
+                        SetFavorite(newName, true);
+                    }
                 }
 
                 _dellow.InvokeSnapshotsUpdated();
@@ -153,90 +50,35 @@ public partial class MainWindow
         ClearSnapshotSelection();
     }
 
-    private void DrawActionButtons()
-    {
-        const ImGuiTableFlags tableFlags = ImGuiTableFlags.SizingStretchSame;
-
-        using var table = ImRaii.Table("ActionButtonsTable", 3, tableFlags);
-        if (table)
+    private void OpenImportDialog()
+        => _dellow.FileDialogManager.OpenFileDialog(
+        "Import MCDF/PCP",
+        "Character Packages{.mcdf,.pcp},MCDF{.mcdf},PCP{.pcp}",
+        (status, path) =>
         {
-            using var style = ImRaii.PushStyle(ImGuiStyleVar.FrameBorderSize, 0f);
+            if (!status || !path.Any())
+                return;
+            var selected = path[0];
+            if (!File.Exists(selected))
+                return;
 
-            ImGui.TableNextColumn();
-            var folderTooltip =
-                _selectedSnapshot == null
-                    ? "Select a snapshot to open its folder."
-                    : "Open snapshot folder in file explorer.";
-            if (
-                UiHelpers.DrawStretchedIconButtonWithText(
-                    FontAwesomeIcon.FolderOpen,
-                    "Open Folder",
-                    folderTooltip,
-                    _selectedSnapshot == null
-                )
-            )
-                if (_selectedSnapshot != null)
-                    Util.OpenLink(_selectedSnapshot.FullName);
-
-            ImGui.TableNextColumn();
-            if (
-                UiHelpers.DrawStretchedIconButtonWithText(
-                    FontAwesomeIcon.FileImport,
-                    "Import MCDF/PCP",
-                    "Import a Mare Chara File (.mcdf) or Penumbra Character Package (.pcp) as a new snapshot."
-                )
-            )
-                _dellow.FileDialogManager.OpenFileDialog(
-                    "Import MCDF/PCP",
-                    "Character Packages{.mcdf,.pcp},MCDF{.mcdf},PCP{.pcp}",
-                    (status, path) =>
-                    {
-                        if (!status || !path.Any())
-                            return;
-                        var selected = path[0];
-                        if (!File.Exists(selected))
-                            return;
-
-                        var ext = Path.GetExtension(selected).ToLowerInvariant();
-                        if (ext == ".pcp")
-                            _dellow.ExecuteTrackedTask("Importing PCP", task =>
-                            {
-                                _pcpManager.ImportPcp(selected, task.Report);
-                                return Task.CompletedTask;
-                            });
-                        else if (ext == ".mcdf")
-                            _dellow.ExecuteTrackedTask("Importing MCDF", task =>
-                            {
-                                _mcdfManager.ImportMcdf(selected, task.Report);
-                                return Task.CompletedTask;
-                            });
-                        else
-                            Notify.Error("Unsupported file type. Please select a .mcdf or .pcp file.");
-                    },
-                    1,
-                    _dellow.Configuration.WorkingDirectory
-                );
-
-            ImGui.TableNextColumn();
-            var renameActorDisabled = _selectedSnapshot == null;
-            var currentSource = _selectedSnapshotInfo?.SourceActor ?? "Unknown";
-            var currentWorld = !string.IsNullOrWhiteSpace(_selectedSnapshotInfo?.SourceWorldName)
-                ? _selectedSnapshotInfo!.SourceWorldName
-                : _selectedSnapshotInfo?.SourceWorldId is > 0
-                    ? _selectedSnapshotInfo.SourceWorldId.Value.ToString()
-                    : "none";
-            var renameActorTooltip = renameActorDisabled
-                ? "Select a snapshot to edit its Source Actor and world."
-                : $"Edit Source Actor and home world for this snapshot.\nCurrent: '{currentSource}' @ {currentWorld}";
-            if (
-                UiHelpers.DrawStretchedIconButtonWithText(
-                    FontAwesomeIcon.UserEdit,
-                    "Rename Actor",
-                    renameActorTooltip,
-                    renameActorDisabled
-                )
-            )
-                _openRenameActorPopup = true;
-        }
-    }
+            var ext = Path.GetExtension(selected).ToLowerInvariant();
+            if (ext == ".pcp")
+                _dellow.ExecuteTrackedTask("Importing PCP", task =>
+                {
+                    _pcpManager.ImportPcp(selected, task.Report);
+                    return Task.CompletedTask;
+                });
+            else if (ext == ".mcdf")
+                _dellow.ExecuteTrackedTask("Importing MCDF", task =>
+                {
+                    _mcdfManager.ImportMcdf(selected, task.Report);
+                    return Task.CompletedTask;
+                });
+            else
+                Notify.Error("Unsupported file type. Please select a .mcdf or .pcp file.");
+        },
+        1,
+        _dellow.Configuration.WorkingDirectory
+    );
 }

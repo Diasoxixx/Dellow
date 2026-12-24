@@ -1,5 +1,6 @@
 using Dalamud.Interface.Textures.TextureWraps;
 using Dellow.Common;
+using Dellow.Services.SnapshotManager;
 
 namespace Dellow.UI.Windows;
 
@@ -12,7 +13,13 @@ internal sealed class SnapshotPreviewCache : IDisposable
     private const int MaxEntries = 64;
     private const long MinimumIdleMs = 2000;
 
+    // Pictures that are much larger than their place look rough and need a lot of memory.
+    private const int SmallSize = 512;
+    private const int LargeSize = 1024;
+    private const int HugeSize = 2048;
+
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<(string Path, int Size), Entry> _largeEntries = [];
 
     /// <summary> Whether any listed snapshot has a picture, so lists can stay compact otherwise. </summary>
     public bool AnyPreviews { get; set; }
@@ -22,7 +29,7 @@ internal sealed class SnapshotPreviewCache : IDisposable
         if (!_entries.TryGetValue(snapshotPath, out var entry))
         {
             EvictIdleEntries();
-            entry = new Entry(LoadAsync(SnapshotPaths.From(snapshotPath).PreviewFile));
+            entry = new Entry(LoadAsync(SnapshotPaths.From(snapshotPath).PreviewFile, SmallSize));
             _entries[snapshotPath] = entry;
         }
 
@@ -30,17 +37,48 @@ internal sealed class SnapshotPreviewCache : IDisposable
         return entry.Texture.IsCompletedSuccessfully ? entry.Texture.Result : null;
     }
 
+    /// <summary> The picture as sharp as an area on the screen needs it, or the small one until that is loaded. </summary>
+    /// <param name="showsAll"> Whether the whole picture is shown. Otherwise, it fills the area. </param>
+    public IDalamudTextureWrap? GetFor(string snapshotPath, Vector2 area, bool showsAll = false)
+    {
+        var small = Get(snapshotPath);
+        if (small == null)
+            return null;
+
+        // If the picture fills the whole area, the side that is cut off can be a lot longer than that.
+        var (acrossScale, downScale) = (area.X / small.Width, area.Y / small.Height);
+        var scale = showsAll ? Math.Min(acrossScale, downScale) : Math.Max(acrossScale, downScale);
+        if (scale <= 1f)
+            return small;
+
+        var length = Math.Max(small.Width, small.Height) * scale;
+        var key = (snapshotPath.ToUpperInvariant(), length <= LargeSize ? LargeSize : HugeSize);
+        if (!_largeEntries.TryGetValue(key, out var entry))
+        {
+            EvictIdleLargeEntries();
+            entry = new Entry(LoadAsync(SnapshotPaths.From(snapshotPath).PreviewFile, key.Item2, key.Item2));
+            _largeEntries[key] = entry;
+        }
+
+        entry.LastUsedTick = Environment.TickCount64;
+        return entry.Texture.IsCompletedSuccessfully ? entry.Texture.Result ?? small : small;
+    }
+
     public void Invalidate(string snapshotPath)
     {
         if (_entries.Remove(snapshotPath, out var entry))
             DisposeWhenLoaded(entry);
+        foreach (var size in new[] { LargeSize, HugeSize })
+            if (_largeEntries.Remove((snapshotPath.ToUpperInvariant(), size), out var largeEntry))
+                DisposeWhenLoaded(largeEntry);
     }
 
     public void Clear()
     {
-        foreach (var entry in _entries.Values)
+        foreach (var entry in _entries.Values.Concat(_largeEntries.Values))
             DisposeWhenLoaded(entry);
         _entries.Clear();
+        _largeEntries.Clear();
     }
 
     public void Dispose()
@@ -59,11 +97,22 @@ internal sealed class SnapshotPreviewCache : IDisposable
             Invalidate(path);
     }
 
+    /// <summary> Only a few are ever shown at once, so the ones that are not shown anymore are not kept. </summary>
+    private void EvictIdleLargeEntries()
+    {
+        var now = Environment.TickCount64;
+        foreach (var (key, entry) in _largeEntries.Where(kvp => now - kvp.Value.LastUsedTick > MinimumIdleMs).ToList())
+        {
+            _largeEntries.Remove(key);
+            DisposeWhenLoaded(entry);
+        }
+    }
+
     private static void DisposeWhenLoaded(Entry entry)
         => entry.Texture.ContinueWith(static task => task.Result?.Dispose(),
             TaskContinuationOptions.OnlyOnRanToCompletion);
 
-    private static Task<IDalamudTextureWrap?> LoadAsync(string previewFile)
+    private static Task<IDalamudTextureWrap?> LoadAsync(string previewFile, int maximum, int minimum = 0)
         => Task.Run<IDalamudTextureWrap?>(async () =>
         {
             try
@@ -72,7 +121,13 @@ internal sealed class SnapshotPreviewCache : IDisposable
                     return null;
 
                 var bytes = await File.ReadAllBytesAsync(previewFile).ConfigureAwait(false);
-                return await Svc.Texture.CreateFromImageAsync(bytes, "Dellow.Preview").ConfigureAwait(false);
+                var texture = await Svc.Texture.CreateFromImageAsync(bytes, "Dellow.Preview").ConfigureAwait(false);
+                var length = Math.Max(texture.Width, texture.Height);
+                if (length > maximum)
+                    return await SnapshotPreviewService.FitAsync(texture, maximum).ConfigureAwait(false);
+                return length <= minimum / 2
+                    ? await SnapshotPreviewService.EnlargeAsync(texture, minimum).ConfigureAwait(false)
+                    : texture;
             }
             catch (Exception ex)
             {

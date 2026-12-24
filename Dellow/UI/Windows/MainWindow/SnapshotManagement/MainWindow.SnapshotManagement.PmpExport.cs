@@ -13,7 +13,7 @@ public partial class MainWindow
         }
 
         ImGui.Spacing();
-        if (!DrawLookSelection("Select a snapshot to export."))
+        if (!DrawLookSelection("Select a look to export."))
             return;
 
         DrawPmpSelectionToolbar();
@@ -45,7 +45,7 @@ public partial class MainWindow
     {
         if (_selectedSnapshotInfo == null || _selectedSnapshot == null)
         {
-            Im.Text(_selectedSnapshot == null ? noSnapshotText : "Reading the snapshot...");
+            Im.Text(_selectedSnapshot == null ? noSnapshotText : "Reading the look...");
             return false;
         }
 

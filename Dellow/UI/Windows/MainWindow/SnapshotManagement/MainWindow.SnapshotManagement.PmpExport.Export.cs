@@ -1,5 +1,6 @@
 using Dellow.Common;
 using Dellow.Features.Pmp;
+using Dellow.Services.MaterialFixes;
 
 namespace Dellow.UI.Windows;
 
@@ -29,6 +30,7 @@ public partial class MainWindow
             var resolvedFileMap = FileMapUtil.ResolveFileMap(_selectedSnapshotInfo, fileMapId);
             var resolvedFileSwaps = FileMapUtil.ResolveFileSwaps(_selectedSnapshotInfo, fileMapId);
 
+            MaterialFixStore.Apply(SnapshotPaths.From(snapshotPath), resolvedFileMap, resolvedFileSwaps);
             var selectedPaths = BuildSelectedPmpGamePaths(selectedKeys);
             var filesDirectory = SnapshotPaths.From(snapshotPath).FilesDirectory;
             var manipBase = FileMapUtil.ResolveManipulation(_selectedSnapshotInfo, fileMapId);
@@ -103,7 +105,7 @@ public partial class MainWindow
         }
 
         Im.Tooltip.OnHover(
-            "Looks through all your snapshots for the same gear with other options, and adds what it finds.\n"
+            "Searches all your looks for the same gear with other options, and adds what it finds.\n"
             + "Save a character again after a change to collect more versions.");
 
         var rebuildToggles = _dellow.Configuration.RebuildTogglesInPmp;
@@ -127,7 +129,7 @@ public partial class MainWindow
         }
 
         Im.Tooltip.OnHover(
-            "Turns on every part when the mod is installed, instead of only those that were visible in the snapshot.\n"
+            "Turns on every part when the mod is installed, instead of only those that were visible in the look.\n"
             + "Parts that are alternatives to each other can overlap until you turn one of them off in Penumbra.");
 
         var splitPieces = _dellow.Configuration.SplitPiecesInPmp;

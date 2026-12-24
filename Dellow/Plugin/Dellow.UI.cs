@@ -31,7 +31,9 @@ public sealed partial class Dellow
 
         ConfigWindow.RunAutomaticBackupIfDue();
         WindowSystem.Draw();
+        DellowTheme.Push();
         FileDialogManager.Draw();
+        DellowTheme.Pop();
     }
 
     public void DrawConfigUI()

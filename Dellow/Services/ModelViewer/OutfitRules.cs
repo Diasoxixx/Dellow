@@ -122,10 +122,11 @@ internal sealed class OutfitRules
 
         bool IsTurnedOff(string shape, HumanSlot slot)
             => general.TryGetValue(shape, out var entries) && Check(entries, slot) == false;
-
-        static bool IsCustom(string shape)
-            => shape.Length > CustomShapePrefix.Length && shape.StartsWith(CustomShapePrefix, StringComparison.Ordinal);
     }
+
+    /// <summary> Whether mods turn a shape on, and not the game. </summary>
+    public static bool IsCustom(string shape)
+        => shape.Length > CustomShapePrefix.Length && shape.StartsWith(CustomShapePrefix, StringComparison.Ordinal);
 
     private bool HasTail
         => _modelRace is ModelRace.Miqote or ModelRace.AuRa or ModelRace.Hrothgar;

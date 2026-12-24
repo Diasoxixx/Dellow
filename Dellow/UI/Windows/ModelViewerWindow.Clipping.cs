@@ -91,7 +91,7 @@ public sealed partial class ModelViewerWindow
                 ? "Tick the gear to fix first."
             : null;
         if (UiHelpers.ButtonEx(_clippingFix == null ? "Start" : "Start again", problem
-                ?? "Checks standing, sitting and lying poses, and the pose that is shown now. Your snapshot is not changed.",
+                ?? "Checks standing, sitting and lying poses, and the pose that is shown now. Your look is not changed.",
                 default, problem != null))
             StartClipping(_reader!, _animator!);
         ImGui.SameLine();
@@ -224,7 +224,7 @@ public sealed partial class ModelViewerWindow
 
         var problem = _isSavingLab ? "The look is being saved..." : _isChoosingClipping ? "The gear is being changed..." : null;
         ImGui.SameLine();
-        if (UiHelpers.ButtonEx("Save as new snapshot...", problem ?? "Keep the look with the fixed gear in your list.", default, problem != null))
+        if (UiHelpers.ButtonEx("Save as new look...", problem ?? "Keep the look with the fixed gear in your list.", default, problem != null))
         {
             _labName = $"{snapshot.Name} fixed";
             ImGui.OpenPopup(ClippingSavePopupId);

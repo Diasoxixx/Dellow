@@ -2,6 +2,7 @@ using ECommons.ExcelServices;
 using Luna;
 using Dellow.Common;
 using Dellow.Features.Mods;
+using Dellow.Services.MaterialFixes;
 using System.Threading;
 
 namespace Dellow.Services.SnapshotManager;
@@ -80,7 +81,7 @@ public class SnapshotFileService : ISnapshotFileService
     {
         if (!character.IsValid())
         {
-            Notify.Error("Invalid character selected for snapshot update.");
+            Notify.Error("Invalid character selected for look update.");
             return null;
         }
 
@@ -293,9 +294,9 @@ public class SnapshotFileService : ISnapshotFileService
             throw new IOException($"Failed to save all snapshot state files in '{capture.SnapshotPath}'.");
 
         if (isNewSnapshot)
-            Notify.Success($"New snapshot for '{capture.CharacterName}' created successfully.");
+            Notify.Success($"New look for '{capture.CharacterName}' created successfully.");
         else
-            Notify.Success($"Snapshot for '{capture.CharacterName}' updated successfully.");
+            Notify.Success($"Look for '{capture.CharacterName}' updated successfully.");
 
         if (skippedMissingFiles.Count > 0)
         {
@@ -304,7 +305,7 @@ public class SnapshotFileService : ISnapshotFileService
                 ? $" (+{skippedMissingFiles.Count - 1} more)"
                 : string.Empty;
             Notify.Warning(
-                $"Skipped {skippedMissingFiles.Count} missing file(s) (paused Mare downloads / not cached), e.g. '{example}'{more}. Snapshot still saved.");
+                $"Skipped {skippedMissingFiles.Count} missing file(s) (paused Mare downloads / not cached), e.g. '{example}'{more}. Look still saved.");
         }
 
         return capture.SnapshotPath;
@@ -549,7 +550,7 @@ public class SnapshotFileService : ISnapshotFileService
     {
         if (string.IsNullOrWhiteSpace(newName))
         {
-            Notify.Error("New snapshot name cannot be empty.");
+            Notify.Error("New look name cannot be empty.");
             return;
         }
 
@@ -559,7 +560,7 @@ public class SnapshotFileService : ISnapshotFileService
             var sanitizedName = PathSanitizer.SanitizeFileSystemName(newName, string.Empty);
             if (!string.Equals(sanitizedName, newName, StringComparison.Ordinal))
             {
-                Notify.Error("Snapshot names cannot contain path separators or invalid filename characters.");
+                Notify.Error("Look names cannot contain path separators or invalid filename characters.");
                 return;
             }
 
@@ -572,11 +573,11 @@ public class SnapshotFileService : ISnapshotFileService
 
             var oldName = Path.GetFileName(oldPath);
             Directory.Move(oldPath, newPath);
-            Notify.Success($"Snapshot '{oldName}' renamed to '{newName}'.");
+            Notify.Success($"Look '{oldName}' renamed to '{newName}'.");
         }
         catch (Exception e)
         {
-            Notify.Error($"Could not rename snapshot.\n{e.Message}");
+            Notify.Error($"Could not rename look.\n{e.Message}");
             PluginLog.Error($"Could not rename snapshot: {e}");
         }
     }
@@ -665,6 +666,7 @@ public class SnapshotFileService : ISnapshotFileService
                                  ?? new CustomizeHistory();
         if (committedInfo != null)
             NormalizeDeletionState(committedInfo, committedGlamourer, committedCustomize);
+        var fixes = MaterialFixStore.Read(paths);
         string? validationError = null;
         if (committedInfo == null ||
             !TryCollectReferencedBlobIds(committedInfo, committedGlamourer,
@@ -686,6 +688,9 @@ public class SnapshotFileService : ISnapshotFileService
             PluginLog.Warning($"Unused file cleanup skipped for '{snapshotPath}': {reason}.");
             return new HistoryEntryDeletionResult(true, CleanupSkippedReason: reason);
         }
+
+        foreach (var fix in fixes)
+            AddBlobIds(fix.Files, committedReferences);
 
         var deletedFileCount = 0;
         var failedFileCount = 0;

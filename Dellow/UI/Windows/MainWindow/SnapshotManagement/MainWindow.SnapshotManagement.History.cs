@@ -140,10 +140,9 @@ public partial class MainWindow
 
             var initialY = ImGui.GetCursorPosY();
             var frameHeight = ImGui.GetFrameHeight();
-            ImGui.SetCursorPosY(initialY + (rowHeight - frameHeight) / 2f);
-
             if (_historyEntryToRename == entry)
             {
+                ImGui.SetCursorPosY(initialY + (rowHeight - frameHeight) / 2f);
                 var onCommit = () => SetHistoryEntryDescription(entry, _tempHistoryEntryName);
                 Action onCancel = () => _historyEntryToRename = null;
                 UiHelpers.DrawInlineRename($"rename_{i}", ref _tempHistoryEntryName, onCommit, onCancel);
@@ -153,7 +152,17 @@ public partial class MainWindow
                 var description = entry.Description;
                 if (string.IsNullOrEmpty(description))
                     description = "Unnamed Entry";
+                var hasTime = DateTime.TryParse(entry.Timestamp, CultureInfo.InvariantCulture, DateTimeStyles.None, out var time);
+                var lineHeight = ImGui.GetTextLineHeight();
+                var x = ImGui.GetCursorPosX();
+                var y = initialY + (rowHeight - lineHeight * (hasTime ? 2f : 1f)) / 2f - ImGui.GetStyle().CellPadding.Y;
+                ImGui.SetCursorPosY(y);
                 Im.Text(description);
+                if (hasTime)
+                {
+                    ImGui.SetCursorPos(new Vector2(x, y + lineHeight));
+                    ImGui.TextDisabled($"{time.ToLocalTime():g}");
+                }
             }
 
             ImGui.TableNextColumn();
@@ -327,7 +336,7 @@ public partial class MainWindow
         SnapshotLoadComponents loadComponents, SnapshotLookPart part)
     {
         _isSnapshotLoadInProgress = true;
-        _dellow.ExecuteTrackedTask("Loading snapshot", async _ =>
+        _dellow.ExecuteTrackedTask("Loading look", async _ =>
         {
             try
             {
@@ -337,7 +346,7 @@ public partial class MainWindow
             }
             catch (Exception ex)
             {
-                Notify.Error($"Could not load snapshot: {ex.Message}");
+                Notify.Error($"Could not load look: {ex.Message}");
                 PluginLog.Error($"Failed to load snapshot '{snapshotPath}': {ex}");
             }
             finally

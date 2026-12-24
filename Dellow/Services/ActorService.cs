@@ -71,7 +71,8 @@ public class ActorService : IActorService
         {
             var tempCollectionActors = Svc.Objects
                 .OfType<IPlayerCharacter>()
-                .Where(c => c.IsValid() && c.IsCharacterVisible())
+                // The characters in the windows of the game are not next to the player.
+                .Where(c => c.ObjectIndex < ObjectIndex.CutsceneStart.Index && c.IsValid() && c.IsCharacterVisible())
                 .Where(c => _ipcManager.PenumbraHasTemporaryCollection(c.ObjectIndex));
 
             selectableActors = selectableActors.UnionBy(tempCollectionActors, p => p.Address);

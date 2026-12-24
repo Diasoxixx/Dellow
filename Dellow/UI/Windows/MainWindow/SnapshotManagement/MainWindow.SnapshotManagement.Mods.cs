@@ -38,7 +38,7 @@ public partial class MainWindow
 
     private void DrawModsTab()
     {
-        if (!DrawLookSelection("Select a snapshot to see its mods."))
+        if (!DrawLookSelection("Select a look to see its mods."))
             return;
 
         if (!ReferenceEquals(_modSearchItems, _pmpChangedItems))
@@ -79,7 +79,7 @@ public partial class MainWindow
         if (pieces.Count(piece => piece.Probably != null) is > 0 and var guesses)
             text += $", and a likely one for {guesses}";
         if (!_modSearchHasModFolder)
-            text += ". Penumbra is not available, so only names that were saved with the snapshot are shown";
+            text += ". Penumbra is not available, so only names that were saved with the look are shown";
 
         using (ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudGrey))
             Im.TextWrapped($"{text}.");
@@ -226,7 +226,7 @@ public partial class MainWindow
         if (mod.ResavedCount > 0)
             text += $"\n{mod.ResavedCount} of them were saved again in another form, such as a smaller texture.";
         text += mod.IsSaved
-            ? "\nThe name was saved with the snapshot."
+            ? "\nThe name was saved with the look."
             : "\nFound by comparing the files with your installed mods.";
         return mod.Others.Count == 0 ? text : $"{text}\n\n{ListNames("The same files are also in:", mod.Others.Select(other => other.Name).ToArray())}";
     }

@@ -61,7 +61,7 @@ public sealed partial class SceneWindow
             return;
 
         ImGui.TableSetupColumn("Character", ImGuiTableColumnFlags.WidthStretch);
-        ImGui.TableSetupColumn("Snapshot", ImGuiTableColumnFlags.WidthStretch);
+        ImGui.TableSetupColumn("Look", ImGuiTableColumnFlags.WidthStretch);
         ImGui.TableSetupColumn("Look", ImGuiTableColumnFlags.WidthStretch);
         ImGui.TableSetupColumn("##Remove", ImGuiTableColumnFlags.WidthFixed, ImGui.GetFrameHeight());
         ImGui.TableHeadersRow();
@@ -118,7 +118,7 @@ public sealed partial class SceneWindow
         row.SnapshotCombo.SetSelection(node);
         var isMissing = node == null && row.SnapshotName.Length > 0;
         var preview = isMissing ? $"{row.SnapshotName} (missing)"
-            : node == null ? "Select a Snapshot..."
+            : node == null ? "Select a Look..."
             : row.SnapshotName;
         if (!row.SnapshotCombo.Draw("##Snapshot", preview, ImGui.GetContentRegionAvail().X)
             || row.SnapshotCombo.Selection is not { } selection || selection.Value.Name == row.SnapshotName)
@@ -187,7 +187,7 @@ public sealed partial class SceneWindow
         if (draft.Rows.Count == 0)
             return "Add at least one character.";
         return draft.Rows.Exists(row => row.SnapshotName.Length == 0)
-            ? "Choose a snapshot in every row, or remove the row."
+            ? "Choose a look in every row, or remove the row."
             : null;
     }
 

@@ -8,7 +8,6 @@ public partial class MainWindow
     private void HandlePopups()
     {
         DrawMixPopup();
-        DrawRacePopup();
 
         if (_historyEntryToDelete != null)
         {
@@ -22,7 +21,7 @@ public partial class MainWindow
         }
         if (_openDeleteSnapshotPopup)
         {
-            ImGui.OpenPopup("Delete Snapshot");
+            ImGui.OpenPopup("Delete Look");
             _openDeleteSnapshotPopup = false;
         }
 
@@ -60,7 +59,7 @@ public partial class MainWindow
                 {
                     using (var warningColor = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudYellow))
                     {
-                        Im.Text("Unused snapshot files will also be deleted.");
+                        Im.Text("Unused files will also be deleted.");
                     }
 
                     using (var mutedColor = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudGrey))
@@ -73,7 +72,7 @@ public partial class MainWindow
                 {
                     using (var keptColor = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.HealerGreen))
                     {
-                        Im.Text("Snapshot files will stay on disk.");
+                        Im.Text("The files will stay on disk.");
                     }
 
                     using (var mutedColor = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudGrey))
@@ -99,7 +98,7 @@ public partial class MainWindow
 
                     if (entryToDelete == null || string.IsNullOrEmpty(snapshotPath))
                     {
-                        Notify.Error("Failed to delete the history entry because the snapshot is no longer selected.");
+                        Notify.Error("Failed to delete the history entry because the look is no longer selected.");
                         return;
                     }
 
@@ -123,7 +122,7 @@ public partial class MainWindow
 
         using (
             var modal = ImRaii.PopupModal(
-                "Delete Snapshot",
+                "Delete Look",
                 ImGuiWindowFlags.AlwaysAutoResize
             )
         )
@@ -131,7 +130,7 @@ public partial class MainWindow
             if (modal)
             {
                 Im.Text(
-                    $"Move the snapshot '{_selectedSnapshot?.Name}' to the recycle bin?\nYou can restore it for {SnapshotRecycleBin.RetentionDays} days in Settings > Storage.\nIt keeps using disk space until then."
+                    $"Move the look '{_selectedSnapshot?.Name}' to the recycle bin?\nYou can restore it for {SnapshotRecycleBin.RetentionDays} days in Settings > Storage.\nIt keeps using disk space until then."
                 );
                 ImGui.Separator();
                 if (Im.Button("Move to Recycle Bin", new Vector2(180, 0)))
@@ -142,11 +141,11 @@ public partial class MainWindow
                         SnapshotRecycleBin.MoveToBin(_selectedSnapshot!.FullName, DateTime.UtcNow);
                         ClearSnapshotSelection();
                         _dellow.InvokeSnapshotsUpdated();
-                        Notify.Success($"Snapshot '{deletedSnapshotName}' moved to the recycle bin.");
+                        Notify.Success($"Look '{deletedSnapshotName}' moved to the recycle bin.");
                     }
                     catch (Exception e)
                     {
-                        Notify.Error($"Could not move the snapshot to the recycle bin.\n{e.Message}");
+                        Notify.Error($"Could not move the look to the recycle bin.\n{e.Message}");
                         PluginLog.Error($"Could not move the snapshot to the recycle bin: {e}");
                     }
 
@@ -167,8 +166,8 @@ public partial class MainWindow
         {
             if (modal)
             {
-                Im.Text("Edit the source actor used for 'Update Snapshot' matching.");
-                Im.Text("Name and home world identify the character in the snapshot index.");
+                Im.Text("Edit the source actor used for finding the look of a character again.");
+                Im.Text("Name and home world identify the character in your album.");
                 ImGui.Separator();
 
                 Im.Text("Source Actor"u8);
@@ -185,7 +184,7 @@ public partial class MainWindow
                 ImGui.SetNextItemWidth(300 * ImGuiHelpers.GlobalScale);
                 _renameSourceWorldSelector.Draw(ref _tempSourceWorldId);
                 Im.Tooltip.OnHover(
-                    "Home world stored on the snapshot. Used to match the right character when several share a name."u8);
+                    "Home world stored on the look. Used to match the right character when several share a name."u8);
 
                 ImGui.Separator();
 

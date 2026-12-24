@@ -3,7 +3,7 @@
   <!-- Plugin manifest -->
   <PropertyGroup>
     <Name>Dellow</Name>
-    <Version>0.40.0.0</Version>
+    <Version>0.43.0.0</Version>
     <Author>Diasoxixx, Eqbot, Vivi, astrodoobs, BeSlightly</Author>
     <RepoUrl>https://github.com/Diasoxixx/Dellow</RepoUrl>
     <IconUrl>https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png</IconUrl>
@@ -33,6 +33,9 @@
     </Reference>
     <EmbeddedResource Include="Services\ModelViewer\ModelViewer.hlsl" LogicalName="ModelViewer.hlsl" />
     <EmbeddedResource Include="Services\ModelViewer\Scenery.hlsl" LogicalName="Scenery.hlsl" />
+    <EmbeddedResource Include="Services\GameView\GameView.hlsl" LogicalName="GameView.hlsl" />
+    <EmbeddedResource Include="Services\ModelViewer\Post.hlsl" LogicalName="Post.hlsl" />
+    <EmbeddedResource Include="Services\ModelViewer\PhotoEffects.hlsl" LogicalName="PhotoEffects.hlsl" />
   </ItemGroup>
 
   <!-- NuGet -->

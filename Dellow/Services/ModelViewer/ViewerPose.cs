@@ -13,7 +13,9 @@ public sealed class ViewerPose
     // The bone that each bone of the model follows, as looking for a close one takes a while.
     private readonly Dictionary<string, int> _closest = new(StringComparer.Ordinal);
     private readonly bool[] _isBelow;
+    private readonly GazeSolver _gazeSolver;
     private BodyShape? _shape;
+    private Gaze _gaze;
     private bool _isCurrent;
 
     public ViewerPose(ViewerSkeleton skeleton)
@@ -26,6 +28,7 @@ public sealed class ViewerPose
         Compose(_rest);
         _inverseRest = _rest.Select(rest => Matrix4x4.Invert(ToMatrix(rest), out var inverse) ? inverse : Matrix4x4.Identity)
             .ToArray();
+        _gazeSolver = new GazeSolver(skeleton, _rest);
     }
 
     public ViewerSkeleton Skeleton { get; }
@@ -35,6 +38,18 @@ public sealed class ViewerPose
     {
         for (var i = 0; i < _local.Length; ++i)
             _local[i] = Skeleton.Bones[i].Rest;
+        _isCurrent = false;
+    }
+
+    /// <summary> Take a pose that says for every bone where it is on the character. </summary>
+    /// <param name="transforms"> In the order of the bones of the skeleton. </param>
+    public void Take(ReadOnlySpan<BoneTransform> transforms)
+    {
+        ArgumentOutOfRangeException.ThrowIfNotEqual(transforms.Length, _local.Length);
+        for (var i = 0; i < _local.Length; ++i)
+            _local[i] = Skeleton.Bones[i].Parent is >= 0 and var parent
+                ? GetRelative(transforms[parent], transforms[i])
+                : transforms[i];
         _isCurrent = false;
     }
 
@@ -145,6 +160,24 @@ public sealed class ViewerPose
         _isCurrent = false;
     }
 
+    /// <summary> Turn the head and the eyes to a point. It stays when the pose changes. </summary>
+    /// <param name="gaze"> The point is where it is shown, so with the height of the body. </param>
+    public void Look(Gaze gaze)
+    {
+        if (_gaze == gaze)
+            return;
+
+        _gaze = gaze;
+        _isCurrent = false;
+    }
+
+    internal string GazeDescription
+        => _gazeSolver.Description;
+
+    /// <summary> The same for bones from somewhere else, without the shape and the height of the body. </summary>
+    internal void Look(BoneTransform[] transforms, Gaze gaze)
+        => _gazeSolver.Apply(transforms, gaze);
+
     /// <summary> Where a bone is in the pose without the shape of the body, as pose files store it. </summary>
     public BoneTransform[] GetUnshapedTransforms()
     {
@@ -214,6 +247,8 @@ public sealed class ViewerPose
                 if (_shape.Bones.TryGetValue(Skeleton.Bones[i].Name, out var changes))
                     foreach (var change in changes)
                         Change(i, change);
+        // After the shape, as that can move and turn the head as well.
+        _gazeSolver.Apply(_posed, _gaze with { Target = _gaze.Target / Math.Max(GetHeight(), 0.01f) });
         _isCurrent = true;
     }
 

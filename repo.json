@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798125110,
-    "Changelog": "New in the 3D viewer: Fix clipping finds skin that comes through clothes, gloves and shoes in different poses, and reshapes the gear. Choose which pieces to fix, compare before and after, then save it as a new snapshot or spawn it in GPose.",
+    "Changelog": "Dellow has a new look: a dark photo album of your looks, with everything on its own page. In the 3D viewer, the game itself can now draw the character, so it looks the same as in the game. Take photos up to 4K with blur, filters and your own background, let the character look at the camera, change the expression, play sitting and dancing animations, and see the modded body where you hide gear. Parts with a missing material can be fixed by hand.",
     "DownloadCount": 85
   }
 ]

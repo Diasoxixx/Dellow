@@ -23,7 +23,7 @@ internal sealed class PcpImportService
     {
         if (!SnapshotImportUtil.TryAcquireImportLock(out var importLease))
         {
-            Notify.Info("Another snapshot import is already in progress.");
+            Notify.Info("Another look import is already in progress.");
             return;
         }
 

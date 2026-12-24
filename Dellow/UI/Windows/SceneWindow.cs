@@ -7,7 +7,7 @@ using Penumbra.GameData.Structs;
 namespace Dellow.UI.Windows;
 
 /// <summary> Lists, edits and loads group scenes. Stays open next to the game while posing. </summary>
-public sealed partial class SceneWindow : Window
+public sealed partial class SceneWindow : DellowWindow
 {
     private const int CharacterRefreshIntervalMs = 250;
     private const string DeletePopupId = "DeleteScene";
@@ -109,13 +109,13 @@ public sealed partial class SceneWindow : Window
     {
         if (Im.Button("New Scene"))
             _draft = new SceneDraft(null, string.Empty, CreateNewEntries());
-        Im.Tooltip.OnHover("Choose the snapshots yourself. In GPose, everyone who is there is added with their snapshot.");
+        Im.Tooltip.OnHover("Choose the looks yourself. In GPose, everyone who is there is added with their look.");
 
         ImGui.SameLine();
         if (UiHelpers.ButtonEx("Save Current Looks",
                 _currentLooks.Count == 0
-                    ? "Load a snapshot onto at least one character first."
-                    : $"Make a scene from the snapshots that are loaded right now ({_currentLooks.Count} character(s)).",
+                    ? "Load a look onto at least one character first."
+                    : $"Make a scene from the looks that are loaded right now ({_currentLooks.Count} character(s)).",
                 default, _currentLooks.Count == 0))
             _draft = new SceneDraft(null, string.Empty, _currentLooks.Select(look => look.Entry));
 
@@ -143,7 +143,7 @@ public sealed partial class SceneWindow : Window
             "Spawns an actor for every look that nobody is there for. Needs Brio.\nYour own character only gets a look if the scene names it. Without this, it is used last.");
 
         var spreadOut = _dellow.Configuration.SpreadOutSceneActors;
-        if (ImGui.Checkbox("Spread out overlapping actors after loading a scene or spawning a snapshot", ref spreadOut))
+        if (ImGui.Checkbox("Spread out overlapping actors after loading a scene or spawning a look", ref spreadOut))
         {
             _dellow.Configuration.SpreadOutSceneActors = spreadOut;
             _dellow.Configuration.Save();
@@ -219,7 +219,7 @@ public sealed partial class SceneWindow : Window
         if (!popup)
             return;
 
-        Im.Text($"Delete the scene '{scene.Name}'? The snapshots are kept.");
+        Im.Text($"Delete the scene '{scene.Name}'? The looks are kept.");
         if (Im.Button("Delete"))
         {
             Scenes.Remove(scene);

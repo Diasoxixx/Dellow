@@ -20,6 +20,13 @@ public partial class MainWindow
         if (_selectedSnapshot == newSnapshot)
             return;
 
+        // Saving again gives the same look other dates.
+        if (_selectedSnapshot?.FullName != newSnapshot?.FullName)
+        {
+            _isRenamingSnapshot = false;
+            _lookPage = LookPage.Overview;
+        }
+
         _selectedSnapshot = newSnapshot;
         BeginLoadHistoryForSelectedSnapshot();
     }
@@ -187,7 +194,7 @@ public partial class MainWindow
         if (string.IsNullOrEmpty(snapshotPath))
             return;
 
-        _dellow.ExecuteTrackedTask("Reading snapshot",
+        _dellow.ExecuteTrackedTask("Reading look",
             _ => LoadHistoryForSelectedSnapshotAsync(snapshotPath, loadVersion));
     }
 
@@ -217,7 +224,7 @@ public partial class MainWindow
         try
         {
             var snapshotInfo = await JsonUtil.DeserializeStateAsync<SnapshotInfo>(paths.SnapshotFile)
-                               ?? throw new InvalidDataException($"Snapshot state is missing from '{snapshotPath}'.");
+                               ?? throw new InvalidDataException($"Look state is missing from '{snapshotPath}'.");
             var glamourerHistory = await JsonUtil.DeserializeStateAsync<GlamourerHistory>(paths.GlamourerHistoryFile) ??
                                    new GlamourerHistory();
             var customizeHistory = await JsonUtil.DeserializeStateAsync<CustomizeHistory>(paths.CustomizeHistoryFile) ??
@@ -296,7 +303,7 @@ public partial class MainWindow
             _selectedSnapshotInfo.SourceActor = previousSourceActor;
             _selectedSnapshotInfo.SourceWorldId = previousWorldId;
             _selectedSnapshotInfo.SourceWorldName = previousWorldName;
-            Notify.Error($"Failed to save updated snapshot info for '{_selectedSnapshot.Name}'.");
+            Notify.Error($"Failed to save updated look info for '{_selectedSnapshot.Name}'.");
             return;
         }
 

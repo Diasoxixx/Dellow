@@ -13,7 +13,8 @@ public partial class MainWindow
             : hasSource
                 ? $"Put the current outfit of {GetActorDisplayName(source)} onto your character or another actor.\nTheir face, hair and body stay the same."
                 : "Select the actor that wears the outfit first.";
-        if (UiHelpers.ButtonEx("Copy Outfit To...", tooltip, size, !hasSource || _isSnapshotLoadInProgress))
+        if (AlbumUi.Button("Copy outfit to...", FontAwesomeIcon.Tshirt, tooltip, size, AlbumButton.Primary,
+                !hasSource || _isSnapshotLoadInProgress))
             ImGui.OpenPopup(CopyOutfitPopupId);
 
         using var popup = ImRaii.Popup(CopyOutfitPopupId);

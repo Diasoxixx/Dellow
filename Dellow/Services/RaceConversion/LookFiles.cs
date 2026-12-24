@@ -22,6 +22,10 @@ internal sealed class LookFiles(GameRaceData game, SnapshotMixer.Look look)
     public bool Exists(string gamePath)
         => IsModded(gamePath) || game.FileExists(gamePath);
 
+    /// <summary> Files of the snapshot can be listed without being there. </summary>
+    public bool HasContent(string gamePath)
+        => look.Files.TryGetValue(gamePath, out var hash) ? look.HasFile(hash) : Exists(gamePath);
+
     public byte[]? Read(string gamePath)
     {
         if (look.Files.TryGetValue(gamePath, out var hash))

@@ -67,7 +67,7 @@ public sealed partial class Dellow
 
         if (toMigrate.Count == 0 && toUpdate.Count == 0)
         {
-            if (isManual) Notify.Info("No old snapshots found to migrate or update.");
+            if (isManual) Notify.Info("No old looks found to migrate or update.");
             return;
         }
 
@@ -162,7 +162,7 @@ public sealed partial class Dellow
                 migratedCount++;
         }
 
-        if (migratedCount > 0 && !isManual) Notify.Success("Snapshot migration complete.");
+        if (migratedCount > 0 && !isManual) Notify.Success("Look migration complete.");
         return (true, migratedCount);
     }
 

@@ -1,5 +1,6 @@
 using Dellow.Common;
 using Dellow.Features.Pmp.ChangedItems;
+using Dellow.Services.MaterialFixes;
 
 namespace Dellow.UI.Windows;
 
@@ -48,6 +49,8 @@ public partial class MainWindow
         var resolvedFileMap = FileMapUtil.ResolveFileMap(_selectedSnapshotInfo, fileMapId);
         var resolvedFileSwaps = FileMapUtil.ResolveFileSwaps(_selectedSnapshotInfo, fileMapId);
 
+        if (_selectedSnapshot != null)
+            MaterialFixStore.Apply(SnapshotPaths.From(_selectedSnapshot.FullName), resolvedFileMap, resolvedFileSwaps);
         var gamePaths = resolvedFileMap.Keys.Concat(resolvedFileSwaps.Keys)
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var manipulations = FileMapUtil.ResolveManipulation(_selectedSnapshotInfo, fileMapId);

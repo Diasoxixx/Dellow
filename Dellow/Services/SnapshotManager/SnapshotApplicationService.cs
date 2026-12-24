@@ -1,5 +1,6 @@
 using ECommons.GameHelpers;
 using Dellow.Common;
+using Dellow.Services.MaterialFixes;
 using Penumbra.GameData.Structs;
 using CharacterBase = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.CharacterBase;
 using GameObject = FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject;
@@ -42,7 +43,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
             .ConfigureAwait(false);
         if (target == null)
         {
-            Notify.Error("Invalid character selected for snapshot loading.");
+            Notify.Error("Invalid character selected for look loading.");
             return false;
         }
 
@@ -58,7 +59,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
         }
         catch (Exception ex)
         {
-            Notify.Error($"Could not load snapshot: {ex.Message}");
+            Notify.Error($"Could not load look: {ex.Message}");
             PluginLog.Error($"Failed to build snapshot load plan for '{path}': {ex}");
             return false;
         }
@@ -77,7 +78,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
             _ => string.Empty
         };
         if (notifySuccess)
-            Notify.Success($"Loaded {loadedPart}snapshot '{snapshotName}' onto {target.Name}.");
+            Notify.Success($"Loaded {loadedPart}look '{snapshotName}' onto {target.Name}.");
 
         if (plan.OutfitMayNotFit)
             NotifyOutfitMayNotFit(target.Name);
@@ -333,6 +334,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
             resolvedFileMap = FileMapUtil.ResolveFileMap(snapshotInfo, mapIdToUse);
             resolvedFileSwaps = FileMapUtil.ResolveFileSwaps(snapshotInfo, mapIdToUse);
             resolvedManipulations = FileMapUtil.ResolveManipulation(snapshotInfo, mapIdToUse);
+            MaterialFixStore.Apply(paths, resolvedFileMap, resolvedFileSwaps);
         }
 
         var customizePlusAvailable = applyCustomize && isCustomizePlusAvailable;

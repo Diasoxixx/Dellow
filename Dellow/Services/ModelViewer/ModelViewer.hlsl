@@ -45,7 +45,11 @@ struct ColorRow
     float3 Sheen;
     // Not zero if the mask texture has the roughness.
     float MaskRoughness;
-    float3 Unused;
+    // Which picture of a shiny ball it reflects. Below zero, the amount colors what is reflected instead of adding to it.
+    float SphereIndex;
+    float SphereAmount;
+    // Above zero, the second row of a pair only shows where the surface is seen from the side.
+    float Anisotropy;
 };
 
 #define SURFACE_SKIN 1
@@ -57,6 +61,13 @@ struct ColorRow
 #define SURFACE_TATTOO 7
 #define SURFACE_STOCKINGS 8
 #define SURFACE_REFLECTION 9
+
+// What plain skin is multiplied with: the usual texture and the usual setting of its materials.
+#define SKIN_BRIGHTNESS 1.2
+
+// The materials of the character are up to twice as bright as their textures, so less of the light is spread
+// evenly than for gear alone. What is reflected like in a mirror stays.
+#define SPREAD_LIGHT 0.72
 
 #define HAS_NORMAL 1
 #define HAS_INDEX 2
@@ -72,6 +83,8 @@ struct ColorRow
 #define LEGACY_TATTOO_IN_RED 2048
 #define HAS_TILE_NORMALS 4096
 #define HAS_TILE_ORB 8192
+#define HAS_SPHERES 16384
+#define HAS_VERTEX_COLORS 32768
 
 cbuffer Material : register(b1)
 {
@@ -96,8 +109,22 @@ cbuffer Material : register(b1)
     // The last number of these two is how much they cover.
     float4 LipsColor;
     float4 FacePaintColor;
+    // Around the right and the left iris.
+    float2 LimbalRings;
+    float2 UnusedRings;
     float4 Glow;
     float4 EyeWhite;
+    // What the colors of the character are multiplied with.
+    float3 Tint;
+    float NormalScale;
+    // The pores of skin: the layer of the patterns, how strong, and how often they repeat.
+    float4 SkinTile;
+    // How much the edges glow, how much of that has the color of the surface, and how narrow it is.
+    float3 EdgeSheen;
+    float LipRoughness;
+    // Which ball an eye reflects, how much, and how deep the iris is.
+    float3 Eye;
+    float UnusedEye;
     ColorRow Rows[32];
 };
 
@@ -113,6 +140,7 @@ Texture2DArray TileOrb : register(t8);
 Texture2D<float> ShadowMap : register(t9);
 // How high above the floor the lowest part of the model is.
 Texture2D<float> HeightMap : register(t10);
+Texture2DArray Spheres : register(t16);
 SamplerState WrapSampler : register(s0);
 SamplerComparisonState ShadowSampler : register(s1);
 SamplerState HeightSampler : register(s2);
@@ -138,6 +166,7 @@ struct VertexInput
     uint4 Bones1 : BLENDINDICES1;
     float4 Amounts0 : BLENDWEIGHT0;
     float4 Amounts1 : BLENDWEIGHT1;
+    float4 Color : COLOR;
 };
 
 struct PixelInput
@@ -151,6 +180,7 @@ struct PixelInput
     float2 Uv : TEXCOORD0;
     float2 SecondUv : TEXCOORD1;
     float2 EyeSides : TEXCOORD2;
+    float4 Color : COLOR;
 };
 
 // Moves a point along with its bones. Without any, it stays where it is.
@@ -192,6 +222,7 @@ PixelInput VertexMain(VertexInput input)
     output.Uv = input.Uv;
     output.SecondUv = input.SecondUv;
     output.EyeSides = input.EyeSides;
+    output.Color = input.Color;
     return output;
 }
 
@@ -250,11 +281,24 @@ struct Shading
     float Gloss;
     // The direction from the roots of hair to its tips.
     float3 Strand;
+    // What a polished surface shows no matter where the light is, and what it does to the reflection of the room.
+    float3 Sphere;
+    float3 Reflection;
 };
 
 bool Has(uint flag)
 {
     return (Flags & flag) != 0;
+}
+
+bool IsSkin()
+{
+    return Surface == SURFACE_SKIN || Surface == SURFACE_FACE || Surface == SURFACE_FUR;
+}
+
+bool IsHair()
+{
+    return Surface == SURFACE_HAIR || Surface == SURFACE_FACE_HAIR;
 }
 
 ColorRow BlendRows(ColorRow a, ColorRow b, float amount)
@@ -271,21 +315,29 @@ ColorRow BlendRows(ColorRow a, ColorRow b, float amount)
     result.TileAlpha = a.TileAlpha;
     result.Sheen = lerp(a.Sheen, b.Sheen, amount);
     result.MaskRoughness = a.MaskRoughness;
-    result.Unused = 0.0;
+    result.SphereIndex = a.SphereIndex;
+    result.SphereAmount = lerp(a.SphereAmount, b.SphereAmount, amount);
+    result.Anisotropy = a.Anisotropy;
     return result;
 }
 
+// How much of the second row there is. Some fabrics show it only at their edges, which makes them change their color.
+float GetBlend(ColorRow first, float amount, float nv)
+{
+    return first.Anisotropy > 0.0 ? amount * (1.0 - pow(max(1.0 - nv, 0.0001), 1.0 / first.Anisotropy)) : amount;
+}
+
 // Red picks one of the 16 pairs of rows, and green blends between the two.
-ColorRow ReadPair(int2 pixel, int2 size)
+ColorRow ReadPair(int2 pixel, int2 size, float nv)
 {
     int2 wrapped = ((pixel % size) + size) % size;
     float2 index = IndexMap.Load(int3(wrapped, 0)).rg;
-    int pair = clamp((int)round(index.r * 15.0), 0, 15);
-    return BlendRows(Rows[pair * 2], Rows[pair * 2 + 1], 1.0 - index.g);
+    int pair = clamp((int)round(index.r * 15.0), 0, 15) * 2;
+    return BlendRows(Rows[pair], Rows[pair + 1], GetBlend(Rows[pair], 1.0 - index.g, nv));
 }
 
 // Neighbors in the index texture can be unrelated rows, so the colors have to be blended instead of the numbers.
-ColorRow ReadIndexedRow(float2 uv)
+ColorRow ReadIndexedRow(float2 uv, float nv)
 {
     uint width, height;
     IndexMap.GetDimensions(width, height);
@@ -294,8 +346,8 @@ ColorRow ReadIndexedRow(float2 uv)
     float2 corner = floor(position);
     float2 amount = position - corner;
     int2 pixel = int2(corner);
-    ColorRow top = BlendRows(ReadPair(pixel, size), ReadPair(pixel + int2(1, 0), size), amount.x);
-    ColorRow bottom = BlendRows(ReadPair(pixel + int2(0, 1), size), ReadPair(pixel + int2(1, 1), size), amount.x);
+    ColorRow top = BlendRows(ReadPair(pixel, size, nv), ReadPair(pixel + int2(1, 0), size, nv), amount.x);
+    ColorRow bottom = BlendRows(ReadPair(pixel + int2(0, 1), size, nv), ReadPair(pixel + int2(1, 1), size, nv), amount.x);
     return BlendRows(top, bottom, amount.y);
 }
 
@@ -349,29 +401,39 @@ float3 ApplyNormalMap(PixelInput input, float3 normal, float2 slope)
     return normalize(normalize(input.Rightward) * slope.x + normalize(input.Upward) * slope.y + normal * max(depth, 0.05));
 }
 
-// Adds the fabric pattern of a row to the normal, and returns how much light reaches the inside of it.
-float ApplyTile(ColorRow row, float amount, float2 uv, float2 uvDx, float2 uvDy, float3 position, inout float3 normal)
+// Adds a pattern to the normal, and returns how it changes the roughness, the color and the shine.
+float3 ApplyPattern(float2x2 turn, float layer, float alpha, float amount, float2 uv, float2 uvDx, float2 uvDy,
+    float3 position, inout float3 normal)
 {
-    float strength = saturate(row.TileAlpha) * amount;
-    float2x2 turn = float2x2(row.TileTransform.xy, row.TileTransform.zw);
-    float3 place = float3(mul(turn, uv), row.TileIndex);
+    float3 place = float3(mul(turn, uv), layer);
     float2 dx = mul(turn, uvDx);
     float2 dy = mul(turn, uvDy);
     if (Has(HAS_TILE_NORMALS))
     {
+        // Patterns that are too small to see are flat in the smaller pictures of the texture.
         float2 slope = TileNormals.SampleGrad(WrapSampler, place, dx, dy).rg * 2.0 - 1.0;
-        normal = ApplySlope(normal, position, dx, dy, slope * strength);
+        normal = ApplySlope(normal, position, dx, dy, slope * clamp(alpha, 0.0, 2.0) * amount);
     }
 
-    return Has(HAS_TILE_ORB) ? lerp(1.0, TileOrb.SampleGrad(WrapSampler, place, dx, dy).r, strength) : 1.0;
+    float3 neutral = float3(0.5, 1.0, 1.0);
+    return Has(HAS_TILE_ORB)
+        ? lerp(neutral, TileOrb.SampleGrad(WrapSampler, place, dx, dy).gba, saturate(alpha) * amount)
+        : neutral;
 }
 
-// The nearest pair of rows is enough for the pattern.
-float ApplyTiles(float2 uv, float legacyRow, float3 position, inout float3 normal)
+struct RowPick
 {
-    int first = clamp((int)round(legacyRow * 15.0), 0, 15);
-    int second = first;
-    float amount = 0.0;
+    int First;
+    int Second;
+    float Amount;
+};
+
+// The nearest rows are enough for patterns and pictures, which cannot be blended.
+RowPick PickRows(float2 uv, float legacyRow, float nv)
+{
+    RowPick pick;
+    pick.First = pick.Second = clamp((int)round(legacyRow * 15.0), 0, 15);
+    pick.Amount = 0.0;
     if (Has(HAS_INDEX_ROWS))
     {
         uint width, height;
@@ -379,15 +441,41 @@ float ApplyTiles(float2 uv, float legacyRow, float3 position, inout float3 norma
         int2 size = int2(width, height);
         int2 pixel = (((int2)floor(uv * float2(size)) % size) + size) % size;
         float2 index = IndexMap.Load(int3(pixel, 0)).rg;
-        first = clamp((int)round(index.r * 15.0), 0, 15) * 2;
-        second = first + 1;
-        amount = 1.0 - index.g;
+        pick.First = clamp((int)round(index.r * 15.0), 0, 15) * 2;
+        pick.Second = pick.First + 1;
+        pick.Amount = GetBlend(Rows[pick.First], 1.0 - index.g, nv);
     }
 
+    return pick;
+}
+
+float3 ApplyRowPattern(ColorRow row, float amount, float2 uv, float2 dx, float2 dy, float3 position, inout float3 normal)
+{
+    float2x2 turn = float2x2(row.TileTransform.xy, row.TileTransform.zw);
+    return ApplyPattern(turn, row.TileIndex, row.TileAlpha, amount, uv, dx, dy, position, normal);
+}
+
+float3 ApplyTiles(RowPick pick, float2 uv, float3 position, inout float3 normal)
+{
     float2 dx = ddx(uv);
     float2 dy = ddy(uv);
-    float light = ApplyTile(Rows[first], 1.0 - amount, uv, dx, dy, position, normal);
-    return light * ApplyTile(Rows[second], amount, uv, dx, dy, position, normal);
+    float3 first = ApplyRowPattern(Rows[pick.First], 1.0 - pick.Amount, uv, dx, dy, position, normal);
+    float3 second = ApplyRowPattern(Rows[pick.Second], pick.Amount, uv, dx, dy, position, normal);
+    return float3(first.x + second.x - 0.5, first.yz * second.yz);
+}
+
+// Moves the first number up or down by the second one, which changes nothing at one half. Zero and one stay as they are.
+float SoftLight(float value, float change)
+{
+    value = saturate(value);
+    return change <= 0.5
+        ? 2.0 * value * change + value * value * (1.0 - 2.0 * change)
+        : 2.0 * value * (1.0 - change) + sqrt(value) * (2.0 * change - 1.0);
+}
+
+float GetBrightness(float3 color)
+{
+    return dot(color, float3(0.299, 0.587, 0.114));
 }
 
 // How much a picture that lies on the face covers. It does not repeat outside of its borders.
@@ -409,11 +497,24 @@ Shading ReadMaterial(PixelInput input, bool isFront)
     result.Sheen = 0.0;
     result.Softness = 0.5;
     result.Gloss = 0.0;
+    result.Sphere = 0.0;
+    result.Reflection = 1.0;
 
     // Read all of them first, because the size of the picture to use is not known inside of branches.
     float4 normalMap = NormalMap.Sample(WrapSampler, input.Uv);
     float4 mask = MaskMap.Sample(WrapSampler, input.Uv);
-    float4 diffuse = DiffuseMap.Sample(WrapSampler, input.Uv);
+    float3 view = normalize(CameraPosition - input.WorldPosition);
+    // The iris is below the surface of the eye, so it seems to move behind it.
+    float2 insideUv = input.Uv;
+    if (Surface == SURFACE_EYE && Has(HAS_MASK))
+    {
+        float ahead = max(dot(view, normalize(input.Normal + 0.00001)), 0.35);
+        float2 aside = float2(dot(view, input.Rightward), -dot(view, input.Upward)) / ahead;
+        insideUv -= aside * Eye.z * mask.b;
+    }
+
+    float4 insideMask = MaskMap.Sample(WrapSampler, insideUv);
+    float4 diffuse = DiffuseMap.Sample(WrapSampler, insideUv);
     float4 specular = SpecularMap.Sample(WrapSampler, input.Uv);
     float2 paintUv = input.SecondUv;
     if (Has(MIRRORED_FACE_PAINT))
@@ -428,15 +529,27 @@ Shading ReadMaterial(PixelInput input, bool isFront)
     normal = normalize(normal);
     float3 plainNormal = normal;
     result.Strand = ReadStrand(normal, input.WorldPosition, ddx(input.Uv), ddy(input.Uv));
-    float3 mapped = ApplyNormalMap(input, normal, normalMap.rg * 2.0 - 1.0);
+    // Muscles only show on the parts of the skin that the model says.
+    float bump = IsSkin() ? lerp(1.0, NormalScale, input.Color.r) : NormalScale;
+    float3 mapped = ApplyNormalMap(input, normal, (normalMap.rg * 2.0 - 1.0) * bump);
     if (Has(HAS_NORMAL))
         normal = mapped;
-    float tileLight = 1.0;
-    if (Has(HAS_ROWS) && (Flags & (HAS_TILE_NORMALS | HAS_TILE_ORB)) != 0)
-        tileLight = ApplyTiles(input.Uv, Has(HAS_NORMAL) ? normalMap.a : 0.0, input.WorldPosition, normal);
+    float nv = abs(dot(normal, view));
+    // The roughness, the color and the shine.
+    float3 pattern = float3(0.5, 1.0, 1.0);
+    RowPick pick = PickRows(input.Uv, Has(HAS_NORMAL) ? normalMap.a : 0.0, nv);
+    if ((Flags & (HAS_TILE_NORMALS | HAS_TILE_ORB)) != 0)
+    {
+        if (Has(HAS_ROWS))
+            pattern = ApplyTiles(pick, input.Uv, input.WorldPosition, normal);
+        else if (IsSkin() && SkinTile.y > 0.0)
+            pattern = ApplyPattern(float2x2(SkinTile.z, 0.0, 0.0, SkinTile.w), round(SkinTile.x),
+                SkinTile.y * (Has(HAS_NORMAL) ? normalMap.b : 1.0) * input.Color.a, 1.0, input.Uv, ddx(input.Uv), ddy(input.Uv),
+                input.WorldPosition, normal);
+    }
+
     result.Normal = isFront ? normal : -normal;
     // Where the surface would be on a ball in front of the camera.
-    float3 view = normalize(CameraPosition - input.WorldPosition);
     float3 right = normalize(cross(Up, view) + float3(0.00001, 0.0, 0.0));
     float2 ball = float2(dot(result.Normal, right), -dot(result.Normal, cross(view, right))) * 0.49 + 0.5;
     float4 reflection = SpecularMap.Sample(WrapSampler, ball);
@@ -444,7 +557,7 @@ Shading ReadMaterial(PixelInput input, bool isFront)
     float3 flat = cross(ddx(input.WorldPosition), ddy(input.WorldPosition));
     flat *= sign(dot(flat, CameraPosition - input.WorldPosition));
     result.Surface = dot(plainNormal, flat) < 0.0 ? -plainNormal : plainNormal;
-    result.Occlusion = tileLight;
+    result.Occlusion = 1.0;
 
     // Textures have colors as they look on the screen, but light has to be added up in their squares.
     float3 diffuseColor = diffuse.rgb * diffuse.rgb;
@@ -454,10 +567,11 @@ Shading ReadMaterial(PixelInput input, bool isFront)
         float influence = Has(HAS_NORMAL) ? normalMap.b : 1.0;
         result.Albedo = plain * lerp(1.0, SkinColor, influence);
         result.Roughness = 0.5;
+        float lips = Surface == SURFACE_FACE && Has(HAS_NORMAL) ? normalMap.a * LipsColor.a : 0.0;
         if (Has(HAS_MASK))
         {
             result.Specular = mask.r;
-            result.Roughness = clamp(mask.g, 0.25, 1.0);
+            result.Roughness = mask.g;
             // The fur of Hrothgar has something else there.
             result.Softness = Surface == SURFACE_FUR ? 0.5 : mask.b;
         }
@@ -469,6 +583,11 @@ Shading ReadMaterial(PixelInput input, bool isFront)
             result.Albedo = lerp(result.Albedo, plain * fur, normalMap.a * (1.0 - normalMap.b));
         }
 
+        result.Specular *= pattern.z * input.Color.b;
+        // Lipstick is glossy.
+        result.Roughness = max(SoftLight(result.Roughness * lerp(1.0, LipRoughness, lips), pattern.x), 0.2);
+        result.Sheen = float3(EdgeSheen.x * input.Color.b, EdgeSheen.yz);
+
         // Only set for skin that has a place for this in the texture.
         if (Has(HAS_NORMAL))
             result.Emissive = Glow.rgb * normalMap.a;
@@ -476,12 +595,12 @@ Shading ReadMaterial(PixelInput input, bool isFront)
             result.Albedo = lerp(result.Albedo, FeaturesColor, tattoo);
         if (Surface == SURFACE_FACE)
         {
-            float lips = Has(HAS_NORMAL) ? normalMap.a * LipsColor.a : 0.0;
             result.Albedo = lerp(result.Albedo, LipsColor.rgb, lips);
             if (Has(HAS_FACE_PAINT))
                 result.Albedo = lerp(result.Albedo, FacePaintColor.rgb, paint * FacePaintColor.a);
         }
 
+        result.Albedo *= Tint * pattern.y;
         return result;
     }
 
@@ -499,14 +618,29 @@ Shading ReadMaterial(PixelInput input, bool isFront)
             result.Softness = mask.b;
         }
 
+        result.Albedo *= Tint;
+        result.Sheen = EdgeSheen;
         return result;
     }
 
     if (Surface == SURFACE_EYE)
     {
         float3 color = LeftEyeColor * input.EyeSides.x + RightEyeColor * input.EyeSides.y;
-        result.Albedo = (Has(HAS_DIFFUSE) ? diffuseColor : 0.8) * lerp(EyeWhite.rgb, color, Has(HAS_MASK) ? mask.b : 0.0);
-        result.Emissive = Has(HAS_MASK) ? Glow.rgb * mask.r : 0.0;
+        result.Albedo = (Has(HAS_DIFFUSE) ? diffuseColor : 0.8) * lerp(EyeWhite.rgb, color, Has(HAS_MASK) ? mask.b : 0.0)
+                        * Tint;
+        result.Emissive = Has(HAS_MASK) ? Glow.rgb * insideMask.r : 0.0;
+        // Au Ra have a bright ring at the border of the iris.
+        float ring = length(insideUv - floor(insideUv) - 0.5);
+        ring = smoothstep(0.138, 0.158, ring) * (1.0 - smoothstep(0.174, 0.194, ring))
+               * dot(LimbalRings.yx, saturate(input.EyeSides)) * (Has(HAS_MASK) ? mask.b : 0.0);
+        result.Albedo = lerp(result.Albedo, FeaturesColor * Tint, saturate(ring));
+        result.Emissive += FeaturesColor * saturate(ring) * 0.25;
+        if (Has(HAS_SPHERES) && Eye.y > 0.0)
+        {
+            float3 sphere = Spheres.SampleLevel(WrapSampler, float3(ball, round(Eye.x)), 0).rgb;
+            result.Sphere = sphere * sphere * saturate(Eye.y) * (Has(HAS_MASK) ? mask.g : 0.5);
+        }
+
         result.Roughness = 0.12;
         result.Gloss = Has(HAS_MASK) ? mask.g : 0.5;
         // Parts that do not reflect the room stay dark.
@@ -537,17 +671,36 @@ Shading ReadMaterial(PixelInput input, bool isFront)
     {
         ColorRow row;
         if (Has(HAS_INDEX_ROWS))
-            row = ReadIndexedRow(input.Uv);
+            row = ReadIndexedRow(input.Uv, nv);
         else
             row = ReadLegacyRow(Has(HAS_NORMAL) ? normalMap.a : 0.0);
-        result.Albedo = row.Diffuse;
-        result.Specular = row.Specular;
+        result.Albedo = row.Diffuse * pattern.y;
+        if (Has(HAS_VERTEX_COLORS))
+            result.Albedo *= input.Color.rgb * input.Color.rgb;
+        result.Specular = saturate(row.Specular) * pattern.z;
         result.Roughness = row.Roughness;
         result.Metalness = saturate(row.Metalness);
         result.Emissive = row.Emissive;
         result.Sheen = row.Sheen;
+        // One half in the table keeps what the texture has, zero is polished and one is dull.
         if (Has(HAS_MASK) && row.MaskRoughness > 0.0)
-            result.Roughness *= mask.g;
+        {
+            float change = row.Roughness * 2.0 - 1.0;
+            result.Roughness = saturate(mask.g + change * (change < 0.0 ? mask.g : 1.0 - mask.g));
+        }
+
+        result.Roughness = SoftLight(result.Roughness, pattern.x);
+        if (Has(HAS_SPHERES) && row.SphereAmount != 0.0)
+        {
+            float layer = Rows[pick.Amount > 0.5 ? pick.Second : pick.First].SphereIndex;
+            float3 sphere = Spheres.SampleLevel(WrapSampler, float3(ball, round(layer)), 0).rgb;
+            sphere *= sphere;
+            if (row.SphereAmount > 0.0)
+                result.Sphere = sphere * row.SphereAmount * 0.8;
+            else
+                result.Reflection = lerp(1.0, sphere, saturate(-row.SphereAmount));
+        }
+
         if (Has(HAS_DIFFUSE))
             result.Albedo *= diffuseColor;
     }
@@ -562,7 +715,7 @@ Shading ReadMaterial(PixelInput input, bool isFront)
     {
         // Here, this is how much of the skin below shows through. All of it is solid.
         float skin = result.Opacity * (1.0 - result.Metalness);
-        result.Albedo = lerp(result.Albedo, SkinColor * 0.8, Has(HAS_NORMAL) ? skin : 0.0);
+        result.Albedo = lerp(result.Albedo, SkinColor * SKIN_BRIGHTNESS, Has(HAS_NORMAL) ? skin : 0.0);
         result.Opacity = 1.0;
     }
 
@@ -570,59 +723,116 @@ Shading ReadMaterial(PixelInput input, bool isFront)
         result.Specular *= specular.rgb * specular.rgb;
     if (Has(HAS_MASK))
     {
-        result.Specular *= mask.r;
+        // The newer materials have the square root of it.
+        result.Specular *= Has(HAS_ROWS) && Has(HAS_INDEX_ROWS) ? mask.r * mask.r : mask.r;
         result.Occlusion *= mask.b;
     }
 
     return result;
 }
 
-bool IsSkin()
+// A bell curve with the area of one.
+float Bell(float value, float width)
 {
-    return Surface == SURFACE_SKIN || Surface == SURFACE_FACE || Surface == SURFACE_FUR;
+    return exp(-0.5 * value * value / (width * width)) / (2.50663 * width);
 }
 
-bool IsHair()
+float Mirror(float cosine)
 {
-    return Surface == SURFACE_HAIR || Surface == SURFACE_FACE_HAIR;
+    return 0.0465 + 0.9535 * pow(1.0 - saturate(cosine), 5.0);
 }
 
-// Strands shine in a band across them instead of in a spot.
-float3 AddStrandLight(Shading surface, float3 middle)
+// Each strand is a clear, colored cylinder. Light bounces off its surface, goes through it, or bounces inside of it, after the
+// model that Marschner described and the approximation that Karis presented for it.
+float3 AddStrandLight(Shading surface, float3 view, float3 light, float shadow)
 {
-    // The details of the normal map move the band a little, so that it does not look like a ring.
+    // The details of the normal map move the bands a little, so that they do not look like rings.
     float3 strand = normalize(surface.Strand + surface.Normal * 0.05);
-    float along = dot(strand, middle);
-    float across = sqrt(saturate(1.0 - along * along));
-    float narrow = pow(across, lerp(120.0, 20.0, surface.Roughness));
-    float wide = pow(across, 12.0);
-    float strength = surface.Specular.r * (1.0 - 0.6 * surface.Roughness);
-    return strength * (narrow * 0.3 * (0.25 + surface.Albedo) + wide * 0.35 * surface.Albedo);
+    float sinL = dot(strand, light);
+    float sinV = dot(strand, view);
+    float vl = dot(view, light);
+    float cosHalf = max(cos(0.5 * abs(asin(clamp(sinV, -1.0, 1.0)) - asin(clamp(sinL, -1.0, 1.0)))), 0.05);
+    float3 acrossL = light - sinL * strand;
+    float3 acrossV = view - sinV * strand;
+    float cosPhi = dot(acrossL, acrossV) * rsqrt(dot(acrossL, acrossL) * dot(acrossV, acrossV) + 0.0001);
+    float cosHalfPhi = sqrt(saturate(0.5 + 0.5 * cosPhi));
+    float width = max(surface.Roughness * surface.Roughness, 0.05);
+    float sum = sinL + sinV;
+    float3 color = clamp(surface.Albedo, 0.001, 1.0);
+
+    // The scales of hair tilt the bands: the white one toward the roots, the colored one toward the tips.
+    const float tilt = 0.035;
+    float3 result = Bell(sum - 2.0 * tilt, width * 1.414 * cosHalfPhi + 0.02) * 0.25 * cosHalfPhi
+                    * Mirror(sqrt(saturate(0.5 + 0.5 * vl)));
+    float3 inside = Bell(sum - 4.0 * tilt, width * 2.0) * exp(17.0 * cosPhi - 16.78)
+                    * pow(1.0 - Mirror(cosHalf * 0.5), 2.0) * Mirror(cosHalf * 0.5) * pow(color, 0.8 / cosHalf);
+    float3 through = Bell(sum + tilt, width * 0.5 + 0.05) * exp(-3.65 * cosPhi - 3.98)
+                     * pow(1.0 - Mirror(cosHalf), 2.0) * pow(color, 0.5 / cosHalf) * surface.Softness;
+    return (surface.Specular.r * (result + inside) + through) * 3.14159 * shadow;
 }
 
-// How much of the key light gets to a point, from zero to one.
+// How much of the key light gets to a point, from zero to one. The shadow is sharp next to what throws it and gets softer
+// farther away, like that of a lamp with a size.
 float ReadShadow(float3 position, float3 surface)
 {
-    const float softness = 0.006;
+    const float lampSize = 0.09;
+    const float sharpest = 0.004;
+    const float softest = 0.022;
+    const float search = 0.02;
+    const int searchCount = 12;
+    const int count = 24;
+    // In meters.
+    float width = 2.0 * ShadowRadius;
+    float texel = width / 2048.0;
+    float toLight = dot(surface, KeyLight);
+    // The far side is always in the shadow of the near one.
+    if (toLight < -0.3)
+        return 0.2;
+
+    float slant = sqrt(saturate(1.0 - toLight * toLight));
     // A small step out of the surface, so that it does not shade itself.
-    float texel = 2.0 * ShadowRadius / 2048.0;
-    float slant = sqrt(saturate(1.0 - pow(dot(surface, KeyLight), 2.0)));
-    float3 place = position + surface * (texel * 1.5 + softness * 0.7 * slant);
-    float4 projected = mul(float4(place, 1.0), ShadowProjection);
+    float4 projected = mul(float4(position + surface * (texel * 1.5 + 0.0015 * slant), 1.0), ShadowProjection);
     float2 uv = projected.xy * float2(0.5, -0.5) + 0.5;
-    float radius = max(softness / (2.0 * ShadowRadius), 1.5 / 2048.0);
-    float depth = projected.z - texel / (2.0 * ShadowRadius);
-    float light = 0.0;
-    [unroll]
-    for (int i = 0; i < 16; ++i)
+    float depth = projected.z - (texel + 0.0015 * slant) / width;
+    // The surface itself gets closer to the light on one side, so what is compared has to follow it. The rows of the
+    // projection say how the directions of the light lie in the model.
+    float3 lightRight = normalize(float3(ShadowProjection[0][0], ShadowProjection[1][0], ShadowProjection[2][0]));
+    float3 lightUp = normalize(float3(ShadowProjection[0][1], ShadowProjection[1][1], ShadowProjection[2][1]));
+    float2 slope = float2(dot(surface, lightRight), -dot(surface, lightUp)) / max(abs(toLight), 0.25) * (toLight < 0.0 ? -1.0 : 1.0);
+    slope = clamp(slope, -3.0, 3.0);
+
+    float blocked = 0.0;
+    float blockers = 0.0;
+    int i;
+    [loop]
+    for (i = 0; i < searchCount; ++i)
     {
         float angle = i * 2.39996;
-        float2 offset = float2(cos(angle), sin(angle)) * sqrt((i + 0.5) / 16.0);
-        light += ShadowMap.SampleCmpLevelZero(ShadowSampler, uv + offset * radius, depth);
+        float2 offset = float2(cos(angle), sin(angle)) * sqrt((i + 0.5) / searchCount) * (search / width);
+        float found = ShadowMap.SampleLevel(HeightSampler, uv + offset, 0);
+        float limit = depth + min(dot(offset, slope), 0.0) - 0.001 / width;
+        if (found < limit)
+        {
+            blocked += limit - found;
+            blockers += 1.0;
+        }
+    }
+
+    if (blockers == 0.0)
+        return 1.0;
+
+    float radius = clamp(blocked / blockers * width * lampSize, max(sharpest, texel * 1.5), softest) / width;
+    float light = 0.0;
+    [loop]
+    for (i = 0; i < count; ++i)
+    {
+        float angle = i * 2.39996;
+        float2 offset = float2(cos(angle), sin(angle)) * sqrt((i + 0.5) / count) * radius;
+        light += ShadowMap.SampleCmpLevelZero(ShadowSampler, uv + offset, depth + min(dot(offset, slope), 0.0));
     }
 
     // Never all of it, so that a face below a hat can still be seen.
-    return lerp(0.2, 1.0, light / 16.0);
+    return lerp(0.2, 1.0, light / count);
 }
 
 float3 AddLight(Shading surface, float3 view, float3 light, float3 color, float3 reflectance, float shadow)
@@ -638,9 +848,9 @@ float3 AddLight(Shading surface, float3 view, float3 light, float3 color, float3
     float distribution = alphaSquared / (3.14159 * spread * spread);
     float k = (surface.Roughness + 1.0) * (surface.Roughness + 1.0) / 8.0;
     float visibility = 0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k));
-    float3 fresnel = reflectance + (1.0 - reflectance) * pow(1.0 - vh, 5.0) * (1.0 - surface.Roughness);
-    float3 matte = surface.Albedo * (1.0 - surface.Metalness);
-    float3 shine = fresnel * min(distribution * visibility, 16.0) * nl * shadow;
+    float3 fresnel = reflectance + (1.0 - reflectance) * pow(1.0 - vh, 5.0);
+    float3 matte = surface.Albedo * (1.0 - surface.Metalness) * SPREAD_LIGHT;
+    float3 shine = saturate(surface.Specular) * fresnel * min(distribution * visibility, 16.0) * nl * shadow;
     if (IsSkin())
     {
         // Light goes a little way through skin, red the most. That makes the edges of shadows soft and warm.
@@ -653,9 +863,9 @@ float3 AddLight(Shading surface, float3 view, float3 light, float3 color, float3
 
     if (IsHair())
     {
-        // Light from behind comes through thin strands.
-        float behind = pow(saturate(dot(-view, light) * 0.5 + 0.5), 4.0) * (1.0 - nl);
-        shine = AddStrandLight(surface, middle) * nl * shadow + surface.Albedo * behind * surface.Softness * 0.6;
+        // The side away from the light gets some of it too, because strands are not a closed surface.
+        float around = saturate((dot(surface.Normal, light) + 0.3) / 1.3);
+        return color * (matte * lerp(nl, around, 0.5) * shadow + AddStrandLight(surface, view, light, shadow) * around);
     }
 
     return color * (matte * nl * shadow + shine);
@@ -688,7 +898,7 @@ float3 ReflectRoom(float3 reflectance, float roughness, float nv)
 }
 
 // Turns light into the color on the screen.
-float3 Finish(float3 color)
+float3 ToneMap(float3 color)
 {
     // Very bright colors move toward white slowly instead of all ending up the same.
     const float bright = 0.6;
@@ -697,29 +907,104 @@ float3 Finish(float3 color)
     return pow(saturate(color), 1.0 / 2.2);
 }
 
+// The light that ToneMap turns into a color.
+float3 UndoToneMap(float3 color)
+{
+    const float bright = 0.6;
+    float3 light = pow(saturate(color), 2.2);
+    float3 rest = min(max(light - bright, 0.0) / (1.0 - bright), 0.998);
+    return min(light, bright) - (1.0 - bright) * log(1.0 - rest);
+}
+
+// What the shaders write. With HDR, that is light, and Post.hlsl makes the picture from it.
+float3 Finish(float3 color)
+{
+#ifdef HDR
+    return min(max(color, 0.0), 60.0);
+#else
+    return ToneMap(color);
+#endif
+}
+
+// The same for something that has the colors of the screen already.
+float3 FinishScreenColor(float3 color)
+{
+#ifdef HDR
+    return UndoToneMap(color);
+#else
+    return color;
+#endif
+}
+
+// Black that covers as much as it would on the screen.
+float FinishDarkness(float opacity)
+{
+#ifdef HDR
+    return 1.0 - pow(saturate(1.0 - opacity), 2.2);
+#else
+    return opacity;
+#endif
+}
+
+// Light things cover more when light is mixed than when the colors of the screen are, and dark things less. Without this,
+// thin layers on eyes and the ends of dark hair would look different.
+float FinishOpacity(float3 light, float opacity)
+{
+#ifdef HDR
+    float3 color = ToneMap(light);
+    float bright = max(color.r, max(color.g, color.b));
+    return lerp(FinishDarkness(opacity), pow(saturate(opacity), 2.2), bright);
+#else
+    return opacity;
+#endif
+}
+
+// A direction in two numbers from zero to one, never both zero.
+float2 PackDirection(float3 direction)
+{
+    direction /= abs(direction.x) + abs(direction.y) + abs(direction.z);
+    float2 packed = direction.xy;
+    if (direction.z < 0.0)
+        packed = (1.0 - abs(packed.yx)) * (packed.xy >= 0.0 ? 1.0 : -1.0);
+    return clamp(packed * 0.5 + 0.5, 1.0 / 255.0, 1.0);
+}
+
+float3 UnpackDirection(float2 packed)
+{
+    packed = packed * 2.0 - 1.0;
+    float3 direction = float3(packed, 1.0 - abs(packed.x) - abs(packed.y));
+    float below = saturate(-direction.z);
+    direction.xy += direction.xy >= 0.0 ? -below : below;
+    return normalize(direction);
+}
+
 float4 Shade(Shading surface, float3 position)
 {
     surface.Roughness = clamp(surface.Roughness, 0.08, 1.0);
+    // Nothing gives back more light than it gets. Pale skin keeps its color this way.
+    surface.Albedo = max(surface.Albedo, 0.0) / max(1.0, max(surface.Albedo.r, max(surface.Albedo.g, surface.Albedo.b)));
     float3 view = normalize(CameraPosition - position);
     float nv = saturate(dot(surface.Normal, view));
-    float3 reflectance = lerp(0.04 * saturate(surface.Specular), surface.Albedo, surface.Metalness);
+    // Fabric and fine hair on skin catch light at the edges, in its color and partly in their own.
+    float edge = max(surface.Sheen.x, 0.0) * pow(max(1.0 - nv, 0.0001), max(surface.Sheen.z, 0.01));
+    surface.Albedo += edge * lerp(1.0, surface.Albedo / (GetBrightness(surface.Albedo) + 0.001), saturate(surface.Sheen.y))
+                      * (1.0 - surface.Metalness);
+    float3 reflectance = lerp(0.04, surface.Albedo, surface.Metalness);
     float shadow = ReadShadow(position, surface.Surface);
     // Where the key light does not get, a part of the room is usually hidden too.
     float occlusion = surface.Occlusion * lerp(0.78, 1.0, shadow);
 
-    float3 color = surface.Albedo * (1.0 - surface.Metalness) * ReadRoom(surface.Normal) * 0.5 * occlusion;
+    float3 color = surface.Albedo * (1.0 - surface.Metalness) * ReadRoom(surface.Normal) * 0.5 * SPREAD_LIGHT * occlusion;
     color += ReflectRoom(reflectance, surface.Roughness, nv) * ReadReflection(reflect(-view, surface.Normal), surface.Roughness)
-             * occlusion;
+             * saturate(surface.Specular) * surface.Reflection * occlusion;
+    // The picture of the ball is as bright as the light that gets there.
+    color += surface.Sphere * saturate(surface.Specular) * GetBrightness(ReadRoom(surface.Normal) + shadow * 0.5) * occlusion;
     surface.Albedo *= lerp(1.0, surface.Occlusion, 0.6);
     color += AddLight(surface, view, KeyLight, float3(1.0, 0.97, 0.93) * 1.05, reflectance, shadow);
     color += AddLight(surface, view, FillLight, float3(0.85, 0.92, 1.0) * 0.3, reflectance, 1.0);
     // A faint light from behind and above keeps dark clothes apart from the background.
     float rim = pow(1.0 - nv, 4.0) * saturate(dot(surface.Normal, Up) * 0.5 + 0.5);
-    color += (surface.Albedo + 0.06) * rim * 0.35 * occlusion;
-    // Fabric glows at its edges, in the color of the light and partly in its own.
-    float edge = saturate(surface.Sheen.x) * pow(1.0 - nv, clamp(surface.Sheen.z, 0.5, 20.0));
-    float brightest = max(max(surface.Albedo.r, max(surface.Albedo.g, surface.Albedo.b)), 0.01);
-    color += edge * lerp(1.0, surface.Albedo / brightest, saturate(surface.Sheen.y)) * ReadRoom(surface.Normal) * occlusion;
+    color += (surface.Albedo * SPREAD_LIGHT + 0.06) * rim * 0.35 * occlusion;
     if (Surface == SURFACE_EYE)
     {
         // The eye is wet, so it shows the window of the room as a small bright spot.
@@ -774,21 +1059,61 @@ float ReadFloorShadow(float2 offset)
 
 float4 FloorMain(FloorInput input) : SV_Target
 {
-    return float4(0.0, 0.0, 0.0, ReadFloorShadow(input.Offset));
+    return float4(0.0, 0.0, 0.0, FinishDarkness(ReadFloorShadow(input.Offset)));
 }
 
-float4 SolidMain(PixelInput input, bool isFront : SV_IsFrontFace) : SV_Target
+struct ModelOutput
+{
+    float4 Color : SV_Target0;
+    // For Post.hlsl: how much ambient occlusion shows, how much it glows, and the direction of the surface.
+    float4 Details : SV_Target1;
+};
+
+// Faces look dirty with it, and eyes and hair have their own shading.
+float GetOcclusionAmount()
+{
+    if (Surface == SURFACE_EYE || Surface == SURFACE_REFLECTION)
+        return 0.0;
+    if (Surface == SURFACE_FACE || Surface == SURFACE_FACE_HAIR || Surface == SURFACE_TATTOO)
+        return 0.2;
+    if (Surface == SURFACE_SKIN || Surface == SURFACE_FUR)
+        return 0.6;
+    return Surface == SURFACE_HAIR ? 0.5 : 1.0;
+}
+
+float GetGlow(Shading surface)
+{
+    // These have the light of the room in there.
+    if (Surface == SURFACE_REFLECTION)
+        return 0.0;
+
+    // Their patterns are fine lines, which more light around them would wash out.
+    if (Surface == SURFACE_EYE)
+        return 0.0;
+
+    float glow = max(surface.Emissive.r, max(surface.Emissive.g, surface.Emissive.b));
+    return saturate((glow - 0.05) * 2.0);
+}
+
+ModelOutput SolidMain(PixelInput input, bool isFront : SV_IsFrontFace)
 {
     Shading surface = ReadMaterial(input, isFront);
     clip(surface.Opacity - SolidOpacity);
-    return float4(Shade(surface, input.WorldPosition).rgb, 1.0);
+    ModelOutput output;
+    output.Color = float4(Shade(surface, input.WorldPosition).rgb, 1.0);
+    output.Details = float4(GetOcclusionAmount(), GetGlow(surface), PackDirection(surface.Surface));
+    return output;
 }
 
-float4 TransparentMain(PixelInput input, bool isFront : SV_IsFrontFace) : SV_Target
+ModelOutput TransparentMain(PixelInput input, bool isFront : SV_IsFrontFace)
 {
     Shading surface = ReadMaterial(input, isFront);
     // The solid pass has already drawn the rest.
     clip(SolidOpacity - surface.Opacity - 0.0001);
     clip(surface.Opacity - 0.01);
-    return Shade(surface, input.WorldPosition);
+    ModelOutput output;
+    output.Color = Shade(surface, input.WorldPosition);
+    output.Color.a = FinishOpacity(output.Color.rgb, output.Color.a);
+    output.Details = float4(GetOcclusionAmount(), GetGlow(surface), 0.0, output.Color.a);
+    return output;
 }
