@@ -10,6 +10,9 @@ public sealed class ViewerPose
     private readonly BoneTransform[] _posed;
     private readonly Matrix4x4[] _inverseRest;
     private readonly BoneTransform[] _rest;
+    // The bone that each bone of the model follows, as looking for a close one takes a while.
+    private readonly Dictionary<string, int> _closest = new(StringComparer.Ordinal);
+    private readonly bool[] _isBelow;
     private BodyShape? _shape;
     private bool _isCurrent;
 
@@ -19,6 +22,7 @@ public sealed class ViewerPose
         _local = skeleton.Bones.Select(bone => bone.Rest).ToArray();
         _posed = new BoneTransform[_local.Length];
         _rest = new BoneTransform[_local.Length];
+        _isBelow = new bool[_local.Length];
         Compose(_rest);
         _inverseRest = _rest.Select(rest => Matrix4x4.Invert(ToMatrix(rest), out var inverse) ? inverse : Matrix4x4.Identity)
             .ToArray();
@@ -157,8 +161,8 @@ public sealed class ViewerPose
             var number = Skeleton.Find(name);
             if (number < 0 && followed != null && followed.TryGetValue(name, out var other))
                 number = Skeleton.Find(other);
-            if (number < 0)
-                number = SkeletonBuilder.FindClosest(Skeleton, name);
+            if (number < 0 && !_closest.TryGetValue(name, out number))
+                _closest[name] = number = SkeletonBuilder.FindClosest(Skeleton, name);
             result[i] = number < 0 ? height : _inverseRest[number] * ToMatrix(_posed[number]) * height;
         }
 
@@ -215,15 +219,15 @@ public sealed class ViewerPose
         var rotation = change.TurnsChildren ? turned : old.Rotation;
         var scale = change.ScalesChildren ? change.ChildScale : Vector3.One;
         var back = Quaternion.Conjugate(old.Rotation);
-        var isBelow = new bool[_posed.Length];
-        isBelow[number] = true;
+        Array.Clear(_isBelow);
+        _isBelow[number] = true;
         for (var i = number + 1; i < _posed.Length; ++i)
         {
             var parent = Skeleton.Bones[i].Parent;
-            if (parent < 0 || !isBelow[parent])
+            if (parent < 0 || !_isBelow[parent])
                 continue;
 
-            isBelow[i] = true;
+            _isBelow[i] = true;
             var child = _posed[i];
             _posed[i] = new BoneTransform(
                 origin + Vector3.Transform(Vector3.Transform(child.Position - old.Position, back) * scale, rotation),

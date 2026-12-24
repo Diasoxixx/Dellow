@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798070883,
-    "Changelog": "The 3D viewer now shows the whole character of a snapshot: outfit, face, hair, tail and colors. Play animations and emotes, open pose files, and use the height, bust size and Customize+ profile of the snapshot.",
+    "Changelog": "Choose what is behind the character in the 3D viewer: colors, portrait backgrounds and loading screens of the game, your own picture, or a place such as the ones from the character creation. Characters now start with their standing animation, and eyes, hair, skin, stockings and fabric look closer to the game.",
     "DownloadCount": 67
   }
 ]

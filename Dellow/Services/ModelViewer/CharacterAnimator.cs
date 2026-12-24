@@ -44,6 +44,10 @@ public sealed class CharacterAnimator
 
     private ViewerPose? _pose;
     private Content? _appliedContent;
+    // What the time was set for, so that something new can start at another point than the beginning.
+    private Content? _timedContent;
+    private readonly Dictionary<string, Matrix4x4> _attached = new(StringComparer.Ordinal);
+    private float _time;
     private float _appliedTime;
     private bool _isPlaying;
     private bool _hasChanged = true;
@@ -54,12 +58,27 @@ public sealed class CharacterAnimator
         _race = reader.Race;
         var skeletons = reader.CreateSkeletons();
         _skeletonFiles = skeletons.Read();
-        _shape = BodyShape.FromLook(_files);
-        Animations = AnimationCatalog.Read(_files, _race);
+        // Damaged data for one of these is no reason to lose the others.
+        _shape = Try("The body shape", () => BodyShape.FromLook(_files)) ?? BodyShape.None;
+        Animations = Try("The animations", () => AnimationCatalog.Read(_files, _race)) ?? [];
         foreach (var (id, isOffHand) in reader.Weapons)
             foreach (var isDrawn in (bool[])[false, true])
-                if (skeletons.GetWeaponPlacement(id, isOffHand, isDrawn) is { } placement)
+                if (Try("The place of a weapon", () => skeletons.GetWeaponPlacement(id, isOffHand, isDrawn)) is { } placement)
                     _placements[(id, isOffHand, isDrawn)] = placement;
+    }
+
+    private T? Try<T>(string name, Func<T?> read) where T : class
+    {
+        try
+        {
+            return read();
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"[Viewer] {name} could not be read: {ex}");
+            Error = $"{name}: {ex.Message}";
+            return null;
+        }
     }
 
     /// <summary> Finds what the character can do. Slow, and uses the reader, so nothing else may do so at the same time. </summary>
@@ -79,7 +98,15 @@ public sealed class CharacterAnimator
     public float Duration
         => _content.Duration;
 
-    public float Time { get; set; }
+    public float Time
+    {
+        get => _time;
+        set
+        {
+            _time = value;
+            _timedContent = _content;
+        }
+    }
 
     public float Speed { get; set; } = 1f;
 
@@ -195,37 +222,37 @@ public sealed class CharacterAnimator
             return false;
 
         var content = _content;
-        if (content != _appliedContent)
-            Time = 0f;
-        else if (IsPlaying && content.Duration > 0f)
-            Time += deltaSeconds * Speed;
+        if (content != _appliedContent && content != _timedContent)
+            _time = 0f;
+        else if (content == _appliedContent && IsPlaying && content.Duration > 0f)
+            _time += deltaSeconds * Speed;
 
         var duration = content.Duration;
         if (duration <= 0f)
         {
-            Time = 0f;
+            _time = 0f;
         }
         else if (content.IsLoop)
         {
-            Time %= duration;
+            _time %= duration;
         }
-        else if (Time >= duration - EndGap)
+        else if (_time >= duration - EndGap)
         {
-            Time = duration - EndGap;
+            _time = duration - EndGap;
             _isPlaying = false;
         }
 
-        if (_pose != null && content == _appliedContent && Time == _appliedTime && !_hasChanged)
+        if (_pose != null && content == _appliedContent && _time == _appliedTime && !_hasChanged)
             return false;
 
         _pose ??= new ViewerPose(skeleton);
         _pose.Reset();
         _pose.ApplyShape(UsesBodyShape ? _shape : BodyShape.None);
         if (content.Clip is { } clip)
-            _pose.ApplyClip(clip, Time, content.KeepsOwnProportions);
+            _pose.ApplyClip(clip, _time, content.KeepsOwnProportions);
         if (content.File is { } file)
             _pose.ApplyFile(file, true);
-        (_appliedContent, _appliedTime, _hasChanged) = (content, Time, false);
+        (_appliedContent, _appliedTime, _hasChanged) = (content, _time, false);
         return true;
     }
 
@@ -235,14 +262,14 @@ public sealed class CharacterAnimator
         if (_pose is not { } pose)
             return [];
 
-        var attached = new Dictionary<string, Matrix4x4>();
+        _attached.Clear();
         foreach (var weapon in weapons)
             // Without a known place, they stay next to the character.
-            attached[weapon.Bone] = WeaponPlace != WeaponPlace.Beside
+            _attached[weapon.Bone] = WeaponPlace != WeaponPlace.Beside
                                     && _placements.TryGetValue((weapon.Id, weapon.IsOffHand, WeaponPlace == WeaponPlace.InHands),
                                         out var placement)
                 ? Matrix4x4.CreateTranslation(-weapon.Shift) * placement.Offset * pose.GetModelMatrix(placement.Bone)
                 : Matrix4x4.Identity;
-        return pose.GetSkinning(bones, attached);
+        return pose.GetSkinning(bones, _attached);
     }
 }

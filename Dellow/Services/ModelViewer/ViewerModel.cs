@@ -92,7 +92,9 @@ public enum ViewerSurface
     FaceHair = 5,
     Eye = 6,
     /// <summary> Moles and tattoos on their own layer. </summary>
-    Tattoo = 7
+    Tattoo = 7,
+    /// <summary> Thin fabric over skin, which are both one surface. </summary>
+    Stockings
 }
 
 /// <summary>
@@ -177,5 +179,9 @@ public struct ViewerColorRow
     public Vector4 TileTransform;
     /// <summary> How strong the pattern is, from zero to one. </summary>
     public float TileAlpha;
+    /// <summary> How much fabric glows at its edges, how much of that has its own color, and how narrow it is. </summary>
+    public Vector3 Sheen;
+    /// <summary> Whether the mask texture has the roughness, from zero to one. Older materials have something else there. </summary>
+    public float MaskRoughness;
     private readonly Vector3 _unused;
 }

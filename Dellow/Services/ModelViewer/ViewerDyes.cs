@@ -71,6 +71,10 @@ internal sealed class ViewerDyes(LookFiles files)
                     ? ColorTableRow.RoughnessFromShininess(Math.Max((float)row.Scalar3, 1f))
                     : (float)row.Roughness,
                 Metalness = isLegacy ? 0f : (float)row.Metalness,
+                Sheen = isLegacy
+                    ? Vector3.Zero
+                    : new Vector3((float)row.SheenRate, (float)row.SheenTintRate, (float)row.SheenAperture),
+                MaskRoughness = isLegacy ? 0f : 1f,
                 TileIndex = row.TileIndex,
                 TileAlpha = (float)row.TileAlpha,
                 TileTransform = new Vector4((float)row.TileTransform.UU, (float)row.TileTransform.UV,

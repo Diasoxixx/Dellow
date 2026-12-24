@@ -88,6 +88,8 @@ internal sealed partial class CharacterAppearance
                 return FindKey(HairTypeKey) == FaceHair ? ViewerSurface.FaceHair : ViewerSurface.Hair;
             case "iris.shpk":
                 return ViewerSurface.Eye;
+            case "characterstockings.shpk":
+                return ViewerSurface.Stockings;
             case "charactertattoo.shpk":
                 return ViewerSurface.Tattoo;
             default:
