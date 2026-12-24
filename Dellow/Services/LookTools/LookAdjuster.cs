@@ -1,0 +1,149 @@
+using Dellow.Services.ClippingFix;
+using Dellow.Services.ModelViewer;
+using Dellow.Services.OutfitLab;
+using Dellow.Services.SnapshotManager;
+using Penumbra.GameData.Files;
+
+namespace Dellow.Services.LookTools;
+
+/// <param name="FitsHair"> Whether hair is pressed down below the hat. </param>
+/// <param name="HeelHeight"> How far to lift the character, in meters, or null to leave it as it is. </param>
+public sealed record LookAdjustments(bool FitsHair, float? HeelHeight)
+{
+    public static readonly LookAdjustments None = new(false, null);
+}
+
+/// <param name="Look"> The changed look. </param>
+/// <param name="HairNote"> What happened to the hair, or null if nothing was asked for. </param>
+/// <param name="HeelNote"> Why the height could not be set, or null. </param>
+public sealed record AdjustedLook(OutfitLabLook Look, string? HairNote, string? HeelNote);
+
+/// <summary> Changes the models of a look in ways that do not need anything from another one. </summary>
+public static class LookAdjuster
+{
+    private const string TopHairAttribute = "atr_kam";
+    // Ears and horns come out of a hat on purpose.
+    private static readonly string[] KeptAttributes = ["atr_top", "atr_hrn", "atr_mim"];
+    // Hair that loses more than this below a hat was not made for one.
+    private const float LargestHiddenShare = 0.7f;
+    private const float SmallestCoverage = 0.02f;
+
+    /// <param name="open"> Creates a reader for a look. </param>
+    internal static async Task<AdjustedLook> ApplyAsync(OutfitLabLook look, LookAdjustments adjustments,
+        Func<SnapshotMixer.Look, Task<SnapshotModelReader>> open)
+    {
+        string? hairNote = null;
+        string? heelNote = null;
+        if (adjustments.HeelHeight is { } height)
+            (look, heelNote) = SetHeels(look, height, await open(look.Look).ConfigureAwait(false));
+        if (adjustments.FitsHair)
+            (look, hairNote) = await FitHairAsync(look, open).ConfigureAwait(false);
+        return new AdjustedLook(look, hairNote, heelNote);
+    }
+
+    private static (OutfitLabLook, string?) SetHeels(OutfitLabLook look, float height, SnapshotModelReader reader)
+    {
+        if (HeelHeight.Measure(reader) is not { } info)
+            return (look, "This look has no shoes.");
+
+        var model = reader.ReadOriginalModel(info.ModelPath).Model;
+        return HeelHeight.TryWrite(model, height)
+            ? (Replace(look, info.ModelPath, model), null)
+            : (look, "These shoes have no room for a height.");
+    }
+
+    private static async Task<(OutfitLabLook, string)> FitHairAsync(OutfitLabLook look, Func<SnapshotMixer.Look, Task<SnapshotModelReader>> open)
+    {
+        var reader = await open(look.Look).ConfigureAwait(false);
+        if (reader.HeadGear.Count == 0)
+            return (look, "This look has no hat.");
+        if (reader.HairPath is not { } path)
+            return (look, "The hair could not be found.");
+
+        var hats = reader.HeadGear.Select(piece => piece.ModelPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var model = reader.ReadOriginalModel(path).Model;
+        var shown = Read(reader);
+        var total = Enumerable.Range(model.Lods[0].MeshIndex, model.Lods[0].MeshCount).Sum(index => model.Meshes[index].IndexCount);
+        var wasBald = shown.Meshes.Where(IsHair).Sum(mesh => (long)mesh.Indices.Length) < total * (1f - LargestHiddenShare);
+        if (wasBald && ShowTopHair(model))
+        {
+            var changed = Replace(look, path, model);
+            var changedReader = await open(changed.Look).ConfigureAwait(false);
+            var changedModel = Read(changedReader);
+            if (changedModel.Meshes.Any(IsHair))
+                (look, reader, shown) = (changed, changedReader, changedModel);
+            else
+                wasBald = false;
+        }
+        else
+        {
+            wasBald = false;
+        }
+
+        if (!shown.Meshes.Any(IsHair))
+            return (look, "This hat hides all of the hair, so nothing comes through it.");
+        if (!shown.Meshes.Any(mesh => hats.Contains(mesh.ModelPath)))
+            return (look, "The hat is not shown on this character.");
+
+        var result = HatHairFitter.Fit(shown, hats, path, GetKeptPoints(model));
+        if (result == null || result.Coverage < SmallestCoverage && result.Before == 0f)
+            return (look, wasBald ? "The hair is back under the hat." : "Nothing comes through this piece.");
+        if (result.Moves.Count > 0)
+            look = GearReshaper.Apply(reader, result.Moves, look.Problems);
+
+        var part = string.Create(CultureInfo.InvariantCulture, $"{result.Before * 100f:0.#}%");
+        return (look, result.Before > 0f
+            ? $"{part} of the hair behind the hat came through it. Now it stays below.{(wasBald ? " The hair that was missing is back." : string.Empty)}"
+            : wasBald ? "The hair is back under the hat." : "No hair came through the hat.");
+
+        ViewerModel Read(SnapshotModelReader source)
+            => source.ReadCharacter(source.Parts.Where(part => part is ViewerPart.Head or ViewerPart.Hair).ToHashSet());
+
+        bool IsHair(ViewerMesh mesh)
+            => string.Equals(mesh.ModelPath, path, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary> Hats turn this part of the hair off. In some mods, that is all of it. </summary>
+    private static bool ShowTopHair(MdlFile model)
+    {
+        var index = Array.IndexOf(model.Attributes, TopHairAttribute);
+        if (index is < 0 or >= 32)
+            return false;
+
+        for (var i = 0; i < model.SubMeshes.Length; ++i)
+            model.SubMeshes[i].AttributeIndexMask &= ~(1u << index);
+        return true;
+    }
+
+    private static Dictionary<int, IReadOnlySet<int>> GetKeptPoints(MdlFile model)
+    {
+        var mask = 0u;
+        for (var i = 0; i < Math.Min(model.Attributes.Length, 32); ++i)
+            if (KeptAttributes.Contains(model.Attributes[i]))
+                mask |= 1u << i;
+
+        var result = new Dictionary<int, IReadOnlySet<int>>();
+        for (var i = 0; i < model.Meshes.Length && mask != 0; ++i)
+        {
+            var mesh = model.Meshes[i];
+            var points = new HashSet<int>();
+            foreach (var part in model.SubMeshes.Skip(mesh.SubMeshIndex).Take(mesh.SubMeshCount).Where(part => (part.AttributeIndexMask & mask) != 0))
+                for (var j = 0; j < part.IndexCount; ++j)
+                    points.Add(BitConverter.ToUInt16(model.RemainingData, (int)(model.IndexOffset[0] + (part.IndexOffset + j) * sizeof(ushort))));
+            if (points.Count > 0)
+                result[i] = points;
+        }
+
+        return result;
+    }
+
+    private static OutfitLabLook Replace(OutfitLabLook look, string path, MdlFile model)
+    {
+        var newFiles = look.NewFiles.Clone();
+        var files = new Dictionary<string, string>(look.Look.Files, StringComparer.OrdinalIgnoreCase);
+        var swaps = new Dictionary<string, string>(look.Look.Swaps, StringComparer.OrdinalIgnoreCase);
+        files[path] = newFiles.Add(model.Write(), files.GetValueOrDefault(path));
+        swaps.Remove(path);
+        return new OutfitLabLook(look.Look with { Files = files, Swaps = swaps, NewFiles = newFiles }, newFiles, look.Problems);
+    }
+}

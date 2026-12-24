@@ -1,0 +1,191 @@
+using Dellow.Services.LookTools;
+using Dellow.Services.ModelViewer;
+using Dellow.Services.OutfitLab;
+
+namespace Dellow.UI.Windows;
+
+/// <summary> Small repairs of the shown look: hair that comes through the hat, and shoes that sink into the floor. </summary>
+public sealed partial class ModelViewerWindow
+{
+    private const string AdjustSavePopupId = "Save adjusted look##ModelViewer";
+    private const float Centimeters = 100f;
+
+    // These belong to the shown snapshot, and go away with it.
+    private LookAdjustments _adjustments = LookAdjustments.None;
+    private AdjustedLook? _adjustmentNotes;
+    // While the slider moves, in centimeters.
+    private float _heelHeight;
+    private bool _isMeasuringHeels;
+    private string? _heelNote;
+    private SnapshotModelReader? _heelReader;
+
+    private void DrawAdjustments(Snapshot snapshot)
+    {
+        using var id = ImRaii.PushId("Adjust");
+        if (_heelReader != null && _adjustments.HeelHeight == null && _heelReader != _reader)
+            (_heelReader, _heelNote) = (null, null);
+
+        var problem = _isLoading || _isUpdatingParts || _labChanged ? "The look is still loading..."
+            : _reader == null ? "Choose a look first."
+            : null;
+        using (ImRaii.Disabled(problem != null || _isMeasuringHeels))
+        {
+            var fitsHair = _adjustments.FitsHair;
+            if (ImGui.Checkbox("Keep hair under the hat", ref fitsHair))
+                Adjust(_adjustments with { FitsHair = fitsHair });
+        }
+
+        Im.Tooltip.OnHover("Presses the hair down so that it does not come through the hat of this look. Also for modded hair that was never made for hats."u8);
+        if (_adjustments.FitsHair && _adjustmentNotes?.HairNote is { } hairNote)
+            DrawAdjustmentNote(hairNote);
+
+        using (ImRaii.Disabled(problem != null || _isMeasuringHeels))
+        {
+            var setsHeels = _adjustments.HeelHeight != null;
+            if (ImGui.Checkbox("Set the height of the shoes", ref setsHeels))
+            {
+                if (setsHeels)
+                    MeasureHeels(_reader!);
+                else
+                    Adjust(_adjustments with { HeelHeight = null });
+            }
+        }
+
+        Im.Tooltip.OnHover("Measures the soles and writes the height into the shoes, so that the feet do not sink into the floor.\n"u8
+                           + "In the game, the plugin Simple Heels reads it and lifts the character. The 3D viewer looks the same."u8);
+        if (_adjustments.HeelHeight is { } height)
+        {
+            ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
+            ImGui.SliderFloat("##Height", ref _heelHeight, -5f, 30f, "Lift by %.1f cm");
+            if (ImGui.IsItemDeactivatedAfterEdit() && MathF.Abs(_heelHeight - height * Centimeters) > 0.01f)
+                Adjust(_adjustments with { HeelHeight = _heelHeight / Centimeters });
+        }
+
+        if ((_adjustments.HeelHeight == null ? _heelNote : _adjustmentNotes?.HeelNote ?? _heelNote) is { } heelNote)
+            DrawAdjustmentNote(heelNote);
+        if (_adjustments == LookAdjustments.None)
+            return;
+
+        if (_labCharacter != null)
+        {
+            ImGui.TextDisabled("The outfit lab saves it like this.");
+            return;
+        }
+
+        problem ??= _labError != null ? "This does not work."
+            : _labLook == null ? "The look is still loading..."
+            : _isSavingLab ? "The look is being saved..."
+            : null;
+        if (_labError is { } error)
+            ImGui.TextWrapped(error);
+        if (AlbumUi.Button("Save", FontAwesomeIcon.Check,
+                problem ?? "Save it to this look as a new version. The old version stays in the list.",
+                kind: AlbumButton.Primary, disabled: problem != null))
+            SaveAdjusted(snapshot, ShownLabLook!);
+        ImGui.SameLine();
+        if (AlbumUi.Button("Save as new look...", null, problem ?? "Keep both looks in your album.", disabled: problem != null))
+        {
+            _labName = GetFreeLabName(snapshot.Name);
+            ImGui.OpenPopup(AdjustSavePopupId);
+        }
+
+        DrawSavePopup(AdjustSavePopupId, problem, ShownLabLook, "Hat and shoes");
+    }
+
+    private static void DrawAdjustmentNote(string text)
+    {
+        using var indent = ImRaii.PushIndent();
+        using var color = ImRaii.PushColor(ImGuiCol.Text, ImGui.GetColorU32(ImGuiCol.TextDisabled));
+        ImGui.TextWrapped(text);
+    }
+
+    private void Adjust(LookAdjustments adjustments)
+    {
+        _adjustments = adjustments;
+        _labChanged = true;
+    }
+
+    private static string Describe(HeelInfo info)
+    {
+        var place = string.Create(CultureInfo.InvariantCulture, $"{MathF.Abs(info.Measured) * Centimeters:0.0} cm {(info.Measured < 0f ? "above" : "below")}");
+        var saved = info.Saved is { } height
+            ? string.Create(CultureInfo.InvariantCulture, $"Before, the shoes said {height * Centimeters:0.0} cm.")
+            : "The shoes had no height.";
+        return $"The soles are {place} the floor. {saved}";
+    }
+
+    private void MeasureHeels(SnapshotModelReader reader)
+    {
+        _isMeasuringHeels = true;
+        _dellow.ExecuteBackgroundTask(() =>
+        {
+            HeelInfo? info = null;
+            string? note = null;
+            try
+            {
+                lock (reader)
+                    info = HeelHeight.Measure(reader);
+                note = info == null ? "This look has no shoes." : Describe(info);
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Error($"[Heels] The shoes could not be measured: {ex}");
+                note = $"The shoes could not be measured: {ex.Message}";
+            }
+
+            _dellow.QueueAction(() =>
+            {
+                _isMeasuringHeels = false;
+                if (_reader != reader)
+                    return;
+
+                (_heelReader, _heelNote) = (reader, note);
+                if (info == null)
+                    return;
+
+                _heelHeight = info.Measured * Centimeters;
+                Adjust(_adjustments with { HeelHeight = info.Measured });
+            });
+            return Task.CompletedTask;
+        });
+    }
+
+    private void SaveAdjusted(Snapshot snapshot, OutfitLabLook look)
+    {
+        var description = (_adjustments.FitsHair, _adjustments.HeelHeight != null) switch
+        {
+            (true, true) => "Hair under the hat, height of the shoes",
+            (true, false) => "Hair under the hat",
+            _ => "Height of the shoes"
+        };
+        _isSavingLab = true;
+        _dellow.ExecuteBackgroundTask(async () =>
+        {
+            var isSaved = false;
+            try
+            {
+                await LookVersionWriter.SaveAsync(_dellow.SnapshotFileService, look, description).ConfigureAwait(false);
+                isSaved = true;
+                Notify.Success($"Saved to '{snapshot.Name}'.");
+                _dellow.InvokeSnapshotsUpdated();
+            }
+            catch (Exception ex)
+            {
+                Notify.Error($"The look could not be saved.\n{ex.Message}");
+                PluginLog.Error($"[Viewer] Could not save '{snapshot.Name}': {ex}");
+            }
+
+            _dellow.QueueAction(() =>
+            {
+                _isSavingLab = false;
+                if (!isSaved || _snapshotPath != snapshot.FullName)
+                    return;
+
+                // The newest version has it all now.
+                _adjustments = LookAdjustments.None;
+                _chosenLook = null;
+                OpenSnapshot(snapshot.FullName);
+            });
+        });
+    }
+}

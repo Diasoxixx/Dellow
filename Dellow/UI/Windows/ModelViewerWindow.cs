@@ -1,5 +1,6 @@
 using Dalamud.Interface.Windowing;
 using Dellow.Features.Pmp.ChangedItems;
+using Dellow.Services.LookTools;
 using Dellow.Services.ModelViewer;
 using Dellow.Services.OutfitLab;
 using Dellow.Services.RaceConversion;
@@ -81,6 +82,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         _dellow = dellow;
         _mainWindow = mainWindow;
         _changedItemService = changedItemService;
+        _labComposer = new OutfitLabComposer(GameRaceData.FromGame, changedItemService);
         _labCatalog = new OutfitLabCatalog(changedItemService);
     }
 
@@ -168,6 +170,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         {
             _chosenLook = null;
             _looks = [];
+            _adjustments = LookAdjustments.None;
             OpenSnapshot(snapshot.FullName);
         }
 
@@ -182,6 +185,8 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     {
         DrawControls(snapshot);
         DrawClipping(snapshot);
+        if (_isClippingOpen)
+            DrawAdjustments(snapshot);
         UpdatePose();
         UpdateBackground();
         DrawStatus();
@@ -248,6 +253,8 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
                 continue;
 
             _chosenLook = _looks[i];
+            // The shoes can be others.
+            _adjustments = _adjustments with { HeelHeight = null };
             OpenSnapshot(snapshot.FullName);
         }
     }
@@ -611,6 +618,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         var look = _chosenLook;
         var labCharacter = _labCharacter;
         var choices = _labChoices.ToArray();
+        var adjustments = _adjustments;
         var bodies = CreateBodyLibrary(path);
         var skeletons = _dellow.CreateSkeletonLibrary();
         _labChanged = false;
@@ -620,15 +628,18 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
             try
             {
                 OutfitLabLook? labLook = null;
+                AdjustedLook? notes = null;
                 SnapshotModelReader reader;
-                if (labCharacter == null)
+                if (labCharacter == null && adjustments == LookAdjustments.None)
                     reader = await SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), _changedItemService, path, look, bodies)
                         .ConfigureAwait(false);
                 else
-                    (reader, labLook) = await OpenLabReaderAsync(path, look, choices, bodies, skeletons).ConfigureAwait(false);
+                    (reader, labLook, notes) = await OpenLabReaderAsync(path, look, labCharacter == null ? null : choices, adjustments, bodies,
+                        skeletons).ConfigureAwait(false);
                 Finish(version, () =>
                 {
                     _labLook = labLook;
+                    _adjustmentNotes = notes;
                     _labError = null;
                     _reader = reader;
                     _looks = reader.Looks;
@@ -755,7 +766,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         _error = null;
         _isLoading = true;
         // Whatever is loading now replaces the outfit that was being put together.
-        _labChanged |= _labCharacter != null && _labLook == null;
+        _labChanged |= (_labCharacter != null || _adjustments != LookAdjustments.None) && _labLook == null;
         return ++_version;
     }
 
@@ -803,6 +814,8 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         _isChoosingClipping = false;
         _unfixedSlots.Clear();
         _snapshotPath = null;
+        _adjustments = LookAdjustments.None;
+        _adjustmentNotes = null;
         _reader = null;
         _chosenLook = null;
         _looks = [];

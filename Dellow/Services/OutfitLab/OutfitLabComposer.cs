@@ -1,3 +1,6 @@
+using Dellow.Features.Pmp.ChangedItems;
+using Dellow.Services.LookTools;
+using Dellow.Services.ModelViewer;
 using System.Threading;
 using Dellow.Common;
 using Dellow.Services.RaceConversion;
@@ -33,7 +36,7 @@ public sealed class OutfitLabLook
 /// Puts pieces of many snapshots on one character, fitted to its race. The result only exists in memory until it is saved,
 /// and then is exactly what was shown before. Can be used from any thread.
 /// </summary>
-public sealed class OutfitLabComposer(Func<GameRaceData> createGameData)
+public sealed class OutfitLabComposer(Func<GameRaceData> createGameData, ISnapshotChangedItemService changedItemService)
 {
     private sealed record Step(string? SnapshotPath, RaceConversionParts Parts);
 
@@ -109,12 +112,18 @@ public sealed class OutfitLabComposer(Func<GameRaceData> createGameData)
 
     /// <summary> Takes everything from the same snapshot at once. The newest choice is last, since it is the likeliest to change. </summary>
     private static List<Step> GetSteps(IReadOnlyList<OutfitLabChoice> choices)
+        // What is painted on the skin depends on the body in the gear, so it comes after that.
+        => [.. Group(choices.Where(choice => !IsPaint(choice))), .. Group(choices.Where(IsPaint))];
+
+    private static bool IsPaint(OutfitLabChoice choice)
+        => (choice.Part & RaceConversionParts.Paint) != 0;
+
+    private static IEnumerable<Step> Group(IEnumerable<OutfitLabChoice> choices)
         => choices.Index()
             .GroupBy(item => item.Item.SnapshotPath, StringComparer.OrdinalIgnoreCase)
             .OrderBy(group => group.Max(item => item.Index))
             .Select(group => new Step(group.Key,
-                group.Aggregate(RaceConversionParts.None, (parts, item) => parts | item.Item.Part)))
-            .ToList();
+                group.Aggregate(RaceConversionParts.None, (parts, item) => parts | item.Item.Part)));
 
     private async Task<OutfitLabLook> ApplyAsync(OutfitLabLook previous, Step step, SkeletonLibrary? skeletons)
     {
@@ -134,6 +143,13 @@ public sealed class OutfitLabComposer(Func<GameRaceData> createGameData)
         var result = wearer;
         var parts = step.Parts;
         IReadOnlyList<string> problems = [];
+        if ((parts & RaceConversionParts.Paint) != 0)
+        {
+            (result, problems) = SkinPaint.PutOn(_game, await OpenAsync(source).ConfigureAwait(false),
+                await OpenAsync(result).ConfigureAwait(false), parts, newFiles);
+            parts &= ~RaceConversionParts.Paint;
+        }
+
         if (SnapshotRaceConverter.GetGenderRace(source.Design) == SnapshotRaceConverter.GetGenderRace(wearer.Design)
             && (parts & RaceConversionParts.Outfit) != 0)
         {
@@ -156,6 +172,9 @@ public sealed class OutfitLabComposer(Func<GameRaceData> createGameData)
             OtherPaths = [.. wearer.OtherPaths, source.Paths]
         }, newFiles, [.. previous.Problems, .. problems.Select(problem => $"{Path.GetFileName(step.SnapshotPath)}: {problem}")]);
     }
+
+    private Task<SnapshotModelReader> OpenAsync(Look look)
+        => SnapshotModelReader.OpenAsync(_game!, changedItemService, look, [], null);
 
     /// <summary> The same character without any outfit or mods for it. </summary>
     private static Look Undress(Look look)

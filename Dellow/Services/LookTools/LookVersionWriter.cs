@@ -1,0 +1,79 @@
+using Dellow.Common;
+using Dellow.Features.Mods;
+using Dellow.Services.OutfitLab;
+using Dellow.Services.SnapshotManager;
+using Penumbra.Meta.Manipulations;
+
+namespace Dellow.Services.LookTools;
+
+/// <summary> Saves a changed look as the newest version of its own snapshot. The older ones stay as they were. </summary>
+public static class LookVersionWriter
+{
+    /// <param name="look"> A look that is only made from the files of the snapshot and from new ones. </param>
+    public static async Task SaveAsync(ISnapshotFileService service, OutfitLabLook look, string description)
+    {
+        var source = look.Look;
+        if (source.OtherPaths.Count > 0)
+            throw new InvalidOperationException("The look has pieces of others, so it needs to be saved as a new one.");
+        if (!GlamourerDesignUtil.TryEncodeDesignJson(source.Design, out var design))
+            throw new InvalidDataException("The Glamourer look could not be saved.");
+
+        Directory.CreateDirectory(source.Paths.FilesDirectory);
+        foreach (var (path, hash) in source.Files)
+            if (look.NewFiles.TryGetValue(hash, out var content) && source.Paths.FindAnyExistingHashedFilePath(hash) == null)
+            {
+                var target = source.Paths.GetPreferredHashedFilePath(hash, path);
+                var temporary = AtomicFileUtil.CreateTemporaryOutputPath(target);
+                try
+                {
+                    await File.WriteAllBytesAsync(temporary, content).ConfigureAwait(false);
+                    AtomicFileUtil.Complete(temporary, target);
+                }
+                finally
+                {
+                    AtomicFileUtil.TryDelete(temporary);
+                }
+            }
+
+        await service.ChangeSnapshotAsync(source.Paths.RootPath, (info, glamourerHistory, _) =>
+        {
+            var now = DateTime.UtcNow;
+            var files = FileMapUtil.ResolveFileMap(info, info.CurrentFileMapId);
+            var swaps = FileMapUtil.ResolveFileSwaps(info, info.CurrentFileMapId);
+            FileMapUtil.CreateBaseMapIfMissing(info, files, swaps, now);
+            // Old versions without mod settings of their own use the ones of the look, which change now.
+            foreach (var entry in info.FileMaps)
+                entry.ManipulationString ??= info.ManipulationString;
+            foreach (var entry in glamourerHistory.Entries.Where(entry => string.IsNullOrEmpty(entry.FileMapId)))
+                entry.FileMapId = info.CurrentFileMapId;
+
+            var id = Guid.NewGuid().ToString("N");
+            info.FileMaps.Add(new FileMapEntry
+            {
+                Id = id,
+                BaseId = info.CurrentFileMapId,
+                Changes = FileMapUtil.CalculateChanges(files, source.Files, true),
+                FileSwapChanges = FileMapUtil.CalculateChanges(swaps, source.Swaps, true),
+                Timestamp = now.ToString("o", CultureInfo.InvariantCulture),
+                ManipulationString = source.Manipulations.Count == 0 ? string.Empty : PenumbraMetaCodec.CompressV1(source.Manipulations)
+            });
+            info.CurrentFileMapId = id;
+            info.FileReplacements = new Dictionary<string, string>(source.Files, StringComparer.OrdinalIgnoreCase);
+            info.FileSwaps = new Dictionary<string, string>(source.Swaps, StringComparer.OrdinalIgnoreCase);
+            info.ManipulationString = info.FileMaps[^1].ManipulationString!;
+            RememberMods(info, look.NewFiles.Originals);
+            glamourerHistory.Entries.Add(GlamourerHistoryEntry.Create(design, description, id,
+                source.CustomizePlus?.CustomizeData ?? string.Empty));
+        }).ConfigureAwait(false);
+    }
+
+    /// <summary> Changed files are still from the same mods. </summary>
+    private static void RememberMods(SnapshotInfo info, IReadOnlyDictionary<string, string> originals)
+    {
+        foreach (var mod in info.SourceMods)
+            foreach (var key in mod.Files.ToArray())
+                foreach (var (hash, original) in originals)
+                    if (string.Equals(SourceModUtil.GetHash(key), original, StringComparison.OrdinalIgnoreCase))
+                        mod.Files.Add(hash + key[original.Length..]);
+    }
+}

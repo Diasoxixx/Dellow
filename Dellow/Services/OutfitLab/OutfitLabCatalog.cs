@@ -1,3 +1,4 @@
+using Dellow.Services.LookTools;
 using Dellow.Features.Mods;
 using Dellow.Common;
 using Dellow.Features.Pmp;
@@ -70,6 +71,12 @@ public sealed class OutfitLabCatalog(ISnapshotChangedItemService changedItemServ
             foreach (var part in new[] { RaceConversionParts.Hair, RaceConversionParts.Tail })
                 if (pieces.TryGetValue(part, out var number) && mods.TryGetValue(part, out var mod))
                     pieces[part] = $"{mod} ({number})";
+            pieces[RaceConversionParts.Eyes] = mods.GetValueOrDefault(RaceConversionParts.Eyes) ?? "Their eyes";
+            pieces[RaceConversionParts.Makeup] = mods.GetValueOrDefault(RaceConversionParts.Makeup)
+                                                 ?? (SnapshotRaceConverter.ReadCustomize(customize, CustomizeIndex.FacePaint) is var paint and not 0
+                                                     ? $"Face paint {paint & 0x7F}"
+                                                     : "Their makeup");
+            pieces[RaceConversionParts.Tattoos] = mods.GetValueOrDefault(RaceConversionParts.Tattoos) ?? "Their skin";
             return new OutfitLabSource(path, Path.GetFileName(path), SnapshotRaceConverter.GetGenderRace(clan, female),
                 pieces, mods);
         }
@@ -88,7 +95,8 @@ public sealed class OutfitLabCatalog(ISnapshotChangedItemService changedItemServ
             return [];
 
         // The list of mods also has files of older looks.
-        var models = info.FileReplacements.Where(item => item.Key.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase))
+        var models = info.FileReplacements.Where(item => item.Key.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase)
+                                                         || SkinPaint.GetPart(item.Key) != RaceConversionParts.None)
             .Select(item => (Part: GetPart(item.Key, hairFolder), Key: SourceModUtil.GetKey(item.Value, item.Key)))
             .Where(item => item.Part != RaceConversionParts.None).ToArray();
         return models.SelectMany(model => info.SourceMods.Where(mod => mod.Files.Contains(model.Key))
@@ -99,6 +107,8 @@ public sealed class OutfitLabCatalog(ISnapshotChangedItemService changedItemServ
 
     private static RaceConversionParts GetPart(string model, string hairFolder)
     {
+        if (SkinPaint.GetPart(model) is var paint and not RaceConversionParts.None)
+            return paint;
         if (model.Contains("/obj/hair/", StringComparison.OrdinalIgnoreCase))
             return model.Contains(hairFolder, StringComparison.OrdinalIgnoreCase)
                 ? RaceConversionParts.Hair
