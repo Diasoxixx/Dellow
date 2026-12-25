@@ -222,7 +222,7 @@ public sealed partial class ModelViewerWindow
             return;
         }
 
-        var problem = GetUnsavedProblem(snapshot) ?? (_isSavingLab ? "The look is being saved..." : _isChoosingClipping ? "The gear is being changed..." : null);
+        var problem = GetUnsavedProblem(snapshot) ?? (_isSavingLab ? _isPreparingSpawn ? "The look is being prepared for GPose..." : "The look is being saved..." : _isChoosingClipping ? "The gear is being changed..." : null);
         ImGui.SameLine();
         if (UiHelpers.ButtonEx("Save as new look...", problem ?? "Keep the look with the fixed gear in your list.", default, problem != null))
         {
@@ -232,7 +232,7 @@ public sealed partial class ModelViewerWindow
 
         DrawSavePopup(ClippingSavePopupId, problem, fix.Look, "Clipping fixed");
         ImGui.SameLine();
-        problem = _isSavingLab ? "The look is being saved..." : _isChoosingClipping ? "The gear is being changed..." : GetSpawnProblem();
+        problem = _isSavingLab ? _isPreparingSpawn ? "The look is being prepared for GPose..." : "The look is being saved..." : _isChoosingClipping ? "The gear is being changed..." : GetSpawnProblem();
         if (UiHelpers.ButtonEx("Spawn in GPose", problem ?? "Spawn a new actor with Brio that wears the fixed gear, without saving it.",
                 default, problem != null))
             SpawnLab(fix.Look);

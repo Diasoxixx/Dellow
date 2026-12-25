@@ -26,7 +26,7 @@ public sealed partial class ModelViewerWindow
             (_heelReader, _heelNote) = (null, null);
 
         // What is changed while it is saved would be lost, as the saved look is opened after that.
-        var problem = _isSavingLab ? "The look is being saved..."
+        var problem = _isSavingLab ? _isPreparingSpawn ? "The look is being prepared for GPose..." : "The look is being saved..."
             : _isLoading || _isUpdatingParts || _labChanged ? "The look is still loading..."
             : _reader == null ? "Choose a look first."
             : null;

@@ -49,6 +49,8 @@ public sealed partial class ModelViewerWindow
     private bool _closesLabCombo;
     private string _labName = string.Empty;
     private bool _isSavingLab;
+    // Uses the same lock, but nothing is saved to the album.
+    private bool _isPreparingSpawn;
     private string? _labSpawnFolder;
 
     /// <param name="paused"> Set if the outfit was left for another page, to go on where it was. </param>
@@ -320,7 +322,7 @@ public sealed partial class ModelViewerWindow
         => _labChoices.Count == 0 ? "Pick at least one piece first."
             : _labError != null ? "The outfit could not be put together."
             : _labLook == null || _labChanged || _isLoading || _isUpdatingParts ? "The outfit is still being put together."
-            : _isSavingLab ? "The outfit is being saved..."
+            : _isSavingLab ? _isPreparingSpawn ? "The outfit is being prepared for GPose..." : "The outfit is being saved..."
             : _isChoosingClipping ? "The gear is being changed..."
             : null;
 
@@ -429,6 +431,7 @@ public sealed partial class ModelViewerWindow
     {
         var workingDirectory = _dellow.Configuration.WorkingDirectory;
         _isSavingLab = true;
+        _isPreparingSpawn = true;
         _dellow.ExecuteTrackedTask("Preparing the outfit", task =>
         {
             try
@@ -445,7 +448,7 @@ public sealed partial class ModelViewerWindow
             }
             finally
             {
-                _dellow.QueueAction(() => _isSavingLab = false);
+                _dellow.QueueAction(() => _isSavingLab = _isPreparingSpawn = false);
             }
 
             return Task.CompletedTask;
