@@ -9,14 +9,14 @@ internal static class MainWindowBottomBar
         if (AlbumUi.IconButton(FontAwesomeIcon.FolderOpen,
                 $"Choose the folder of your looks\nNow: {dellow.Configuration.WorkingDirectory}"))
             dellow.FileDialogManager.OpenFolderDialog(
-                "Where do you want to save your snaps?",
+                "Where do you want to save your looks?",
                 (status, path) =>
                 {
                     if (!status || string.IsNullOrEmpty(path) || !Directory.Exists(path))
                         return;
                     dellow.Configuration.WorkingDirectory = path;
                     dellow.Configuration.Save();
-                    Notify.Success("Working directory updated.");
+                    Notify.Success("The album now shows the looks of this folder.");
                     dellow.InvokeSnapshotsUpdated();
                 }
             );
@@ -25,14 +25,19 @@ internal static class MainWindowBottomBar
         const string revertText = "Take everything off";
         var spacing = ImGui.GetStyle().ItemSpacing.X;
         var revertX = ImGui.GetContentRegionMax().X - AlbumUi.GetButtonWidth(revertText, FontAwesomeIcon.Undo);
-        var textX = revertX - ImGui.CalcTextSize(wearingText).X - spacing;
+        // Long names must not cover the button on the left, or what is running.
+        var room = revertX - ImGui.GetCursorPosX() - spacing;
+        var shownText = AlbumUi.Shorten(wearingText, dellow.RunningTasks.Any(task => task.IsVisible) ? room / 2f : room);
+        var textX = revertX - ImGui.CalcTextSize(shownText).X - spacing;
         DrawRunningTasks(dellow, ImGui.GetWindowPos().X + textX - spacing);
 
         if (wearingText.Length > 0)
         {
             ImGui.SetCursorPosX(textX);
             ImGui.AlignTextToFramePadding();
-            ImGui.TextDisabled(wearingText);
+            ImGui.TextDisabled(shownText);
+            if (shownText != wearingText)
+                Im.Tooltip.OnHover(wearingText);
             ImGui.SameLine();
         }
 
