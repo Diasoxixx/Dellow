@@ -20,6 +20,7 @@ public static class LookVersionWriter
 
         await service.ChangeSnapshotAsync(source.Paths.RootPath, (info, glamourerHistory, _) =>
         {
+            ThrowIfDeleted(look, info, glamourerHistory);
             // Only written now, so that deleting a version cannot clean them up before the new one uses them.
             WriteNewFiles(look);
             var now = DateTime.UtcNow;
@@ -50,6 +51,25 @@ public static class LookVersionWriter
             glamourerHistory.Entries.Add(GlamourerHistoryEntry.Create(design, description, id,
                 source.CustomizePlus?.CustomizeData ?? string.Empty));
         }).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The version that is shown can be deleted together with its files before the changes are saved. A file that a version
+    /// still uses was missing before, which does not stop the saving.
+    /// </summary>
+    private static void ThrowIfDeleted(OutfitLabLook look, SnapshotInfo info, GlamourerHistory glamourerHistory)
+    {
+        var missing = look.Look.Files.Values.Where(hash => !look.NewFiles.ContainsKey(hash)
+            && look.Look.Paths.FindAnyExistingHashedFilePath(hash) == null).ToArray();
+        if (missing.Length == 0)
+            return;
+
+        var used = glamourerHistory.Entries
+            .SelectMany(entry => FileMapUtil.ResolveFileMap(info, entry.FileMapId ?? info.CurrentFileMapId).Values)
+            .Concat(FileMapUtil.ResolveFileMap(info, info.CurrentFileMapId).Values)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (!missing.All(used.Contains))
+            throw new InvalidOperationException("Some of its files were deleted with a version. Open the look again, then save.");
     }
 
     private static void WriteNewFiles(OutfitLabLook look)
