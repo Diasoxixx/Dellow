@@ -9,6 +9,7 @@ public partial class MainWindow
     {
         DrawMixPopup();
 
+        var buttonSize = new Vector2(120f * ImGuiHelpers.GlobalScale, 0f);
         if (_historyEntryToDelete != null)
         {
             ImGui.OpenPopup("Delete History Entry");
@@ -89,7 +90,7 @@ public partial class MainWindow
                     Im.Text("This cannot be undone.");
                 }
                 ImGui.Separator();
-                if (Im.Button("Delete Entry", new Vector2(120, 0)))
+                if (Im.Button("Delete Entry", buttonSize))
                 {
                     var entryToDelete = _historyEntryToDelete;
                     var snapshotPath = _selectedSnapshot?.FullName;
@@ -112,7 +113,7 @@ public partial class MainWindow
                 }
 
                 ImGui.SameLine();
-                if (Im.Button("Cancel", new Vector2(120, 0)))
+                if (Im.Button("Cancel", buttonSize))
                 {
                     _historyEntryToDelete = null;
                     ImGui.CloseCurrentPopup();
@@ -133,7 +134,7 @@ public partial class MainWindow
                     $"Move the look '{_selectedSnapshot?.Name}' to the recycle bin?\nYou can restore it for {SnapshotRecycleBin.RetentionDays} days in Settings > Storage.\nIt keeps using disk space until then."
                 );
                 ImGui.Separator();
-                if (Im.Button("Move to Recycle Bin", new Vector2(180, 0)))
+                if (Im.Button("Move to Recycle Bin", buttonSize with { X = 180f * ImGuiHelpers.GlobalScale }))
                 {
                     if (_selectedSnapshot != null)
                         MoveToRecycleBin(_selectedSnapshot);
@@ -141,7 +142,7 @@ public partial class MainWindow
                 }
 
                 ImGui.SameLine();
-                if (Im.Button("Cancel", new Vector2(120, 0))) ImGui.CloseCurrentPopup();
+                if (Im.Button("Cancel", buttonSize)) ImGui.CloseCurrentPopup();
             }
         }
 
@@ -181,7 +182,7 @@ public partial class MainWindow
                 using (var d = ImRaii.Disabled(isInvalidName))
                 {
                     if (
-                        Im.Button("Save", new Vector2(120, 0))
+                        Im.Button("Save", buttonSize)
                         || (enterPressed && !isInvalidName)
                     )
                     {
@@ -191,7 +192,7 @@ public partial class MainWindow
                 }
 
                 ImGui.SameLine();
-                if (Im.Button("Cancel", new Vector2(120, 0))) ImGui.CloseCurrentPopup();
+                if (Im.Button("Cancel", buttonSize)) ImGui.CloseCurrentPopup();
             }
         }
     }
