@@ -56,7 +56,9 @@ public partial class MainWindow
         else if (_raceKnownResult != _lastRaceConversion)
         {
             FindLastRaceResult();
-            _raceName = GetFreeRaceName();
+            // Another name was typed while the conversion was running, maybe even for another look.
+            if (string.Equals(_raceName.Trim(), Path.GetFileName(_lastRaceConversion?.ResultPath), StringComparison.OrdinalIgnoreCase))
+                _raceName = GetFreeRaceName();
         }
 
         if (ReferenceEquals(_raceHistory, _glamourerHistory) || _glamourerHistory.Entries.Count == 0)
@@ -448,9 +450,13 @@ public partial class MainWindow
     private string GetFreeRaceName()
     {
         var name = $"{_selectedSnapshot?.Name} converted";
-        for (var i = 2; IsSnapshotNameTaken(name); ++i)
+        for (var i = 2; IsTaken(name); ++i)
             name = $"{_selectedSnapshot?.Name} converted {i}";
         return name;
+
+        // A look that was just made is not in the list yet.
+        bool IsTaken(string value)
+            => IsSnapshotNameTaken(value) || Directory.Exists(Path.Combine(_dellow.Configuration.WorkingDirectory, value));
     }
 
     private string? GetRaceProblem(Snapshot? source)
