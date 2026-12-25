@@ -244,7 +244,11 @@ public sealed partial class ConfigWindow
 
         using var table = ImRaii.Table("DellowRecycleBin", 3,
             ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.BordersOuter,
-            ImGui.GetContentRegionAvail());
+            // Still shows a few looks in a small window, where the page scrolls.
+            ImGui.GetContentRegionAvail() with
+            {
+                Y = Math.Max(ImGui.GetContentRegionAvail().Y, ImGui.GetFrameHeightWithSpacing() * Math.Min(entries.Count, 5))
+            });
         if (!table)
             return;
 
@@ -259,7 +263,7 @@ public sealed partial class ConfigWindow
             ImGui.TableNextColumn();
             ImGui.AlignTextToFramePadding();
             Im.Text(entry.Name);
-            Im.Tooltip.OnHover($"Deleted on {entry.DeletedUtc.ToLocalTime():g}");
+            Im.Tooltip.OnHover($"{entry.Name}\nDeleted on {entry.DeletedUtc.ToLocalTime():g}");
 
             ImGui.TableNextColumn();
             ImGui.AlignTextToFramePadding();

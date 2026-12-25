@@ -21,7 +21,8 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
     {
         SizeConstraints = new WindowSizeConstraints
         {
-            MinimumSize = new Vector2(480, 280) * ImGuiHelpers.GlobalScale,
+            // Dalamud makes it larger with the scale.
+            MinimumSize = new Vector2(480, 280),
             MaximumSize = new Vector2(float.MaxValue, float.MaxValue)
         };
 
@@ -47,26 +48,34 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
         using (var tab = Im.TabBar.BeginItem("General"u8))
         {
             if (tab)
-                DrawGeneralTab();
+                DrawPage(DrawGeneralTab);
         }
 
         using (var tab = Im.TabBar.BeginItem("Capture"u8))
         {
             if (tab)
-                DrawCaptureTab();
+                DrawPage(DrawCaptureTab);
         }
 
         using (var tab = Im.TabBar.BeginItem("Storage"u8))
         {
             if (tab)
-                DrawStorageTab();
+                DrawPage(DrawStorageTab);
         }
 
         using (var tab = Im.TabBar.BeginItem("Integrations"u8))
         {
             if (tab)
-                DrawIntegrationsTab();
+                DrawPage(DrawIntegrationsTab);
         }
+    }
+
+    /// <summary> The tabs stay in place while the rest scrolls in a small window. </summary>
+    private static void DrawPage(Action draw)
+    {
+        using var child = ImRaii.Child("Page", ImGui.GetContentRegionAvail(), false);
+        if (child)
+            draw();
     }
 
     private void DrawGeneralTab()
