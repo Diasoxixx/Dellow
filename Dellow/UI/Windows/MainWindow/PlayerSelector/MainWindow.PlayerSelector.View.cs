@@ -1,0 +1,90 @@
+using ECommons.GameHelpers;
+
+namespace Dellow.UI.Windows;
+
+public partial class MainWindow
+{
+    private bool _isReadingPerson;
+    // Only has lists of files, and is removed again.
+    private string? _unsavedLookFolder;
+
+    /// <summary> Shows the selected person in 3D without saving them. </summary>
+    private void DrawViewPersonButton()
+    {
+        var problem = GetViewPersonProblem();
+        var topLeft = ImGui.GetCursorScreenPos();
+        var size = new Vector2(ImGui.GetContentRegionAvail().X, ImGui.GetFrameHeight());
+        if (AlbumUi.Button("See in 3D##Person", _isReadingPerson ? null : FontAwesomeIcon.Cube,
+                problem ?? "Shows how they look right now, without saving anything to your album.", size, disabled: problem != null)
+            && TryGetSelectedActor(out var actor))
+            ViewPerson(actor);
+        if (_isReadingPerson)
+            UiHelpers.DrawLoadingCircle(topLeft + new Vector2(size.Y - ImGui.GetTextLineHeight()) / 2f, ImGui.GetTextLineHeight(), null);
+    }
+
+    private string? GetViewPersonProblem()
+        => _isReadingPerson ? "The look is being read..."
+            : !TryGetSelectedActor(out _) ? "Choose who to look at first."
+            : PluginUtil.IsInGpose() ? "This does not work in GPose. Leave it first."
+            : !_isActorSnapshottable ? GetSnapshotButtonState().Tooltip
+            : null;
+
+    private void ViewPerson(ICharacter actor)
+    {
+        var name = GetActorDisplayName(actor);
+        var isLocalPlayer = Player.Object?.Address == actor.Address;
+        var folder = Path.Combine(Path.GetTempPath(), "Dellow", "Unsaved", Guid.NewGuid().ToString("N"));
+        _isReadingPerson = true;
+        _dellow.ExecuteBackgroundTask(async () =>
+        {
+            string? path = null;
+            try
+            {
+                path = await _snapshotFileService.ReadUnsavedLookAsync(actor, isLocalPlayer, folder).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Error($"Could not read the look of '{name}': {ex}");
+                Notify.Error($"Could not show {name} in 3D.\n{ex.Message}");
+            }
+
+            _dellow.QueueAction(() =>
+            {
+                _isReadingPerson = false;
+                var oldFolder = _unsavedLookFolder;
+                _unsavedLookFolder = path == null ? oldFolder : folder;
+                if (path == null)
+                {
+                    DeleteUnsavedLook(folder);
+                    return;
+                }
+
+                _dellow.ModelViewerWindow.Show(path);
+                DeleteUnsavedLook(oldFolder);
+            });
+        });
+    }
+
+    internal void ForgetUnsavedLook()
+    {
+        DeleteUnsavedLook(_unsavedLookFolder);
+        _unsavedLookFolder = null;
+    }
+
+    private static void DeleteUnsavedLook(string? folder)
+    {
+        if (folder == null || !Directory.Exists(folder))
+            return;
+
+        try
+        {
+            foreach (var path in Directory.EnumerateDirectories(folder))
+                UnsavedLookFiles.Remove(path);
+            Directory.Delete(folder, true);
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"Could not remove '{folder}': {ex.Message}");
+        }
+    }
+}

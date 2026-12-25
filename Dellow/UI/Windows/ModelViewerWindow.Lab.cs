@@ -91,9 +91,10 @@ public sealed partial class ModelViewerWindow
     private void DrawLabButton(Snapshot snapshot)
     {
         var isOpen = _labCharacter != null;
+        var problem = GetUnsavedProblem(snapshot);
         if (UiHelpers.ButtonEx(isOpen ? "Close outfit lab" : "Outfit lab", isOpen
                 ? "Go back to the look. An outfit that you did not save is lost."
-                : "Build a new look on this character from pieces of all your looks.", default))
+                : problem ?? "Build a new look on this character from pieces of all your looks.", default, problem != null))
         {
             if (isOpen)
                 CloseLab();

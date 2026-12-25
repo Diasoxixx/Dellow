@@ -7,7 +7,7 @@ using System.Threading;
 
 namespace Dellow.Services.SnapshotManager;
 
-public class SnapshotFileService : ISnapshotFileService
+public partial class SnapshotFileService : ISnapshotFileService
 {
     // Reading the mod files takes up the first part of the progress of a save, and copying them the rest.
     private const float ReadProgressShare = 0.6f;

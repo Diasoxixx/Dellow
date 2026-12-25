@@ -76,7 +76,7 @@ public partial class MainWindow
         var rows = GetVisibleActorRows();
 
         var saveHeight = 42f * ImGuiHelpers.GlobalScale;
-        var buttonHeight = ImGui.GetFrameHeightWithSpacing() + saveHeight + ImGui.GetStyle().ItemSpacing.Y;
+        var buttonHeight = ImGui.GetFrameHeightWithSpacing() * 2f + saveHeight + ImGui.GetStyle().ItemSpacing.Y;
         var listHeight = ImGui.GetContentRegionAvail().Y - buttonHeight;
 
         using (
@@ -100,6 +100,7 @@ public partial class MainWindow
         }
 
         DrawSaveButton(new Vector2(ImGui.GetContentRegionAvail().X, saveHeight));
+        DrawViewPersonButton();
         DrawLockButton();
     }
 

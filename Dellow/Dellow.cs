@@ -200,6 +200,7 @@ public sealed partial class Dellow : IDalamudPlugin
         Svc.Commands.RemoveHandler(ShortCommandName);
         ModelViewerWindow.Dispose();
         MainWindow.Dispose();
+        MainWindow.ForgetUnsavedLook();
         DellowTheme.Dispose();
         ConfigWindow.Dispose();
         GPoseService.Dispose();

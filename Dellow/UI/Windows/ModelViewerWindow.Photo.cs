@@ -47,7 +47,7 @@ public sealed partial class ModelViewerWindow
         try
         {
             var picture = DrawPhoto();
-            _photo = new NewPhoto(picture, look, look?.Name ?? $"{_labCharacter?.Name} outfit");
+            _photo = new NewPhoto(picture, look == null || UnsavedLookFiles.Contains(look.FullName) ? null : look, look?.Name ?? $"{_labCharacter?.Name} outfit");
             ImGui.OpenPopup(PhotoPopupId);
         }
         catch (Exception ex)

@@ -30,6 +30,8 @@ public static class SnapshotBlobUtil
     public static string? FindAnyExistingBlobPath(string filesDirectory, string hash)
     {
         var blobId = RequireBlobId(hash);
+        if (UnsavedLookFiles.Find(filesDirectory, blobId) is { } unsavedPath)
+            return unsavedPath;
         if (!Directory.Exists(filesDirectory))
             return null;
 

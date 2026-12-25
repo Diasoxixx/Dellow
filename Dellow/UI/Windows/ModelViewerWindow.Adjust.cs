@@ -72,10 +72,10 @@ public sealed partial class ModelViewerWindow
             return;
         }
 
-        problem ??= _labError != null ? "This does not work."
+        problem ??= GetUnsavedProblem(snapshot) ?? (_labError != null ? "This does not work."
             : _labLook == null ? "The look is still loading..."
             : _isSavingLab ? "The look is being saved..."
-            : null;
+            : null);
         if (_labError is { } error)
             ImGui.TextWrapped(error);
         if (AlbumUi.Button("Save", FontAwesomeIcon.Check,
