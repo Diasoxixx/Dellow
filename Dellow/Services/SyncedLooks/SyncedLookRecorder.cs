@@ -141,28 +141,18 @@ internal sealed class SyncedLookRecorder : IDisposable
             return;
         }
 
-        AddFiles(look, _finder.Find(look, false));
+        look.AddFiles(_finder.Find(look, false));
         var fileCount = look.Files.Values.Distinct(StringComparer.OrdinalIgnoreCase).Count();
         if (look.Places.Count < fileCount)
         {
             var worn = await Svc.Framework.RunOnFrameworkThread(() => GetWornFiles(entityId)).ConfigureAwait(false);
-            AddFiles(look, SyncedSubstitutes.Find(look, worn, watch.LastLook));
+            look.AddFiles(SyncedSubstitutes.Find(look, worn, watch.LastLook));
         }
 
         var entry = _store.Save(look);
         watch.SetSaved(look, entry.Folder, content, look.Places.Count == fileCount,
             look.Files.All(file => !SyncedLook.IsWorn(file.Key) || look.Places.ContainsKey(file.Value)), now);
         PluginLog.Debug($"Remembered a look of {entry.FullName}: {look.Places.Count} of {fileCount} files are there.");
-    }
-
-    private static void AddFiles(SyncedLook look, Dictionary<string, SyncedFile> files)
-    {
-        foreach (var (hash, file) in files)
-        {
-            look.Places[hash] = file.Path;
-            if (!string.Equals(file.Hash, hash, StringComparison.OrdinalIgnoreCase))
-                look.Substitutes[hash] = file.Hash;
-        }
     }
 
     /// <summary> What the sync plugin put on someone. Empty if they left. </summary>

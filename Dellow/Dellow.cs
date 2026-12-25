@@ -92,7 +92,8 @@ public sealed partial class Dellow : IDalamudPlugin
         GroupSceneService = new GroupSceneService(Configuration, SnapshotApplicationService, actorSpreader,
             IpcManager, ActorService);
         SyncedLooks = new SyncedLookStore(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "SyncedLooks"));
-        SyncedFiles = new SyncedFileFinder(() => Configuration.SyncFolders.ToArray(), IpcManager.GetMareFileCachePath);
+        SyncedFiles = new SyncedFileFinder(() => Configuration.SyncFolders.ToArray(), IpcManager.GetMareFileCachePath,
+            IpcManager.GetMareCompressedCopy);
         ExecuteBackgroundTask(() =>
         {
             SyncedLooks.Load();
