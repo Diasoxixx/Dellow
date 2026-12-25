@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Text.RegularExpressions;
 using Dellow.Services.ModelViewer;
 using Dellow.Services.RaceConversion;
@@ -165,21 +166,34 @@ internal static partial class SkinPaint
             }
 
             var isPainted = false;
+            Exception? failure = null;
             var targets = _wearer.GetSkinMaterials();
             foreach (var (kind, target) in targets)
             {
                 if (_source.FindBodyMaterial(kind) is not { } source || !IsSkin(_source, source) || !IsSkin(_wearer, target))
                     continue;
 
-                // The bumps are the ones of the character, such as scales. The same race has the same ones.
-                if (_source.Race == _wearer.Race && SnapshotRaceConverter.GetClan(_from.Design).Clan == SnapshotRaceConverter.GetClan(_to.Design).Clan)
-                    CopyMaterial(source, target);
-                else
-                    CopyColorTextures(source, target, false);
+                try
+                {
+                    // The bumps are the ones of the character, such as scales. The same race has the same ones.
+                    if (_source.Race == _wearer.Race && SnapshotRaceConverter.GetClan(_from.Design).Clan == SnapshotRaceConverter.GetClan(_to.Design).Clan)
+                        CopyMaterial(source, target);
+                    else
+                        CopyColorTextures(source, target, false);
+                }
+                catch (Exception ex)
+                {
+                    // The other kinds of skin can still get them.
+                    failure = ex;
+                    continue;
+                }
+
                 // Only a body mod can have another one for the same path.
                 isPainted |= kind != "a" || !targets.Keys.Any(other => other != "a");
             }
 
+            if (failure != null)
+                ExceptionDispatchInfo.Throw(failure);
             if (!isPainted)
                 _problems.Add("The tattoos are for another kind of body mod, so they do not fit.");
         }
