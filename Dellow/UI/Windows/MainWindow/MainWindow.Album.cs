@@ -34,11 +34,14 @@ public partial class MainWindow
             return;
         }
 
-        var looks = _snapshotList.Where(IsShownInAlbum).ToArray();
+        var filter = _albumFilter.Trim();
+        var looks = _snapshotList.Where(item => IsShownInAlbum(item, filter)).ToArray();
         if (looks.Length == 0)
         {
-            AlbumUi.DrawMessage(_albumFilter.Length > 0
-                ? "No look has this name."
+            AlbumUi.DrawMessage(filter.Length > 0
+                ? _showsOnlyFavorites
+                    ? "None of your favorites has this name. Press the heart above to search all looks."
+                    : "No look has this name."
                 : "You have no favorites yet. Press the heart of a look to add it here.");
             return;
         }
@@ -98,9 +101,9 @@ public partial class MainWindow
         ImGui.Spacing();
     }
 
-    private bool IsShownInAlbum(IFileSystemData<Snapshot> item)
+    private bool IsShownInAlbum(IFileSystemData<Snapshot> item, string filter)
         => (!_showsOnlyFavorites || IsFavorite(item.Value.Name))
-           && item.Value.Name.Contains(_albumFilter, StringComparison.OrdinalIgnoreCase);
+           && item.Value.Name.Contains(filter, StringComparison.OrdinalIgnoreCase);
 
     private bool IsFavorite(string name)
         => _dellow.Configuration.FavoriteSnapshots.Contains(name);

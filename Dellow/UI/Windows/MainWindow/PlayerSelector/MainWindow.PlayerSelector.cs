@@ -11,7 +11,7 @@ public partial class MainWindow
         ImGui.SetNextItemWidth(width);
         if (Im.Input.Text("##playerFilter", ref _playerFilter, "Search people..."))
         {
-            _playerFilterLower = _playerFilter.ToLowerInvariant();
+            _playerFilterLower = _playerFilter.Trim().ToLowerInvariant();
             _actorFilterDirty = true;
         }
     }
@@ -94,6 +94,10 @@ public partial class MainWindow
                     using var clipper = new Im.ListClipper(rows.Count, lineHeight);
                     foreach (var i in clipper)
                         DrawSelectable(rows[i]);
+                }
+                else if (_useFilteredActorRows)
+                {
+                    AlbumUi.DrawMessage("Nobody here has this name.");
                 }
             }
         }
