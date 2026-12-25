@@ -1,5 +1,6 @@
 using System.Threading;
 using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
 using Dellow.Services.ModelViewer;
 
 namespace Dellow.Services.ClippingFix;
@@ -295,6 +296,9 @@ public sealed class ClippingFixer
         // How far the corners are from the middle, so that large triangles are found too.
         var sizes = middles.Select((middle, i) => Enumerable.Range(0, 3).Max(j => Vector3.Distance(middle, _positions[cloth[i * 3 + j]])))
             .ToArray();
+        // Triangles are in every cell that they reach into, and this is the first one.
+        var firstCells = middles.Select((_, i) => GetCell(Vector3.Min(_positions[cloth[i * 3]],
+            Vector3.Min(_positions[cloth[i * 3 + 1]], _positions[cloth[i * 3 + 2]])), Slide)).ToArray();
         // Small parts are not there to cover the skin. They only move along with the gear that they are on.
         var cells = CreateCells(cloth, _positions,
             triangle => _scene.Piece[cloth[triangle * 3]] is var piece && !_scene.IsSmall[piece] && !_wrapped.Contains(piece));
@@ -307,11 +311,21 @@ public sealed class ClippingFixer
             if (normal == Vector3.Zero)
                 return;
 
-            var triangles = new HashSet<int>();
+            (int Triangle, float Height)? cover = null;
+            var last = (int.MinValue, 0, 0);
             for (var height = -RestDepth; height <= Reach; height += Slide / 2f)
-                if (cells.TryGetValue(GetCell(position + normal * height, Slide), out var list))
-                    triangles.UnionWith(list);
-            if (FindCover(position, normal, triangles.ToArray(), RestDepth) is { } hit && _shapes[0].IsVisible(position, normal))
+            {
+                var cell = GetCell(position + normal * height, Slide);
+                if (cell == last)
+                    continue;
+
+                last = cell;
+                if (cells.TryGetValue(cell, out var list) && FindCover(position, normal, CollectionsMarshal.AsSpan(list), RestDepth) is { } found
+                    && (cover == null || found.Height > cover.Value.Height))
+                    cover = found;
+            }
+
+            if (cover is { } hit && _shapes[0].IsVisible(position, normal))
                 hits[i] = (hit.Triangle, hit.Height, position + normal * hit.Height);
         });
 
@@ -342,12 +356,23 @@ public sealed class ClippingFixer
             var center = (new Vector3(cell.X, cell.Y, cell.Z) + new Vector3(0.5f)) * CellSize;
             var minimum = GetCell(center - new Vector3(Slide), Slide);
             var maximum = GetCell(center + new Vector3(Slide), Slide);
-            var result = new HashSet<int>();
+            var result = new List<int>();
             for (var x = minimum.X; x <= maximum.X; ++x)
                 for (var y = minimum.Y; y <= maximum.Y; ++y)
                     for (var z = minimum.Z; z <= maximum.Z; ++z)
-                        if (cells.TryGetValue((x, y, z), out var list))
-                            result.UnionWith(list.Where(i => Vector3.Distance(middles[i], center) < Slide + sizes[i]));
+                    {
+                        if (!cells.TryGetValue((x, y, z), out var list))
+                            continue;
+
+                        foreach (var i in list)
+                        {
+                            // Only once for each triangle.
+                            var first = firstCells[i];
+                            if (x == Math.Max(minimum.X, first.X) && y == Math.Max(minimum.Y, first.Y) && z == Math.Max(minimum.Z, first.Z)
+                                && Vector3.Distance(middles[i], center) < Slide + sizes[i])
+                                result.Add(i);
+                        }
+                    }
             return result.ToArray();
         }
     }
@@ -390,7 +415,7 @@ public sealed class ClippingFixer
     }
 
     /// <summary> The outermost gear above a place on the skin or, if there is none, the gear just below it. </summary>
-    private (int Triangle, float Height)? FindCover(Vector3 position, Vector3 normal, int[] triangles, float depth,
+    private (int Triangle, float Height)? FindCover(Vector3 position, Vector3 normal, ReadOnlySpan<int> triangles, float depth,
         Vector3[]? positions = null)
     {
         positions ??= _positions;
@@ -414,12 +439,12 @@ public sealed class ClippingFixer
         var (ab, ac) = (b - a, c - a);
         var p = Vector3.Cross(normal, ac);
         var determinant = Vector3.Dot(ab, p);
-        if (determinant * determinant < SmallestAlignment * SmallestAlignment * Vector3.Cross(ab, ac).LengthSquared() || determinant == 0f)
-            return null;
-
         var toStart = position - a;
         var u = Vector3.Dot(toStart, p) / determinant;
+        // Most triangles are somewhere else, so this comes first.
         if (u is < 0f or > 1f)
+            return null;
+        if (determinant * determinant < SmallestAlignment * SmallestAlignment * Vector3.Cross(ab, ac).LengthSquared() || determinant == 0f)
             return null;
 
         var q = Vector3.Cross(toStart, ab);
@@ -658,10 +683,17 @@ public sealed class ClippingFixer
         {
             var side = Vector3.Normalize(Vector3.Cross(normal, MathF.Abs(normal.Y) < 0.8f ? Vector3.UnitY : Vector3.UnitX));
             var other = Vector3.Cross(normal, side);
+            Vector3[] directions = [normal, normal + side, normal - side, normal + other, normal - other];
             var hidden = 0;
-            foreach (var direction in (Vector3[])[normal, normal + side, normal - side, normal + other, normal - other])
-                if (IsBlocked(position, Vector3.Normalize(direction)) && ++hidden > LargestHiddenViews)
+            for (var i = 0; i < directions.Length; ++i)
+            {
+                // The rest cannot change it anymore.
+                if (hidden + directions.Length - i <= LargestHiddenViews)
+                    return true;
+                if (IsBlocked(position, Vector3.Normalize(directions[i])) && ++hidden > LargestHiddenViews)
                     return false;
+            }
+
             return true;
         }
 
