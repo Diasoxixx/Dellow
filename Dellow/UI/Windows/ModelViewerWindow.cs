@@ -345,6 +345,9 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
                 _hiddenParts.Add(part);
             _partsChanged = true;
         }
+
+        if (_labCharacter != null)
+            ImGui.TextDisabled("Only for the picture. To save the look without a piece,\npick \"Nothing\" for it.");
     }
 
     private void SetHiddenParts(IEnumerable<ViewerPart> parts)
