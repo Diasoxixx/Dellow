@@ -425,7 +425,11 @@ public sealed partial class ModelViewerWindow
     private void DrawMixViewButtons()
     {
         var spacing = ImGui.GetStyle().ItemSpacing.X;
-        var width = new Vector2((ImGui.GetContentRegionAvail().X - spacing * 4f) / 5f, 0f);
+        var width = new Vector2((ImGui.GetContentRegionAvail().X - spacing * 5f) / 6f, 0f);
+        if (AlbumUi.Button("Parts", FontAwesomeIcon.Tshirt, "Take clothes off or put them back on in the picture", width, disabled: _reader == null))
+            ImGui.OpenPopup(PartsPopupId);
+        DrawPartsPopup();
+        ImGui.SameLine();
         if (AlbumUi.Button("Body", FontAwesomeIcon.Male, "Show the whole body", width, disabled: _bounds == null) && _bounds is { } bounds)
             Focus(bounds);
         ImGui.SameLine();

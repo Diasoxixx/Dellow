@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798157722,
-    "Changelog": "New: look cards make a picture of a look with its photo, gear, dyes, mods and creators, to post or send (button Card in the album). The 3D page can keep hair under the hat, also modded hair that was never made for hats, and set the height of shoes so that the feet do not sink into the floor (needs Simple Heels in the game). The Mix page can take only the eyes, makeup or tattoos of another look.",
+    "Changelog": "New: the button Parts on the Mix page takes clothes off or puts them back on in the picture, like on the 3D page.",
     "DownloadCount": 95
   }
 ]
