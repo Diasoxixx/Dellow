@@ -119,7 +119,7 @@ public sealed partial class SnapshotModelReader
         return result;
     }
 
-    /// <summary> The materials with the skin of the body in everything that is worn, by the kind of body. </summary>
+    /// <summary> The materials with the skin of the body in everything that is worn and below it, by the kind of body. </summary>
     internal IReadOnlyDictionary<string, string> GetSkinMaterials()
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -133,7 +133,10 @@ public sealed partial class SnapshotModelReader
                     Add(match.Groups["suffix"].Value);
         }
 
-        // The body that is there without gear.
+        // The body that is there without gear, which can be a modded one.
+        foreach (var path in _files.Look.Files.Keys.Concat(_files.Look.Swaps.Keys))
+            if (SkinMaterialNameRegex().Match(Path.GetFileName(path)) is { Success: true } match)
+                Add(match.Groups["suffix"].Value);
         Add("a");
         return result;
 
