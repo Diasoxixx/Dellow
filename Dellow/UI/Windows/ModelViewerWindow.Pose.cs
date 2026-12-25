@@ -390,12 +390,6 @@ public sealed partial class ModelViewerWindow
 
     private void OpenAnimator(SnapshotModelReader reader)
     {
-        if (_isAnimatorOld && _reader == reader)
-        {
-            ReplaceAnimator(reader);
-            return;
-        }
-
         if (_animator != null || _isOpeningAnimator || _reader != reader)
             return;
 
@@ -476,6 +470,7 @@ public sealed partial class ModelViewerWindow
 
                 _needsPose = false;
                 _renderer.SetPose([]);
+                SetShownBones([]);
                 _posedFace = _face;
             }
             else
@@ -493,6 +488,7 @@ public sealed partial class ModelViewerWindow
 
                 var skinning = animator.GetSkinning(_bones, _weapons);
                 _renderer.SetPose(skinning);
+                SetShownBones(skinning);
                 _posedFace = MoveFace(skinning);
             }
 

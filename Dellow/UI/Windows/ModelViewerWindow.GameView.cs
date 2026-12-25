@@ -11,6 +11,9 @@ public sealed partial class ModelViewerWindow
     private GameViewCamera _gameCamera;
     // Whether the last picture was one of the game.
     private bool _showsGamePicture;
+    // The game makes a new character for another outfit. It is not ready while it changes, and does not hold its pose.
+    private long? _gamePictureHeldSince;
+    private const long LongestHold = 10_000;
     // What is in the window: from the renderer, or put together with the picture of the game.
     private nint _shownPicture;
 
@@ -71,6 +74,7 @@ public sealed partial class ModelViewerWindow
     private string? GetOwnGraphicsReason()
         => !_showsCharacter ? "Single pieces are shown with Dellow graphics."
             : ShownClippingFix != null ? "Fixed gear is shown with Dellow graphics."
+            : IsPlacingStamp ? "Pictures are placed with Dellow graphics."
             : !CanGamePlayAnimation() ? "This animation only works with Dellow graphics."
             : null;
 
@@ -156,6 +160,24 @@ public sealed partial class ModelViewerWindow
         return GameView.HasPicture;
     }
 
+    /// <summary>
+    /// Whether to keep the last picture of the game until it has the next outfit. Otherwise the character would jump between
+    /// both graphics, which are never at the same point of a movement.
+    /// </summary>
+    private bool HoldsGamePicture(bool showedGame)
+    {
+        var now = Environment.TickCount64;
+        if (_showsGamePicture || !IsLoadingGameView || _shownPicture == 0 || (!showedGame && _gamePictureHeldSince == null))
+        {
+            _gamePictureHeldSince = null;
+            return false;
+        }
+
+        _gamePictureHeldSince ??= now;
+        // Stays there after that time, so that it does not start again.
+        return now - _gamePictureHeldSince < LongestHold;
+    }
+
     /// <summary> The same animation, pose and weapons as the ones that were chosen for the model. </summary>
     private void UpdateGameMotion()
     {
@@ -226,6 +248,7 @@ public sealed partial class ModelViewerWindow
     {
         _gameView?.Release();
         _showsGamePicture = false;
+        _gamePictureHeldSince = null;
     }
 
     /// <summary> Also frees the graphics card. </summary>

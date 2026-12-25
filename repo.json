@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798159914,
-    "Changelog": "New: the button See in 3D under People nearby shows how someone looks right now, without saving them to your album.",
+    "Changelog": "New: put your own picture on the skin as a tattoo on the 3D page, then move, turn and resize it. Fixed: characters no longer twist while a new outfit loads in Mix.",
     "DownloadCount": 98
   }
 ]

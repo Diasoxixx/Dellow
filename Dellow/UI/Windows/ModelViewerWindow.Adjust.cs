@@ -63,6 +63,8 @@ public sealed partial class ModelViewerWindow
 
         if ((_adjustments.HeelHeight == null ? _heelNote : _adjustmentNotes?.HeelNote ?? _heelNote) is { } heelNote)
             DrawAdjustmentNote(heelNote);
+        DrawHeading("Tattoo");
+        DrawStamps(problem);
         if (_adjustments == LookAdjustments.None)
             return;
 
@@ -89,7 +91,7 @@ public sealed partial class ModelViewerWindow
             ImGui.OpenPopup(AdjustSavePopupId);
         }
 
-        DrawSavePopup(AdjustSavePopupId, problem, ShownLabLook, "Hat and shoes");
+        DrawSavePopup(AdjustSavePopupId, problem, ShownLabLook, DescribeAdjustments());
     }
 
     private static void DrawAdjustmentNote(string text)
@@ -153,14 +155,22 @@ public sealed partial class ModelViewerWindow
         });
     }
 
+    private string DescribeAdjustments()
+    {
+        var parts = new List<string>();
+        if (_adjustments.FitsHair)
+            parts.Add("hair under the hat");
+        if (_adjustments.HeelHeight != null)
+            parts.Add("height of the shoes");
+        if (_adjustments.Stamps.Count > 0)
+            parts.Add("own tattoo");
+        var text = string.Join(", ", parts);
+        return text.Length > 0 ? char.ToUpperInvariant(text[0]) + text[1..] : text;
+    }
+
     private void SaveAdjusted(Snapshot snapshot, OutfitLabLook look)
     {
-        var description = (_adjustments.FitsHair, _adjustments.HeelHeight != null) switch
-        {
-            (true, true) => "Hair under the hat, height of the shoes",
-            (true, false) => "Hair under the hat",
-            _ => "Height of the shoes"
-        };
+        var description = DescribeAdjustments();
         _isSavingLab = true;
         _dellow.ExecuteBackgroundTask(async () =>
         {

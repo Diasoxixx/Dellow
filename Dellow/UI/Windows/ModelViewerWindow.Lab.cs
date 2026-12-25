@@ -629,13 +629,17 @@ public sealed partial class ModelViewerWindow
             => SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), _changedItemService, source, looks, shownLook, bodies);
     }
 
-    /// <summary> Another outfit can have other bones. The character keeps moving as before until they are read. </summary>
-    private void ReplaceAnimator(SnapshotModelReader reader)
+    /// <summary>
+    /// Another outfit can have other bones. The old one stays and keeps moving until they are read, because the new one would
+    /// be twisted without them.
+    /// </summary>
+    /// <param name="showModel"> Shows the new outfit. </param>
+    private void ReplaceAnimator(SnapshotModelReader reader, Action showModel)
     {
         _isAnimatorOld = false;
-        if (_animator is not { } old)
-            return;
-
+        var old = _animator!;
+        var modelVersion = _version;
+        _isUpdatingParts = true;
         _isOpeningAnimator = true;
         var version = _poseVersion;
         var animation = _animation;
@@ -669,6 +673,15 @@ public sealed partial class ModelViewerWindow
                     return;
 
                 _isOpeningAnimator = false;
+                if (modelVersion != _version)
+                {
+                    // Something else is shown by now, but the character still needs this later.
+                    _isAnimatorOld = _animator == old;
+                    return;
+                }
+
+                _isUpdatingParts = false;
+                showModel();
                 // The old one still works, only without the new bones.
                 if (animator == null || _animator != old)
                     return;
