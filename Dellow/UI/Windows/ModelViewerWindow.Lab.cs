@@ -119,12 +119,7 @@ public sealed partial class ModelViewerWindow
 
     private void DrawLabPanel()
     {
-        if (!ReferenceEquals(_labSnapshots, _mainWindow.Snapshots))
-        {
-            _labComposer.Forget();
-            ReadLabSources();
-        }
-
+        UpdateLabSources();
         using var id = ImRaii.PushId("Lab");
         Im.Text("Outfit lab"u8);
         var iconWidth = ImGui.GetFrameHeight();
@@ -476,6 +471,49 @@ public sealed partial class ModelViewerWindow
         });
     }
 
+    /// <summary>
+    /// Reads the sources again after the album has changed. The outfit is put together again if a look of it has another name
+    /// or is gone, as it would be saved without the files of that look otherwise.
+    /// </summary>
+    private void UpdateLabSources()
+    {
+        if (_labCharacter is not { } character || ReferenceEquals(_labSnapshots, _mainWindow.Snapshots))
+            return;
+
+        var path = FindLabLook(character.FullName);
+        var choices = FindLabChoices(_labChoices);
+        _labComposer.Forget();
+        ReadLabSources();
+        if (path != character.FullName)
+        {
+            // Without the character, someone else can still be chosen for the outfit.
+            if (path != null)
+                (_labCharacter, _snapshotPath) = (new Snapshot(path), path);
+            _labChanged = true;
+        }
+
+        if (!choices.SequenceEqual(_labChoices))
+            ChangeLab(choices);
+    }
+
+    /// <summary> The same pieces, without the ones of looks that are gone. </summary>
+    private List<OutfitLabChoice> FindLabChoices(IEnumerable<OutfitLabChoice> choices)
+        => choices.Select(choice => choice.SnapshotPath is { } path ? choice with { SnapshotPath = FindLabLook(path) ?? string.Empty } : choice)
+            .Where(choice => choice.SnapshotPath != string.Empty).ToList();
+
+    /// <summary>
+    /// Where a look of the last list is now, or null if it is gone. One with another name still has the time when it was made.
+    /// </summary>
+    private string? FindLabLook(string path)
+    {
+        if (Directory.Exists(path))
+            return path;
+
+        var time = _labSnapshots.FirstOrDefault(item => item.Value.FullName == path)?.Value.CreatedUtc ?? DateTime.MinValue;
+        return time == DateTime.MinValue ? null : _mainWindow.Snapshots.Select(item => item.Value)
+            .FirstOrDefault(look => look.CreatedUtc == time && _labSnapshots.All(known => known.Value.FullName != look.FullName))?.FullName;
+    }
+
     private OutfitLabSource? GetLabSource(string path)
         => _labSources.FirstOrDefault(source => string.Equals(source.Path, path, StringComparison.OrdinalIgnoreCase));
 
@@ -570,8 +608,14 @@ public sealed partial class ModelViewerWindow
         if (GetSnapshot() is not { } character)
             return;
 
-        _isUpdatingParts = true;
         _labLook = null;
+        if (!Directory.Exists(character.FullName))
+        {
+            _labError = $"{character.Name} is not in your album anymore.";
+            return;
+        }
+
+        _isUpdatingParts = true;
         var version = ++_version;
         var entry = _chosenLook;
         IReadOnlyList<OutfitLabChoice>? choices = _labCharacter == null ? null : [.. _labChoices];

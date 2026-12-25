@@ -56,8 +56,8 @@ public sealed partial class ModelViewerWindow
         {
             var paused = _pausedLab;
             _pausedLab = null;
-            if (paused is { } lab && lab.Choices.Count > 0 && Directory.Exists(lab.Character.FullName))
-                OpenLab(lab.Character, lab.Choices);
+            if (paused is { Choices.Count: > 0 } lab && FindLabLook(lab.Character.FullName) is { } path)
+                OpenLab(new Snapshot(path), FindLabChoices(lab.Choices));
             else if (selected != null)
                 OpenLab(selected);
         }
@@ -154,12 +154,7 @@ public sealed partial class ModelViewerWindow
     /// <summary> The left page of the outfit lab: photos of the looks that have the chosen piece. </summary>
     internal void DrawMixPage(Action drawExtraButton)
     {
-        if (!ReferenceEquals(_labSnapshots, _mainWindow.Snapshots) && _labCharacter != null)
-        {
-            _labComposer.Forget();
-            ReadLabSources();
-        }
-
+        UpdateLabSources();
         DellowTheme.DrawTitle("Mix an outfit");
         var buttonWidth = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X;
         ImGui.SameLine(ImGui.GetContentRegionMax().X - buttonWidth * 2f + ImGui.GetStyle().ItemSpacing.X);
