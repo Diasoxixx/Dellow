@@ -29,6 +29,10 @@ internal static class BodyPoints
         return result;
     }
 
+    /// <summary> The place on the texture that a point is stored for. </summary>
+    public static Vector2 GetUv(uint key)
+        => new Vector2(key >> 16, key & ushort.MaxValue) / Steps;
+
     private static uint GetKey(Vector2 uv)
         => (uint)(GetStep(uv.X) << 16 | GetStep(uv.Y));
 

@@ -87,6 +87,9 @@ public sealed class CharacterAnimator
 
     public IReadOnlyList<AnimationEntry> Animations { get; }
 
+    /// <summary> What was read last, for the report. </summary>
+    public string? Movement { get; private set; }
+
     /// <summary> What went wrong without keeping the character from moving. </summary>
     public string? Error { get; private set; }
 
@@ -169,8 +172,8 @@ public sealed class CharacterAnimator
     private async Task<AnimationClip> ReadClipAsync(AnimationEntry entry)
     {
         var data = _files.Read(entry.PapPath) ?? throw new FileNotFoundException("The animation is missing.");
-        // The first one is the main one. Others in the same file are for example for other weapons.
-        var name = HavokReader.ReadAnimationNames(data).FirstOrDefault()
+        var names = HavokReader.ReadAnimationNames(data);
+        var name = AnimationCatalog.ChooseMovement(entry.PapPath, names, _files.Read)
                    ?? throw new InvalidDataException("The animation is empty.");
         // The skeleton of the character also has the bones of the races that it shares movements with. The ones of the other
         // races help when they are missing there.
@@ -181,7 +184,11 @@ public sealed class CharacterAnimator
 
         var clips = await Svc.Framework.RunOnFrameworkThread(() => HavokReader.ReadAnimations(data, skeletons, name))
             .ConfigureAwait(false);
-        return clips[0];
+        var clip = entry.IsLoop ? clips[0].MakeSeamless() : clips[0];
+        Movement = $"'{entry.PapPath}' (modded: {entry.IsModded}) has {string.Join(", ", names)}. "
+                   + $"Using {name} with {clips[0].FrameCount} pictures, additive: {clip.IsAdditive}, repeats well: {clips[0].IsSeamless}.";
+        PluginLog.Information($"[Viewer] {Movement}");
+        return clip;
     }
 
     /// <summary> Puts the character in many poses without showing them. </summary>

@@ -126,7 +126,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     }
 
     private static string? GetUnsavedProblem(Snapshot snapshot)
-        => UnsavedLookFiles.Contains(snapshot.FullName) ? "This look is not in your album. Save it under \"People nearby\" first." : null;
+        => UnsavedLookFiles.Contains(snapshot.FullName) ? "This look is not in your album. Save it under \"People nearby\" first, or add it on the Friends page." : null;
 
     /// <summary> A person or a new look can be shown that is not the one that is chosen in the album. </summary>
     private bool IsOpenedInstead(Snapshot snapshot)
@@ -206,6 +206,9 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
             UpdateLab();
         else if (_partsChanged && !_isLoading && !_isUpdatingParts)
             UpdateParts();
+        // The outfit can change while nobody looks at the choices.
+        if (_adjustments.Bodies.Count > 0)
+            UpdateBodyChoices();
         return snapshot;
     }
 
@@ -221,9 +224,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     private void DrawViewer(Snapshot snapshot)
     {
         DrawControls(snapshot);
-        DrawClipping(snapshot);
-        if (_isClippingOpen)
-            DrawAdjustments(snapshot);
+        DrawRepairs(snapshot);
         UpdatePose();
         UpdateBackground();
         DrawStatus();
@@ -481,7 +482,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         var missing = _missingMaterials.Count > 0
             ? string.Join(", ", _missingMaterials.Select(material => material.GamePaths.FirstOrDefault() ?? material.Name))
             : "none";
-        ImGui.SetClipboardText($"Dellow {typeof(ModelViewerWindow).Assembly.GetName().Version} 3D viewer\ngraphics: {GetGraphicsReport()}\nproblems: {problems}\nmissing: {missing}\n{_report}");
+        ImGui.SetClipboardText($"Dellow {typeof(ModelViewerWindow).Assembly.GetName().Version} 3D viewer\ngraphics: {GetGraphicsReport()}\nmovement: {_animator?.Movement ?? "none"}\nproblems: {problems}\nmissing: {missing}\n{_report}");
         Notify.Success("Copied the report.");
     }
 
@@ -678,6 +679,8 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         var adjustments = _adjustments;
         var bodies = CreateBodyLibrary(path);
         var skeletons = _dellow.CreateSkeletonLibrary();
+        var shapes = _dellow.LookBodies.GetShapes();
+        ForgetBodyLook();
         _labChanged = false;
         _labLook = null;
         _dellow.ExecuteBackgroundTask(async () =>
@@ -687,12 +690,16 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
                 OutfitLabLook? labLook = null;
                 AdjustedLook? notes = null;
                 SnapshotModelReader reader;
+                Func<Task<SnapshotModelReader>> openBody;
                 if (labCharacter == null && adjustments == LookAdjustments.None)
+                {
                     reader = await SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), _changedItemService, path, look, bodies)
                         .ConfigureAwait(false);
+                    openBody = () => Task.FromResult(reader);
+                }
                 else
-                    (reader, labLook, notes) = await OpenLabReaderAsync(path, look, labCharacter == null ? null : choices, adjustments, bodies,
-                        skeletons).ConfigureAwait(false);
+                    (reader, labLook, notes, openBody) = await OpenLabReaderAsync(path, look, labCharacter == null ? null : choices, adjustments, bodies,
+                        skeletons, shapes).ConfigureAwait(false);
                 Finish(version, () =>
                 {
                     _labLook = labLook;
@@ -702,6 +709,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
                     _looks = reader.Looks;
                     // Stays on the newest one if that was shown, also after a new one is saved.
                     _chosenLook = reader.ShownLook == reader.Looks.LastOrDefault() ? null : reader.ShownLook;
+                    SetBodyLook(_chosenLook, labCharacter == null ? null : choices, openBody);
                     // Another snapshot is most useful to compare with if it shows the same slot.
                     var piece = _showsCharacter
                         ? null
@@ -894,6 +902,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         _snapshotPath = null;
         _adjustments = LookAdjustments.None;
         _adjustmentNotes = null;
+        ForgetBodyLook();
         _reader = null;
         _chosenLook = null;
         _looks = [];

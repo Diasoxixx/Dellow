@@ -51,18 +51,25 @@ public partial class MainWindow
             _dellow.QueueAction(() =>
             {
                 _isReadingPerson = false;
-                var oldFolder = _unsavedLookFolder;
-                _unsavedLookFolder = path == null ? oldFolder : folder;
-                if (path == null)
-                {
-                    DeleteUnsavedLook(folder);
-                    return;
-                }
-
-                _dellow.ModelViewerWindow.Show(path);
-                DeleteUnsavedLook(oldFolder);
+                ShowUnsavedLook(path, folder);
             });
         });
+    }
+
+    /// <param name="path"> The look, or null if it could not be read. </param>
+    /// <param name="folder"> The temporary folder that the look is in. </param>
+    private void ShowUnsavedLook(string? path, string folder)
+    {
+        if (path == null)
+        {
+            DeleteUnsavedLook(folder);
+            return;
+        }
+
+        var oldFolder = _unsavedLookFolder;
+        _unsavedLookFolder = folder;
+        _dellow.ModelViewerWindow.Show(path);
+        DeleteUnsavedLook(oldFolder);
     }
 
     internal void ForgetUnsavedLook()

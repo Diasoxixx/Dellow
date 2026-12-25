@@ -1,4 +1,5 @@
 using Dalamud.Interface.Textures.TextureWraps;
+using Dellow.Services.Bodies;
 using Dellow.Services.ModelViewer;
 using Dellow.Services.LookTools;
 using Dellow.Services.OutfitLab;
@@ -285,20 +286,25 @@ public sealed partial class ModelViewerWindow
             UiHelpers.DrawLoadingText("Looking through your looks...");
         else if (_labError != null)
             ImGui.TextWrapped(_labError);
-        else if (_labLook is { Problems.Count: > 0 } look)
+        else if (GetLabNotes() is { Count: > 0 } notes)
         {
             UiHelpers.DrawStatusIcon(FontAwesomeIcon.ExclamationTriangle, new Vector4(1f, 0.75f, 0.2f, 1f));
             ImGui.SameLine();
             // Not all of them are about something that is missing, such as makeup that was made for another face.
-            ImGui.TextWrapped(look.Problems.Count == 1
+            ImGui.TextWrapped(notes.Count == 1
                 ? "There is a note about the outfit. Hover to read it."
-                : $"There are {look.Problems.Count} notes about the outfit. Hover to read them.");
+                : $"There are {notes.Count} notes about the outfit. Hover to read them.");
             if (ImGui.IsItemHovered())
-                Im.Tooltip.OnHover(string.Join('\n', look.Problems));
+                Im.Tooltip.OnHover(string.Join('\n', notes));
         }
         else
             ImGui.TextDisabled(_labPhoto != null ? "Your photo is added when you save." : "Your saved looks are not changed.");
     }
+
+    /// <summary> Also what happened to the body that was chosen, since the choices for it can be out of view. </summary>
+    private IReadOnlyList<string> GetLabNotes()
+        => _labLook == null ? []
+            : [.. _labLook.Problems, .. _adjustmentNotes?.BodyResult?.Problems ?? [], .. _bodyNote == null ? [] : new[] { _bodyNote }];
 
     private void DrawLabActions()
     {
@@ -658,17 +664,19 @@ public sealed partial class ModelViewerWindow
         var adjustments = _adjustments;
         var bodies = CreateBodyLibrary(character.FullName);
         var skeletons = _dellow.CreateSkeletonLibrary();
+        var shapes = _dellow.LookBodies.GetShapes();
         _dellow.ExecuteBackgroundTask(async () =>
         {
             try
             {
-                var (reader, look, notes) = await OpenLabReaderAsync(character.FullName, entry, choices, adjustments, bodies, skeletons)
-                    .ConfigureAwait(false);
+                var (reader, look, notes, openBody) = await OpenLabReaderAsync(character.FullName, entry, choices, adjustments, bodies,
+                    skeletons, shapes).ConfigureAwait(false);
                 Finish(version, () =>
                 {
                     _labError = null;
                     _labLook = look;
                     _adjustmentNotes = notes;
+                    SetBodyLook(entry, choices, openBody);
                     _reader = reader;
                     // One that is opening is for the last look.
                     _isOpeningAnimator = false;
@@ -690,23 +698,30 @@ public sealed partial class ModelViewerWindow
         });
     }
 
+    /// <param name="Notes"> What happened to it, or null if nothing was adjusted. </param>
+    /// <param name="OpenBody"> Opens it as it was before its gear was reshaped for another body. </param>
+    private sealed record OpenedLook(SnapshotModelReader Reader, OutfitLabLook Look, AdjustedLook? Notes,
+        Func<Task<SnapshotModelReader>> OpenBody);
+
     /// <param name="choices"> The pieces of the outfit lab, or null if it is closed. </param>
-    private async Task<(SnapshotModelReader Reader, OutfitLabLook Look, AdjustedLook? Notes)> OpenLabReaderAsync(string characterPath,
-        GlamourerHistoryEntry? entry, IReadOnlyList<OutfitLabChoice>? choices, LookAdjustments adjustments, BodyLibrary bodies,
-        SkeletonLibrary skeletons)
+    private async Task<OpenedLook> OpenLabReaderAsync(string characterPath, GlamourerHistoryEntry? entry,
+        IReadOnlyList<OutfitLabChoice>? choices, LookAdjustments adjustments, BodyLibrary bodies, SkeletonLibrary skeletons, Lazy<IReadOnlyList<KnownBody>> shapes)
     {
         var (looks, shownLook) = await SnapshotModelReader.ReadLooksAsync(characterPath, entry).ConfigureAwait(false);
         var look = choices == null
             ? new OutfitLabLook(await SnapshotMixer.ReadLookAsync(characterPath, shownLook).ConfigureAwait(false), new NewFiles(), [])
             : await _labComposer.ComposeAsync(characterPath, shownLook, choices, skeletons).ConfigureAwait(false);
+        var original = look.Look;
         AdjustedLook? adjusted = null;
         if (adjustments != LookAdjustments.None)
         {
-            adjusted = await LookAdjuster.ApplyAsync(look, adjustments, Open).ConfigureAwait(false);
+            adjusted = await LookAdjuster.ApplyAsync(look, adjustments, Open, adjustments.Bodies.Count > 0 ? shapes.Value : null)
+                .ConfigureAwait(false);
             look = adjusted.Look;
         }
 
-        return (await Open(look.Look).ConfigureAwait(false), look, adjusted);
+        var reader = await Open(look.Look).ConfigureAwait(false);
+        return new OpenedLook(reader, look, adjusted, () => adjustments.Bodies.Count > 0 ? Open(original) : Task.FromResult(reader));
 
         Task<SnapshotModelReader> Open(SnapshotMixer.Look source)
             => SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), _changedItemService, source, looks, shownLook, bodies);

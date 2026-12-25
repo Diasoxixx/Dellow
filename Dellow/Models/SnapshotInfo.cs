@@ -14,6 +14,10 @@ public record SnapshotInfo
     public string? CurrentFileMapId { get; set; }
     public string ManipulationString { get; set; } = string.Empty;
 
+    /// <summary> Whether this is one look that a synced player wore once. Saving them again does not add to it. </summary>
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public bool IsRememberedLook { get; set; }
+
     /// <summary> The mods that files were taken from. Only known for files that came from installed mods. </summary>
     public List<SourceMod> SourceMods { get; set; } = new();
 }

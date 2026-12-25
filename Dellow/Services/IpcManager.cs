@@ -198,6 +198,11 @@ public class IpcManager : IIpcManager, IDisposable
         return _mare.GetFileCachePath(hash);
     }
 
+    public string? GetMareCompressedCopy(string hash)
+    {
+        return _mare.GetCompressedCopy(hash);
+    }
+
     public Dictionary<string, bool> GetPluginStatus()
     {
         return new Dictionary<string, bool>

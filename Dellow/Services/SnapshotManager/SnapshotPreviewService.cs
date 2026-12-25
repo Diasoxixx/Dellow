@@ -90,9 +90,9 @@ public static class SnapshotPreviewService
         await Svc.TextureReadback.SaveToFileAsync(texture, PngContainerGuid, filePath, leaveWrapOpen: true).ConfigureAwait(false);
     }
 
-    public static async Task SaveAsync(string snapshotPath, Task<IDalamudTextureWrap> source)
+    public static async Task SaveAsync(string snapshotPath, Task<IDalamudTextureWrap> source, int maximumSize = MaxPreviewSize)
     {
-        var texture = await FitAsync(await source.ConfigureAwait(false), MaxPreviewSize).ConfigureAwait(false);
+        var texture = await FitAsync(await source.ConfigureAwait(false), maximumSize).ConfigureAwait(false);
         try
         {
             // The snapshot may have been renamed or deleted meanwhile; do not recreate its folder.

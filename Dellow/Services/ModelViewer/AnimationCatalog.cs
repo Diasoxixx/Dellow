@@ -15,10 +15,12 @@ internal static partial class AnimationCatalog
     public const string PoseGroup = "Poses";
     public const string SnapshotGroup = "In this snapshot";
     private const string EmoteGroup = "Emotes";
+    private const string ResidentIdleKey = "resident/idle";
+    private const string IdleKey = "normal/idle";
 
     private static readonly (string Name, string Key)[] Poses =
     [
-        ("Standing", "resident/idle"),
+        ("Standing", ResidentIdleKey),
         .. CreatePoses("Standing pose", "pose", 7, 2), .. CreatePoses("Sitting on a chair", "s_pose", 5, 1),
         .. CreatePoses("Sitting on the ground", "j_pose", 4, 1), .. CreatePoses("Lying down", "l_pose", 3, 1)
     ];
@@ -78,6 +80,48 @@ internal static partial class AnimationCatalog
         }
     }
 
+    /// <summary>
+    /// The movement that the game plays for a file. Most files only have one, but the one for standing also has others, such
+    /// as for being hit, in no order that can be relied on. The timeline of the game names the right one.
+    /// </summary>
+    /// <param name="names"> The movements in the file. </param>
+    /// <param name="read"> Reads a file of the look or the game. </param>
+    public static string? ChooseMovement(string papPath, IReadOnlyList<string> names, Func<string, byte[]?> read)
+    {
+        if (names.Count < 2 || PapRegex().Match(papPath) is not { Success: true } match)
+            return names.FirstOrDefault();
+
+        var key = match.Groups["key"].Value;
+        var isIdle = key.Equals(ResidentIdleKey, StringComparison.OrdinalIgnoreCase);
+        if (read($"chara/action/{(isIdle ? IdleKey : key)}.tmb") is { } timeline)
+        {
+            var named = names.Select(name => (Name: name, Place: FindName(timeline, name))).Where(name => name.Place >= 0)
+                .OrderBy(name => name.Place).Select(name => name.Name).FirstOrDefault();
+            if (named != null)
+                return named;
+        }
+
+        return (isIdle ? names.FirstOrDefault(name => IdleNameRegex().IsMatch(name)) : null) ?? names[0];
+    }
+
+    /// <summary> Where a whole name is in a file, or -1. Names end with a zero. </summary>
+    private static int FindName(ReadOnlySpan<byte> data, string name)
+    {
+        if (name.Length == 0)
+            return -1;
+
+        var wanted = Encoding.ASCII.GetBytes($"{name}\0");
+        for (var start = 0; data[start..].IndexOf(wanted) is var offset and >= 0;)
+        {
+            var place = start + offset;
+            if (place == 0 || data[place - 1] is <= (byte)' ' or >= 0x7F)
+                return place;
+            start = place + 1;
+        }
+
+        return -1;
+    }
+
     private static bool IsLoop(string key)
         => key.EndsWith("_loop", StringComparison.OrdinalIgnoreCase) || key.EndsWith("/idle", StringComparison.OrdinalIgnoreCase);
 
@@ -92,6 +136,9 @@ internal static partial class AnimationCatalog
             4 => $"{emote.Name} (upper body)",
             _ => $"{emote.Name} ({emote.Index + 1})"
         };
+
+    [GeneratedRegex("_id0($|_)", RegexOptions.IgnoreCase)]
+    private static partial Regex IdleNameRegex();
 
     [GeneratedRegex(@"^chara/human/c(?<race>\d{4})/animation/a\d{4}/(?<stance>[^/]+)/(?<key>.+)\.pap$", RegexOptions.IgnoreCase)]
     private static partial Regex PapRegex();

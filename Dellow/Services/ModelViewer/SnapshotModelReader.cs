@@ -715,7 +715,7 @@ public sealed partial class SnapshotModelReader
     }
 
     /// <summary> The visible meshes of the most detailed version. The others are for shadows, water and fog. </summary>
-    private static IEnumerable<int> GetMeshIndices(MdlFile model)
+    internal static IEnumerable<int> GetMeshIndices(MdlFile model)
     {
         var lod = model.Lods[0];
         var result = Enumerable.Range(lod.MeshIndex, lod.MeshCount);

@@ -197,6 +197,8 @@ public partial class SnapshotFileService : ISnapshotFileService
         var customizeHistory = await JsonUtil.DeserializeStateAsync<CustomizeHistory>(paths.CustomizeHistoryFile) ??
                                new CustomizeHistory();
         NormalizeState(snapshotInfo, glamourerHistory, customizeHistory);
+        if (isNewSnapshot)
+            snapshotInfo.IsRememberedLook = capture.IsRemembered;
 
         // Backfill missing per-map manipulation data for older snapshots.
         BackfillManipulationStrings(snapshotInfo);
@@ -240,7 +242,7 @@ public partial class SnapshotFileService : ISnapshotFileService
 
             skippedMissingFiles.Add(gamePath);
             // Not being downloaded now is no reason to take away what was saved before.
-            if (resolvedCurrentMap.TryGetValue(gamePath, out var saved) && existingHashes.Contains(saved))
+            if (!capture.IsRemembered && resolvedCurrentMap.TryGetValue(gamePath, out var saved) && existingHashes.Contains(saved))
                 snapshotData.FileReplacements[gamePath] = saved;
             else
                 snapshotData.FileReplacements.Remove(gamePath);
@@ -367,8 +369,9 @@ public partial class SnapshotFileService : ISnapshotFileService
             var more = skippedMissingFiles.Count > 1
                 ? $" (+{skippedMissingFiles.Count - 1} more)"
                 : string.Empty;
-            Notify.Warning(
-                $"Skipped {skippedMissingFiles.Count} missing file(s) (paused Mare downloads / not cached), e.g. '{example}'{more}. Look still saved.");
+            Notify.Warning(capture.IsRemembered
+                ? $"{skippedMissingFiles.Count} file(s) of this look are not in the folders of your sync plugins anymore, e.g. '{example}'{more}. The rest was added."
+                : $"Skipped {skippedMissingFiles.Count} missing file(s) (paused Mare downloads / not cached), e.g. '{example}'{more}. Look still saved.");
         }
 
         return capture.SnapshotPath;
@@ -1057,6 +1060,8 @@ public partial class SnapshotFileService : ISnapshotFileService
         SnapshotLiveState? LiveState,
         SnapshotData? MareData,
         PenumbraPathState PenumbraPaths,
-        string ModDirectory);
+        string ModDirectory,
+        // Worn some time ago, so what was saved last can be something else.
+        bool IsRemembered = false);
 
 }

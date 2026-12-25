@@ -1,5 +1,8 @@
+using System.Collections.ObjectModel;
 using Dellow.Services.Bodies;
+using Dellow.Services.BodySwap;
 using Dellow.Services.RaceConversion;
+using Penumbra.GameData.Data;
 using Penumbra.GameData.Enums;
 using Penumbra.GameData.Files;
 
@@ -65,4 +68,34 @@ public sealed partial class SnapshotModelReader
             new RacialModelDeformer(deformers.Value, gearRace, target).Apply(model, SnapshotRaceConverter.GetDefaultBone(slot));
         return BodyPoints.Read(ReadShape(model, material));
     }
+
+    /// <summary> The pieces that are worn in a slot. </summary>
+    internal IReadOnlyList<ViewerPiece> GetWorn(EquipSlot slot)
+        => _worn.GetValueOrDefault(GetPart(slot)) ?? [];
+
+    /// <summary> Reads a piece of gear to change it for another body. </summary>
+    /// <param name="bodyRace"> The race that the bodies are for. </param>
+    internal BodyGear ReadGear(ViewerPiece piece, GenderRace bodyRace)
+    {
+        var (model, toCharacter) = ReadOriginalModel(piece.ModelPath);
+        var race = GetGearRace(piece.ModelPath);
+        var toBody = race == bodyRace
+            ? ReadOnlyDictionary<int, TransformMatrix[]>.Empty
+            : new RacialModelDeformer(_deformers.Value, race, bodyRace).GetMatrices(model, SnapshotRaceConverter.GetDefaultBone(piece.Slot));
+        return new BodyGear(model, toBody, toCharacter);
+    }
+
+    /// <summary> The meshes of the most detailed version of a model, with everything that can be turned off. </summary>
+    internal static IReadOnlyList<GearMesh> ReadGearMeshes(MdlFile model)
+        => GetMeshIndices(model).Where(index => model.Meshes[index].VertexCount > 0).Select(index =>
+        {
+            var hiddenPartCount = 0;
+            var mesh = model.Meshes[index];
+            var elements = model.VertexDeclarations[index].VertexElements;
+            var kind = mesh.MaterialIndex < model.Materials.Length ? GetBodyKind(model.Materials[mesh.MaterialIndex]) : string.Empty;
+            return new GearMesh(index, RacialModelDeformer.ReadPositions(model, index, 0).Positions,
+                RacialModelDeformer.ReadUvs(model, mesh, elements, 0), ReadIndices(model, index, 0, [], ref hiddenPartCount),
+                kind.Length > 0 && !BodyKinds.IsAddition(kind) ? kind : null,
+                Array.ConvertAll(RacialModelDeformer.ReadWeights(model, mesh, elements, 0), weights => weights.Count == 1 ? weights[0].Bone : null));
+        }).ToArray();
 }

@@ -37,6 +37,8 @@ public sealed partial class MareIpc : IpcSubscriber
         public object? PairManager { get; set; }
         public object? FileCacheManager { get; set; }
         public MethodInfo? FileCacheLookupMethod { get; set; }
+        public object? CompressedCopies { get; set; }
+        public MethodInfo? CompressedCopyLookupMethod { get; set; }
 
         public MarePluginInfo(string pluginName, string namespacePrefix)
         {
@@ -141,6 +143,13 @@ public sealed partial class MareIpc : IpcSubscriber
                     }
                 }
 
+                // Only Player Sync has this.
+                if (marePlugin.GetType().Assembly.GetType(CompressedCopiesTypeName) is { } copiesType)
+                {
+                    pluginInfo.CompressedCopies = serviceProvider.GetService(copiesType);
+                    pluginInfo.CompressedCopyLookupMethod = FindCompressedCopyLookupMethod(copiesType);
+                }
+
                 PluginLog.Information($"[Mare IPC] {pluginName} initialization complete.");
             }
             catch (Exception e)
@@ -192,6 +201,8 @@ public sealed partial class MareIpc : IpcSubscriber
         pluginInfo.PairManager = null;
         pluginInfo.FileCacheManager = null;
         pluginInfo.FileCacheLookupMethod = null;
+        pluginInfo.CompressedCopies = null;
+        pluginInfo.CompressedCopyLookupMethod = null;
         _recentAddresses.Clear();
     }
 
