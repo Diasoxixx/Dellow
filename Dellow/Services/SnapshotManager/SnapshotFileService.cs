@@ -351,7 +351,7 @@ public partial class SnapshotFileService : ISnapshotFileService
         var temporaryPath = AtomicFileUtil.CreateTemporaryOutputPath(targetPath);
         try
         {
-            File.Copy(sourcePath, temporaryPath);
+            AtomicFileUtil.CopyWritable(sourcePath, temporaryPath);
             File.Move(temporaryPath, targetPath, true);
         }
         finally
@@ -797,6 +797,7 @@ public partial class SnapshotFileService : ISnapshotFileService
 
             try
             {
+                AtomicFileUtil.MakeWritable(blobPath);
                 File.Delete(blobPath);
                 deletedFileCount++;
             }

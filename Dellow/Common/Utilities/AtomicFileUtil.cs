@@ -29,6 +29,28 @@ public static class AtomicFileUtil
         }
     }
 
+    /// <summary> Copies a file that can be deleted again, even if the original is write-protected. </summary>
+    public static void CopyWritable(string sourcePath, string targetPath)
+    {
+        File.Copy(sourcePath, targetPath);
+        MakeWritable(targetPath);
+    }
+
+    /// <summary> Deletes a folder with everything in it. Windows refuses that if a file is write-protected. </summary>
+    public static void DeleteDirectory(string path)
+    {
+        foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+            MakeWritable(file);
+        Directory.Delete(path, true);
+    }
+
+    public static void MakeWritable(string path)
+    {
+        var attributes = File.GetAttributes(path);
+        if (attributes.HasFlag(FileAttributes.ReadOnly))
+            File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+    }
+
     public static void TryDelete(string path)
     {
         try

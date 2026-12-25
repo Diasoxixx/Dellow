@@ -153,12 +153,26 @@ public static class SnapshotBackupService
                      .OrderByDescending(backup => backup.CreatedUtc)
                      .Skip(Math.Max(1, copiesToKeep))
                      .ToArray())
-            File.Delete(path);
+            Delete(path);
 
         // Unfinished files stay behind when the game closes during a backup.
         foreach (var path in Directory.GetFiles(backupDirectory, $".{AutomaticPrefix}*.tmp"))
             if (nowUtc - File.GetLastWriteTimeUtc(path) > TimeSpan.FromDays(1))
+                Delete(path);
+        return;
+
+        // The new backup is finished at this point, so a file that is in use must not look like a failure of it.
+        static void Delete(string path)
+        {
+            try
+            {
                 File.Delete(path);
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Warning($"Could not delete an old backup: {ex.Message}");
+            }
+        }
     }
 
     private static IEnumerable<string> EnumerateSnapshots(string workingDirectory)

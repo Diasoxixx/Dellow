@@ -67,7 +67,7 @@ public static class SnapshotRecycleBin
     }
 
     public static void DeletePermanently(RecycledSnapshot entry)
-        => Directory.Delete(entry.EntryPath, true);
+        => AtomicFileUtil.DeleteDirectory(entry.EntryPath);
 
     /// <summary> Permanently deletes entries that are older than the retention time and returns their number. </summary>
     public static int DeleteExpired(string workingDirectory, DateTime nowUtc)
@@ -78,8 +78,16 @@ public static class SnapshotRecycleBin
             if (nowUtc - deletedUtc < TimeSpan.FromDays(RetentionDays))
                 continue;
 
-            Directory.Delete(entryPath, true);
-            deleted++;
+            try
+            {
+                AtomicFileUtil.DeleteDirectory(entryPath);
+                deleted++;
+            }
+            catch (Exception ex)
+            {
+                // It is tried again at the next start, and must not keep the others from being deleted.
+                PluginLog.Warning($"Could not remove an expired snapshot from the recycle bin: {ex.Message}");
+            }
         }
 
         return deleted;

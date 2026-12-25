@@ -21,9 +21,18 @@ public static class SnapshotStagingUtil
         foreach (var path in Directory.GetDirectories(workingDirectory, Prefix + "*"))
         {
             // Another game client may be using it right now.
-            if (Guid.TryParseExact(Path.GetFileName(path)[Prefix.Length..], "N", out _)
-                && nowUtc - Directory.GetCreationTimeUtc(path) > TimeSpan.FromDays(1))
-                Directory.Delete(path, true);
+            if (!Guid.TryParseExact(Path.GetFileName(path)[Prefix.Length..], "N", out _)
+                || nowUtc - Directory.GetCreationTimeUtc(path) <= TimeSpan.FromDays(1))
+                continue;
+
+            try
+            {
+                AtomicFileUtil.DeleteDirectory(path);
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Warning($"Could not remove an abandoned folder: {ex.Message}");
+            }
         }
     }
 }
