@@ -202,7 +202,8 @@ public partial class ModelViewerWindow
             return;
 
         _stampPress = null;
-        if (Vector2.Distance(press, mouse) > ClickDistance * ImGuiHelpers.GlobalScale || _isUpdatingParts || _labChanged
+        // While the look is saved, a new picture would be lost, as the saved look is opened after that.
+        if (Vector2.Distance(press, mouse) > ClickDistance * ImGuiHelpers.GlobalScale || _isUpdatingParts || _labChanged || _isSavingLab
             || FindStampPlace(placement.Stamp, topLeft, area, out _) is not { } place)
             return;
 
