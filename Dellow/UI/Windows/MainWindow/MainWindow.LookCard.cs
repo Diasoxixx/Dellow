@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Dalamud.Interface.Textures;
 using Dalamud.Interface.Textures.TextureWraps;
 using Dalamud.Utility;
@@ -118,9 +119,15 @@ public partial class MainWindow
     {
         var actor = _selectedSnapshotInfo?.SourceActor.Split('@')[0].Trim() ?? string.Empty;
         return snapshot.Name.Contains('@') || (actor.Length > 0 && snapshot.Name.Contains(actor, StringComparison.OrdinalIgnoreCase))
+               || HasNamePart(snapshot.Name, actor)
             ? "My look"
             : snapshot.Name;
     }
+
+    /// <summary> Whether the first or the last name is in there as a word of its own. </summary>
+    private static bool HasNamePart(string text, string actor)
+        => actor.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Any(part => Regex.IsMatch(text, $@"(?<!\p{{L}}){Regex.Escape(part)}(?!\p{{L}})", RegexOptions.IgnoreCase));
 
     private static bool IsSame(CardContent content, CardContent? other)
         // Comparing all mods in every frame would take long.
