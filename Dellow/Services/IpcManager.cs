@@ -119,6 +119,11 @@ public class IpcManager : IIpcManager, IDisposable
         _glamourer.RevertToAutomation(c);
     }
 
+    public void RevertMissingGlamourerState(string characterName)
+    {
+        _glamourer.RevertMissing(characterName);
+    }
+
     // CustomizePlus passthroughs
     public bool IsCustomizePlusAvailable()
     {

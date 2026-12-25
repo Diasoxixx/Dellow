@@ -11,8 +11,10 @@ public sealed class GlamourerIpc : IpcSubscriber
     private readonly ApplyState _apply;
     private readonly GetStateBase64 _getStateBase64;
     private readonly RevertState _revertState;
+    private readonly RevertStateName _revertStateName;
     private readonly RevertToAutomation _revertToAutomation;
     private readonly UnlockState _unlockState;
+    private readonly UnlockStateName _unlockStateName;
     private readonly ApiVersion _version;
 
     private bool _reflectionInitialized;
@@ -29,8 +31,10 @@ public sealed class GlamourerIpc : IpcSubscriber
         _apply = new ApplyState(Svc.PluginInterface);
         _getStateBase64 = new GetStateBase64(Svc.PluginInterface);
         _revertState = new RevertState(Svc.PluginInterface);
+        _revertStateName = new RevertStateName(Svc.PluginInterface);
         _revertToAutomation = new RevertToAutomation(Svc.PluginInterface);
         _unlockState = new UnlockState(Svc.PluginInterface);
+        _unlockStateName = new UnlockStateName(Svc.PluginInterface);
     }
 
     /// <summary> Returns whether Glamourer accepted the state. </summary>
@@ -137,6 +141,20 @@ public sealed class GlamourerIpc : IpcSubscriber
 
         PluginLog.Information($"Glamourer reverting to automation for object index {obj.ObjectIndex}.");
         TryInvoke($"revert object index {obj.ObjectIndex} to automation", () => _revertToAutomation.Invoke(obj.ObjectIndex));
+    }
+
+    /// <summary>
+    /// Glamourer remembers the look of a character that is gone, and keeps it locked. The next one with the same name would
+    /// get it again.
+    /// </summary>
+    public void RevertMissing(string characterName)
+    {
+        if (!IsReady() || string.IsNullOrEmpty(characterName)) return;
+
+        PluginLog.Information($"Glamourer reverting '{characterName}', who is not there anymore.");
+        TryInvoke($"unlock the state of '{characterName}'",
+            () => _unlockStateName.Invoke(characterName, Constants.GlamourerLockKey));
+        TryInvoke($"revert '{characterName}'", () => _revertStateName.Invoke(characterName, Constants.GlamourerLockKey));
     }
 
     /// <summary> An error with one character must not keep the others from getting their own look back. </summary>

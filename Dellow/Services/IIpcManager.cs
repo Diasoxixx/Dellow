@@ -40,6 +40,10 @@ public interface IIpcManager : IDisposable
 
     void UnlockGlamourerState(IGameObject c);
     void RevertGlamourerToAutomation(IGameObject c);
+
+    /// <summary> Takes back the state of a character that is not in the game anymore. </summary>
+    void RevertMissingGlamourerState(string characterName);
+
     bool IsCustomizePlusAvailable();
     string GetCustomizePlusScale(ICharacter c);
     Guid? SetCustomizePlusScale(IntPtr address, string scale);
