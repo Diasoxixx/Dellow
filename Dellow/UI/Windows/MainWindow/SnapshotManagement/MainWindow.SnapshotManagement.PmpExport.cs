@@ -9,7 +9,7 @@ public partial class MainWindow
         using (var warningColor = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudYellow))
         {
             Im.TextWrapped(
-                "PMP export is experimental — please report issues on GitHub.");
+                "PMP export is experimental. Please report issues on GitHub.");
         }
 
         ImGui.Spacing();
@@ -43,6 +43,13 @@ public partial class MainWindow
     /// <summary> Lets the person pick a version of the look, and starts to read what is modded in it. </summary>
     private bool DrawLookVersionSelection(string noSnapshotText)
     {
+        if (_selectedSnapshot != null && _selectedSnapshotError != null)
+        {
+            using var _ = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudRed);
+            Im.TextWrapped(_selectedSnapshotError);
+            return false;
+        }
+
         if (_selectedSnapshotInfo == null || _selectedSnapshot == null)
         {
             Im.Text(_selectedSnapshot == null ? noSnapshotText : "Reading the look...");

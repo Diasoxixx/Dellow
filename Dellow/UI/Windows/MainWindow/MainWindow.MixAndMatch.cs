@@ -80,14 +80,15 @@ public partial class MainWindow
         ImGui.Separator();
 
         var problem = GetMixProblem(outfit, character);
-        if (UiHelpers.ButtonEx("Create", problem ?? "Create the new look.", new Vector2(120, 0), problem != null))
+        var buttonSize = new Vector2(120f * ImGuiHelpers.GlobalScale, 0f);
+        if (UiHelpers.ButtonEx("Create", problem ?? "Create the new look.", buttonSize, problem != null))
         {
             CreateMix(outfit!, character!, _mixName.Trim());
             ImGui.CloseCurrentPopup();
         }
 
         ImGui.SameLine();
-        if (Im.Button("Cancel", new Vector2(120, 0)))
+        if (Im.Button("Cancel", buttonSize))
             ImGui.CloseCurrentPopup();
     }
 

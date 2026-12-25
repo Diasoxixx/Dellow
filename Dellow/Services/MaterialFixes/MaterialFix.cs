@@ -23,17 +23,37 @@ public static class MaterialFixStore
 {
     public static IReadOnlyList<MaterialFix> Read(SnapshotPaths paths)
     {
-        if (!File.Exists(paths.MaterialFixesFile))
-            return [];
-
         try
         {
-            return (JsonConvert.DeserializeObject<List<MaterialFix>>(File.ReadAllText(paths.MaterialFixesFile)) ?? [])
-                .Where(fix => fix is { Name.Length: > 0, Files.Count: > 0 }).ToArray();
+            return ReadOrThrow(paths);
         }
         catch (Exception ex)
         {
             PluginLog.Warning($"The replaced materials of '{Path.GetFileName(paths.RootPath)}' could not be read: {ex.Message}");
+            return [];
+        }
+    }
+
+    /// <summary> For whoever would delete something when there seem to be no replacements. </summary>
+    public static IReadOnlyList<MaterialFix> ReadOrThrow(SnapshotPaths paths)
+    {
+        if (!File.Exists(paths.MaterialFixesFile))
+            return [];
+
+        var fixes = JsonConvert.DeserializeObject<List<MaterialFix>>(File.ReadAllText(paths.MaterialFixesFile))
+                    ?? throw new JsonSerializationException("The file is empty.");
+        return fixes.Where(fix => fix is { Name.Length: > 0, Files.Count: > 0 }).ToArray();
+    }
+
+    /// <summary> A damaged file is replaced, but one that is only in use keeps what it has. </summary>
+    private static IReadOnlyList<MaterialFix> ReadToChange(SnapshotPaths paths)
+    {
+        try
+        {
+            return ReadOrThrow(paths);
+        }
+        catch (JsonException)
+        {
             return [];
         }
     }
@@ -59,12 +79,12 @@ public static class MaterialFixStore
                 WriteFile(paths.GetPreferredHashedFilePath(hash, path), content);
         }
 
-        Write(paths, [.. Read(paths).Where(other => !IsSame(other, fix)), fix]);
+        Write(paths, [.. ReadToChange(paths).Where(other => !IsSame(other, fix)), fix]);
     }
 
     /// <summary> The files stay, since others can use them. They go away with the next cleanup of the snapshot. </summary>
     public static void Remove(SnapshotPaths paths, MaterialFix fix)
-        => Write(paths, [.. Read(paths).Where(other => !IsSame(other, fix))]);
+        => Write(paths, [.. ReadToChange(paths).Where(other => !IsSame(other, fix))]);
 
     private static void Write(SnapshotPaths paths, IReadOnlyList<MaterialFix> fixes)
     {

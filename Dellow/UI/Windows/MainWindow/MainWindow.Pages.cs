@@ -97,8 +97,7 @@ public partial class MainWindow
             if (row.Actor.Address != address)
                 continue;
 
-            _objIdxSelected = row.Actor.ObjectIndex;
-            _selectedActorAddress = address;
+            SelectActor(row.Actor.ObjectIndex, address);
             UpdateSelectedActorStateIfNeeded(true);
             return;
         }

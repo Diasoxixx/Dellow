@@ -117,6 +117,12 @@ internal sealed class HavokTagFile
         if (parent < 0 || parent >= _types.Count)
             throw new InvalidDataException("The Havok data has a type without its parent.");
 
+        // Members are looked up through the parents, so a long line of them would not fit on the stack.
+        var ancestors = 0;
+        for (var i = parent; i > 0; i = _types[i].Parent)
+            if (++ancestors > MaximumDepth)
+                throw new InvalidDataException("The Havok data has too many levels.");
+
         var members = new Member[ReadCount()];
         for (var i = 0; i < members.Length; ++i)
         {
@@ -152,8 +158,7 @@ internal sealed class HavokTagFile
 
     private object ReadValue(Member member, int depth)
     {
-        if (depth > MaximumDepth)
-            throw new InvalidDataException("The Havok data has too many levels.");
+        CheckDepth(depth);
         if ((member.Kind & IsArray) != 0)
             return ReadArray(member with { Kind = member.Kind & ~IsArray }, ReadCount(), depth);
         if ((member.Kind & IsTuple) != 0)
@@ -172,11 +177,19 @@ internal sealed class HavokTagFile
         };
     }
 
+    private static void CheckDepth(int depth)
+    {
+        if (depth > MaximumDepth)
+            throw new InvalidDataException("The Havok data has too many levels.");
+    }
+
     private static int GetVectorSize(int kind)
         => (kind - Real) * 4;
 
     private object[] ReadArray(Member member, int count, int depth)
     {
+        // Structures of structures come here directly, and too many of them would take down the game.
+        CheckDepth(depth);
         var result = new object[count];
         if (member.Kind == Number)
         {

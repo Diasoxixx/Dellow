@@ -14,6 +14,9 @@ public interface IActiveSnapshotManager
     void LockActorGlamourer(ICharacter character);
     void UnlockActorGlamourer(ICharacter character);
 
+    /// <summary> The files that characters are wearing. Can be called from any thread. </summary>
+    IReadOnlyCollection<string> GetFilesInUse();
+
     /// <summary> Lets characters that wear the look use the files in its new folder. Only for the main thread. </summary>
     void OnSnapshotMoved(string oldPath, string newPath);
 

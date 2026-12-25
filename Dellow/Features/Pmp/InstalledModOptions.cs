@@ -184,7 +184,56 @@ public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state
             plan.Groups.Add(CreateGroup(state, mod, ids));
         }
 
+        AddUsedDefaults(groups, defaultFiles, defaultSwaps);
         return true;
+    }
+
+    /// <summary>
+    /// A look only has the materials and textures of the options that were on. What the other options need can be part of the
+    /// mod itself instead of the option, so without this they would be missing as soon as someone turns them on.
+    /// </summary>
+    private void AddUsedDefaults(IEnumerable<GroupState> groups, IReadOnlyDictionary<string, string> defaultFiles,
+        IReadOnlyDictionary<string, string> defaultSwaps)
+    {
+        // Models only name the file of a material, but materials have the whole path of their textures.
+        var unused = defaultFiles.Keys.Concat(defaultSwaps.Keys).Where(path => !IsKnown(path)).ToArray();
+        var materials = unused.Where(path => path.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase))
+            .ToLookup(Path.GetFileName, StringComparer.OrdinalIgnoreCase);
+        var textures = unused.Where(path => path.EndsWith(".tex", StringComparison.OrdinalIgnoreCase))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (materials.Count == 0 && textures.Count == 0)
+            return;
+
+        var pending = new Queue<(string GamePath, string FilePath)>(groups.SelectMany(state => state.Containers)
+            .SelectMany(container => PmpExportPlan.GetPaths(container, "Files")));
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (pending.TryDequeue(out var file))
+        {
+            if (!seen.Add(file.FilePath))
+                continue;
+
+            var used = Path.GetExtension(file.GamePath).ToLowerInvariant() switch
+            {
+                ".mdl" => ReadNames(file.FilePath, ReadMaterials).SelectMany(name => materials[Path.GetFileName(name)]),
+                ".mtrl" => ReadNames(file.FilePath, ReadTextures).Select(GamePathUtil.Normalize).Where(textures.Contains),
+                _ => []
+            };
+            foreach (var path in used.Where(path => !IsKnown(path)).ToArray())
+                if (defaultFiles.TryGetValue(path, out var defaultFile))
+                {
+                    plan.OtherFiles[path] = defaultFile;
+                    pending.Enqueue((path, defaultFile));
+                }
+                else
+                {
+                    plan.Swaps[path] = defaultSwaps[path];
+                }
+        }
+
+        return;
+
+        bool IsKnown(string path)
+            => plan.Files.ContainsKey(path) || plan.Swaps.ContainsKey(path) || plan.OtherFiles.ContainsKey(path);
     }
 
     private static JObject CreateGroup(GroupState state, Mod mod, IReadOnlyDictionary<Guid, Guid> ids)
@@ -319,8 +368,8 @@ public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state
             if (!ModConditions.Evaluate(state.Group["Condition"], enabled))
                 continue;
 
-            if (state.Type == "Imc")
-                Count(state, HasSameParts(state, enabled));
+            if (state.Type == "Imc" && HasSameParts(state, enabled) is { } sameParts)
+                Count(state, sameParts && HasSameEntry(state.Group));
             foreach (var container in GetActive(state, enabled))
             {
                 foreach (var (path, matches) in ComparePaths(container))
@@ -382,6 +431,21 @@ public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state
         }
 
         return FindCurrentEntry(state.Group)?.AttributeMask == mask;
+    }
+
+    /// <summary>
+    /// A group also sets the material and effects of the item, unless it only changes parts. Those of the mod can differ from
+    /// the snapshot, for example if another mod changed them.
+    /// </summary>
+    private bool HasSameEntry(JObject group)
+    {
+        if (group["OnlyAttributes"]?.Value<bool>() == true || group["DefaultEntry"] is not JObject defaultEntry
+            || FindCurrentEntry(group) is not { } current || ReadImcIdentifier(group) is not { } identifier)
+            return true;
+
+        var serialized = MetaDictionary.Serialize(identifier, current with { AttributeMask = 0 })["Manipulation"]!["Entry"]!;
+        return new[] { "MaterialId", "DecalId", "VfxId", "MaterialAnimationId", "SoundId" }
+            .All(name => serialized[name]?.Value<int>() == (defaultEntry[name]?.Value<int>() ?? 0));
     }
 
     /// <param name="group"> The group. </param>
@@ -576,8 +640,12 @@ public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state
             UseFullPaths(container, directory);
         RemoveExcluded(containers);
         RemoveOtherGear(containers);
-        return new Mod(mod.Info.Name, directory, mod.Default, mod.Groups);
+        return new Mod(mod.Info.Name, directory, mod.Default, mod.Groups.FindAll(IsKnownType));
     }
+
+    /// <summary> What a group of any other kind does is not known, so its options could change the look. </summary>
+    private static bool IsKnownType(JObject group)
+        => group["Type"]?.ToString() is null or "" or "Single" or "Multi" or "Imc" or "Combining";
 
     private static void UseFullPaths(JObject container, string directory)
     {

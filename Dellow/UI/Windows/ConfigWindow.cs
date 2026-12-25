@@ -21,7 +21,8 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
     {
         SizeConstraints = new WindowSizeConstraints
         {
-            MinimumSize = new Vector2(480, 280) * ImGuiHelpers.GlobalScale,
+            // Dalamud makes it larger with the scale.
+            MinimumSize = new Vector2(480, 280),
             MaximumSize = new Vector2(float.MaxValue, float.MaxValue)
         };
 
@@ -47,26 +48,34 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
         using (var tab = Im.TabBar.BeginItem("General"u8))
         {
             if (tab)
-                DrawGeneralTab();
+                DrawPage(DrawGeneralTab);
         }
 
         using (var tab = Im.TabBar.BeginItem("Capture"u8))
         {
             if (tab)
-                DrawCaptureTab();
+                DrawPage(DrawCaptureTab);
         }
 
         using (var tab = Im.TabBar.BeginItem("Storage"u8))
         {
             if (tab)
-                DrawStorageTab();
+                DrawPage(DrawStorageTab);
         }
 
         using (var tab = Im.TabBar.BeginItem("Integrations"u8))
         {
             if (tab)
-                DrawIntegrationsTab();
+                DrawPage(DrawIntegrationsTab);
         }
+    }
+
+    /// <summary> The tabs stay in place while the rest scrolls in a small window. </summary>
+    private static void DrawPage(Action draw)
+    {
+        using var child = ImRaii.Child("Page", ImGui.GetContentRegionAvail(), false);
+        if (child)
+            draw();
     }
 
     private void DrawGeneralTab()
@@ -106,7 +115,8 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
                     _configuration.Save();
                 }
 
-                Im.Tooltip.OnHover(
+                // Says why it is greyed out, so it shows then, too.
+                Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled,
                     "Requires automatic revert to be disabled. Apply looks to yourself while not in GPose.");
             }
         }
@@ -180,7 +190,7 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
                     _configuration.Save();
                 }
 
-                Im.Tooltip.OnHover(
+                Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled,
                     "IPC only includes currently loaded/on-screen files (not the full collection). Use if reflection fails.");
 
                 var includeTempActors = _configuration.IncludeVisibleTempCollectionActors;
@@ -190,7 +200,7 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
                     _configuration.Save();
                 }
 
-                Im.Tooltip.OnHover(
+                Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled,
                     "Adds players that currently have a temporary Penumbra collection to the actor list.");
             }
         }
@@ -220,7 +230,7 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
                     _configuration.Save();
                 }
 
-                Im.Tooltip.OnHover(
+                Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled,
                     "Takes a new picture on every update, also when you chose the current picture yourself.");
             }
         }

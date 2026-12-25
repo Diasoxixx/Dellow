@@ -208,7 +208,12 @@ public sealed class SceneryReader(Func<string, byte[]?> readFile)
             foreach (var mesh in model.Meshes)
             {
                 if (!result.TryGetValue(mesh, out var placed))
+                {
                     result[mesh] = placed = new Placed(mesh, []);
+                    // Only what is shown, so that small things far away do not use up the space for mountains.
+                    _vertexCount += mesh.Vertices.Length;
+                }
+
                 placed.Worlds.Add(item.World);
             }
         }
@@ -276,7 +281,6 @@ public sealed class SceneryReader(Func<string, byte[]?> readFile)
                 var (minimum, maximum) = (new Vector3(float.MaxValue), new Vector3(float.MinValue));
                 foreach (var vertex in vertices)
                     (minimum, maximum) = (Vector3.Min(minimum, vertex.Position), Vector3.Max(maximum, vertex.Position));
-                _vertexCount += vertices.Length;
                 meshes.Add(new LoadedMesh(vertices, indices, material, minimum, maximum));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)

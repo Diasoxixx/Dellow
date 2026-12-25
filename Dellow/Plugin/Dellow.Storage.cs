@@ -20,6 +20,31 @@ public sealed partial class Dellow
         }
     }
 
+    /// <summary>
+    /// The plugin would not load at all with a damaged settings file, for example after the computer crashed. It starts over
+    /// then, and keeps the damaged file, which still says where the looks are and which of them have a heart.
+    /// </summary>
+    private static Configuration LoadSettings()
+    {
+        try
+        {
+            EzConfig.Migrate<Configuration>();
+            return EzConfig.Init<Configuration>();
+        }
+        catch (JsonException ex)
+        {
+            var file = File.Exists(EzConfig.DefaultConfigurationFileName)
+                ? EzConfig.DefaultConfigurationFileName
+                : Svc.PluginInterface.ConfigFile.FullName;
+            var copy = $"{file}.damaged-{DateTime.Now:yyyyMMddHHmmss}";
+            File.Move(file, copy);
+            PluginLog.Error($"The settings could not be read and were moved to {copy}: {ex}");
+            Notify.Error(
+                $"Your Dellow settings were damaged, so they start over. If your looks are in another folder, choose it again in the settings.\nThe old file is kept at {copy}");
+            return EzConfig.Init<Configuration>();
+        }
+    }
+
     private void RenameLegacyFiles()
     {
         if (!Configuration.IsValid())

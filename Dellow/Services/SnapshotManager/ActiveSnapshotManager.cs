@@ -8,6 +8,8 @@ public class ActiveSnapshotManager : IActiveSnapshotManager
     private readonly List<ActiveSnapshot> _activeSnapshots = [];
     private readonly Configuration _configuration;
     private readonly IIpcManager _ipcManager;
+    // A copy, so that it can be read while looks are changed on the main thread.
+    private volatile string[] _filesInUse = [];
 
     public ActiveSnapshotManager(IIpcManager ipcManager, Configuration configuration)
     {
@@ -20,7 +22,14 @@ public class ActiveSnapshotManager : IActiveSnapshotManager
     public void AddSnapshot(ActiveSnapshot snapshot)
     {
         _activeSnapshots.Add(snapshot);
+        UpdateFilesInUse();
     }
+
+    public IReadOnlyCollection<string> GetFilesInUse()
+        => _filesInUse;
+
+    private void UpdateFilesInUse()
+        => _filesInUse = [.. _activeSnapshots.SelectMany(snapshot => snapshot.ModdedPaths.Values)];
 
     public ActiveSnapshot? GetSnapshotForCharacter(ICharacter character)
     {
@@ -30,6 +39,7 @@ public class ActiveSnapshotManager : IActiveSnapshotManager
     public void RemoveAllSnapshotsForCharacter(ICharacter character)
     {
         _activeSnapshots.RemoveAll(s => IsSnapshotForCharacter(s, character));
+        UpdateFilesInUse();
     }
 
     public void RevertAllSnapshots(bool notify = true)
@@ -71,8 +81,10 @@ public class ActiveSnapshotManager : IActiveSnapshotManager
                 continue;
             _activeSnapshots.Remove(snapshot);
             if (redrawIndex.HasValue)
-                indicesToRedraw.Add(redrawIndex.Value);
+                AddRedraw(indicesToRedraw, snapshot, redrawIndex.Value, localPlayer);
         }
+
+        UpdateFilesInUse();
 
         foreach (var index in indicesToRedraw)
             if (Svc.Objects[index] != null)
@@ -179,6 +191,8 @@ public class ActiveSnapshotManager : IActiveSnapshotManager
 
             _activeSnapshots[i] = snapshot;
         }
+
+        UpdateFilesInUse();
 
         string? Move(string? path)
             => string.Equals(path, oldPath, StringComparison.OrdinalIgnoreCase) ? newPath : path;
@@ -296,12 +310,14 @@ public class ActiveSnapshotManager : IActiveSnapshotManager
                 continue;
             }
             revertedCount++;
+            // When GPose closes, only looks are taken back that the real character never had.
             if (redrawIndex.HasValue)
-                indicesToRedraw.Add(redrawIndex.Value);
+                AddRedraw(indicesToRedraw, snapshot, redrawIndex.Value, respectConfig ? null : localPlayer);
         }
 
         _activeSnapshots.Clear();
         _activeSnapshots.AddRange(snapshotsToKeep);
+        UpdateFilesInUse();
 
         foreach (var index in indicesToRedraw)
             if (Svc.Objects[index] != null)
@@ -349,7 +365,26 @@ public class ActiveSnapshotManager : IActiveSnapshotManager
         if (snapshot.CustomizePlusProfileId.HasValue)
             _ipcManager.RevertCustomizePlusScale(snapshot.CustomizePlusProfileId.Value);
 
+        // Characters with the same name can share their state, so one that is still there keeps it. A look on the own
+        // character that stays after GPose still has the number that it had in there.
+        if (snapshot.HasGlamourerState && !_activeSnapshots.Any(other => other != snapshot && other.HasGlamourerState
+                && other.CharacterName == snapshot.CharacterName
+                && ResolveSnapshotTarget(other, localPlayer, logOnRetarget: false) is { } owner
+                && IsMatchingName(other, owner)))
+            _ipcManager.RevertMissingGlamourerState(snapshot.CharacterName);
+
         return true;
+    }
+
+    /// <summary>
+    /// The own character in GPose is a copy. A look that was put on before stays on the real one until that is redrawn as
+    /// well, which Penumbra does as soon as GPose is over.
+    /// </summary>
+    private static void AddRedraw(HashSet<int> indices, ActiveSnapshot snapshot, int index, IGameObject? localPlayer)
+    {
+        indices.Add(index);
+        if (snapshot.IsOnLocalPlayer && index == ObjectIndex.GPosePlayer.Index && localPlayer != null)
+            indices.Add(localPlayer.ObjectIndex);
     }
 
     private static IGameObject? ResolveSnapshotTarget(ActiveSnapshot snapshot, IGameObject? localPlayer,

@@ -107,12 +107,13 @@ public struct ViewerBoneWeights
     public BoneAmounts Amounts;
 
     /// <param name="weights"> The bones and how much of each, starting with the strongest. All of them together are one. </param>
-    public static ViewerBoneWeights Create(IEnumerable<(ushort Bone, float Weight)> weights)
+    public static ViewerBoneWeights Create(ReadOnlySpan<(ushort Bone, float Weight)> weights)
     {
         var result = new ViewerBoneWeights();
         var rest = (int)byte.MaxValue;
-        foreach (var (number, (bone, weight)) in weights.Take(Count).Index())
+        for (var number = 0; number < Math.Min(weights.Length, Count); ++number)
         {
+            var (bone, weight) = weights[number];
             var amount = Math.Min((int)MathF.Round(weight * byte.MaxValue), rest);
             result.Bones[number] = bone;
             result.Amounts[number] = (byte)amount;

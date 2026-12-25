@@ -18,10 +18,11 @@ public partial class SnapshotFileService : ISnapshotFileService
     private readonly LiveSnapshotDataBuilder _liveSnapshotDataBuilder;
     private readonly MareSnapshotDataBuilder _mareSnapshotDataBuilder;
     private readonly ISnapshotIndexService _snapshotIndexService;
+    private readonly Func<IReadOnlyCollection<string>> _getFilesInUse;
     private readonly SemaphoreSlim _snapshotMutationGate = new(1, 1);
 
     public SnapshotFileService(Configuration configuration, IIpcManager ipcManager,
-        ISnapshotIndexService snapshotIndexService)
+        ISnapshotIndexService snapshotIndexService, Func<IReadOnlyCollection<string>>? getFilesInUse = null)
     {
         _configuration = configuration;
         _ipcManager = ipcManager;
@@ -29,6 +30,7 @@ public partial class SnapshotFileService : ISnapshotFileService
         _liveSnapshotDataBuilder = new LiveSnapshotDataBuilder();
         _mareSnapshotDataBuilder = new MareSnapshotDataBuilder(ipcManager);
         _snapshotIndexService = snapshotIndexService;
+        _getFilesInUse = getFilesInUse ?? (() => []);
     }
 
     private static string BuildDefaultSnapshotPath(string workingDirectory, string charaName, int? worldId,
@@ -52,12 +54,46 @@ public partial class SnapshotFileService : ISnapshotFileService
         await _snapshotMutationGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            return await Task.Run(() => UpdateSnapshotFromCaptureAsync(capture, progress)).ConfigureAwait(false);
+            return await Task.Run(async () =>
+            {
+                // Only looked up now, because the look may have been renamed while this was waiting.
+                var snapshotPath = await FindSnapshotPathAsync(capture).ConfigureAwait(false);
+                return await UpdateSnapshotFromCaptureAsync(capture with { SnapshotPath = snapshotPath }, progress)
+                    .ConfigureAwait(false);
+            }).ConfigureAwait(false);
         }
         finally
         {
             _snapshotMutationGate.Release();
         }
+    }
+
+    /// <summary> Finds the look of the character, or a place for a new one. </summary>
+    private async Task<string> FindSnapshotPathAsync(SnapshotCapture capture)
+    {
+        var knownPath = _snapshotIndexService.FindSnapshotPath(capture.CharacterName, capture.WorldId, capture.WorldName);
+        if (knownPath != null && !File.Exists(SnapshotPaths.From(knownPath).SnapshotFile))
+        {
+            // The index is read in the background, so it does not know yet that the look was renamed or deleted.
+            _snapshotIndexService.RefreshSnapshotIndex();
+            knownPath = _snapshotIndexService.FindSnapshotPath(capture.CharacterName, capture.WorldId, capture.WorldName);
+        }
+
+        if (knownPath != null)
+            return knownPath;
+
+        var defaultPath = BuildDefaultSnapshotPath(_configuration.WorkingDirectory, capture.CharacterName, capture.WorldId,
+            capture.WorldName);
+        var path = defaultPath;
+        for (var number = 2; await IsOfSomeoneElseAsync(path).ConfigureAwait(false); number++)
+            path = $"{defaultPath} ({number})";
+        return path;
+
+        // A mix or the look of someone else can have the name of the character. Damaged ones are not replaced either.
+        async Task<bool> IsOfSomeoneElseAsync(string snapshotPath)
+            => await JsonUtil.DeserializeAsync<SnapshotInfo>(SnapshotPaths.From(snapshotPath).SnapshotFile).ConfigureAwait(false)
+                   is { } info
+               && !SnapshotIndexService.IsOfActor(info, capture.CharacterName, capture.WorldId, capture.WorldName);
     }
 
     public IDisposable BlockChanges()
@@ -88,9 +124,6 @@ public partial class SnapshotFileService : ISnapshotFileService
         var charaName = character.Name.TextValue;
         var objectIndex = character.ObjectIndex;
         var (resolvedWorldId, resolvedWorldName) = ResolveHomeWorld(character, charaName);
-        var snapshotPath = _snapshotIndexService.FindSnapshotPathForActor(character) ??
-                           BuildDefaultSnapshotPath(_configuration.WorkingDirectory, charaName, resolvedWorldId,
-                               resolvedWorldName);
         var useLiveData = _configuration.UseLiveSnapshotData || isLocalPlayer;
         var useResourcePaths = _configuration.UseLiveSnapshotData && _configuration.UsePenumbraIpcResourcePaths;
 
@@ -110,7 +143,7 @@ public partial class SnapshotFileService : ISnapshotFileService
         // Without the collection, the look would be saved without any mods.
         useResourcePaths |= useLiveData && penumbraPaths.CollectionFiles.Count == 0;
 
-        return new SnapshotCapture(charaName, objectIndex, resolvedWorldId, resolvedWorldName, snapshotPath,
+        return new SnapshotCapture(charaName, objectIndex, resolvedWorldId, resolvedWorldName, string.Empty,
             useLiveData, useResourcePaths, !_configuration.UseLiveSnapshotData && !isLocalPlayer, liveState, mareData,
             penumbraPaths, _ipcManager.PenumbraGetModDirectory());
     }
@@ -158,17 +191,16 @@ public partial class SnapshotFileService : ISnapshotFileService
 
         var snapshotInfo = await JsonUtil.DeserializeStateAsync<SnapshotInfo>(paths.SnapshotFile)
                            ?? new SnapshotInfo { SourceActor = capture.CharacterName };
-        snapshotInfo.FileMaps ??= new List<FileMapEntry>();
-        snapshotInfo.FileSwaps ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-        // Backfill missing per-map manipulation data for older snapshots.
-        BackfillManipulationStrings(snapshotInfo);
-        UpdateSourceWorld(snapshotInfo, capture.WorldId, capture.WorldName);
 
         var glamourerHistory = await JsonUtil.DeserializeStateAsync<GlamourerHistory>(paths.GlamourerHistoryFile) ??
                                new GlamourerHistory();
         var customizeHistory = await JsonUtil.DeserializeStateAsync<CustomizeHistory>(paths.CustomizeHistoryFile) ??
                                new CustomizeHistory();
+        NormalizeState(snapshotInfo, glamourerHistory, customizeHistory);
+
+        // Backfill missing per-map manipulation data for older snapshots.
+        BackfillManipulationStrings(snapshotInfo);
+        UpdateSourceWorld(snapshotInfo, capture.WorldId, capture.WorldName);
 
         var resolvedCurrentMap =
             EnsureBaseFileMap(snapshotInfo, glamourerHistory, customizeHistory, now);
@@ -320,7 +352,7 @@ public partial class SnapshotFileService : ISnapshotFileService
         var temporaryPath = AtomicFileUtil.CreateTemporaryOutputPath(targetPath);
         try
         {
-            File.Copy(sourcePath, temporaryPath);
+            AtomicFileUtil.CopyWritable(sourcePath, temporaryPath);
             File.Move(temporaryPath, targetPath, true);
         }
         finally
@@ -428,13 +460,25 @@ public partial class SnapshotFileService : ISnapshotFileService
         // A new look gets its first file map with its first files.
         if (glamourerHistory.Entries.Count > 0 || HasMods(snapshotInfo))
             FileMapUtil.CreateBaseMapIfMissing(snapshotInfo, resolvedCurrentMap, resolvedCurrentFileSwaps, now);
-        if (snapshotInfo.CurrentFileMapId != null)
-        {
-            foreach (var entry in glamourerHistory.Entries.Where(e => string.IsNullOrEmpty(e.FileMapId)))
-                entry.FileMapId = snapshotInfo.CurrentFileMapId;
-        }
+        LinkToFileMaps(snapshotInfo, glamourerHistory.Entries);
 
         return FileMapUtil.ResolveFileMap(snapshotInfo, snapshotInfo.CurrentFileMapId);
+    }
+
+    /// <summary>
+    /// Versions without a file map get the current one. That includes a map that was never written, because of a crash in
+    /// an earlier version of Dellow. Loading such a version uses the current files as well.
+    /// </summary>
+    private static void LinkToFileMaps(SnapshotInfo snapshotInfo, IEnumerable<GlamourerHistoryEntry> entries)
+    {
+        if (snapshotInfo.CurrentFileMapId == null)
+            return;
+
+        var mapIds = snapshotInfo.FileMaps.Select(map => map.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var hasCurrentMap = mapIds.Contains(snapshotInfo.CurrentFileMapId);
+        foreach (var entry in entries)
+            if (string.IsNullOrEmpty(entry.FileMapId) || (hasCurrentMap && !mapIds.Contains(entry.FileMapId)))
+                entry.FileMapId = snapshotInfo.CurrentFileMapId;
     }
 
     private static bool UpdateFileMaps(SnapshotInfo snapshotInfo, SnapshotData snapshotData,
@@ -587,7 +631,7 @@ public partial class SnapshotFileService : ISnapshotFileService
             var sanitizedName = PathSanitizer.SanitizeFileSystemName(newName, string.Empty);
             if (!string.Equals(sanitizedName, newName, StringComparison.Ordinal))
             {
-                Notify.Error("Look names cannot contain path separators or invalid filename characters.");
+                Notify.Error("Look names cannot end with a space or a dot, or contain any of these: \\ / : * ? \" < > |");
                 return false;
             }
 
@@ -596,7 +640,7 @@ public partial class SnapshotFileService : ISnapshotFileService
             // Changing only the case finds the look itself.
             if (Directory.Exists(newPath) && !string.Equals(oldName, sanitizedName, StringComparison.OrdinalIgnoreCase))
             {
-                Notify.Error("A directory with that name already exists.");
+                Notify.Error("You already have a look with that name.");
                 return false;
             }
 
@@ -662,7 +706,7 @@ public partial class SnapshotFileService : ISnapshotFileService
         return (snapshotInfo, glamourerHistory, customizeHistory);
     }
 
-    private static async Task<HistoryEntryDeletionResult> DeleteHistoryEntryCoreAsync(string snapshotPath,
+    private async Task<HistoryEntryDeletionResult> DeleteHistoryEntryCoreAsync(string snapshotPath,
         HistoryEntryBase entry, bool deleteUniqueGlamourerFiles)
     {
         var paths = SnapshotPaths.From(snapshotPath);
@@ -696,6 +740,8 @@ public partial class SnapshotFileService : ISnapshotFileService
         string? cleanupSkippedReason = null;
         if (deletedGlamourerEntry != null)
         {
+            // A version that points to nothing would keep all files forever.
+            LinkToFileMaps(snapshotInfo, glamourerHistory.Entries.Append(deletedGlamourerEntry));
             cleanupPlanned = TryBuildHistoryDeletionPlan(snapshotInfo, deletedGlamourerEntry, glamourerHistory,
                 out updatedSnapshotInfo, out var planError);
             if (!cleanupPlanned)
@@ -720,7 +766,6 @@ public partial class SnapshotFileService : ISnapshotFileService
                                  ?? new CustomizeHistory();
         if (committedInfo != null)
             NormalizeState(committedInfo, committedGlamourer, committedCustomize);
-        var fixes = MaterialFixStore.Read(paths);
         string? validationError = null;
         if (committedInfo == null ||
             !TryCollectReferencedBlobIds(committedInfo, committedGlamourer,
@@ -743,18 +788,41 @@ public partial class SnapshotFileService : ISnapshotFileService
             return new HistoryEntryDeletionResult(true, CleanupSkippedReason: reason);
         }
 
+        IReadOnlyList<MaterialFix> fixes;
+        try
+        {
+            fixes = MaterialFixStore.ReadOrThrow(paths);
+        }
+        catch (Exception ex)
+        {
+            var reason = $"the replaced materials could not be read ({ex.Message})";
+            PluginLog.Warning($"Unused file cleanup skipped for '{snapshotPath}': {reason}.");
+            return new HistoryEntryDeletionResult(true, CleanupSkippedReason: reason);
+        }
+
         foreach (var fix in fixes)
             AddBlobIds(fix.Files, committedReferences);
 
+        // Characters that wear the deleted version would lose its files the next time they are drawn.
+        var filesInUse = _getFilesInUse().Where(Path.IsPathRooted).Select(Path.GetFullPath)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var deletedFileCount = 0;
         var failedFileCount = 0;
+        var keptFileCount = 0;
         foreach (var (blobId, blobPath) in managedBlobPaths)
         {
             if (committedReferences.Contains(blobId))
                 continue;
 
+            if (filesInUse.Contains(Path.GetFullPath(blobPath)))
+            {
+                keptFileCount++;
+                continue;
+            }
+
             try
             {
+                AtomicFileUtil.MakeWritable(blobPath);
                 File.Delete(blobPath);
                 deletedFileCount++;
             }
@@ -766,7 +834,7 @@ public partial class SnapshotFileService : ISnapshotFileService
         }
 
         return new HistoryEntryDeletionResult(true, deletedFileCount, failedFileCount,
-            CleanupSkippedReason: cleanupSkippedReason);
+            CleanupSkippedReason: cleanupSkippedReason, KeptFileCount: keptFileCount);
     }
 
     private static void NormalizeState(SnapshotInfo snapshotInfo, GlamourerHistory glamourerHistory,
@@ -775,6 +843,7 @@ public partial class SnapshotFileService : ISnapshotFileService
         snapshotInfo.FileMaps ??= new List<FileMapEntry>();
         snapshotInfo.FileReplacements ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         snapshotInfo.FileSwaps ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        snapshotInfo.SourceMods ??= new List<SourceMod>();
         glamourerHistory.Entries ??= new List<GlamourerHistoryEntry>();
         customizeHistory.Entries ??= new List<CustomizeHistoryEntry>();
     }
@@ -940,10 +1009,12 @@ public partial class SnapshotFileService : ISnapshotFileService
         GlamourerHistory glamourerHistory, CustomizeHistory customizeHistory)
     {
         var paths = SnapshotPaths.From(snapshotPath);
+        // The histories point to file maps in the look. After a crash, a map without a version does no harm, unlike the other
+        // way around.
         return JsonUtil.SerializeAll(
+            (info, paths.SnapshotFile),
             (glamourerHistory, paths.GlamourerHistoryFile),
-            (customizeHistory, paths.CustomizeHistoryFile),
-            (info, paths.SnapshotFile));
+            (customizeHistory, paths.CustomizeHistoryFile));
     }
 
     private sealed record SnapshotCapture(

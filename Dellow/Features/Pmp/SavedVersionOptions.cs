@@ -1,4 +1,5 @@
 using Dellow.Common;
+using Dellow.Services.MaterialFixes;
 using Newtonsoft.Json.Linq;
 using Penumbra.GameData.Enums;
 using Penumbra.GameData.Structs;
@@ -64,12 +65,13 @@ public sealed class SavedVersionOptions(PmpExportPlan plan, IReadOnlyDictionary<
         return exported.Sum(item => item.Versions.Count);
     }
 
-    private static void FindVersion(Item item, Save save, HashSet<string> shared, HashSet<string> used)
+    private void FindVersion(Item item, Save save, HashSet<string> shared, HashSet<string> used)
     {
         if (item.Versions.Count >= MaximumVersionCount)
             return;
 
-        var ownPaths = save.Files.Keys.Where(path => ParseItem(path) == item.Gear).ToArray();
+        // What someone chose not to export must not come back as an option.
+        var ownPaths = save.Files.Keys.Where(path => ParseItem(path) == item.Gear && !plan.ExcludedPaths.Contains(path)).ToArray();
         if (ownPaths.Length == 0
             || (ownPaths.All(path => IsSame(item.Files, path, save.Files[path]))
                 && item.Files.All(file => IsSame(save.Files, file.Key, file.Value))))
@@ -82,6 +84,7 @@ public sealed class SavedVersionOptions(PmpExportPlan plan, IReadOnlyDictionary<
         // Only what the item can use, since reading all models of all saves would take long.
         var candidates = save.Files.Where(file => item.Files.ContainsKey(file.Key)
                                                   || (!used.Contains(file.Key) && !IsCharacterFile(file.Key)
+                                                                               && !plan.ExcludedPaths.Contains(file.Key)
                                                                                && (ParseItem(file.Key) is not { } gear
                                                                                    || gear == item.Gear)))
             .ToDictionary(file => file.Key, file => file.Value, StringComparer.OrdinalIgnoreCase);
@@ -114,12 +117,11 @@ public sealed class SavedVersionOptions(PmpExportPlan plan, IReadOnlyDictionary<
         foreach (var (index, (name, files)) in item.Versions.Index())
             options.Add(CreateOption($"Version {index + 2} - {name}", files));
 
-        // No version may show files of another one.
-        foreach (var path in item.Versions.SelectMany(version => version.Files.Keys).Concat(current.Keys))
-        {
+        // No version may show files of another one. What only another version uses can be in the look for something else,
+        // such as the skin, so that stays without any option.
+        foreach (var path in current.Keys)
             plan.Files.Remove(path);
-            plan.ClaimedPaths.Add(path);
-        }
+        plan.ClaimedPaths.UnionWith(current.Keys.Concat(item.Versions.SelectMany(version => version.Files.Keys)));
 
         plan.Groups.Add(new JObject
         {
@@ -148,11 +150,15 @@ public sealed class SavedVersionOptions(PmpExportPlan plan, IReadOnlyDictionary<
     private static GearModel? ParseItem(string path)
         => GearModel.Parse(path)?.GetPartOwner();
 
-    /// <summary> All items, with the files that belong to them and everything that these use. </summary>
+    /// <summary>
+    /// All items, with the files that belong to them and everything that these use. Clothes also show the skin, but its
+    /// textures belong to the character, even if a body mod has them in a folder of its own.
+    /// </summary>
     private static Dictionary<GearModel, HashSet<string>> FindItems(
         IReadOnlyDictionary<string, string> files, string filesDirectory)
     {
-        var graph = PmpFileDependencyGraph.Build(files, filesDirectory);
+        var graph = PmpFileDependencyGraph.Build(files.Where(file => !IsCharacterFile(file.Key))
+            .ToDictionary(file => file.Key, file => file.Value, StringComparer.OrdinalIgnoreCase), filesDirectory);
         return files.Keys.Select(path => (Path: path, Item: ParseItem(path)))
             .Where(file => file.Item != null).GroupBy(file => file.Item!.Value, file => file.Path)
             .ToDictionary(group => group.Key, group => graph.ExpandDependencies(group)
@@ -177,12 +183,23 @@ public sealed class SavedVersionOptions(PmpExportPlan plan, IReadOnlyDictionary<
             if (string.IsNullOrWhiteSpace(description) || !isExported
                                                        || description.StartsWith("Glamourer Update", StringComparison.OrdinalIgnoreCase))
                 description = GetDateName(map.Timestamp);
-            result.Add(new Save(description, paths, isExported, FileMapUtil.ResolveFileMap(info, map.Id)));
+            result.Add(new Save(description, paths, isExported, ReadFiles(paths, info, map.Id)));
         }
 
         if (result.Count == 0)
-            result.Add(new Save(GetDateName(info.LastUpdate), paths, isExported, FileMapUtil.ResolveFileMap(info, null)));
+            result.Add(new Save(GetDateName(info.LastUpdate), paths, isExported, ReadFiles(paths, info, null)));
         return result;
+    }
+
+    /// <summary> The files of a save as they would be exported, so that it is not another version only because one was replaced. </summary>
+    private static Dictionary<string, string> ReadFiles(SnapshotPaths paths, SnapshotInfo info, string? fileMapId)
+    {
+        var files = FileMapUtil.ResolveFileMap(info, fileMapId);
+        var swaps = FileMapUtil.ResolveFileSwaps(info, fileMapId);
+        foreach (var gamePath in swaps.Keys)
+            files.Remove(gamePath);
+        MaterialFixStore.Apply(paths, files, swaps);
+        return files;
     }
 
     private static string GetDateName(string timestamp)

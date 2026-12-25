@@ -244,7 +244,11 @@ public sealed partial class ConfigWindow
 
         using var table = ImRaii.Table("DellowRecycleBin", 3,
             ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.BordersOuter,
-            ImGui.GetContentRegionAvail());
+            // Still shows a few looks in a small window, where the page scrolls.
+            ImGui.GetContentRegionAvail() with
+            {
+                Y = Math.Max(ImGui.GetContentRegionAvail().Y, ImGui.GetFrameHeightWithSpacing() * Math.Min(entries.Count, 5))
+            });
         if (!table)
             return;
 
@@ -259,7 +263,7 @@ public sealed partial class ConfigWindow
             ImGui.TableNextColumn();
             ImGui.AlignTextToFramePadding();
             Im.Text(entry.Name);
-            Im.Tooltip.OnHover($"Deleted on {entry.DeletedUtc.ToLocalTime():g}");
+            Im.Tooltip.OnHover($"{entry.Name}\nDeleted on {entry.DeletedUtc.ToLocalTime():g}");
 
             ImGui.TableNextColumn();
             ImGui.AlignTextToFramePadding();
@@ -271,7 +275,14 @@ public sealed partial class ConfigWindow
                     _isDeletingPermanently))
                 ChangeRecycleBin("restore the look", () =>
                 {
+                    var isFavorite = SnapshotRecycleBin.IsFavorite(entry);
                     var restoredPath = SnapshotRecycleBin.Restore(_configuration.WorkingDirectory, entry);
+                    if (isFavorite)
+                    {
+                        _configuration.FavoriteSnapshots.Add(Path.GetFileName(restoredPath));
+                        _configuration.Save();
+                    }
+
                     _activeSnapshotManager.OnSnapshotMoved(entry.SnapshotPath, restoredPath);
                     Notify.Success($"Restored '{Path.GetFileName(restoredPath)}'.");
                     _dellow.InvokeSnapshotsUpdated();

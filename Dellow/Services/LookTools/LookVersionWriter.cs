@@ -18,25 +18,11 @@ public static class LookVersionWriter
         if (!GlamourerDesignUtil.TryEncodeDesignJson(source.Design, out var design))
             throw new InvalidDataException("The Glamourer look could not be saved.");
 
-        Directory.CreateDirectory(source.Paths.FilesDirectory);
-        foreach (var (path, hash) in source.Files)
-            if (look.NewFiles.TryGetValue(hash, out var content) && source.Paths.FindAnyExistingHashedFilePath(hash) == null)
-            {
-                var target = source.Paths.GetPreferredHashedFilePath(hash, path);
-                var temporary = AtomicFileUtil.CreateTemporaryOutputPath(target);
-                try
-                {
-                    await File.WriteAllBytesAsync(temporary, content).ConfigureAwait(false);
-                    AtomicFileUtil.Complete(temporary, target);
-                }
-                finally
-                {
-                    AtomicFileUtil.TryDelete(temporary);
-                }
-            }
-
         await service.ChangeSnapshotAsync(source.Paths.RootPath, (info, glamourerHistory, _) =>
         {
+            ThrowIfDeleted(look, info, glamourerHistory);
+            // Only written now, so that deleting a version cannot clean them up before the new one uses them.
+            WriteNewFiles(look);
             var now = DateTime.UtcNow;
             var files = FileMapUtil.ResolveFileMap(info, info.CurrentFileMapId);
             var swaps = FileMapUtil.ResolveFileSwaps(info, info.CurrentFileMapId);
@@ -65,6 +51,46 @@ public static class LookVersionWriter
             glamourerHistory.Entries.Add(GlamourerHistoryEntry.Create(design, description, id,
                 source.CustomizePlus?.CustomizeData ?? string.Empty));
         }).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The version that is shown can be deleted together with its files before the changes are saved. A file that a version
+    /// still uses was missing before, which does not stop the saving.
+    /// </summary>
+    private static void ThrowIfDeleted(OutfitLabLook look, SnapshotInfo info, GlamourerHistory glamourerHistory)
+    {
+        var missing = look.Look.Files.Values.Where(hash => !look.NewFiles.ContainsKey(hash)
+            && look.Look.Paths.FindAnyExistingHashedFilePath(hash) == null).ToArray();
+        if (missing.Length == 0)
+            return;
+
+        var used = glamourerHistory.Entries
+            .SelectMany(entry => FileMapUtil.ResolveFileMap(info, entry.FileMapId ?? info.CurrentFileMapId).Values)
+            .Concat(FileMapUtil.ResolveFileMap(info, info.CurrentFileMapId).Values)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (!missing.All(used.Contains))
+            throw new InvalidOperationException("Some of its files were deleted with a version. Open the look again, then save.");
+    }
+
+    private static void WriteNewFiles(OutfitLabLook look)
+    {
+        var source = look.Look;
+        Directory.CreateDirectory(source.Paths.FilesDirectory);
+        foreach (var (path, hash) in source.Files)
+            if (look.NewFiles.TryGetValue(hash, out var content) && source.Paths.FindAnyExistingHashedFilePath(hash) == null)
+            {
+                var target = source.Paths.GetPreferredHashedFilePath(hash, path);
+                var temporary = AtomicFileUtil.CreateTemporaryOutputPath(target);
+                try
+                {
+                    File.WriteAllBytes(temporary, content);
+                    AtomicFileUtil.Complete(temporary, target);
+                }
+                finally
+                {
+                    AtomicFileUtil.TryDelete(temporary);
+                }
+            }
     }
 
     /// <summary> Changed files are still from the same mods. </summary>

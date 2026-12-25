@@ -26,6 +26,8 @@ internal static class SkinStamper
     private const float SharedPart = 0.1f;
     // In meters. What is this close to the middle of the body is on both sides.
     private const float MiddleWidth = 0.001f;
+    // For textures that no other look uses.
+    private const string OwnFolder = "chara/dellow/";
 
     /// <param name="Shape"> The number of the body that this is from. The first one that has a place on the texture decides. </param>
     private readonly record struct Triangle(ViewerVertex A, ViewerVertex B, ViewerVertex C, int Shape);
@@ -41,6 +43,28 @@ internal static class SkinStamper
             => (Distance > 0f, Shape, IsOtherSide, Distance);
     }
 
+    /// <summary> Finds what is below one picture. The textures of a skin often have the same size, so nothing is looked for twice. </summary>
+    private sealed class Surface(SkinStamp stamp, Triangle[] triangles)
+    {
+        private readonly ILookup<bool, Triangle> _triangles = Split(stamp, triangles);
+        private readonly Dictionary<(int, int), (Dictionary<int, Point[]> Blocks, bool IsMirrored)> _known = [];
+
+        /// <inheritdoc cref="SkinStamper.FindPoints"/>
+        public Dictionary<int, Point[]> FindPoints(Level level, out bool isMirrored)
+        {
+            if (!_known.TryGetValue((level.Width, level.Height), out var known))
+                _known[(level.Width, level.Height)] = known = (SkinStamper.FindPoints(level, stamp, _triangles[true], _triangles[false], out var isShared), isShared);
+            isMirrored = known.IsMirrored;
+            return known.Blocks;
+        }
+
+        private static ILookup<bool, Triangle> Split(SkinStamp stamp, Triangle[] triangles)
+        {
+            var projection = new Projection(stamp);
+            return triangles.ToLookup(triangle => IsBelow(projection, triangle));
+        }
+    }
+
     /// <param name="bodies"> The character as it is, and after that without clothes, so that nothing ends below them. </param>
     /// <returns> The changed look, and a note for the user or null. </returns>
     public static (SnapshotMixer.Look Look, string? Note) Apply(SnapshotModelReader reader, IReadOnlyList<ViewerModel> bodies,
@@ -54,6 +78,7 @@ internal static class SkinStamper
         var problems = new List<string>();
         var isStamped = new bool[stamps.Count];
         var isMirrored = false;
+        var replaced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         // Clothes can have bits of other skin, where it does not matter.
         var middles = stamps.Select(stamp => FindMaterial(bodies[0], stamp.Position)).ToArray();
         foreach (var skin in skins)
@@ -68,8 +93,10 @@ internal static class SkinStamper
                 {
                     var hash = newFiles.Add(content, look.Files.GetValueOrDefault(original));
                     // Other materials can use the same texture without the picture.
-                    var path = $"chara/dellow/{hash[..16]}/{Path.GetFileName(original)}";
+                    var path = $"{OwnFolder}{hash[..16]}/{Path.GetFileName(original)}";
                     files[path] = hash;
+                    if (original.StartsWith(OwnFolder, StringComparison.OrdinalIgnoreCase))
+                        replaced.Add(original);
                     result.Material.Textures[index].Path = path;
                     result.Material.Textures[index].DX11 = false;
                 }
@@ -84,6 +111,7 @@ internal static class SkinStamper
             }
         }
 
+        RemoveUnused(reader, newFiles, files, replaced);
         var note = problems.Count > 0 ? $"Some of the skin could not be changed. {problems[0]}"
             : isStamped.Contains(false) ? "A picture is not on any skin. Place it again."
             : isMirrored ? "This skin has one texture for both sides, so the picture is on the other side as well."
@@ -91,12 +119,49 @@ internal static class SkinStamper
         return (look with { Files = files, Swaps = swaps, NewFiles = newFiles }, note);
     }
 
+    /// <summary>
+    /// The textures of an earlier picture are large, and nothing shows them anymore once there is another one on the same skin.
+    /// Without this, every new version of a look would keep the ones of all versions before it.
+    /// </summary>
+    /// <param name="replaced"> Textures that only Dellow knows, and that some of the skin does not use anymore. </param>
+    private static void RemoveUnused(SnapshotModelReader reader, NewFiles newFiles, Dictionary<string, string> files, HashSet<string> replaced)
+    {
+        if (replaced.Count == 0)
+            return;
+
+        try
+        {
+            foreach (var (path, hash) in files.Where(file => file.Key.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase)))
+                if ((newFiles.GetValueOrDefault(hash) ?? reader.Files.Read(path)) is { } data)
+                    foreach (var texture in new MtrlFile(data).Textures)
+                    {
+                        GamePaths.Tex.HandleDx11Path(texture, out var other);
+                        replaced.Remove(other);
+                        replaced.Remove(texture.Path);
+                    }
+        }
+        catch (Exception ex)
+        {
+            // It may be one of the materials that still use them.
+            PluginLog.Warning($"[Stamp] The textures of an earlier picture stay in the look: {ex.Message}");
+            return;
+        }
+
+        foreach (var path in replaced)
+            files.Remove(path);
+    }
+
     private static string? FindMaterial(ViewerModel body, Vector3 position)
         => body.Meshes.Where(IsSkin).Where(mesh => mesh.Vertices.Length > 0)
             .MinBy(mesh => mesh.Vertices.Min(vertex => Vector3.DistanceSquared(vertex.Position, position)))?.Material.Path;
 
+    /// <remarks>
+    /// Many face mods give the teeth their own material with the shader of faces. They are close behind the cheeks and the chin,
+    /// and would get a part of a picture there.
+    /// </remarks>
     public static bool IsSkin(ViewerMesh mesh)
-        => mesh.Material is { Surface: ViewerSurface.Skin or ViewerSurface.Face or ViewerSurface.Fur, Path.Length: > 0 };
+        => mesh.Material is { Surface: ViewerSurface.Skin or ViewerSurface.Face or ViewerSurface.Fur, Path.Length: > 0 }
+        && !mesh.Material.Path.EndsWith("_teeth.mtrl", StringComparison.OrdinalIgnoreCase);
 
     private static IEnumerable<Triangle> GetTriangles(ViewerMesh mesh, int shape)
     {
@@ -124,10 +189,11 @@ internal static class SkinStamper
         var hasChanged = false;
         foreach (var (index, stamp) in hits)
         {
-            hasChanged |= isStamped[index] |= ChangeColors(colors, details, look, stamp, triangles, out var isShared);
+            var surface = new Surface(stamp, triangles);
+            hasChanged |= isStamped[index] |= ChangeColors(colors, details, look, stamp, surface, out var isShared);
             isMirrored |= isShared && path.Equals(middles[index], StringComparison.OrdinalIgnoreCase);
             if (details != null)
-                ChangeDetails(details, look, stamp, triangles);
+                ChangeDetails(details, look, stamp, surface);
         }
 
         if (!hasChanged)
@@ -157,7 +223,7 @@ internal static class SkinStamper
     }
 
     /// <summary> The shader colors the skin, so the texture gets what looks like the picture after that. </summary>
-    private static bool ChangeColors(TextureEditor colors, TextureEditor? details, ViewerMaterial look, SkinStamp stamp, Triangle[] triangles,
+    private static bool ChangeColors(TextureEditor colors, TextureEditor? details, ViewerMaterial look, SkinStamp stamp, Surface surface,
         out bool isMirrored)
     {
         isMirrored = false;
@@ -166,7 +232,7 @@ internal static class SkinStamper
         var hasChanged = false;
         foreach (var level in colors.Levels)
         {
-            var blocks = FindPoints(level, stamp, triangles, out var isShared);
+            var blocks = surface.FindPoints(level, out var isShared);
             isMirrored |= isShared && level == colors.Levels[0];
             hasChanged |= blocks.Count > 0;
             var detailLevel = details?.Levels.MinBy(item => Math.Abs(item.Width - level.Width)) ?? default;
@@ -214,11 +280,11 @@ internal static class SkinStamper
     }
 
     /// <summary> Takes the color of the skin and of the lips or fur out of what is below the picture. </summary>
-    private static void ChangeDetails(TextureEditor details, ViewerMaterial look, SkinStamp stamp, Triangle[] triangles)
+    private static void ChangeDetails(TextureEditor details, ViewerMaterial look, SkinStamp stamp, Surface surface)
     {
         var hasLayer = look.Surface is ViewerSurface.Face or ViewerSurface.Fur;
         foreach (var level in details.Levels)
-            Parallel.ForEach(FindPoints(level, stamp, triangles, out _), block =>
+            Parallel.ForEach(surface.FindPoints(level, out _), block =>
             {
                 var (column, row) = (block.Key % level.Columns, block.Key / level.Columns);
                 Span<ColorRgba32> pixels = stackalloc ColorRgba32[BlockPixels];
@@ -295,22 +361,18 @@ internal static class SkinStamper
     }
 
     /// <summary> Finds what is below the picture on a level of the texture. </summary>
+    /// <param name="below"> What can be below the picture. </param>
+    /// <param name="others"> The rest of the skin. </param>
     /// <param name="isMirrored"> Whether the other side of the body has the same part of the texture. </param>
     /// <returns> The points of each block that has any. </returns>
-    private static Dictionary<int, Point[]> FindPoints(Level level, SkinStamp stamp, Triangle[] triangles, out bool isMirrored)
+    private static Dictionary<int, Point[]> FindPoints(Level level, SkinStamp stamp, IEnumerable<Triangle> below,
+        IEnumerable<Triangle> others, out bool isMirrored)
     {
         var projection = new Projection(stamp);
         var blocks = new Dictionary<int, Point[]>();
-        var others = new List<Triangle>();
         var mirrored = 0;
-        foreach (var triangle in triangles)
+        foreach (var triangle in below)
         {
-            if (!IsBelow(projection, triangle))
-            {
-                others.Add(triangle);
-                continue;
-            }
-
             var (a, b, c) = (projection.Apply(triangle.A.Position), projection.Apply(triangle.B.Position), projection.Apply(triangle.C.Position));
             var footprint = GetFootprint(level, triangle, stamp.Size);
             var isOtherSide = IsOtherSide(stamp, triangle);

@@ -5,4 +5,5 @@ public sealed record HistoryEntryDeletionResult(
     int DeletedFileCount = 0,
     int FailedFileCount = 0,
     string? ErrorMessage = null,
-    string? CleanupSkippedReason = null);
+    string? CleanupSkippedReason = null,
+    int KeptFileCount = 0);

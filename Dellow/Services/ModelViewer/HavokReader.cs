@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
+using Dellow.Services.RaceConversion;
 using FFXIVClientStructs.Havok.Animation;
 using FFXIVClientStructs.Havok.Animation.Animation;
 using FFXIVClientStructs.Havok.Animation.Mapper;
@@ -263,7 +264,7 @@ internal static unsafe class HavokReader
         if (sklb.Length is < 16 or > MaxFileSize)
             throw new InvalidDataException("This is not a sklb file.");
 
-        return new SklbFile(sklb).Skeleton;
+        return SkeletonFile.GetHavokData(sklb);
     }
 
     /// <summary> Which one of the races that a skeleton shares movements with this is, or -1. </summary>

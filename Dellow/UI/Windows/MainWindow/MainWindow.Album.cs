@@ -28,17 +28,28 @@ public partial class MainWindow
     private void DrawAlbumPage()
     {
         DrawAlbumHeader();
+        // A drive that is not there, or a moved folder. The looks are not lost, so the album must not look new.
+        if (_snapshotList.Length == 0 && !_dellow.Configuration.IsValid())
+        {
+            AlbumUi.DrawMessage($"The folder of your looks cannot be found:\n{_dellow.Configuration.WorkingDirectory}\n"
+                                + "Connect its drive and press the button with the two arrows above, or choose another folder with the button at the bottom left.");
+            return;
+        }
+
         if (_snapshotList.Length == 0)
         {
             AlbumUi.DrawMessage("Your album is empty. Press \"Save my look\" to add your first look, or import one with the button above.");
             return;
         }
 
-        var looks = _snapshotList.Where(IsShownInAlbum).ToArray();
+        var filter = _albumFilter.Trim();
+        var looks = _snapshotList.Where(item => IsShownInAlbum(item, filter)).ToArray();
         if (looks.Length == 0)
         {
-            AlbumUi.DrawMessage(_albumFilter.Length > 0
-                ? "No look has this name."
+            AlbumUi.DrawMessage(filter.Length > 0
+                ? _showsOnlyFavorites
+                    ? "None of your favorites has this name. Press the heart above to search all looks."
+                    : "No look has this name."
                 : "You have no favorites yet. Press the heart of a look to add it here.");
             return;
         }
@@ -98,9 +109,9 @@ public partial class MainWindow
         ImGui.Spacing();
     }
 
-    private bool IsShownInAlbum(IFileSystemData<Snapshot> item)
+    private bool IsShownInAlbum(IFileSystemData<Snapshot> item, string filter)
         => (!_showsOnlyFavorites || IsFavorite(item.Value.Name))
-           && item.Value.Name.Contains(_albumFilter, StringComparison.OrdinalIgnoreCase);
+           && item.Value.Name.Contains(filter, StringComparison.OrdinalIgnoreCase);
 
     private bool IsFavorite(string name)
         => _dellow.Configuration.FavoriteSnapshots.Contains(name);
@@ -284,7 +295,8 @@ public partial class MainWindow
 
         if (ImGui.Selectable("Open its folder"))
             Util.OpenLink(snapshot.FullName);
-        if (ImGui.Selectable("Change whose look it is..."))
+        if (ImGui.Selectable("Change whose look it is...", false,
+                _selectedSnapshotInfo == null ? ImGuiSelectableFlags.Disabled : ImGuiSelectableFlags.None))
             _openRenameActorPopup = true;
         Im.Tooltip.OnHover(
             $"Saving this character again adds a version to this look.\nNow: {_selectedSnapshotInfo?.SourceActor ?? "Unknown"}");

@@ -40,13 +40,14 @@ public class McdfManager : IMcdfManager
             }
 
             using var fileStream = File.OpenRead(filePath);
-            using var lz4Stream = new LZ4Stream(fileStream, LZ4StreamMode.Decompress,
-                LZ4StreamFlags.HighCompression);
+            using var lz4Stream = new McdfStream(fileStream);
             using var reader = new BinaryReader(lz4Stream);
 
             var charaFile = McdfHeader.FromBinaryReader(reader);
             PluginLog.Debug("Read Mare Chara File. Version: " + charaFile.Version);
 
+            SnapshotImportUtil.CheckSize((charaFile.CharaFileData.Files ?? []).Select(file => Math.Max(0L, file.Length)),
+                _configuration.WorkingDirectory);
             createdSnapshotPath = CreateSnapshotDirectory(charaFile.CharaFileData.Description);
             var paths = SnapshotPaths.From(createdSnapshotPath);
             Directory.CreateDirectory(paths.FilesDirectory);
@@ -77,7 +78,7 @@ public class McdfManager : IMcdfManager
             if (createdSnapshotPath != null)
                 RemoveIncompleteSnapshot(createdSnapshotPath);
 
-            Notify.Error($"Failed during MCDF extraction for file: {Path.GetFileName(filePath)}\n{ex.Message}");
+            Notify.Error($"Could not import '{Path.GetFileName(filePath)}'.\n{SnapshotImportUtil.DescribeProblem(ex)}");
             PluginLog.Error($"Failed during MCDF extraction for file: {Path.GetFileName(filePath)}: {ex}");
         }
         finally

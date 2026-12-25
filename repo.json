@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798164566,
-    "Changelog": "Fixed: the ears of the game no longer show next to the modded ears of a tail in Mix, also if the look of the tail hides them with a face option.",
+    "Changelog": "Over 100 fixes and improvements all over Dellow: safer saving, backups, imports and exports, fewer crashes with damaged files, faster opening of looks, and many small fixes in the 3D view, Mix, the race converter, the album and the settings.",
     "DownloadCount": 108
   }
 ]

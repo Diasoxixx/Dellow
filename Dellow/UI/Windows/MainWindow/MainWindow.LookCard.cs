@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Dalamud.Interface.Textures;
 using Dalamud.Interface.Textures.TextureWraps;
 using Dalamud.Utility;
@@ -52,7 +53,9 @@ public partial class MainWindow
         ImGui.Checkbox("Gear and dyes", ref _cardHasGear);
         ImGui.SameLine();
         ImGui.Checkbox("Mods", ref _cardHasMods);
-        if (_cardHasMods && (_pmpIsBuilding || _modSearch != null))
+        // Until then, the card does not list them.
+        var isSearching = _cardHasMods && (_pmpIsBuilding || _modSearch != null);
+        if (isSearching)
         {
             ImGui.SameLine();
             ImGui.TextDisabled("Searching mods...");
@@ -87,10 +90,11 @@ public partial class MainWindow
             ImGui.Dummy(size);
         }
 
-        var isReady = picture != null && !_isDrawingCard;
+        var isReady = picture != null && !_isDrawingCard && !isSearching;
         var half = new Vector2((area.X - spacing.X) / 2f, height);
-        if (AlbumUi.Button("Copy", FontAwesomeIcon.Copy, "Copy the picture, so that you can paste it into a chat.", half, AlbumButton.Primary,
-                !isReady))
+        const string searching = "Wait until the mods are found, so that they are on the card.";
+        if (AlbumUi.Button("Copy", FontAwesomeIcon.Copy, isSearching ? searching : "Copy the picture, so that you can paste it into a chat.", half,
+                AlbumButton.Primary, !isReady))
             FinishCard("copy", picture!, async card =>
             {
                 await Svc.TextureReadback.CopyToClipboardAsync(card, "Look card", true).ConfigureAwait(false);
@@ -99,7 +103,7 @@ public partial class MainWindow
 
         var folder = PhotoFiles.GetFolder(_dellow.Configuration.Photo);
         ImGui.SameLine();
-        if (AlbumUi.Button("Save", FontAwesomeIcon.Save, $"Save it as a picture in {folder}", half, disabled: !isReady))
+        if (AlbumUi.Button("Save", FontAwesomeIcon.Save, isSearching ? searching : $"Save it as a picture in {folder}", half, disabled: !isReady))
         {
             var name = title.Length > 0 ? $"{title} card" : "Look card";
             FinishCard("save", picture!, async card =>
@@ -115,9 +119,15 @@ public partial class MainWindow
     {
         var actor = _selectedSnapshotInfo?.SourceActor.Split('@')[0].Trim() ?? string.Empty;
         return snapshot.Name.Contains('@') || (actor.Length > 0 && snapshot.Name.Contains(actor, StringComparison.OrdinalIgnoreCase))
+               || HasNamePart(snapshot.Name, actor)
             ? "My look"
             : snapshot.Name;
     }
+
+    /// <summary> Whether the first or the last name is in there as a word of its own. </summary>
+    private static bool HasNamePart(string text, string actor)
+        => actor.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Any(part => Regex.IsMatch(text, $@"(?<!\p{{L}}){Regex.Escape(part)}(?!\p{{L}})", RegexOptions.IgnoreCase));
 
     private static bool IsSame(CardContent content, CardContent? other)
         // Comparing all mods in every frame would take long.

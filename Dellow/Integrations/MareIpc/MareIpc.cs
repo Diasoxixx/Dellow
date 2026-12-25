@@ -192,6 +192,7 @@ public sealed partial class MareIpc : IpcSubscriber
         pluginInfo.PairManager = null;
         pluginInfo.FileCacheManager = null;
         pluginInfo.FileCacheLookupMethod = null;
+        _recentAddresses.Clear();
     }
 
     private void RefreshPluginAvailability()

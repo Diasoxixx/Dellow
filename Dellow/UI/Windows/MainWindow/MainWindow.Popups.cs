@@ -9,6 +9,7 @@ public partial class MainWindow
     {
         DrawMixPopup();
 
+        var buttonSize = new Vector2(120f * ImGuiHelpers.GlobalScale, 0f);
         if (_historyEntryToDelete != null)
         {
             ImGui.OpenPopup("Delete History Entry");
@@ -33,7 +34,7 @@ public partial class MainWindow
                 _tempSourceWorldId = _selectedSnapshotInfo.SourceWorldId is > 0
                     ? _selectedSnapshotInfo.SourceWorldId.Value
                     : 0;
-                ImGui.OpenPopup("Rename Source Actor");
+                ImGui.OpenPopup("Whose Look Is It?");
             }
 
             _openRenameActorPopup = false;
@@ -89,7 +90,7 @@ public partial class MainWindow
                     Im.Text("This cannot be undone.");
                 }
                 ImGui.Separator();
-                if (Im.Button("Delete Entry", new Vector2(120, 0)))
+                if (Im.Button("Delete Entry", buttonSize))
                 {
                     var entryToDelete = _historyEntryToDelete;
                     var snapshotPath = _selectedSnapshot?.FullName;
@@ -112,7 +113,7 @@ public partial class MainWindow
                 }
 
                 ImGui.SameLine();
-                if (Im.Button("Cancel", new Vector2(120, 0)))
+                if (Im.Button("Cancel", buttonSize))
                 {
                     _historyEntryToDelete = null;
                     ImGui.CloseCurrentPopup();
@@ -127,51 +128,47 @@ public partial class MainWindow
             )
         )
         {
-            if (modal)
+            // The look can be gone by now, for example because its folder was removed.
+            if (_selectedSnapshot == null && modal)
+            {
+                ImGui.CloseCurrentPopup();
+            }
+            else if (modal)
             {
                 Im.Text(
                     $"Move the look '{_selectedSnapshot?.Name}' to the recycle bin?\nYou can restore it for {SnapshotRecycleBin.RetentionDays} days in Settings > Storage.\nIt keeps using disk space until then."
                 );
                 ImGui.Separator();
-                if (Im.Button("Move to Recycle Bin", new Vector2(180, 0)))
+                if (Im.Button("Move to Recycle Bin", buttonSize with { X = 180f * ImGuiHelpers.GlobalScale }))
                 {
-                    try
-                    {
-                        var deletedSnapshotName = _selectedSnapshot!.Name;
-                        var recycled = SnapshotRecycleBin.MoveToBin(_selectedSnapshot!.FullName, DateTime.UtcNow);
-                        _activeSnapshotManager.OnSnapshotMoved(_selectedSnapshot!.FullName, recycled.SnapshotPath);
-                        ClearSnapshotSelection();
-                        _dellow.InvokeSnapshotsUpdated();
-                        Notify.Success($"Look '{deletedSnapshotName}' moved to the recycle bin.");
-                    }
-                    catch (Exception e)
-                    {
-                        Notify.Error($"Could not move the look to the recycle bin.\n{e.Message}");
-                        PluginLog.Error($"Could not move the snapshot to the recycle bin: {e}");
-                    }
-
+                    if (_selectedSnapshot != null)
+                        MoveToRecycleBin(_selectedSnapshot);
                     ImGui.CloseCurrentPopup();
                 }
 
                 ImGui.SameLine();
-                if (Im.Button("Cancel", new Vector2(120, 0))) ImGui.CloseCurrentPopup();
+                if (Im.Button("Cancel", buttonSize)) ImGui.CloseCurrentPopup();
             }
         }
 
         using (
             var modal = ImRaii.PopupModal(
-                "Rename Source Actor",
+                "Whose Look Is It?",
                 ImGuiWindowFlags.AlwaysAutoResize
             )
         )
         {
-            if (modal)
+            if (_selectedSnapshot == null && modal)
             {
-                Im.Text("Edit the source actor used for finding the look of a character again.");
-                Im.Text("Name and home world identify the character in your album.");
+                ImGui.CloseCurrentPopup();
+            }
+            else if (modal)
+            {
+                Im.Text("Saving this character again adds a version to this look.");
+                Im.Text("The name and home world have to be the ones of the character.");
                 ImGui.Separator();
 
-                Im.Text("Source Actor"u8);
+                Im.Text("Character"u8);
                 ImGui.SetNextItemWidth(300 * ImGuiHelpers.GlobalScale);
                 var enterPressed = Im.Input.Text(
                     "##SourceActorName"u8,
@@ -181,11 +178,11 @@ public partial class MainWindow
                 if (ImGui.IsWindowAppearing()) ImGui.SetKeyboardFocusHere(-1);
 
                 ImGui.Spacing();
-                Im.Text("Source World"u8);
+                Im.Text("Home World"u8);
                 ImGui.SetNextItemWidth(300 * ImGuiHelpers.GlobalScale);
                 _renameSourceWorldSelector.Draw(ref _tempSourceWorldId);
                 Im.Tooltip.OnHover(
-                    "Home world stored on the look. Used to match the right character when several share a name."u8);
+                    "Finds the right character when several have the same name."u8);
 
                 ImGui.Separator();
 
@@ -194,7 +191,7 @@ public partial class MainWindow
                 using (var d = ImRaii.Disabled(isInvalidName))
                 {
                     if (
-                        Im.Button("Save", new Vector2(120, 0))
+                        Im.Button("Save", buttonSize)
                         || (enterPressed && !isInvalidName)
                     )
                     {
@@ -204,8 +201,59 @@ public partial class MainWindow
                 }
 
                 ImGui.SameLine();
-                if (Im.Button("Cancel", new Vector2(120, 0))) ImGui.CloseCurrentPopup();
+                if (Im.Button("Cancel", buttonSize)) ImGui.CloseCurrentPopup();
             }
+        }
+    }
+
+    private void MoveToRecycleBin(Snapshot snapshot)
+    {
+        var snapshotPath = snapshot.FullName;
+        var isFavorite = IsFavorite(snapshot.Name);
+        _dellow.ExecuteTrackedTask("Deleting look", _ =>
+        {
+            try
+            {
+                RecycledSnapshot recycled;
+                // A save that is still running would make the folder again, but only with a part of the files.
+                using (_snapshotFileService.BlockChanges())
+                    recycled = SnapshotRecycleBin.MoveToBin(snapshotPath, DateTime.UtcNow);
+                if (isFavorite)
+                    MoveFavoriteToBin(recycled);
+                _dellow.QueueAction(() =>
+                {
+                    _activeSnapshotManager.OnSnapshotMoved(snapshotPath, recycled.SnapshotPath);
+                    _dellow.InvokeSnapshotsUpdated();
+                });
+                Notify.Success($"Look '{recycled.Name}' moved to the recycle bin.");
+            }
+            catch (Exception e)
+            {
+                _dellow.QueueAction(() => _pathToSelect ??= snapshotPath);
+                _dellow.InvokeSnapshotsUpdated();
+                Notify.Error($"Could not move the look to the recycle bin.\n{e.Message}");
+                PluginLog.Error($"Could not move the snapshot to the recycle bin: {e}");
+            }
+
+            return Task.CompletedTask;
+        });
+
+        // Nothing may read the files of the look while its folder is moved.
+        ClearSnapshotSelection();
+    }
+
+    /// <summary> The heart goes along, and comes back if the look is restored. </summary>
+    private void MoveFavoriteToBin(RecycledSnapshot recycled)
+    {
+        try
+        {
+            SnapshotRecycleBin.KeepFavorite(recycled);
+            _dellow.QueueAction(() => SetFavorite(recycled.Name, false));
+        }
+        catch (Exception ex)
+        {
+            // The look is in the bin all the same, and its name keeps the heart.
+            PluginLog.Warning($"Could not note that '{recycled.Name}' was a favorite: {ex.Message}");
         }
     }
 
@@ -237,6 +285,8 @@ public partial class MainWindow
         var fileMessage = result.DeletedFileCount > 0
             ? $" Removed {result.DeletedFileCount} unique file(s)."
             : string.Empty;
+        if (result.KeptFileCount > 0)
+            fileMessage += $" Kept {result.KeptFileCount} file(s) that a character is still wearing.";
         Notify.Success("History entry deleted." + fileMessage);
     }
 }

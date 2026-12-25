@@ -629,7 +629,8 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         foreach (var _ in model.Bones)
             boxes.Add(new BoneBox());
         _fixedBox = new BoneBox();
-        foreach (var vertex in model.Meshes.SelectMany(mesh => mesh.Vertices))
+        // Meshes keep the points of the parts that are not shown, and those must not count.
+        foreach (var vertex in model.Meshes.SelectMany(GetUsedVertices))
         {
             var hasBone = false;
             for (var i = 0; i < ViewerBoneWeights.Count; ++i)
@@ -666,6 +667,19 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         };
         Check(Own.Device.Get()->CreateBuffer(&description, null, Own.BoneBuffer.GetAddressOf()));
         Check(Own.Device.Get()->CreateShaderResourceView((ID3D11Resource*)Own.BoneBuffer.Get(), null, Own.BoneView.GetAddressOf()));
+    }
+
+    private static IEnumerable<ViewerVertex> GetUsedVertices(ViewerMesh mesh)
+    {
+        var isUsed = new bool[mesh.Vertices.Length];
+        foreach (var index in mesh.Indices)
+        {
+            if (isUsed[index])
+                continue;
+
+            isUsed[index] = true;
+            yield return mesh.Vertices[index];
+        }
     }
 
     private void CreateShadowMap(int size, ref ComPtr<ID3D11DepthStencilView> target,

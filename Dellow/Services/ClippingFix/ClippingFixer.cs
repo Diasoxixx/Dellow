@@ -1,5 +1,6 @@
 using System.Threading;
 using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
 using Dellow.Services.ModelViewer;
 
 namespace Dellow.Services.ClippingFix;
@@ -72,6 +73,11 @@ public sealed class ClippingFixer
     private const int Rounds = 10;
     // Moving one side of a tight place can make it worse until the other side moves too, so the first rounds may do that.
     private const int FreeRounds = 4;
+    // How much more skin than before may come through in one pose, which is about two of the places that are checked,
+    private const float Allowance = 0.5f / 10000f;
+    // and this share of what came through in it before.
+    private const float AllowedShare = 0.02f;
+    private const int RepairRounds = 8;
 
     // The game keeps running in the meantime.
     private static readonly ParallelOptions Threads = new() { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) };
@@ -137,6 +143,8 @@ public sealed class ClippingFixer
         var original = Measure(_positions);
         var contacts = original;
         var best = (Area: GetArea(original), Contacts: original, Positions: (Vector3[])_positions.Clone());
+        // The best one that is not clearly worse than before in any pose.
+        var fair = best;
         for (var i = 0; i < Rounds && best.Area > 0f; ++i)
         {
             cancellation.ThrowIfCancellationRequested();
@@ -147,12 +155,24 @@ public sealed class ClippingFixer
 
             var next = Measure(_positions);
             var isLastFree = i == FreeRounds - 1;
-            if (i >= FreeRounds - 1 && UndoWorse(isLastFree ? original : contacts, next, isLastFree ? _scene.Positions : previous))
+            if (i >= FreeRounds - 1
+                && UndoWorse(isLastFree ? original : contacts, next, isLastFree ? _scene.Positions : previous, _positions, _trust))
                 next = Measure(_positions);
 
             contacts = next;
-            if (GetArea(contacts) is var area && area < best.Area)
+            var area = GetArea(contacts);
+            if (area < best.Area)
                 best = (area, contacts, (Vector3[])_positions.Clone());
+            if (area < fair.Area && !FindWorsePoses(original, contacts).Any())
+                fair = (area, contacts, (Vector3[])_positions.Clone());
+        }
+
+        // A lot less skin in one pose must not be paid for with more of it in another one.
+        if (FindWorsePoses(original, best.Contacts).Any())
+        {
+            var (positions, contactsLeft) = Repair(original, best.Positions, best.Contacts, cancellation);
+            var area = GetArea(contactsLeft);
+            best = area < fair.Area ? (area, contactsLeft, positions) : fair;
         }
 
         return CreateResult(best.Positions, best.Contacts);
@@ -172,11 +192,44 @@ public sealed class ClippingFixer
         {
             var pinned = FindPinned(unchanged);
             var kept = best.Positions.Select((position, i) => pinned[_scene.Same[i]] ? _scene.Positions[i] : position).ToArray();
-            return CreateResult(kept, Measure(kept));
+            var (positions, contactsLeft) = Repair(original, kept, Measure(kept), CancellationToken.None);
+            return CreateResult(positions, contactsLeft);
         }
 
         static float GetArea(List<Contact>[] contacts)
             => contacts.Sum(pose => pose.Sum(contact => contact.Area));
+    }
+
+    private static IEnumerable<int> FindWorsePoses(List<Contact>[] before, List<Contact>[] after)
+        => Enumerable.Range(0, before.Length).Where(i =>
+        {
+            var area = before[i].Sum(contact => contact.Area);
+            return after[i].Sum(contact => contact.Area) > area * (1f + AllowedShare) + Allowance;
+        });
+
+    /// <summary>
+    /// Gives the gear its old shape back around the places where a pose got worse, until none is clearly worse than before.
+    /// If that does not work, all of it keeps its old shape.
+    /// </summary>
+    private (Vector3[] Positions, List<Contact>[] Contacts) Repair(List<Contact>[] original, Vector3[] shape, List<Contact>[] contacts,
+        CancellationToken cancellation)
+    {
+        var positions = (Vector3[])shape.Clone();
+        for (var i = 0; i <= RepairRounds; ++i)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            var worse = FindWorsePoses(original, contacts).ToArray();
+            if (worse.Length == 0)
+                return (positions, contacts);
+
+            if (i == RepairRounds || !UndoWorse(Array.ConvertAll(worse, pose => original[pose]),
+                    Array.ConvertAll(worse, pose => contacts[pose]), _scene.Positions, positions))
+                break;
+
+            contacts = Measure(positions);
+        }
+
+        return ((Vector3[])_scene.Positions.Clone(), original);
     }
 
     private Dictionary<string, ClippingGearArea> GetGearAreas(List<Contact>[] before, List<Contact>[] after)
@@ -242,8 +295,11 @@ public sealed class ClippingFixer
     /// Takes back the last move where more skin comes through than before, for example because the gear is between two places
     /// that need it to go in different directions.
     /// </summary>
+    /// <param name="positions"> The shape to change. </param>
+    /// <param name="trust"> Is made smaller where something is taken back, so that the gear moves less there next time. </param>
     /// <returns> Whether anything was taken back. </returns>
-    private bool UndoWorse(List<Contact>[] before, List<Contact>[] after, Vector3[] previous)
+    private bool UndoWorse(List<Contact>[] before, List<Contact>[] after, Vector3[] previous, Vector3[] positions,
+        float[]? trust = null)
     {
         // Compared around each place, since gear that moves is not hit at the same points again.
         var changes = new Dictionary<(int, int, int), (float Change, Vector3 Sum, int Count)>();
@@ -254,7 +310,7 @@ public sealed class ClippingFixer
             return false;
 
         var grid = new PointGrid(worse, SpreadReach);
-        var amounts = new float[_positions.Length];
+        var amounts = new float[positions.Length];
         Parallel.ForEach(_scene.ClothPoints, Threads, point =>
         {
             grid.Visit(_scene.Positions[point],
@@ -269,8 +325,9 @@ public sealed class ClippingFixer
 
         foreach (var point in _scene.ClothPoints)
         {
-            _positions[point] = Vector3.Lerp(_positions[point], previous[point], amounts[point]);
-            _trust[point] *= 1f - amounts[point] * (1f - Caution);
+            positions[point] = Vector3.Lerp(positions[point], previous[point], amounts[point]);
+            if (trust != null)
+                trust[point] *= 1f - amounts[point] * (1f - Caution);
         }
 
         return true;
@@ -295,6 +352,9 @@ public sealed class ClippingFixer
         // How far the corners are from the middle, so that large triangles are found too.
         var sizes = middles.Select((middle, i) => Enumerable.Range(0, 3).Max(j => Vector3.Distance(middle, _positions[cloth[i * 3 + j]])))
             .ToArray();
+        // Triangles are in every cell that they reach into, and this is the first one.
+        var firstCells = middles.Select((_, i) => GetCell(Vector3.Min(_positions[cloth[i * 3]],
+            Vector3.Min(_positions[cloth[i * 3 + 1]], _positions[cloth[i * 3 + 2]])), Slide)).ToArray();
         // Small parts are not there to cover the skin. They only move along with the gear that they are on.
         var cells = CreateCells(cloth, _positions,
             triangle => _scene.Piece[cloth[triangle * 3]] is var piece && !_scene.IsSmall[piece] && !_wrapped.Contains(piece));
@@ -307,11 +367,21 @@ public sealed class ClippingFixer
             if (normal == Vector3.Zero)
                 return;
 
-            var triangles = new HashSet<int>();
+            (int Triangle, float Height)? cover = null;
+            var last = (int.MinValue, 0, 0);
             for (var height = -RestDepth; height <= Reach; height += Slide / 2f)
-                if (cells.TryGetValue(GetCell(position + normal * height, Slide), out var list))
-                    triangles.UnionWith(list);
-            if (FindCover(position, normal, triangles.ToArray(), RestDepth) is { } hit && _shapes[0].IsVisible(position, normal))
+            {
+                var cell = GetCell(position + normal * height, Slide);
+                if (cell == last)
+                    continue;
+
+                last = cell;
+                if (cells.TryGetValue(cell, out var list) && FindCover(position, normal, CollectionsMarshal.AsSpan(list), RestDepth) is { } found
+                    && (cover == null || found.Height > cover.Value.Height))
+                    cover = found;
+            }
+
+            if (cover is { } hit && _shapes[0].IsVisible(position, normal))
                 hits[i] = (hit.Triangle, hit.Height, position + normal * hit.Height);
         });
 
@@ -342,12 +412,23 @@ public sealed class ClippingFixer
             var center = (new Vector3(cell.X, cell.Y, cell.Z) + new Vector3(0.5f)) * CellSize;
             var minimum = GetCell(center - new Vector3(Slide), Slide);
             var maximum = GetCell(center + new Vector3(Slide), Slide);
-            var result = new HashSet<int>();
+            var result = new List<int>();
             for (var x = minimum.X; x <= maximum.X; ++x)
                 for (var y = minimum.Y; y <= maximum.Y; ++y)
                     for (var z = minimum.Z; z <= maximum.Z; ++z)
-                        if (cells.TryGetValue((x, y, z), out var list))
-                            result.UnionWith(list.Where(i => Vector3.Distance(middles[i], center) < Slide + sizes[i]));
+                    {
+                        if (!cells.TryGetValue((x, y, z), out var list))
+                            continue;
+
+                        foreach (var i in list)
+                        {
+                            // Only once for each triangle.
+                            var first = firstCells[i];
+                            if (x == Math.Max(minimum.X, first.X) && y == Math.Max(minimum.Y, first.Y) && z == Math.Max(minimum.Z, first.Z)
+                                && Vector3.Distance(middles[i], center) < Slide + sizes[i])
+                                result.Add(i);
+                        }
+                    }
             return result.ToArray();
         }
     }
@@ -390,7 +471,7 @@ public sealed class ClippingFixer
     }
 
     /// <summary> The outermost gear above a place on the skin or, if there is none, the gear just below it. </summary>
-    private (int Triangle, float Height)? FindCover(Vector3 position, Vector3 normal, int[] triangles, float depth,
+    private (int Triangle, float Height)? FindCover(Vector3 position, Vector3 normal, ReadOnlySpan<int> triangles, float depth,
         Vector3[]? positions = null)
     {
         positions ??= _positions;
@@ -414,12 +495,12 @@ public sealed class ClippingFixer
         var (ab, ac) = (b - a, c - a);
         var p = Vector3.Cross(normal, ac);
         var determinant = Vector3.Dot(ab, p);
-        if (determinant * determinant < SmallestAlignment * SmallestAlignment * Vector3.Cross(ab, ac).LengthSquared() || determinant == 0f)
-            return null;
-
         var toStart = position - a;
         var u = Vector3.Dot(toStart, p) / determinant;
+        // Most triangles are somewhere else, so this comes first.
         if (u is < 0f or > 1f)
+            return null;
+        if (determinant * determinant < SmallestAlignment * SmallestAlignment * Vector3.Cross(ab, ac).LengthSquared() || determinant == 0f)
             return null;
 
         var q = Vector3.Cross(toStart, ab);
@@ -604,6 +685,22 @@ public sealed class ClippingFixer
             var inward = MathF.Min(Vector3.Dot(move, _outward[point]), 0f);
             _positions[point] = _scene.Positions[point] + move - _outward[point] * inward;
         }
+
+        // Parts that keep their shape are taken out of the skin as a whole, or they would bend.
+        foreach (var piece in _rigidPieces)
+        {
+            var (move, outward) = piece.Aggregate((Move: Vector3.Zero, Outward: Vector3.Zero),
+                (sum, point) => (sum.Move + moves[_scene.Same[point]], sum.Outward + _outward[point]));
+            move /= piece.Length;
+            if (outward.LengthSquared() > 1e-8f)
+            {
+                outward = Vector3.Normalize(outward);
+                move -= outward * MathF.Min(Vector3.Dot(move, outward), 0f);
+            }
+
+            foreach (var point in piece)
+                _positions[point] = _scene.Positions[point] + move;
+        }
     }
 
     private Dictionary<MeshKey, Vector3[]> CollectMoves(Vector3[] positions)
@@ -642,10 +739,17 @@ public sealed class ClippingFixer
         {
             var side = Vector3.Normalize(Vector3.Cross(normal, MathF.Abs(normal.Y) < 0.8f ? Vector3.UnitY : Vector3.UnitX));
             var other = Vector3.Cross(normal, side);
+            Vector3[] directions = [normal, normal + side, normal - side, normal + other, normal - other];
             var hidden = 0;
-            foreach (var direction in (Vector3[])[normal, normal + side, normal - side, normal + other, normal - other])
-                if (IsBlocked(position, Vector3.Normalize(direction)) && ++hidden > LargestHiddenViews)
+            for (var i = 0; i < directions.Length; ++i)
+            {
+                // The rest cannot change it anymore.
+                if (hidden + directions.Length - i <= LargestHiddenViews)
+                    return true;
+                if (IsBlocked(position, Vector3.Normalize(directions[i])) && ++hidden > LargestHiddenViews)
                     return false;
+            }
+
             return true;
         }
 

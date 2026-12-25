@@ -11,7 +11,7 @@ public partial class MainWindow
         ImGui.SetNextItemWidth(width);
         if (Im.Input.Text("##playerFilter", ref _playerFilter, "Search people..."))
         {
-            _playerFilterLower = _playerFilter.ToLowerInvariant();
+            _playerFilterLower = _playerFilter.Trim().ToLowerInvariant();
             _actorFilterDirty = true;
         }
     }
@@ -28,26 +28,26 @@ public partial class MainWindow
         if (row.IsSnowcloak)
         {
             using var _ = ImRaii.PushColor(ImGuiCol.Text, MareForkColors.Snowcloak);
-            ApplySelectableSelection(selectablePlayer, row.Label, selectablePlayer.ObjectIndex, isSelected);
+            ApplySelectableSelection(selectablePlayer, row.Label, row.ObjectIndex, isSelected);
         }
         else if (row.IsLightless)
         {
             using var _ = ImRaii.PushColor(ImGuiCol.Text, MareForkColors.LightlessSync);
-            ApplySelectableSelection(selectablePlayer, row.Label, selectablePlayer.ObjectIndex, isSelected);
+            ApplySelectableSelection(selectablePlayer, row.Label, row.ObjectIndex, isSelected);
         }
         else if (row.IsPlayerSync)
         {
             using var _ = ImRaii.PushColor(ImGuiCol.Text, MareForkColors.PlayerSync);
-            ApplySelectableSelection(selectablePlayer, row.Label, selectablePlayer.ObjectIndex, isSelected);
+            ApplySelectableSelection(selectablePlayer, row.Label, row.ObjectIndex, isSelected);
         }
         else if (row.IsLaci)
         {
             using var _ = ImRaii.PushColor(ImGuiCol.Text, MareForkColors.LaciSynchroni);
-            ApplySelectableSelection(selectablePlayer, row.Label, selectablePlayer.ObjectIndex, isSelected);
+            ApplySelectableSelection(selectablePlayer, row.Label, row.ObjectIndex, isSelected);
         }
         else
         {
-            ApplySelectableSelection(selectablePlayer, row.Label, selectablePlayer.ObjectIndex, isSelected);
+            ApplySelectableSelection(selectablePlayer, row.Label, row.ObjectIndex, isSelected);
         }
     }
 
@@ -63,8 +63,7 @@ public partial class MainWindow
         if (isSelected)
             return;
 
-        _objIdxSelected = objIdx;
-        _selectedActorAddress = selectablePlayer.Address;
+        SelectActor(objIdx, selectablePlayer.Address);
         UpdateSelectedActorStateIfNeeded(true);
     }
 
@@ -95,6 +94,10 @@ public partial class MainWindow
                     using var clipper = new Im.ListClipper(rows.Count, lineHeight);
                     foreach (var i in clipper)
                         DrawSelectable(rows[i]);
+                }
+                else if (_useFilteredActorRows)
+                {
+                    AlbumUi.DrawMessage("Nobody here has this name.");
                 }
             }
         }

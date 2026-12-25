@@ -45,8 +45,10 @@ public partial class MainWindow
                 if (refreshVersion != _snapshotRefreshVersion)
                     return;
 
+                var loadVersion = _historyLoadVersion;
                 LoadSnapshots(snapshots);
-                if (_selectedSnapshot != null && Directory.Exists(_selectedSnapshot.FullName))
+                // Already read again if the selection changed, such as to the same look with another date.
+                if (loadVersion == _historyLoadVersion && _selectedSnapshot != null && Directory.Exists(_selectedSnapshot.FullName))
                     BeginLoadHistoryForSelectedSnapshot();
                 if (_objIdxSelected != null || _selectedActorAddress != null)
                     UpdateSelectedActorStateIfNeeded(true);
@@ -204,6 +206,7 @@ public partial class MainWindow
         _glamourerHistory = new GlamourerHistory();
         _customizeHistory = new CustomizeHistory();
         _selectedSnapshotInfo = null;
+        _selectedSnapshotError = null;
         _pcpGlamourerCombo.SetSelection(null);
         _pcpCustomizeCombo.SetSelection(null);
         _pcpPlayerNameOverride = string.Empty;
@@ -251,7 +254,8 @@ public partial class MainWindow
                     return;
 
                 var snapshotName = _selectedSnapshot?.Name ?? Path.GetFileName(snapshotPath);
-                Notify.Error($"Failed to load history for {snapshotName}\n{e.Message}");
+                _selectedSnapshotError = $"This look could not be read. Its files may be damaged.\n{e.Message}";
+                Notify.Error($"Could not read the look '{snapshotName}'.\n{e.Message}");
                 PluginLog.Error($"Failed to load history for {snapshotName}: {e}");
             });
         }
@@ -287,14 +291,14 @@ public partial class MainWindow
             }
             catch (Exception ex)
             {
-                Notify.Error($"Failed to save updated look info for '{snapshotName}'.\n{ex.Message}");
+                Notify.Error($"Could not change whose look '{snapshotName}' is.\n{ex.Message}");
                 PluginLog.Error($"Failed to update the source actor of '{snapshotPath}': {ex}");
                 return;
             }
 
             var worldLabel = worldName ?? worldId?.ToString() ?? "none";
             PluginLog.Debug($"Updated source for snapshot '{snapshotName}' to '{sourceActor}' @ {worldLabel}.");
-            Notify.Success($"Source actor updated to '{sourceActor}' @ {worldLabel}.");
+            Notify.Success($"'{snapshotName}' is now a look of {sourceActor}{(worldName == null ? string.Empty : $" from {worldName}")}.");
             _dellow.InvokeSnapshotsUpdated();
         });
     }

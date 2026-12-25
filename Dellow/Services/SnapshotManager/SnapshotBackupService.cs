@@ -24,23 +24,28 @@ public static class SnapshotBackupService
     {
         var fullOutputPath = Path.GetFullPath(outputPath);
         var temporaryPath = AtomicFileUtil.CreateTemporaryOutputPath(fullOutputPath);
-        var snapshots = EnumerateSnapshots(workingDirectory).ToArray();
-        if (snapshots.Length == 0)
+        var snapshots = EnumerateSnapshots(workingDirectory).ToList();
+        if (snapshots.Count == 0)
             throw new InvalidOperationException("There are no snapshots to back up.");
 
-        var totalBytes = Math.Max(1L, snapshots.SelectMany(EnumerateFiles).Sum(file => file.Length));
+        var totalBytes = Math.Max(1L, snapshots.Sum(GetSize));
         var writtenBytes = 0L;
         var count = 0;
         try
         {
             using (var archive = ZipFile.Open(temporaryPath, ZipArchiveMode.Create))
             {
-                foreach (var snapshot in snapshots)
+                for (var i = 0; i < snapshots.Count; i++)
                 {
+                    var snapshot = snapshots[i];
                     using var block = blockChanges();
                     // It may have been deleted or renamed while the previous ones were written.
                     if (!Directory.Exists(snapshot))
+                    {
+                        snapshots.AddRange(EnumerateSnapshots(workingDirectory)
+                            .Except(snapshots, StringComparer.OrdinalIgnoreCase).ToArray());
                         continue;
+                    }
 
                     foreach (var file in EnumerateFiles(snapshot))
                     {
@@ -63,6 +68,19 @@ public static class SnapshotBackupService
         }
 
         return count;
+
+        // Only for the progress, so it does not matter if the snapshot is changed, renamed or deleted meanwhile.
+        long GetSize(string snapshot)
+        {
+            try
+            {
+                return EnumerateFiles(snapshot).Sum(file => file.Length);
+            }
+            catch (IOException)
+            {
+                return 0;
+            }
+        }
 
         // The backup may be saved inside a snapshot folder, but must not include itself.
         IEnumerable<FileInfo> EnumerateFiles(string snapshot)
@@ -153,12 +171,26 @@ public static class SnapshotBackupService
                      .OrderByDescending(backup => backup.CreatedUtc)
                      .Skip(Math.Max(1, copiesToKeep))
                      .ToArray())
-            File.Delete(path);
+            Delete(path);
 
         // Unfinished files stay behind when the game closes during a backup.
         foreach (var path in Directory.GetFiles(backupDirectory, $".{AutomaticPrefix}*.tmp"))
             if (nowUtc - File.GetLastWriteTimeUtc(path) > TimeSpan.FromDays(1))
+                Delete(path);
+        return;
+
+        // The new backup is finished at this point, so a file that is in use must not look like a failure of it.
+        static void Delete(string path)
+        {
+            try
+            {
                 File.Delete(path);
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Warning($"Could not delete an old backup: {ex.Message}");
+            }
+        }
     }
 
     private static IEnumerable<string> EnumerateSnapshots(string workingDirectory)

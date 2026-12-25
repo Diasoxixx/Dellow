@@ -13,6 +13,12 @@ public class SnapshotIndexService : ISnapshotIndexService
 
     private sealed record SnapshotIndexEntry(string Path, int? WorldId, string? WorldName, string SourceActor);
 
+    /// <summary> What was read from the file of a look, and how the file was then. </summary>
+    private sealed record ReadFile(DateTime Changed, long Length, string SourceActor, int? WorldId, string? WorldName);
+
+    // The files are large, and the index is read again after every change, mostly with all of them as before.
+    private Dictionary<string, ReadFile> _readFiles = new(StringComparer.Ordinal);
+
     private static readonly JsonSerializerSettings SnapshotIndexSettings = new()
     {
         Error = (_, args) =>
@@ -63,33 +69,43 @@ public class SnapshotIndexService : ISnapshotIndexService
             return;
         }
 
+        var readFiles = Volatile.Read(ref _readFiles);
+        var nextReadFiles = new Dictionary<string, ReadFile>(StringComparer.Ordinal);
         try
         {
             var snapshotDirs = Directory.GetDirectories(workingDir);
             foreach (var dir in snapshotDirs)
             {
                 var snapshotJsonPath = SnapshotPaths.From(dir).SnapshotFile;
-                if (!File.Exists(snapshotJsonPath))
+                var file = new FileInfo(snapshotJsonPath);
+                if (!file.Exists)
                     continue;
 
                 try
                 {
-                    var snapshotInfo = JsonUtil
-                        .DeserializeAsync<SnapshotInfo>(snapshotJsonPath, SnapshotIndexSettings)
-                        .GetAwaiter()
-                        .GetResult();
-                    if (snapshotInfo == null)
-                        continue;
+                    var changed = file.LastWriteTimeUtc;
+                    var length = file.Length;
+                    if (!readFiles.TryGetValue(dir, out var read) || read.Changed != changed || read.Length != length)
+                    {
+                        var snapshotInfo = JsonUtil
+                            .DeserializeAsync<SnapshotInfo>(snapshotJsonPath, SnapshotIndexSettings)
+                            .GetAwaiter()
+                            .GetResult();
+                        if (snapshotInfo == null)
+                            continue;
 
-                    var actorName = snapshotInfo.SourceActor;
+                        read = new ReadFile(changed, length, snapshotInfo.SourceActor, snapshotInfo.SourceWorldId,
+                            snapshotInfo.SourceWorldName);
+                    }
+
+                    nextReadFiles[dir] = read;
+                    var actorName = read.SourceActor;
                     if (string.IsNullOrWhiteSpace(actorName))
                         continue;
 
                     var (baseName, actorWorldName) = SplitActorName(actorName);
-                    var worldName = string.IsNullOrWhiteSpace(snapshotInfo.SourceWorldName)
-                        ? actorWorldName
-                        : snapshotInfo.SourceWorldName;
-                    var worldId = snapshotInfo.SourceWorldId;
+                    var worldName = string.IsNullOrWhiteSpace(read.WorldName) ? actorWorldName : read.WorldName;
+                    var worldId = read.WorldId;
 
                     var entry = new SnapshotIndexEntry(dir, worldId, worldName, actorName);
                     if (!snapshotIndex.TryGetValue(baseName, out var entries))
@@ -116,6 +132,7 @@ public class SnapshotIndexService : ISnapshotIndexService
             PluginLog.Error($"An error occurred while building snapshot index: {ex.Message}");
         }
 
+        Volatile.Write(ref _readFiles, nextReadFiles);
         Volatile.Write(ref _snapshotIndex, snapshotIndex);
         var totalEntries = snapshotIndex.Values.Sum(list => list.Count);
         PluginLog.Debug(
@@ -127,19 +144,24 @@ public class SnapshotIndexService : ISnapshotIndexService
         if (character == null || !character.IsValid())
             return null;
 
-        var actorName = character.Name.TextValue;
+        return TryGetWorldId(character, out var worldId)
+            ? FindSnapshotPath(character.Name.TextValue, worldId, ExcelWorldHelper.GetName((uint)worldId))
+            : FindSnapshotPath(character.Name.TextValue, null, null);
+    }
+
+    public string? FindSnapshotPath(string actorName, int? worldId, string? worldName)
+    {
         var (baseName, _) = SplitActorName(actorName);
         var snapshotIndex = Volatile.Read(ref _snapshotIndex);
         if (!snapshotIndex.TryGetValue(baseName, out var entries) || entries.Count == 0)
             return null;
 
-        if (TryGetWorldId(character, out var worldId))
+        if (worldId is > 0)
         {
             var byWorldId = entries.FirstOrDefault(e => e.WorldId == worldId);
             if (byWorldId != null)
                 return byWorldId.Path;
 
-            var worldName = ExcelWorldHelper.GetName((uint)worldId);
             if (!string.IsNullOrWhiteSpace(worldName))
             {
                 var byWorldName = entries.FirstOrDefault(e =>
@@ -157,6 +179,24 @@ public class SnapshotIndexService : ISnapshotIndexService
 
         // Actor world unknown (e.g. some GPose entities): name-only match only if unique.
         return entries.Count == 1 ? entries[0].Path : null;
+    }
+
+    /// <summary> Whether a snapshot may be of this character. The home world only matters if both have one. </summary>
+    internal static bool IsOfActor(SnapshotInfo info, string actorName, int? worldId, string? worldName)
+    {
+        if (string.IsNullOrWhiteSpace(info.SourceActor))
+            return false;
+
+        var (baseName, sourceWorldName) = SplitActorName(info.SourceActor);
+        if (!string.Equals(baseName, SplitActorName(actorName).BaseName, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (info.SourceWorldId is > 0 && worldId is > 0)
+            return info.SourceWorldId == worldId;
+
+        if (!string.IsNullOrWhiteSpace(info.SourceWorldName))
+            sourceWorldName = info.SourceWorldName;
+        return string.IsNullOrWhiteSpace(sourceWorldName) || string.IsNullOrWhiteSpace(worldName)
+               || string.Equals(sourceWorldName, worldName, StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsNamedAfterCharacter(SnapshotIndexEntry entry, string baseName)

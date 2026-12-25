@@ -68,6 +68,13 @@ public sealed partial class SceneWindow : DellowWindow
             DrawSceneList();
     }
 
+    /// <summary> The list may be a moment old. Object slots get reused, and the memory of an actor that left may not be read. </summary>
+    private void RefreshCharacters()
+    {
+        _nextCharacterRefreshTick = 0;
+        RefreshCharactersIfNeeded();
+    }
+
     private void RefreshCharactersIfNeeded()
     {
         var now = Environment.TickCount64;
@@ -108,7 +115,11 @@ public sealed partial class SceneWindow : DellowWindow
     private void DrawSceneList()
     {
         if (Im.Button("New Scene"))
+        {
+            RefreshCharacters();
             _draft = new SceneDraft(null, string.Empty, CreateNewEntries());
+        }
+
         Im.Tooltip.OnHover("Choose the looks yourself. In GPose, everyone who is there is added with their look.");
 
         ImGui.SameLine();
@@ -143,13 +154,13 @@ public sealed partial class SceneWindow : DellowWindow
             "Spawns an actor for every look that nobody is there for. Needs Brio.\nYour own character only gets a look if the scene names it. Without this, it is used last.");
 
         var spreadOut = _dellow.Configuration.SpreadOutSceneActors;
-        if (ImGui.Checkbox("Spread out overlapping actors after loading a scene or spawning a look", ref spreadOut))
+        if (ImGui.Checkbox("Spread out overlapping actors", ref spreadOut))
         {
             _dellow.Configuration.SpreadOutSceneActors = spreadOut;
             _dellow.Configuration.Save();
         }
 
-        Im.Tooltip.OnHover("Actors that already stand apart stay where you put them. Needs Brio.");
+        Im.Tooltip.OnHover("Happens after a scene was loaded or a look was spawned.\nActors that already stand apart stay where you put them. Needs Brio.");
 
         ImGui.Separator();
         if (Scenes.Count == 0)
@@ -187,7 +198,10 @@ public sealed partial class SceneWindow : DellowWindow
         ImGui.TableNextRow();
         ImGui.TableNextColumn();
         ImGui.AlignTextToFramePadding();
+        var isCutOff = ImGui.CalcTextSize(scene.Name).X > ImGui.GetContentRegionAvail().X;
         Im.Text(scene.Name);
+        if (isCutOff)
+            Im.Tooltip.OnHover(scene.Name);
 
         ImGui.TableNextColumn();
         ImGui.AlignTextToFramePadding();
@@ -261,9 +275,7 @@ public sealed partial class SceneWindow : DellowWindow
 
     private void LoadScene(GroupScene scene)
     {
-        // The list may be a moment old, and object slots get reused.
-        _nextCharacterRefreshTick = 0;
-        RefreshCharactersIfNeeded();
+        RefreshCharacters();
 
         var matches = GroupSceneService.MatchActors(scene.Entries, _actors, !SpawnsMissingActors);
         var targets = new List<GroupSceneTarget>();

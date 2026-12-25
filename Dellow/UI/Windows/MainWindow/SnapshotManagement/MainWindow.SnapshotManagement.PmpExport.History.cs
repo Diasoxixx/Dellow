@@ -11,15 +11,18 @@ public partial class MainWindow
         EnsurePmpHistorySelection();
 
         ImGui.AlignTextToFramePadding();
+        // Beside its name, there is not enough room for an entry in a small window.
+        var isNarrow = ImGui.GetContentRegionAvail().X < NarrowExportWidth * ImGuiHelpers.GlobalScale;
         Im.Text("Source"u8);
-        ImGui.SameLine();
+        if (!isNarrow)
+            ImGui.SameLine();
 
         var preview = _pmpHistoryCombo.Selection != null
             ? _pmpHistoryCombo.PreviewLabel
             : "Select a Glamourer entry";
         _pmpHistoryCombo.Draw("##PmpHistoryEntry", preview, ImGui.GetContentRegionAvail().X);
 
-        Im.Tooltip.OnHover("Glamourer history entry whose mods and equipped items are listed."u8);
+        Im.Tooltip.OnHover($"{preview}\n\nGlamourer history entry whose mods and equipped items are listed.");
     }
 
     private void EnsurePmpHistorySelection()
@@ -89,6 +92,7 @@ public partial class MainWindow
             }
             catch (Exception ex)
             {
+                PluginLog.Error($"Failed to build the list of modded items: {ex}");
                 _dellow.QueueAction(() =>
                 {
                     if (buildToken != _pmpBuildToken)

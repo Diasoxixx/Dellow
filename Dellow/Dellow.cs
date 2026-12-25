@@ -44,8 +44,7 @@ public sealed partial class Dellow : IDalamudPlugin
         );
 
         ImportLegacySettings();
-        EzConfig.Migrate<Configuration>();
-        Configuration = EzConfig.Init<Configuration>();
+        Configuration = LoadSettings();
 
         if (string.IsNullOrEmpty(Configuration.WorkingDirectory))
         {
@@ -63,7 +62,8 @@ public sealed partial class Dellow : IDalamudPlugin
         SnapshotIndexService = new SnapshotIndexService(Configuration);
         ActiveSnapshotManager = new ActiveSnapshotManager(IpcManager, Configuration);
         GPoseService = new GPoseService(ActiveSnapshotManager);
-        SnapshotFileService = new SnapshotFileService(Configuration, IpcManager, SnapshotIndexService);
+        SnapshotFileService = new SnapshotFileService(Configuration, IpcManager, SnapshotIndexService,
+            ActiveSnapshotManager.GetFilesInUse);
         SnapshotApplicationService = new SnapshotApplicationService(IpcManager, ActiveSnapshotManager,
             Configuration);
 
@@ -99,7 +99,7 @@ public sealed partial class Dellow : IDalamudPlugin
 
         Svc.Commands.AddHandler(
             CommandName,
-            new CommandInfo(OnCommand) { HelpMessage = "Opens main Dellow interface" }
+            new CommandInfo(OnCommand) { HelpMessage = $"Opens the Dellow window. \"{CommandName} config\" opens the settings." }
         );
         Svc.Commands.AddHandler(
             ShortCommandName,

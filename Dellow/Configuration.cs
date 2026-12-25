@@ -23,7 +23,12 @@ public class Configuration
     public string AutomaticBackupDirectory { get; set; } = string.Empty;
     public SnapshotSortMode SnapshotSortMode { get; set; } = SnapshotSortMode.NameAscending;
     /// <summary> The names of the snapshots with a heart. </summary>
-    public HashSet<string> FavoriteSnapshots { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> FavoriteSnapshots
+    {
+        get;
+        // The set that is read from the file would not find a name with other capital letters, unlike Windows.
+        set => field = new HashSet<string>(value ?? [], StringComparer.OrdinalIgnoreCase);
+    } = new(StringComparer.OrdinalIgnoreCase);
     public List<GroupScene> GroupScenes { get; set; } = new();
     public bool SpawnMissingSceneActors { get; set; } = true;
     public bool SpreadOutSceneActors { get; set; } = true;

@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using Lumina.Data.Parsing;
 using Penumbra.GameData.Data;
 using Penumbra.GameData.Enums;
@@ -386,11 +387,15 @@ public sealed class RacialModelDeformer
         var weightElement = Find(elements, MdlFile.VertexUsage.BlendWeights);
         var indexElement = Find(elements, MdlFile.VertexUsage.BlendIndices);
         var table = mesh.BoneTableIndex < model.BoneTables.Length ? model.BoneTables[mesh.BoneTableIndex].BoneIndex : null;
+        // There are hundreds of thousands of points, and lists that grow would leave a lot to clean up.
+        Span<(string, float)> found = new (string, float)[8];
         for (var i = 0; i < result.Length; ++i)
         {
-            result[i] = [];
             if (weightElement is not { } weight || indexElement is not { } index || table == null)
+            {
+                result[i] = [];
                 continue;
+            }
 
             // The 16 bit types hold eight bytes here, for meshes with up to eight bones per vertex.
             var count = (MdlFile.VertexType)weight.Type switch
@@ -402,9 +407,13 @@ public sealed class RacialModelDeformer
             count = Math.Min(count, (MdlFile.VertexType)index.Type == MdlFile.VertexType.UShort4 ? 8 : 4);
             var weightData = LocateElement(model, mesh, lod, weight, i);
             var indexData = LocateElement(model, mesh, lod, index, i);
+            var used = 0;
             for (var j = 0; j < count; ++j)
                 if (weightData[j] > 0 && indexData[j] < table.Length && table[indexData[j]] < model.Bones.Length)
-                    result[i].Add((model.Bones[table[indexData[j]]], weightData[j] / 255f));
+                    found[used++] = (model.Bones[table[indexData[j]]], weightData[j] / 255f);
+            var list = result[i] = new List<(string, float)>(used);
+            CollectionsMarshal.SetCount(list, used);
+            found[..used].CopyTo(CollectionsMarshal.AsSpan(list));
         }
 
         return result;
@@ -417,8 +426,16 @@ public sealed class RacialModelDeformer
     private Dictionary<string, string> ResolveBones(IReadOnlyList<MeshData> meshes, string defaultBone,
         IReadOnlyDictionary<string, TransformMatrix> ownMatrices)
     {
-        var positions = meshes.SelectMany(mesh => mesh.Positions).ToArray();
         var weights = meshes.SelectMany(mesh => mesh.Weights).ToArray();
+        // Gear without extra bones needs no search, which takes long for detailed models.
+        var used = new HashSet<string>();
+        foreach (var vertex in weights)
+            foreach (var (bone, _) in vertex)
+                used.Add(bone);
+        if (used.All(bone => ownMatrices.ContainsKey(bone) || IsKnown(bone)))
+            return used.ToDictionary(bone => bone, bone => bone);
+
+        var positions = meshes.SelectMany(mesh => mesh.Positions).ToArray();
         var shared = new Dictionary<string, Dictionary<string, float>>();
         foreach (var vertex in weights)
             foreach (var (bone, weight) in vertex)
@@ -500,7 +517,11 @@ public sealed class RacialModelDeformer
     private TransformMatrix Blend(List<(string Bone, float Weight)> weights, Dictionary<string, string> bones,
         string defaultBone)
     {
-        var total = weights.Sum(item => item.Weight);
+        // Like Sum, which would create an object for every point.
+        var sum = 0.0;
+        foreach (var (_, weight) in weights)
+            sum += weight;
+        var total = (float)sum;
         var result = TransformMatrix.Identity;
         foreach (var step in _steps)
         {

@@ -7,8 +7,10 @@ namespace Dellow.UI.Windows;
 
 public partial class MainWindow
 {
+    /// <param name="ObjectIndex"> Kept, since the memory of an actor that left in the meantime may not be read. </param>
     private readonly record struct ActorRow(
         ICharacter Actor,
+        int ObjectIndex,
         string Label,
         bool IsSnowcloak,
         bool IsLightless,
@@ -33,6 +35,8 @@ public partial class MainWindow
     private bool _snapshotExistsForActor;
     private int? _objIdxSelected;
     private nint? _selectedActorAddress;
+    // The game gives the place of someone who left to the next person who comes close.
+    private uint? _selectedActorEntityId;
 
     private string _playerFilter = string.Empty;
     private string _playerFilterLower = string.Empty;
@@ -45,11 +49,13 @@ public partial class MainWindow
 
         if (_selectedActorAddress != null)
         {
-            var byAddress = Svc.Objects.FirstOrDefault(obj => obj.Address == _selectedActorAddress.Value);
-            if (byAddress is ICharacter addressCharacter && addressCharacter.IsValid())
+            // This is asked several times per frame, and nearly always finds the same place in the list again.
+            var byAddress = _objIdxSelected is { } index && Svc.Objects[index] is { } last && last.Address == _selectedActorAddress
+                ? last
+                : Svc.Objects.FirstOrDefault(obj => obj.Address == _selectedActorAddress.Value);
+            if (byAddress is ICharacter addressCharacter && addressCharacter.IsValid() && IsSelectedPerson(addressCharacter))
             {
-                _objIdxSelected = addressCharacter.ObjectIndex;
-                _selectedActorAddress = addressCharacter.Address;
+                SelectActor(addressCharacter.ObjectIndex, addressCharacter.Address, addressCharacter.EntityId);
                 actor = addressCharacter;
                 return true;
             }
@@ -58,10 +64,9 @@ public partial class MainWindow
         if (_objIdxSelected != null)
         {
             var byIndex = Svc.Objects[_objIdxSelected.Value];
-            if (byIndex is ICharacter indexCharacter && indexCharacter.IsValid())
+            if (byIndex is ICharacter indexCharacter && indexCharacter.IsValid() && IsSelectedPerson(indexCharacter))
             {
-                _objIdxSelected = indexCharacter.ObjectIndex;
-                _selectedActorAddress = indexCharacter.Address;
+                SelectActor(indexCharacter.ObjectIndex, indexCharacter.Address, indexCharacter.EntityId);
                 actor = indexCharacter;
                 return true;
             }
@@ -70,10 +75,23 @@ public partial class MainWindow
         return false;
     }
 
+    /// <param name="entityId"> Who that is, or null to find out with the next look at the actor. </param>
+    private void SelectActor(int objIdx, nint address, uint? entityId = null)
+    {
+        _objIdxSelected = objIdx;
+        _selectedActorAddress = address;
+        _selectedActorEntityId = entityId;
+    }
+
+    /// <summary> The actors in GPose are copies that do not have a number of their own. </summary>
+    private bool IsSelectedPerson(ICharacter actor)
+        => _selectedActorEntityId is not { } id || id == actor.EntityId || PluginUtil.IsInGpose();
+
     private void ClearSelectedActorState()
     {
         _objIdxSelected = null;
         _selectedActorAddress = null;
+        _selectedActorEntityId = null;
 
         _isActorSnapshottable = false;
         _snapshotExistsForActor = false;
@@ -161,7 +179,8 @@ public partial class MainWindow
                     displayName = $"{displayName} {{{collectionName}}}";
             }
 
-            _cachedActorRows.Add(new ActorRow(actor, displayName, isSnowcloak, isLightless, isPlayerSync, isLaci));
+            _cachedActorRows.Add(new ActorRow(actor, actor.ObjectIndex, displayName, isSnowcloak, isLightless,
+                isPlayerSync, isLaci));
         }
     }
 
@@ -316,9 +335,9 @@ public partial class MainWindow
         {
             var restriction = _dellow.Configuration.UseLiveSnapshotData
                 ? _dellow.Configuration.IncludeVisibleTempCollectionActors
-                    ? "Can only save looks of yourself, Mare-paired players, or visible actors with temporary Penumbra collections."
-                    : "Can only save looks of yourself or Mare-paired players."
-                : "Can only save looks of yourself, or players you are paired with in Mare Synchronos.";
+                    ? "Looks can only be saved of yourself, players paired with you in a supported Mare fork, and players with a temporary Penumbra collection."
+                    : "Looks can only be saved of yourself and of players paired with you in a supported Mare fork."
+                : "Looks can only be saved of yourself and of players paired with you in a supported Mare fork.\nSettings > Integrations shows which forks are loaded.";
 
             return (saveText, restriction, true);
         }
@@ -336,15 +355,17 @@ public partial class MainWindow
     private (FontAwesomeIcon Icon, string Tooltip, bool IsDisabled) GetLockButtonState()
     {
         if (!TryGetSelectedActor(out var actor) || _objIdxSelected == null)
-            return (FontAwesomeIcon.Lock, "Select an actor to manage its lock state.", true);
+            return (FontAwesomeIcon.Lock, "Choose someone first.", true);
 
-        if (!_isActorLockedByDellow) return (FontAwesomeIcon.Unlock, "This actor is not locked by Dellow.", true);
+        if (!_isActorLockedByDellow)
+            return (FontAwesomeIcon.Unlock,
+                $"{GetActorDisplayName(actor)} does not wear one of your looks. Only such a look can be locked.", true);
 
         var isLocked = _activeSnapshotManager.IsActorGlamourerLocked(actor);
         if (isLocked)
             return (FontAwesomeIcon.Lock,
-                $"Unlock {GetActorDisplayName(actor)} (click to unlock Glamourer state only)", false);
-        return (FontAwesomeIcon.Unlock, $"Lock {GetActorDisplayName(actor)} (click to lock Glamourer state)",
-            false);
+                $"Let Glamourer change {GetActorDisplayName(actor)} again. They keep wearing the look.", false);
+        return (FontAwesomeIcon.Unlock,
+            $"Lock {GetActorDisplayName(actor)} in Glamourer, so that the look is not changed by accident.", false);
     }
 }

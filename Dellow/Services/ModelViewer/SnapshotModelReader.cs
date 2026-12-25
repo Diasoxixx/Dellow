@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Dellow.Common;
 using Dellow.Features.Pmp;
@@ -753,15 +754,30 @@ public sealed partial class SnapshotModelReader
     {
         var weights = RacialModelDeformer.ReadWeights(model, model.Meshes[meshIndex],
             model.VertexDeclarations[meshIndex].VertexElements, 0);
+        // There are hundreds of thousands of points, so this does not create anything for each of them.
+        Span<(ushort Bone, float Weight)> shares = stackalloc (ushort, float)[ViewerBoneWeights.Count];
         for (var i = 0; i < vertices.Length; ++i)
         {
-            var total = weights[i].Sum(item => item.Weight);
+            // The strongest ones first. The ones that are equal stay in their order.
+            var own = CollectionsMarshal.AsSpan(weights[i]);
+            var total = 0f;
+            for (var j = 0; j < own.Length; ++j)
+            {
+                var item = own[j];
+                total += item.Weight;
+                var place = j;
+                for (; place > 0 && own[place - 1].Weight < item.Weight; --place)
+                    own[place] = own[place - 1];
+                own[place] = item;
+            }
+
             if (total <= 0f)
                 continue;
 
-            var result = ViewerBoneWeights.Create(weights[i].OrderByDescending(item => item.Weight).Take(ViewerBoneWeights.Count)
-                .Select(item => (GetBoneNumber(item.Bone), item.Weight / total)));
-            vertices[i] = vertices[i] with { Weights = result };
+            var count = Math.Min(own.Length, shares.Length);
+            for (var j = 0; j < count; ++j)
+                shares[j] = (GetBoneNumber(own[j].Bone), own[j].Weight / total);
+            vertices[i] = vertices[i] with { Weights = ViewerBoneWeights.Create(shares[..count]) };
         }
     }
 
@@ -1043,7 +1059,7 @@ public sealed partial class SnapshotModelReader
         {
             var paths = races.Distinct().Select(race => race.ToRaceCode())
                 .Select(race => $"chara/human/c{race}/obj/body/b{body}/material/v0001/mt_c{race}b{body}_{suffix}.mtrl").ToArray();
-            if ((paths.FirstOrDefault(_files.IsModded) ?? paths.FirstOrDefault(_files.Exists)) is { } found)
+            if ((paths.FirstOrDefault(path => _files.IsModded(path) && _files.HasContent(path)) ?? paths.FirstOrDefault(_files.HasContent)) is { } found)
                 return found;
         }
 
@@ -1051,7 +1067,7 @@ public sealed partial class SnapshotModelReader
         var isFemale = _race.Split().Item1 == Gender.Female;
         return _files.Look.Files.Keys.Concat(_files.Look.Swaps.Keys)
                    .Select(path => (Path: path, Match: SnapshotRaceConverter.SkinMaterialRegex().Match(path)))
-                   .Where(item => item.Match.Success
+                   .Where(item => item.Match.Success && _files.HasContent(item.Path)
                                   && string.Equals(item.Match.Groups["suffix"].Value, suffix, StringComparison.OrdinalIgnoreCase))
                    .OrderByDescending(item => GetGender(item.Path) == isFemale)
                    .Select(item => item.Path).FirstOrDefault()

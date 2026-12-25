@@ -11,8 +11,10 @@ public sealed class GlamourerIpc : IpcSubscriber
     private readonly ApplyState _apply;
     private readonly GetStateBase64 _getStateBase64;
     private readonly RevertState _revertState;
+    private readonly RevertStateName _revertStateName;
     private readonly RevertToAutomation _revertToAutomation;
     private readonly UnlockState _unlockState;
+    private readonly UnlockStateName _unlockStateName;
     private readonly ApiVersion _version;
 
     private bool _reflectionInitialized;
@@ -29,8 +31,10 @@ public sealed class GlamourerIpc : IpcSubscriber
         _apply = new ApplyState(Svc.PluginInterface);
         _getStateBase64 = new GetStateBase64(Svc.PluginInterface);
         _revertState = new RevertState(Svc.PluginInterface);
+        _revertStateName = new RevertStateName(Svc.PluginInterface);
         _revertToAutomation = new RevertToAutomation(Svc.PluginInterface);
         _unlockState = new UnlockState(Svc.PluginInterface);
+        _unlockStateName = new UnlockStateName(Svc.PluginInterface);
     }
 
     /// <summary> Returns whether Glamourer accepted the state. </summary>
@@ -127,9 +131,8 @@ public sealed class GlamourerIpc : IpcSubscriber
         if (!IsReady() || obj.Address == IntPtr.Zero) return;
 
         PluginLog.Information($"Glamourer explicitly unlocking state for object index {obj.ObjectIndex} with key.");
-        var result = _unlockState.Invoke(obj.ObjectIndex, Constants.GlamourerLockKey);
-        if (result is not (GlamourerApiEc.Success or GlamourerApiEc.NothingDone))
-            PluginLog.Warning($"Failed to unlock Glamourer state for object index {obj.ObjectIndex}. Result: {result}");
+        TryInvoke($"unlock the state of object index {obj.ObjectIndex}",
+            () => _unlockState.Invoke(obj.ObjectIndex, Constants.GlamourerLockKey));
     }
 
     public void RevertToAutomation(IGameObject obj)
@@ -137,9 +140,36 @@ public sealed class GlamourerIpc : IpcSubscriber
         if (!IsReady() || obj.Address == IntPtr.Zero) return;
 
         PluginLog.Information($"Glamourer reverting to automation for object index {obj.ObjectIndex}.");
-        var revertResult = _revertToAutomation.Invoke(obj.ObjectIndex);
-        if (revertResult is not (GlamourerApiEc.Success or GlamourerApiEc.NothingDone))
-            PluginLog.Warning($"Failed to revert to automation for object index {obj.ObjectIndex}. Result: {revertResult}");
+        TryInvoke($"revert object index {obj.ObjectIndex} to automation", () => _revertToAutomation.Invoke(obj.ObjectIndex));
+    }
+
+    /// <summary>
+    /// Glamourer remembers the look of a character that is gone, and keeps it locked. The next one with the same name would
+    /// get it again.
+    /// </summary>
+    public void RevertMissing(string characterName)
+    {
+        if (!IsReady() || string.IsNullOrEmpty(characterName)) return;
+
+        PluginLog.Information($"Glamourer reverting '{characterName}', who is not there anymore.");
+        TryInvoke($"unlock the state of '{characterName}'",
+            () => _unlockStateName.Invoke(characterName, Constants.GlamourerLockKey));
+        TryInvoke($"revert '{characterName}'", () => _revertStateName.Invoke(characterName, Constants.GlamourerLockKey));
+    }
+
+    /// <summary> An error with one character must not keep the others from getting their own look back. </summary>
+    private static void TryInvoke(string action, Func<GlamourerApiEc> invoke)
+    {
+        try
+        {
+            var result = invoke();
+            if (result is not (GlamourerApiEc.Success or GlamourerApiEc.NothingDone))
+                PluginLog.Warning($"Glamourer could not {action}: {result}");
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Error($"Glamourer could not {action}: {ex}");
+        }
     }
 
     public string GetCharacterCustomization(ICharacter c, bool includeLocked = true)

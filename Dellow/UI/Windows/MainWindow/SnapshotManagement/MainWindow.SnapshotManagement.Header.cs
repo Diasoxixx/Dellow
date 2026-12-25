@@ -14,16 +14,24 @@ public partial class MainWindow
 
     private void HandleSnapshotRename()
     {
-        _isRenamingSnapshot = false;
-        if (
-            _selectedSnapshot == null
-            || _tempSnapshotName == _selectedSnapshot.Name
-            || string.IsNullOrWhiteSpace(_tempSnapshotName)
-        )
+        var newName = _tempSnapshotName.Trim();
+        if (_selectedSnapshot == null || newName == _selectedSnapshot.Name || newName.Length == 0)
+        {
+            _isRenamingSnapshot = false;
             return;
+        }
 
+        // Only other capital letters are still the same name.
+        if (!string.Equals(newName, _selectedSnapshot.Name, StringComparison.OrdinalIgnoreCase)
+            && GetNewSnapshotNameProblem(newName) is { } problem)
+        {
+            // Still open, so that the name does not have to be typed again.
+            Notify.Error(problem);
+            return;
+        }
+
+        _isRenamingSnapshot = false;
         var oldPath = _selectedSnapshot.FullName;
-        var newName = _tempSnapshotName;
 
         _dellow.ExecuteTrackedTask("Renaming look", async _ =>
         {

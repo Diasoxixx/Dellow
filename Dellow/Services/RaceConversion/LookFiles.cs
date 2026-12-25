@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using Dellow.Services.SnapshotManager;
 using Penumbra.GameData.Data;
 using Penumbra.GameData.Enums;
@@ -22,14 +23,14 @@ internal sealed class LookFiles(GameRaceData game, SnapshotMixer.Look look)
     public bool Exists(string gamePath)
         => IsModded(gamePath) || game.FileExists(gamePath);
 
-    /// <summary> Files of the snapshot can be listed without being there. </summary>
+    /// <summary> Files of the snapshot can be listed without being there. The game then uses its own, if it has one. </summary>
     public bool HasContent(string gamePath)
-        => look.Files.TryGetValue(gamePath, out var hash) ? look.HasFile(hash) : Exists(gamePath);
+        => look.Files.TryGetValue(gamePath, out var hash) ? look.HasFile(hash) || game.FileExists(gamePath) : Exists(gamePath);
 
     public byte[]? Read(string gamePath)
     {
         if (look.Files.TryGetValue(gamePath, out var hash))
-            return look.ReadFile(hash);
+            return look.ReadFile(hash) ?? game.ReadFile(gamePath);
         return game.ReadFile(look.Swaps.GetValueOrDefault(gamePath, gamePath));
     }
 
@@ -39,7 +40,10 @@ internal sealed class LookFiles(GameRaceData game, SnapshotMixer.Look look)
         try
         {
             if (IsModded(GamePaths.Pbd.Path) && Read(GamePaths.Pbd.Path) is { } data)
+            {
+                CheckDeformers(data);
                 return new PbdFile(data);
+            }
         }
         catch (Exception ex)
         {
@@ -47,6 +51,36 @@ internal sealed class LookFiles(GameRaceData game, SnapshotMixer.Look look)
         }
 
         return game.ReadDeformers();
+    }
+
+    /// <summary>
+    /// The reader makes room for as many entries as a file says it has before it reads them, so a damaged one can ask for
+    /// many gigabytes.
+    /// </summary>
+    private static void CheckDeformers(byte[] data)
+    {
+        // Each deformer has an entry of 12 bytes and one of 8 in the tree. Its list of bones can be anywhere.
+        // There are only a few dozen races, so far more than that is damage, too.
+        const int entrySize = 12, treeSize = 8, maximumCount = 256;
+        var count = BinaryPrimitives.ReadInt32LittleEndian(data);
+        Require(count is >= 0 and <= maximumCount && count <= (data.Length - sizeof(int)) / (entrySize + treeSize));
+        for (var i = 0; i < count; ++i)
+        {
+            var offset = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(sizeof(int) + i * entrySize + sizeof(int)));
+            if (offset == 0)
+                continue;
+
+            Require(offset > 0 && offset <= data.Length - sizeof(int));
+            var bones = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(offset));
+            // Every bone has at least the length of its name.
+            Require(bones >= 0 && bones <= (data.Length - offset) / sizeof(ushort));
+        }
+
+        static void Require(bool isPossible)
+        {
+            if (!isPossible)
+                throw new InvalidDataException("The file that reshapes the bones is damaged.");
+        }
     }
 
     public EqdpEntryInternal GetEqdp(EqdpIdentifier identifier)

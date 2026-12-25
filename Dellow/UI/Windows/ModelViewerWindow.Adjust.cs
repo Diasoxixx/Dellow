@@ -25,7 +25,9 @@ public sealed partial class ModelViewerWindow
         if (_heelReader != null && _adjustments.HeelHeight == null && _heelReader != _reader)
             (_heelReader, _heelNote) = (null, null);
 
-        var problem = _isLoading || _isUpdatingParts || _labChanged ? "The look is still loading..."
+        // What is changed while it is saved would be lost, as the saved look is opened after that.
+        var problem = _isSavingLab ? _isPreparingSpawn ? "The look is being prepared for GPose..." : "The look is being saved..."
+            : _isLoading || _isUpdatingParts || _labChanged ? "The look is still loading..."
             : _reader == null ? "Choose a look first."
             : null;
         using (ImRaii.Disabled(problem != null || _isMeasuringHeels))
@@ -35,7 +37,8 @@ public sealed partial class ModelViewerWindow
                 Adjust(_adjustments with { FitsHair = fitsHair });
         }
 
-        Im.Tooltip.OnHover("Presses the hair down so that it does not come through the hat of this look. Also for modded hair that was never made for hats."u8);
+        Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled,
+            problem ?? "Presses the hair down so that it does not come through the hat of this look. Also for modded hair that was never made for hats.");
         if (_adjustments.FitsHair && _adjustmentNotes?.HairNote is { } hairNote)
             DrawAdjustmentNote(hairNote);
 
@@ -51,12 +54,14 @@ public sealed partial class ModelViewerWindow
             }
         }
 
-        Im.Tooltip.OnHover("Measures the soles and writes the height into the shoes, so that the feet do not sink into the floor.\n"u8
-                           + "In the game, the plugin Simple Heels reads it and lifts the character. The 3D viewer looks the same."u8);
+        Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled,
+            problem ?? "Measures the soles and writes the height into the shoes, so that the feet do not sink into the floor.\n"
+            + "In the game, the plugin Simple Heels reads it and lifts the character. The 3D viewer looks the same.");
         if (_adjustments.HeelHeight is { } height)
         {
             ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
-            ImGui.SliderFloat("##Height", ref _heelHeight, -5f, 30f, "Lift by %.1f cm");
+            using (ImRaii.Disabled(_isSavingLab))
+                ImGui.SliderFloat("##Height", ref _heelHeight, -5f, 30f, "Lift by %.1f cm", ImGuiSliderFlags.AlwaysClamp);
             if (ImGui.IsItemDeactivatedAfterEdit() && MathF.Abs(_heelHeight - height * Centimeters) > 0.01f)
                 Adjust(_adjustments with { HeelHeight = _heelHeight / Centimeters });
         }
@@ -76,7 +81,8 @@ public sealed partial class ModelViewerWindow
 
         problem ??= GetUnsavedProblem(snapshot) ?? (_labError != null ? "This does not work."
             : _labLook == null ? "The look is still loading..."
-            : _isSavingLab ? "The look is being saved..."
+            // The height would be missing in the saved look, and the box would be empty again.
+            : _isMeasuringHeels ? "The shoes are being measured..."
             : null);
         if (_labError is { } error)
             ImGui.TextWrapped(error);
@@ -194,7 +200,8 @@ public sealed partial class ModelViewerWindow
                 if (!isSaved || _snapshotPath != snapshot.FullName)
                     return;
 
-                // The newest version has it all now.
+                // The newest version has it all now. A picture that was being moved is not one of its own anymore.
+                ForgetStamps();
                 _adjustments = LookAdjustments.None;
                 _chosenLook = null;
                 OpenSnapshot(snapshot.FullName);

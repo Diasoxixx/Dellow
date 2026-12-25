@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Dalamud.Plugin.Ipc;
 using ECommons.GameFunctions;
 
@@ -5,6 +6,10 @@ namespace Dellow.Integrations;
 
 public sealed partial class MareIpc
 {
+    // Shorter than the time between two updates of the list of people.
+    private const long AddressLifetimeMs = 100;
+    private readonly ConcurrentDictionary<string, (long Time, HashSet<nint> Addresses)> _recentAddresses = new();
+
     public List<ICharacter> GetPairedPlayers()
     {
         if (!_isUiOpen || !IsReady()) return new List<ICharacter>();
@@ -89,7 +94,22 @@ public sealed partial class MareIpc
         return false;
     }
 
+    /// <summary> The list of people asks for each of them, and going through all pairs every time makes the game stutter. </summary>
+    private HashSet<nint> GetRecentAddresses(string pluginKey, Func<HashSet<nint>> read)
+    {
+        var now = Environment.TickCount64;
+        if (_recentAddresses.TryGetValue(pluginKey, out var recent) && now - recent.Time < AddressLifetimeMs)
+            return recent.Addresses;
+
+        var addresses = read();
+        _recentAddresses[pluginKey] = (now, addresses);
+        return addresses;
+    }
+
     private HashSet<nint> GetCurrentLaciAddresses()
+        => GetRecentAddresses(LaciSynchroniPluginKey, ReadLaciAddresses);
+
+    private HashSet<nint> ReadLaciAddresses()
     {
         if (!IsPluginActive(LaciSynchroniPluginKey))
             return [];
@@ -111,6 +131,9 @@ public sealed partial class MareIpc
     }
 
     private HashSet<nint> GetCurrentLightlessAddresses()
+        => GetRecentAddresses(LightlessSyncPluginKey, ReadLightlessAddresses);
+
+    private HashSet<nint> ReadLightlessAddresses()
     {
         var handledAddresses = GetHandledAddressesFromIpc(_lightlessSyncHandledAddresses, "LightlessSync");
         var visibleAddresses = _marePlugins.TryGetValue(LightlessSyncPluginKey, out var lightlessPlugin)
@@ -129,6 +152,9 @@ public sealed partial class MareIpc
     }
 
     private HashSet<nint> GetCurrentPlayerSyncAddresses()
+        => GetRecentAddresses(MareSempiternePluginKey, ReadPlayerSyncAddresses);
+
+    private HashSet<nint> ReadPlayerSyncAddresses()
     {
         if (!IsPluginActive(MareSempiternePluginKey))
             return [];
@@ -150,6 +176,9 @@ public sealed partial class MareIpc
     }
 
     private HashSet<nint> GetCurrentSnowcloakAddresses()
+        => GetRecentAddresses(SnowcloakPluginKey, ReadSnowcloakAddresses);
+
+    private HashSet<nint> ReadSnowcloakAddresses()
     {
         if (!IsPluginActive(SnowcloakPluginKey))
             return [];

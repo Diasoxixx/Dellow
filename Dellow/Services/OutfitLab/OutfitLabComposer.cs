@@ -101,7 +101,8 @@ public sealed class OutfitLabComposer(Func<GameRaceData> createGameData, ISnapsh
         if (!GlamourerDesignUtil.TryEncodeDesignJson(result.Design, out var design))
             throw new InvalidDataException("The Glamourer look could not be saved.");
 
-        var sources = result.OtherPaths.Prepend(result.Paths).ToArray();
+        // One snapshot can be there for more than one step, such as for its gear and its eyes.
+        var sources = result.OtherPaths.Prepend(result.Paths).DistinctBy(paths => paths.RootPath, StringComparer.OrdinalIgnoreCase).ToArray();
         // Missing files are removed from the list, but the look is still in use.
         return SnapshotMixer.WriteSnapshot(workingDirectory, name,
             $"{source}: {string.Join(", ", sources.Select(paths => Path.GetFileName(paths.RootPath)))}", design,

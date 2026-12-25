@@ -49,9 +49,12 @@ public sealed partial class ModelViewerWindow
     private bool _closesLabCombo;
     private string _labName = string.Empty;
     private bool _isSavingLab;
+    // Uses the same lock, but nothing is saved to the album.
+    private bool _isPreparingSpawn;
     private string? _labSpawnFolder;
 
-    private void OpenLab(Snapshot character, List<OutfitLabChoice>? choices = null)
+    /// <param name="paused"> Set if the outfit was left for another page, to go on where it was. </param>
+    private void OpenLab(Snapshot character, List<OutfitLabChoice>? choices = null, PausedLab? paused = null)
     {
         _labCharacter = character;
         _labChoices = choices ?? [];
@@ -60,6 +63,12 @@ public sealed partial class ModelViewerWindow
         ReadLabSources();
         // Shows the whole character, because that is what is changed.
         _showsCharacter = true;
+        // The same character keeps its version and what was changed about it.
+        if (_snapshotPath != character.FullName || paused != null)
+            ForgetChanges();
+        // Before reading, so that the picture has them.
+        if (paused != null)
+            (_chosenLook, _adjustments, _labName) = (paused.Look, paused.Adjustments, paused.Name);
         OpenSnapshot(character.FullName);
     }
 
@@ -116,12 +125,7 @@ public sealed partial class ModelViewerWindow
 
     private void DrawLabPanel()
     {
-        if (!ReferenceEquals(_labSnapshots, _mainWindow.Snapshots))
-        {
-            _labComposer.Forget();
-            ReadLabSources();
-        }
-
+        UpdateLabSources();
         using var id = ImRaii.PushId("Lab");
         Im.Text("Outfit lab"u8);
         var iconWidth = ImGui.GetFrameHeight();
@@ -284,7 +288,10 @@ public sealed partial class ModelViewerWindow
         {
             UiHelpers.DrawStatusIcon(FontAwesomeIcon.ExclamationTriangle, new Vector4(1f, 0.75f, 0.2f, 1f));
             ImGui.SameLine();
-            ImGui.TextWrapped($"{look.Problems.Count} piece(s) could not be fitted.");
+            // Not all of them are about something that is missing, such as makeup that was made for another face.
+            ImGui.TextWrapped(look.Problems.Count == 1
+                ? "There is a note about the outfit. Hover to read it."
+                : $"There are {look.Problems.Count} notes about the outfit. Hover to read them.");
             if (ImGui.IsItemHovered())
                 Im.Tooltip.OnHover(string.Join('\n', look.Problems));
         }
@@ -315,7 +322,9 @@ public sealed partial class ModelViewerWindow
         => _labChoices.Count == 0 ? "Pick at least one piece first."
             : _labError != null ? "The outfit could not be put together."
             : _labLook == null || _labChanged || _isLoading || _isUpdatingParts ? "The outfit is still being put together."
-            : _isSavingLab ? "The outfit is being saved..."
+            : _isSavingLab ? _isPreparingSpawn ? "The outfit is being prepared for GPose..." : "The outfit is being saved..."
+            // The height would be missing in the saved look.
+            : _isMeasuringHeels ? "The shoes are being measured..."
             : _isChoosingClipping ? "The gear is being changed..."
             : null;
 
@@ -349,6 +358,8 @@ public sealed partial class ModelViewerWindow
         _isSavingLab = true;
         var photo = _labPhoto;
         _labPhoto = null;
+        var character = _labCharacter?.FullName;
+        var choices = _labChoices;
         _dellow.ExecuteTrackedTask("Saving the outfit", async task =>
         {
             try
@@ -364,7 +375,13 @@ public sealed partial class ModelViewerWindow
                 else
                     Notify.Success($"Created '{name}'.");
                 _dellow.InvokeSnapshotsUpdated();
-                _dellow.QueueAction(() => _labName = string.Empty);
+                _dellow.QueueAction(() =>
+                {
+                    _labName = string.Empty;
+                    // The page can be another one by now. Its name is taken after this.
+                    if (_pausedLab is { } paused && paused.Name.Trim() == name)
+                        _pausedLab = paused with { Name = string.Empty };
+                });
             }
             catch (Exception ex)
             {
@@ -373,11 +390,26 @@ public sealed partial class ModelViewerWindow
             }
             finally
             {
-                if (photo != null)
-                    SnapshotPreviewService.Discard(photo);
-                _dellow.QueueAction(() => _isSavingLab = false);
+                _dellow.QueueAction(() =>
+                {
+                    _isSavingLab = false;
+                    if (photo != null)
+                        KeepLabPhoto(photo, character, choices);
+                });
             }
         });
+    }
+
+    /// <summary> Gives the photo back to an outfit that could not be saved, so that the next try has it. </summary>
+    private void KeepLabPhoto(Task<IDalamudTextureWrap> photo, string? character, List<OutfitLabChoice> choices)
+    {
+        // Only if it still shows the outfit, and there is no newer one.
+        if (_labPhoto == null && character != null && _labCharacter?.FullName == character && _labChoices.SequenceEqual(choices))
+            _labPhoto = photo;
+        else if (_pausedLab is { Photo: null } paused && paused.Character.FullName == character && paused.Choices.SequenceEqual(choices))
+            _pausedLab = paused with { Photo = photo };
+        else
+            SnapshotPreviewService.Discard(photo);
     }
 
     private static async Task SaveLabPhotoAsync(string snapshotPath, Task<IDalamudTextureWrap> photo)
@@ -401,6 +433,7 @@ public sealed partial class ModelViewerWindow
     {
         var workingDirectory = _dellow.Configuration.WorkingDirectory;
         _isSavingLab = true;
+        _isPreparingSpawn = true;
         _dellow.ExecuteTrackedTask("Preparing the outfit", task =>
         {
             try
@@ -417,7 +450,7 @@ public sealed partial class ModelViewerWindow
             }
             finally
             {
-                _dellow.QueueAction(() => _isSavingLab = false);
+                _dellow.QueueAction(() => _isSavingLab = _isPreparingSpawn = false);
             }
 
             return Task.CompletedTask;
@@ -471,6 +504,49 @@ public sealed partial class ModelViewerWindow
                 _labSources = sources;
             });
         });
+    }
+
+    /// <summary>
+    /// Reads the sources again after the album has changed. The outfit is put together again if a look of it has another name
+    /// or is gone, as it would be saved without the files of that look otherwise.
+    /// </summary>
+    private void UpdateLabSources()
+    {
+        if (_labCharacter is not { } character || ReferenceEquals(_labSnapshots, _mainWindow.Snapshots))
+            return;
+
+        var path = FindLabLook(character.FullName);
+        var choices = FindLabChoices(_labChoices);
+        _labComposer.Forget();
+        ReadLabSources();
+        if (path != character.FullName)
+        {
+            // Without the character, someone else can still be chosen for the outfit.
+            if (path != null)
+                (_labCharacter, _snapshotPath) = (new Snapshot(path), path);
+            _labChanged = true;
+        }
+
+        if (!choices.SequenceEqual(_labChoices))
+            ChangeLab(choices);
+    }
+
+    /// <summary> The same pieces, without the ones of looks that are gone. </summary>
+    private List<OutfitLabChoice> FindLabChoices(IEnumerable<OutfitLabChoice> choices)
+        => choices.Select(choice => choice.SnapshotPath is { } path ? choice with { SnapshotPath = FindLabLook(path) ?? string.Empty } : choice)
+            .Where(choice => choice.SnapshotPath != string.Empty).ToList();
+
+    /// <summary>
+    /// Where a look of the last list is now, or null if it is gone. One with another name still has the time when it was made.
+    /// </summary>
+    private string? FindLabLook(string path)
+    {
+        if (Directory.Exists(path))
+            return path;
+
+        var time = _labSnapshots.FirstOrDefault(item => item.Value.FullName == path)?.Value.CreatedUtc ?? DateTime.MinValue;
+        return time == DateTime.MinValue ? null : _mainWindow.Snapshots.Select(item => item.Value)
+            .FirstOrDefault(look => look.CreatedUtc == time && _labSnapshots.All(known => known.Value.FullName != look.FullName))?.FullName;
     }
 
     private OutfitLabSource? GetLabSource(string path)
@@ -567,8 +643,14 @@ public sealed partial class ModelViewerWindow
         if (GetSnapshot() is not { } character)
             return;
 
-        _isUpdatingParts = true;
         _labLook = null;
+        if (!Directory.Exists(character.FullName))
+        {
+            _labError = $"{character.Name} is not in your album anymore.";
+            return;
+        }
+
+        _isUpdatingParts = true;
         var version = ++_version;
         var entry = _chosenLook;
         IReadOnlyList<OutfitLabChoice>? choices = _labCharacter == null ? null : [.. _labChoices];

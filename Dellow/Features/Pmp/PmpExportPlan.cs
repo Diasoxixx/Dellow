@@ -90,9 +90,13 @@ public sealed class PmpExportPlan(IReadOnlyDictionary<string, string> files, IRe
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var group in Groups)
         {
-            var name = group["Name"]!.ToString();
+            // Installed mods can have groups without a name, which must not stop the whole export.
+            var original = group["Name"]?.ToString();
+            if (string.IsNullOrWhiteSpace(original))
+                original = "Options";
+            var name = original;
             for (var number = 2; !names.Add(name); ++number)
-                name = $"{group["Name"]} ({number})";
+                name = $"{original} ({number})";
             group["Name"] = name;
 
             foreach (var container in GetContainers(group))

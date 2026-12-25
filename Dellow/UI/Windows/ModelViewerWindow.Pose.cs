@@ -128,7 +128,9 @@ public sealed partial class ModelViewerWindow
         {
             if (ImGui.Checkbox("Body shape", ref _usesBodyShape))
                 ApplyPoseSettings();
-            Im.Tooltip.OnHover("Uses the height, the bust size and the Customize+ profile of the look."u8);
+            Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled, _showsGamePicture
+                ? "Always on with game graphics."
+                : "Uses the height, the bust size and the Customize+ profile of the look.");
         }
 
         ImGui.SetNextItemWidth(160f * ImGuiHelpers.GlobalScale);
@@ -147,6 +149,8 @@ public sealed partial class ModelViewerWindow
                 _weaponPlace = place;
                 if (_hiddenParts.Remove(ViewerPart.Weapons))
                     _partsChanged = true;
+                if (_shownModel is { } model)
+                    _bounds = GetBounds(model);
                 ApplyPoseSettings();
             }
         }
@@ -271,6 +275,8 @@ public sealed partial class ModelViewerWindow
     {
         _pose = choice;
         _pausedTime = null;
+        // The same file can have another pose by now.
+        (_gamePosePath, _gamePose) = (null, null);
         StartPose();
     }
 
@@ -289,7 +295,8 @@ public sealed partial class ModelViewerWindow
         };
         // Another animation would not be at the same point.
         var pausedTime = _pose == null || _pose.Animation?.Name == _animation?.Name ? _pausedTime : null;
-        _pausedTime = null;
+        // Until it is there, another look can be picked, which still has to stand still.
+        _pausedTime = pausedTime;
         _poseError = null;
 
         BeginPose();
@@ -323,6 +330,7 @@ public sealed partial class ModelViewerWindow
                 if (version != _poseVersion)
                     return;
 
+                _pausedTime = null;
                 _poseError = error;
                 animator.IsPlaying = pausedTime == null;
                 if (pausedTime is { } time)
@@ -476,7 +484,7 @@ public sealed partial class ModelViewerWindow
             else
             {
                 // Where the camera was in the last picture.
-                animator.Gaze = _shownArea == Vector2.Zero ? Gaze.Natural : new Gaze(_shownCamera.Position, _gaze);
+                animator.Gaze = _shownArea == Vector2.Zero || _gaze == GazeKind.Natural ? Gaze.Natural : new Gaze(_shownCamera.Position, _gaze);
                 _step += ImGui.GetIO().DeltaTime;
                 if (_step < MinimumStep && !_needsPose)
                     return;

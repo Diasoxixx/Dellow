@@ -80,6 +80,9 @@ public sealed partial class ModelViewerWindow
             SaveAfterEdit();
         }
 
+        if (settings.Kind != ViewerBackgroundKind.Place)
+            Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled, "Only a place can be turned. Pick one under Places first.");
+
         ImGui.SetNextItemWidth(220f * scale);
         using (ImRaii.Disabled(settings.Kind == ViewerBackgroundKind.Colors))
         {
@@ -92,6 +95,9 @@ public sealed partial class ModelViewerWindow
 
             SaveAfterEdit();
         }
+
+        if (settings.Kind == ViewerBackgroundKind.Colors)
+            Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled, "Plain colors cannot be blurred. Pick a picture or a place first.");
     }
 
     private void DrawTab(string name, Vector2 size, bool hasFilter, Action draw)

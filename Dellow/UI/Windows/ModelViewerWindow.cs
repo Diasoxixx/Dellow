@@ -89,10 +89,14 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
 
     public void Dispose()
     {
-        Reset();
-        _gameView?.Dispose();
+        // Nothing is queued anymore.
         if (_photo is { } photo)
             SnapshotPreviewService.Discard(photo.Picture);
+        _photo = null;
+        DiscardPausedPhoto();
+        DiscardPhotoForDialog();
+        Reset();
+        _gameView?.Dispose();
         DiscardLabPhoto();
         DeleteLabSpawnFolder();
     }
@@ -107,7 +111,11 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     /// <summary> Shows a snapshot without selecting it in the main window. </summary>
     internal void Show(string snapshotPath)
     {
-        CloseLab();
+        // The outfit is still there when the page for it is opened again.
+        if (IsOpen)
+            CloseLab();
+        else
+            PauseLab();
         _opened = (new Snapshot(snapshotPath), _mainWindow.SelectedSnapshot?.FullName);
         // The files can be new, even if the path is not.
         _snapshotPath = null;
@@ -120,13 +128,18 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     private static string? GetUnsavedProblem(Snapshot snapshot)
         => UnsavedLookFiles.Contains(snapshot.FullName) ? "This look is not in your album. Save it under \"People nearby\" first." : null;
 
-    /// <summary> The person that is shown is not the look that is chosen in the album. </summary>
-    private void DrawUnsavedNote(Snapshot snapshot)
+    /// <summary> A person or a new look can be shown that is not the one that is chosen in the album. </summary>
+    private bool IsOpenedInstead(Snapshot snapshot)
+        => _labCharacter == null && _opened != null && snapshot.FullName != _mainWindow.SelectedSnapshot?.FullName;
+
+    private void DrawOpenedNote(Snapshot snapshot)
     {
-        if (!UnsavedLookFiles.Contains(snapshot.FullName))
+        if (!IsOpenedInstead(snapshot))
             return;
 
-        ImGui.TextWrapped($"Showing {snapshot.Name}, who is not saved to your album.");
+        ImGui.TextWrapped(UnsavedLookFiles.Contains(snapshot.FullName)
+            ? $"Showing {snapshot.Name}, who is not saved to your album."
+            : $"Showing {snapshot.Name}.");
         if (AlbumUi.Button("Back to the album look", FontAwesomeIcon.ArrowLeft))
             _opened = null;
     }
@@ -137,7 +150,9 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
             return _labCharacter;
 
         var selected = _mainWindow.SelectedSnapshot;
-        if (_opened is { } opened && opened.SelectedPath == selected?.FullName)
+        if (_opened is { } opened && opened.SelectedPath == selected?.FullName
+            // It can be gone by the time that it is read again. What is there already can still be shown.
+            && (_snapshotPath == opened.Snapshot.FullName || Directory.Exists(opened.Snapshot.FullName)))
             return opened.Snapshot;
 
         _opened = null;
@@ -183,10 +198,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
 
         if (_snapshotPath != snapshot.FullName)
         {
-            _chosenLook = null;
-            _looks = [];
-            ForgetStamps();
-            _adjustments = LookAdjustments.None;
+            ForgetChanges();
             OpenSnapshot(snapshot.FullName);
         }
 
@@ -195,6 +207,15 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         else if (_partsChanged && !_isLoading && !_isUpdatingParts)
             UpdateParts();
         return snapshot;
+    }
+
+    /// <summary> What was chosen for the last look does not fit another one. </summary>
+    private void ForgetChanges()
+    {
+        _chosenLook = null;
+        _looks = [];
+        ForgetStamps();
+        _adjustments = LookAdjustments.None;
     }
 
     private void DrawViewer(Snapshot snapshot)
@@ -215,6 +236,13 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         ImGui.SameLine();
         DrawClippingButton();
         ImGui.SameLine();
+        if (IsOpenedInstead(snapshot))
+        {
+            if (UiHelpers.IconButton(FontAwesomeIcon.ArrowLeft, "Back to the album look"))
+                _opened = null;
+            ImGui.SameLine();
+        }
+
         ImGui.AlignTextToFramePadding();
         Im.Text(UnsavedLookFiles.Contains(snapshot.FullName) ? $"{snapshot.Name} (not saved)" : snapshot.Name);
         if (_looks.Count > 1)
@@ -717,10 +745,18 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     private void UpdateParts()
     {
         _partsChanged = false;
-        if (!_showsCharacter || _reader is not { } reader)
+        if (_reader is not { } reader || (!_showsCharacter && _piece == null))
             return;
 
         _isUpdatingParts = true;
+        if (!_showsCharacter)
+        {
+            // A piece has no parts, but the gear can have another shape now.
+            var (piece, keepsView) = (_piece!, _bounds != null);
+            Read(reader, ++_version, () => reader.Read(piece), model => ShowModel(model, keepsView), piece.Name);
+            return;
+        }
+
         ReadCharacter(reader, ++_version, _bounds != null);
     }
 
@@ -777,9 +813,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
             _report = model.Report;
             SetMissingMaterials(model.MissingMaterials);
             _error = model.Meshes.Count > 0 ? null : "There is nothing to show, because all parts are turned off.";
-            // Weapons are only next to the character if they were asked to be.
-            _bounds = model.Meshes.Count == 0 ? null
-                : StandsStill || _weaponPlace == WeaponPlace.Beside ? model.Bounds : model.Character ?? model.Bounds;
+            _bounds = GetBounds(model);
             _face = _posedFace = model.Face;
             _bones = model.Bones;
             _shownModel = model;
@@ -796,6 +830,11 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
             Fail("The model could not be shown", ex);
         }
     }
+
+    /// <summary> Weapons are only next to the character if they were asked to be. </summary>
+    private ViewerBounds? GetBounds(ViewerModel model)
+        => model.Meshes.Count == 0 ? null
+            : StandsStill || _weaponPlace == WeaponPlace.Beside ? model.Bounds : model.Character ?? model.Bounds;
 
     private int BeginLoading()
     {
@@ -863,6 +902,8 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         ForgetBackground();
         ForgetGameView();
         ForgetStamps();
+        // Its window is closed now, too.
+        DiscardPhoto();
         _isLoading = false;
         _renderer?.Dispose();
         _renderer = null;

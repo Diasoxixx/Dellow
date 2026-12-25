@@ -109,6 +109,14 @@ public partial class MainWindow
     private void DrawHistoryList<T>(string type, List<T> entries)
         where T : HistoryEntryBase
     {
+        if (entries.Count == 0)
+        {
+            AlbumUi.DrawMessage(_selectedSnapshotInfo == null ? "Reading the look..."
+                : typeof(T) == typeof(CustomizeHistoryEntry) ? "No Customize+ profile was saved with this look."
+                : "This look has no saved version.");
+            return;
+        }
+
         using var child = Im.Child.Begin(
             "HistoryList" + type,
             new Vector2(0, -1),
@@ -176,7 +184,10 @@ public partial class MainWindow
                 var x = ImGui.GetCursorPosX();
                 var y = initialY + (rowHeight - lineHeight * (hasTime ? 2f : 1f)) / 2f - ImGui.GetStyle().CellPadding.Y;
                 ImGui.SetCursorPosY(y);
+                var isCutOff = ImGui.CalcTextSize(description).X > ImGui.GetContentRegionAvail().X;
                 Im.Text(description);
+                if (isCutOff)
+                    Im.Tooltip.OnHover(description);
                 if (hasTime)
                 {
                     ImGui.SetCursorPos(new Vector2(x, y + lineHeight));
@@ -311,7 +322,6 @@ public partial class MainWindow
         {
             _historyEntryToRename = entry;
             _tempHistoryEntryName = entry.Description ?? "";
-            ImGui.SetKeyboardFocusHere(-1);
         }
 
         ImGui.SameLine();
