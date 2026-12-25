@@ -87,7 +87,9 @@ internal sealed record BodyChoices(LookBody Body, IReadOnlyList<BodyPartChoices>
 
     /// <summary> Why nothing about the body of a look can be changed, or null if it can. </summary>
     public static string? GetChangeProblem(LookBody look)
-        => Slots.Any(slot => look.FindPart(slot) is { IsKnown: true }) ? null : "Dellow does not know the body that this gear is made for.";
+        => look.IsLalafell ? BodySwapper.LalafellProblem
+            : Slots.Any(slot => look.FindPart(slot) is { IsKnown: true }) ? null
+            : "Dellow does not know the body that this gear is made for.";
 
     private static bool Fits(BodyPart? part, BodyPart? own)
         => part != null && own != null && part.Shapes.Intersect(own.Shapes).Any();

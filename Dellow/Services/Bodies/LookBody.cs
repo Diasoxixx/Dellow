@@ -33,6 +33,10 @@ internal sealed record LookBody(IReadOnlyDictionary<EquipSlot, GearBody> Pieces)
         .OrderBy(group => group.Key == BodyKinds.Game).ThenByDescending(group => group.Sum(piece => piece.PointCount))
         .FirstOrDefault()?.Key ?? string.Empty;
 
+    /// <summary> Whether the character is a Lalafell. Their bodies and gear are never reshaped. </summary>
+    public bool IsLalafell
+        => Pieces.Values.Any(piece => piece.Race is GenderRace.LalafellMale or GenderRace.LalafellFemale);
+
     /// <summary> The body for a slot. If the piece there does not show it, a dress may have it. </summary>
     public BodyPart? FindPart(EquipSlot slot)
         => Pieces.Values.Where(piece => piece.Kind == Kind).OrderBy(piece => piece.Slot != slot)

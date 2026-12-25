@@ -15,6 +15,8 @@ internal sealed record BodySwapResult(OutfitLabLook Look, IReadOnlyList<string> 
 /// <summary> Reshapes gear that was made for one body mod, or one size of it, for another one. </summary>
 internal static class BodySwapper
 {
+    public const string LalafellProblem = "Dellow does not reshape gear for Lalafell.";
+
     // Rings, earrings and hats have nothing to do with the shape of the body, but a necklace lies on the chest.
     private static readonly EquipSlot[] GearSlots = [EquipSlot.Body, EquipSlot.Legs, EquipSlot.Hands, EquipSlot.Feet, EquipSlot.Neck];
     private static readonly EquipSlot[] SkinSlots = [EquipSlot.Body, EquipSlot.Legs, EquipSlot.Hands, EquipSlot.Feet];
@@ -33,7 +35,7 @@ internal static class BodySwapper
     /// <returns> Nothing if the body there is not known. </returns>
     public static IReadOnlyList<KnownBody> GetChoices(LookBody body, EquipSlot slot, IReadOnlyList<KnownBody> shapes)
     {
-        if (body.FindPart(slot) is not { IsKnown: true } part)
+        if (body.IsLalafell || body.FindPart(slot) is not { IsKnown: true } part)
             return [];
 
         var current = part.Shapes[0];
@@ -46,6 +48,9 @@ internal static class BodySwapper
         IReadOnlyList<KnownBody> shapes, CancellationToken cancellation = default)
     {
         var body = reader.ReadBody(new BodyRecognizer(shapes));
+        if (body.IsLalafell)
+            return new BodySwapResult(look, [], [LalafellProblem]);
+
         var race = SkinSlots.Select(body.FindPart).OfType<BodyPart>().FirstOrDefault()?.Shapes[0].Race;
         if (race == null)
             return new BodySwapResult(look, [], ["Dellow does not know the body of this look, so its gear cannot be reshaped."]);
