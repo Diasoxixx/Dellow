@@ -56,7 +56,8 @@ internal sealed class PcpExportService
                 var actorHomeWorld = ResolveActorHomeWorld(homeWorldIdOverride ?? snapshotInfo.SourceWorldId);
 
                 var snapshotName = Path.GetFileName(snapshotPath);
-                var meta = ModMetadataBuilder.BuildSnapshotMetadata(snapshotName);
+                // Penumbra finds the mods that it can clean up by this tag.
+                var meta = ModMetadataBuilder.BuildSnapshotMetadata(snapshotName) with { ModTags = ["PCP"] };
                 ArchiveUtil.WriteJsonEntry(archive, "meta.json", meta);
 
                 var characterData = new PcpCharacterData
