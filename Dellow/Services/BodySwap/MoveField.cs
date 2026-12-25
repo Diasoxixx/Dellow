@@ -15,11 +15,10 @@ internal sealed class MoveField
     // What is this close to the skin or closer follows only what is right below it.
     private const float SmallestWidth = 0.007f;
     // How much wider that gets with the distance to the skin.
-    private const float WidthGrowth = 0.45f;
+    private const float WidthGrowth = 0.6f;
     private const float SlopeDamping = 0.15f;
-    // Clothes that hang freely do not have to follow at all.
-    private const float FallStart = 0.06f;
-    private const float FallEnd = 0.35f;
+    // The farther clothes are from the skin, the less they have to follow it. Creators leave parts that hang freely as they are.
+    private const float FallEnd = 0.06f;
     // The two sides of the body meet here.
     private const float Middle = 0.0003f;
 
@@ -73,7 +72,7 @@ internal sealed class MoveField
         var start = Settings[level].End * 0.7f;
         if (nearest > start && level + 1 < _levels.Length)
             result = Vector3.Lerp(result, GetMove(position, level + 1), (nearest - start) / (Settings[level].End - start));
-        return result * (1f - Smooth((nearest - FallStart) / (FallEnd - FallStart)));
+        return result * (1f - Smooth(nearest / FallEnd));
     }
 
     private Vector3 GetMove(Vector3 position, int number)

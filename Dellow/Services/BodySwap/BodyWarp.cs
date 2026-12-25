@@ -13,7 +13,7 @@ internal sealed class BodyWarp
     private const float Middle = 0.0005f;
 
     // How much of what the skin slides along itself the clothes do as well. They mostly stay at the same height.
-    private const float SlideShare = 0.4f;
+    private const float SlideShare = 0.3f;
     private const int SlideSteps = 6;
     private const float LargestStep = 0.02f;
     private const float LargestSlide = 0.08f;

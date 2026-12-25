@@ -13,7 +13,7 @@ internal static class GearWarper
     private const float StiffSize = 0.2f;
     private const float LargestStiffDifference = 0.003f;
     // Clothes move evenly over about this distance, since the points of the body are not close enough to each other for all details.
-    private const float Softness = 0.01f;
+    private const float Softness = 0.015f;
     private const int SofteningSteps = 24;
     // A side of a triangle that gets this much longer sticks out as a spike.
     private const float LargestStretch = 2.5f;
