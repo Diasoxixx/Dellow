@@ -625,8 +625,12 @@ public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state
             UseFullPaths(container, directory);
         RemoveExcluded(containers);
         RemoveOtherGear(containers);
-        return new Mod(mod.Info.Name, directory, mod.Default, mod.Groups);
+        return new Mod(mod.Info.Name, directory, mod.Default, mod.Groups.FindAll(IsKnownType));
     }
+
+    /// <summary> What a group of any other kind does is not known, so its options could change the look. </summary>
+    private static bool IsKnownType(JObject group)
+        => group["Type"]?.ToString() is null or "" or "Single" or "Multi" or "Imc" or "Combining";
 
     private static void UseFullPaths(JObject container, string directory)
     {
