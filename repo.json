@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798206878,
-    "Changelog": "Gear can be reshaped for another size or body mod with the same kind of skin texture, such as from YAB+ to Rue+. Open Body and size on the 3D page, or press Change body or size on the Body page. Fix clipping now uses the full body shape of the body mod, so clothes keep their shape better.",
+    "Changelog": "New Friends page: Dellow can remember what your synced friends wear without copying their files, so that you can get a look back later. Works with Player Sync, Lightless Sync and others, and has a search. Gear can be reshaped for another size or body mod with the same kind of skin texture, such as from YAB+ to Rue+. Open Body and size on the 3D page, or press Change body or size on the Body page. Fix clipping now uses the full body shape of the body mod, so clothes keep their shape better. The standing pose in Dellow graphics should not twitch anymore.",
     "DownloadCount": 122
   }
 ]
