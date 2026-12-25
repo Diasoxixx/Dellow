@@ -94,7 +94,7 @@ public sealed partial class ModelViewerWindow
 
         if ((_adjustments.HeelHeight == null ? _heelNote : _adjustmentNotes?.HeelNote ?? _heelNote) is { } heelNote)
             DrawAdjustmentNote(heelNote);
-        DrawHeading("Tattoo");
+        DrawHeading("Pictures on skin and gear");
         DrawStamps(problem);
         if (_adjustments == LookAdjustments.None)
             return;
@@ -201,7 +201,7 @@ public sealed partial class ModelViewerWindow
         if (_adjustments.HeelHeight != null)
             parts.Add("height of the shoes");
         if (_adjustments.Stamps.Count > 0)
-            parts.Add("own tattoo");
+            parts.Add(_adjustments.Stamps.All(stamp => stamp.GearPath == null) ? "own tattoo" : "own picture");
         var text = string.Join(", ", parts);
         return text.Length > 0 ? char.ToUpperInvariant(text[0]) + text[1..] : text;
     }
@@ -209,12 +209,14 @@ public sealed partial class ModelViewerWindow
     private void SaveAdjusted(Snapshot snapshot, OutfitLabLook look)
     {
         var description = DescribeAdjustments();
+        var addStamps = PrepareStamps();
         _isSavingLab = true;
         _dellow.ExecuteBackgroundTask(async () =>
         {
             var isSaved = false;
             try
             {
+                look = await addStamps(look).ConfigureAwait(false);
                 await LookVersionWriter.SaveAsync(_dellow.SnapshotFileService, look, description).ConfigureAwait(false);
                 isSaved = true;
                 Notify.Success($"Saved to '{snapshot.Name}'.");

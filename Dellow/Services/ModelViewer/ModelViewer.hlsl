@@ -92,7 +92,8 @@ cbuffer Material : register(b1)
     uint Flags;
     // Pixels with less opacity are not drawn at all in the solid pass.
     float SolidOpacity;
-    float Unused3;
+    // Which pictures are on it, or zero.
+    float StampNumber;
     // The colors of the character, ready to be used with light.
     float3 SkinColor;
     float Unused4;
@@ -145,6 +146,34 @@ SamplerState WrapSampler : register(s0);
 SamplerComparisonState ShadowSampler : register(s1);
 SamplerState HeightSampler : register(s2);
 
+// A picture that is pressed onto the model, before any pose. See StampProjection.
+struct Stamp
+{
+    float3 Position;
+    float Number;
+    float3 Right;
+    float Strength;
+    float3 Up;
+    // Not zero if the texture below has one place for both sides of the body.
+    float IsOnBothSides;
+    float3 Forward;
+    float Unused0;
+    float3 Normal;
+    float Unused1;
+};
+
+#define STAMP_COUNT 8
+
+cbuffer Stamps : register(b6)
+{
+    float StampCount;
+    float3 UnusedStamps;
+    Stamp AllStamps[STAMP_COUNT];
+};
+
+Texture2D StampPictures[STAMP_COUNT] : register(t21);
+SamplerState StampSampler : register(s4);
+
 struct Bone
 {
     row_major float4x4 Movement;
@@ -181,6 +210,9 @@ struct PixelInput
     float2 SecondUv : TEXCOORD1;
     float2 EyeSides : TEXCOORD2;
     float4 Color : COLOR;
+    // Before any pose.
+    float3 ModelPosition : TEXCOORD4;
+    float3 ModelNormal : TEXCOORD5;
 };
 
 // Moves a point along with its bones. Without any, it stays where it is.
@@ -223,6 +255,8 @@ PixelInput VertexMain(VertexInput input)
     output.SecondUv = input.SecondUv;
     output.EyeSides = input.EyeSides;
     output.Color = input.Color;
+    output.ModelPosition = input.Position;
+    output.ModelNormal = input.Normal;
     return output;
 }
 
@@ -485,6 +519,49 @@ float ReadDecal(float4 color, float2 uv, bool isInRed)
     return isInside ? (isInRed ? color.r : color.a) : 0.0;
 }
 
+// The numbers are the ones of SkinStamper, which makes the same with the textures when the look is saved.
+float4 ReadStamp(Stamp stamp, Texture2D picture, float3 position, float3 normal, float3 dx, float3 dy)
+{
+    float3 offset = position - stamp.Position;
+    float3 place = float3(dot(offset, stamp.Right), dot(offset, stamp.Up), dot(offset, stamp.Forward));
+    if (any(abs(place) >= 1.0))
+        return 0.0;
+
+    float toward = dot(normal, stamp.Normal) / max(length(normal), 0.000001);
+    float strength = smoothstep(0.1, 0.35, toward) * stamp.Strength;
+    float2 half2 = float2(0.5, -0.5);
+    return picture.SampleGrad(StampSampler, place.xy * half2 + 0.5, float2(dot(dx, stamp.Right), dot(dx, stamp.Up)) * half2,
+        float2(dot(dy, stamp.Right), dot(dy, stamp.Up)) * half2) * strength;
+}
+
+// All pictures on this point together: their light, and how much of the surface they cover.
+float4 ReadStamps(PixelInput input)
+{
+    float3 dx = ddx(input.ModelPosition);
+    float3 dy = ddy(input.ModelPosition);
+    const float3 mirror = float3(-1.0, 1.0, 1.0);
+    float4 result = 0.0;
+    [branch]
+    if (StampNumber > 0.0 && StampCount > 0.0)
+    {
+        [unroll]
+        for (int i = 0; i < STAMP_COUNT; ++i)
+        {
+            [branch]
+            if (i < StampCount && AllStamps[i].Number == StampNumber)
+            {
+                float4 color = ReadStamp(AllStamps[i], StampPictures[i], input.ModelPosition, input.ModelNormal, dx, dy);
+                if (AllStamps[i].IsOnBothSides > 0.0 && color.a <= 0.0)
+                    color = ReadStamp(AllStamps[i], StampPictures[i], input.ModelPosition * mirror, input.ModelNormal * mirror,
+                        dx * mirror, dy * mirror);
+                result = result * (1.0 - color.a) + color;
+            }
+        }
+    }
+
+    return result;
+}
+
 Shading ReadMaterial(PixelInput input, bool isFront)
 {
     Shading result;
@@ -503,6 +580,15 @@ Shading ReadMaterial(PixelInput input, bool isFront)
     // Read all of them first, because the size of the picture to use is not known inside of branches.
     float4 normalMap = NormalMap.Sample(WrapSampler, input.Uv);
     float4 mask = MaskMap.Sample(WrapSampler, input.Uv);
+    // Below a picture, skin has none of its own color.
+    float4 stamp = ReadStamps(input);
+    float skinInfluence = Has(HAS_NORMAL) ? normalMap.b : 1.0;
+    if (IsSkin())
+    {
+        normalMap.b *= 1.0 - stamp.a;
+        normalMap.a *= Surface == SURFACE_SKIN ? 1.0 : 1.0 - stamp.a;
+    }
+
     float3 view = normalize(CameraPosition - input.WorldPosition);
     // The iris is below the surface of the eye, so it seems to move behind it.
     float2 insideUv = input.Uv;
@@ -564,7 +650,10 @@ Shading ReadMaterial(PixelInput input, bool isFront)
     if (Surface == SURFACE_SKIN || Surface == SURFACE_FACE || Surface == SURFACE_FUR)
     {
         float3 plain = Has(HAS_DIFFUSE) ? diffuseColor : 0.8;
-        float influence = Has(HAS_NORMAL) ? normalMap.b : 1.0;
+        float influence = skinInfluence * (1.0 - stamp.a);
+        if (stamp.a > 0.0)
+            plain = saturate((plain * lerp(1.0, SkinColor, skinInfluence) * (1.0 - stamp.a) + stamp.rgb / max(Tint, 0.001))
+                             / max(lerp(1.0, SkinColor, influence), 0.001));
         result.Albedo = plain * lerp(1.0, SkinColor, influence);
         result.Roughness = 0.5;
         float lips = Surface == SURFACE_FACE && Has(HAS_NORMAL) ? normalMap.a * LipsColor.a : 0.0;
@@ -726,6 +815,17 @@ Shading ReadMaterial(PixelInput input, bool isFront)
         // The newer materials have the square root of it.
         result.Specular *= Has(HAS_ROWS) && Has(HAS_INDEX_ROWS) ? mask.r * mask.r : mask.r;
         result.Occlusion *= mask.b;
+    }
+
+    if (stamp.a > 0.0)
+    {
+        // It is printed onto the fabric, so metal and light are below it.
+        float rest = 1.0 - stamp.a;
+        result.Albedo = result.Albedo * rest + stamp.rgb * pattern.y;
+        result.Metalness *= rest;
+        result.Emissive *= rest;
+        result.Sphere *= rest;
+        result.Reflection = lerp(1.0, result.Reflection, rest);
     }
 
     return result;

@@ -11,6 +11,37 @@ public sealed partial class SnapshotModelReader
 {
     private IReadOnlyList<DyedMaterial>? _dyedMaterials;
 
+    /// <summary> Where the advanced dyes of a material of the gear are in the design, as two pieces can share it. </summary>
+    internal HashSet<uint> GetDyeKeys(string materialPath)
+    {
+        var problems = _problems;
+        _problems = [];
+        var result = new HashSet<uint>();
+        try
+        {
+            foreach (var piece in _worn.Values.SelectMany(pieces => pieces))
+            {
+                try
+                {
+                    var source = CreateSource(piece, _ => false);
+                    for (var index = 0; index < source.Model.Materials.Length; ++index)
+                        if (materialPath.Equals(source.FindMaterial(source.Model.Materials[index]), StringComparison.OrdinalIgnoreCase))
+                            result.Add(ViewerDyes.GetKey(piece, index));
+                }
+                catch (Exception ex)
+                {
+                    PluginLog.Debug($"[Viewer] The materials of '{piece.Name}' could not be read: {ex.Message}");
+                }
+            }
+        }
+        finally
+        {
+            _problems = problems;
+        }
+
+        return result;
+    }
+
     /// <summary>
     /// Everything that the look has on with advanced dyes, also what is hidden. Glamourer only puts them on where that is turned
     /// on in its settings, and not always on characters in windows.

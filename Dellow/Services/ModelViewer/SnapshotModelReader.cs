@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
+using Dellow.Services.LookTools;
 using Dellow.Common;
 using Dellow.Features.Pmp;
 using Dellow.Features.Pmp.ChangedItems;
@@ -1141,6 +1142,7 @@ public sealed partial class SnapshotModelReader
                               && material.ShaderPackage.ShaderKeys.Any(key => key is { Key: VertexColorKey, Value: VertexColorIsColor }),
             Rows = rows,
             HasIndexRows = index != null,
+            TakesPictures = surface == ViewerSurface.Gear && index != null && SkinStamper.CanChangeGear(material),
             Colors = _appearance.Colors
         };
     }

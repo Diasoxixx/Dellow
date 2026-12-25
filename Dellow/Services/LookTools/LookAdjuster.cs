@@ -10,7 +10,7 @@ namespace Dellow.Services.LookTools;
 
 /// <param name="FitsHair"> Whether hair is pressed down below the hat. </param>
 /// <param name="HeelHeight"> How far to lift the character, in meters, or null to leave it as it is. </param>
-/// <param name="Stamps"> The pictures on the skin, from the lowest to the highest one. </param>
+/// <param name="Stamps"> The pictures on the skin and the gear, from the lowest to the highest one. </param>
 public sealed record LookAdjustments(bool FitsHair, float? HeelHeight, IReadOnlyList<SkinStamp> Stamps)
 {
     public static readonly LookAdjustments None = new(false, null, []);
@@ -21,6 +21,10 @@ public sealed record LookAdjustments(bool FitsHair, float? HeelHeight, IReadOnly
     public bool Equals(LookAdjustments? other)
         => other != null && FitsHair == other.FitsHair && HeelHeight == other.HeelHeight && Stamps.SequenceEqual(other.Stamps)
            && Bodies.SequenceEqual(other.Bodies);
+
+    /// <summary> The viewer can draw pictures on its own, so the look only needs them when it is saved. </summary>
+    public LookAdjustments WithoutStamps()
+        => Stamps.Count == 0 ? this : this with { Stamps = [] };
 
     public override int GetHashCode()
         => HashCode.Combine(FitsHair, HeelHeight, Stamps.Count, Bodies.Count);
@@ -71,7 +75,8 @@ public static class LookAdjuster
         return new AdjustedLook(look, hairNote, heelNote, stampNote) { BodyResult = bodyResult };
     }
 
-    private static (OutfitLabLook, string?) Stamp(OutfitLabLook look, IReadOnlyList<SkinStamp> stamps, SnapshotModelReader reader)
+    /// <returns> The changed look, and a note for the user or null. </returns>
+    internal static (OutfitLabLook Look, string? Note) Stamp(OutfitLabLook look, IReadOnlyList<SkinStamp> stamps, SnapshotModelReader reader)
     {
         var parts = reader.Parts.Where(part => part != ViewerPart.Weapons).ToHashSet();
         var dressed = reader.ReadCharacter(parts);

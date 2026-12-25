@@ -68,12 +68,62 @@ internal sealed class TextureEditor
     public IReadOnlyList<Level> Levels { get; }
 
     /// <summary> Works on a copy. Null if the texture has a format that cannot be changed. </summary>
-    public static TextureEditor? Open(byte[] data)
+    /// <param name="smallestSize"> Smaller ones are enlarged. </param>
+    public static TextureEditor? Open(byte[] data, int smallestSize = SmallestSize)
+        => Open(data, GetFormat(data), smallestSize);
+
+    /// <summary> The pixels of the largest level. Null if the texture has a format that is not known. </summary>
+    public static (int Width, int Height, ColorRgba32[] Pixels)? ReadPixels(byte[] data)
+    {
+        // This one has two exact channels, so it can be read, but not changed without losing that.
+        var format = data.Length > HeaderSize && (TexFile.TextureFormat)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4)) == TexFile.TextureFormat.BC5
+            ? (CompressionFormat.Bc5, 16)
+            : GetFormat(data);
+        if (Open(data, format, 0) is not { } editor)
+            return null;
+
+        var (level, pixels) = editor.ReadLevel(editor.Levels[0]);
+        return (level.Width, level.Height, pixels);
+    }
+
+    /// <summary> Creates a texture without compression. Smaller levels have single pixels of the larger ones, and nothing is mixed. </summary>
+    public static byte[] CreatePlain(int width, int height, ReadOnlySpan<ColorRgba32> pixels)
+    {
+        const int pixelSize = 4;
+        const uint isPlainPicture = 0x00800000;
+        var count = BitOperations.Log2((uint)Math.Max(width, height)) + 1;
+        var data = new byte[HeaderSize + Enumerable.Range(0, count).Sum(i => Math.Max(1, width >> i) * Math.Max(1, height >> i) * pixelSize)];
+        BinaryPrimitives.WriteUInt32LittleEndian(data, isPlainPicture);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(4), (uint)TexFile.TextureFormat.B8G8R8A8);
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(8), (ushort)width);
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(10), (ushort)height);
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(12), 1);
+        data[14] = (byte)count;
+        // The first level for each of the three distances.
+        for (var i = 1; i < 3; ++i)
+            BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(16 + i * sizeof(uint)), (uint)Math.Min(i, count - 1));
+        var offset = HeaderSize;
+        for (var i = 0; i < count; ++i)
+        {
+            if (i < OffsetCount)
+                BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(OffsetStart + i * sizeof(uint)), (uint)offset);
+            for (var y = 0; y < Math.Max(1, height >> i); ++y)
+            for (var x = 0; x < Math.Max(1, width >> i); ++x, offset += pixelSize)
+            {
+                var pixel = pixels[(y << i) * width + (x << i)];
+                (data[offset], data[offset + 1], data[offset + 2], data[offset + 3]) = (pixel.b, pixel.g, pixel.r, pixel.a);
+            }
+        }
+
+        return data;
+    }
+
+    private static (CompressionFormat?, int)? GetFormat(byte[] data)
     {
         if (data.Length < HeaderSize)
             return null;
 
-        (CompressionFormat?, int)? format = (TexFile.TextureFormat)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4)) switch
+        return (TexFile.TextureFormat)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4)) switch
         {
             TexFile.TextureFormat.B8G8R8A8 or TexFile.TextureFormat.B8G8R8X8 => (null, 4),
             TexFile.TextureFormat.BC1 => (CompressionFormat.Bc1, 8),
@@ -82,6 +132,10 @@ internal sealed class TextureEditor
             TexFile.TextureFormat.BC7 => (CompressionFormat.Bc7, Bc7Size),
             _ => null
         };
+    }
+
+    private static TextureEditor? Open(byte[] data, (CompressionFormat?, int)? format, int smallestSize)
+    {
         if (format is not var (compression, unitSize))
             return null;
 
@@ -89,7 +143,7 @@ internal sealed class TextureEditor
         if (editor.Levels.Count == 0)
             return null;
 
-        return editor.Levels[0] is { Width: < SmallestSize, Height: < SmallestSize } ? editor.Enlarge() : editor;
+        return editor.Levels[0].Width < smallestSize && editor.Levels[0].Height < smallestSize ? editor.Enlarge() : editor;
     }
 
     /// <summary> Creates a texture that looks the same, but has room for details. </summary>

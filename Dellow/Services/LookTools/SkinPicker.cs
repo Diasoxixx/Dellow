@@ -9,15 +9,16 @@ namespace Dellow.Services.LookTools;
 /// <param name="Weights"> How close it is to each corner. All of them together are one. </param>
 public readonly record struct SkinPoint(int Mesh, int Triangle, Vector3 Weights);
 
-/// <summary> Finds places on the skin of a character that is in a pose. Not for several threads at the same time. </summary>
+/// <summary> Finds places on the skin and the gear of a character that is in a pose. Not for several threads at the same time. </summary>
 public sealed class SkinPicker(ViewerModel model)
 {
     // Thin clothes and the skin below them are nearly at the same place.
     private const float SmallestGap = 0.002f;
 
-    private readonly bool[] _isSkin = model.Meshes.Select(SkinStamper.IsSkin).ToArray();
+    private readonly bool[] _isSkin = model.Meshes.Select(mesh => mesh.TakesSkinPictures).ToArray();
+    private readonly bool[] _isGear = model.Meshes.Select(mesh => mesh.TakesGearPictures).ToArray();
     // Hair and lashes lie over skin, and most of them are holes.
-    private readonly bool[] _isCover = model.Meshes.Select(mesh => !SkinStamper.IsSkin(mesh) && mesh.Material is
+    private readonly bool[] _isCover = model.Meshes.Select(mesh => mesh is { TakesSkinPictures: false, TakesGearPictures: false } && mesh.Material is
     {
         IsTransparent: false, Surface: ViewerSurface.Gear or ViewerSurface.Stockings
     }).ToArray();
@@ -34,29 +35,50 @@ public sealed class SkinPicker(ViewerModel model)
         Array.Clear(_posed);
     }
 
-    /// <summary> Finds the skin that is seen in a direction. </summary>
+    /// <summary> Finds the skin or the gear that is seen in a direction. </summary>
     /// <param name="isCovered"> Whether there is something else in front of it. </param>
     public SkinPoint? Find(Vector3 origin, Vector3 direction, out bool isCovered)
     {
         direction = Vector3.Normalize(direction);
         var (skin, skinDistance, coverDistance) = (default(SkinPoint?), float.MaxValue, float.MaxValue);
+        var (gear, gearDistance) = (default(SkinPoint?), float.MaxValue);
         for (var i = 0; i < model.Meshes.Count; ++i)
         {
-            if (!_isSkin[i] && !_isCover[i])
+            if (!_isSkin[i] && !_isCover[i] && !_isGear[i])
                 continue;
 
-            var limit = _isSkin[i] ? skinDistance : coverDistance;
+            var limit = _isSkin[i] ? skinDistance : _isGear[i] ? gearDistance : coverDistance;
             if (Find(i, origin, direction, limit, _isSkin[i]) is not { } hit)
                 continue;
 
             if (_isSkin[i])
                 (skin, skinDistance) = (hit.Point, hit.Distance);
+            else if (_isGear[i])
+                (gear, gearDistance) = (hit.Point, hit.Distance);
             else
                 coverDistance = hit.Distance;
         }
 
-        isCovered = coverDistance < skinDistance - SmallestGap;
-        return isCovered ? null : skin;
+        isCovered = coverDistance < Math.Min(skinDistance, gearDistance) - SmallestGap;
+        if (isCovered)
+            return null;
+        if (gear is not { } point || gearDistance >= skinDistance)
+            return skin;
+
+        // The inside of a skirt has the same texture as its outside, and what is on it would face the other way.
+        isCovered = !IsFront(point, direction);
+        return isCovered ? null : point;
+    }
+
+    /// <summary> The model of the gear that a place is on, or null for skin. </summary>
+    public string? GetGear(SkinPoint point)
+        => _isGear[point.Mesh] ? model.Meshes[point.Mesh].ModelPath : null;
+
+    private bool IsFront(SkinPoint point, Vector3 direction)
+    {
+        var (mesh, points) = (model.Meshes[point.Mesh], GetPosed(point.Mesh));
+        var (a, b, c) = (points[mesh.Indices[point.Triangle]], points[mesh.Indices[point.Triangle + 1]], points[mesh.Indices[point.Triangle + 2]]);
+        return Vector3.Dot(Vector3.Cross(b - a, c - a), direction) < 0f;
     }
 
     private (SkinPoint Point, float Distance)? Find(int number, Vector3 origin, Vector3 direction, float limit, bool onlyFront)
@@ -105,32 +127,6 @@ public sealed class SkinPicker(ViewerModel model)
     }
 
     private const int PartSize = 2048;
-
-    /// <summary> Finds a place that was picked on another version of the same character. </summary>
-    /// <param name="position"> The place before any pose. </param>
-    public SkinPoint? FindClosest(Vector3 position, Vector3 normal)
-    {
-        SkinPoint? closest = null;
-        var smallest = float.MaxValue;
-        for (var number = 0; number < model.Meshes.Count; ++number)
-        {
-            if (!_isSkin[number])
-                continue;
-
-            var mesh = model.Meshes[number];
-            for (var i = 0; i + 2 < mesh.Indices.Length; i += 3)
-            {
-                var (a, b, c) = (mesh.Vertices[mesh.Indices[i]], mesh.Vertices[mesh.Indices[i + 1]], mesh.Vertices[mesh.Indices[i + 2]]);
-                var distance = Vector3.DistanceSquared((a.Position + b.Position + c.Position) / 3f, position);
-                if (distance >= smallest || Vector3.Dot(a.Normal + b.Normal + c.Normal, normal) <= 0f)
-                    continue;
-
-                (smallest, closest) = (distance, new SkinPoint(number, i, new Vector3(1f / 3f)));
-            }
-        }
-
-        return closest;
-    }
 
     /// <summary> The place before any pose. </summary>
     public (Vector3 Position, Vector3 Normal) GetPlace(SkinPoint point)

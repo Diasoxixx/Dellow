@@ -202,6 +202,9 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
             OpenSnapshot(snapshot.FullName);
         }
 
+        // The other graphics can need the pictures in the textures, or not anymore.
+        if (_reader != null && !_isLoading && !_isUpdatingParts && !GetReadAdjustments().Stamps.SequenceEqual(_readStamps))
+            _labChanged = true;
         if (_labChanged && !_isLoading && !_isUpdatingParts)
             UpdateLab();
         else if (_partsChanged && !_isLoading && !_isUpdatingParts)
@@ -225,6 +228,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     {
         DrawControls(snapshot);
         DrawRepairs(snapshot);
+        UpdateStamps();
         UpdatePose();
         UpdateBackground();
         DrawStatus();
@@ -560,7 +564,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         _photoSettingsChanged = false;
 
         ImGui.GetWindowDrawList().AddImage(new ImTextureID(_shownPicture), topLeft, topLeft + area);
-        DrawStampGhost(topLeft, area, isHovered);
+        FindHoveredStamp(topLeft, area, isHovered);
         DrawPhotoButton(corner, whole);
         DrawPhotoTools(corner, whole);
     }
@@ -676,7 +680,8 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         var look = _chosenLook;
         var labCharacter = _labCharacter;
         var choices = _labChoices.ToArray();
-        var adjustments = _adjustments;
+        var adjustments = GetReadAdjustments();
+        _readStamps = adjustments.Stamps;
         var bodies = CreateBodyLibrary(path);
         var skeletons = _dellow.CreateSkeletonLibrary();
         var shapes = _dellow.LookBodies.GetShapes();
@@ -706,6 +711,8 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
                     _adjustmentNotes = notes;
                     _labError = null;
                     _reader = reader;
+                    if (_labLook == null && _adjustments.Stamps.Count > 0)
+                        _labLook = CreateUnchangedLook(reader);
                     _looks = reader.Looks;
                     // Stays on the newest one if that was shown, also after a new one is saved.
                     _chosenLook = reader.ShownLook == reader.Looks.LastOrDefault() ? null : reader.ShownLook;
@@ -825,6 +832,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
             _face = _posedFace = model.Face;
             _bones = model.Bones;
             _shownModel = model;
+            _shownStamps = _readStamps;
             _picker = null;
             _weapons = model.Weapons;
             _needsPose = true;

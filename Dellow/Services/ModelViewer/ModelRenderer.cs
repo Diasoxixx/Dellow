@@ -99,7 +99,8 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         public uint Surface;
         public MaterialFlags Flags;
         public float SolidOpacity;
-        public float Unused;
+        // Which pictures are on it.
+        public float StampNumber;
         public ViewerColors Colors;
         public Vector4 Glow;
         public Vector4 EyeWhite;
@@ -198,6 +199,8 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         public ComPtr<ID3D11BlendState> TransparentBlend;
         public ComPtr<ID3D11BlendState> ModelBlend;
         public ComPtr<ID3D11BlendState> TransparentModelBlend;
+        public ComPtr<ID3D11SamplerState> StampSampler;
+        public ComPtr<ID3D11Buffer> StampConstants;
         public ComPtr<ID3D11Buffer> ViewConstants;
         public ComPtr<ID3D11DepthStencilView> ShadowDepth;
         public ComPtr<ID3D11ShaderResourceView> ShadowView;
@@ -244,6 +247,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
             Check(((IUnknown*)device)->QueryInterface(__uuidof<ID3D11Device>(), (void**)Own.Device.GetAddressOf()));
             Check(Own.Device.Get()->CreateDeferredContext(0, Own.Recorder.GetAddressOf()));
             CreateStates();
+            CreateStampResources();
             CreateBackgroundResources();
             try
             {
@@ -286,6 +290,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
     public IReadOnlyList<string> SetModel(ViewerModel? model)
     {
         ClearMeshes();
+        KeepStampPictures();
         if (model == null)
         {
             ReleaseUnusedTextures();
@@ -293,7 +298,8 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         }
 
         var problems = new List<string>();
-        var materials = new Dictionary<ViewerMaterial, Material>(ReferenceEqualityComparer.Instance);
+        // Two pieces can share a material, but not the pictures on it.
+        var materials = new Dictionary<ViewerMaterial, Dictionary<int, Material>>(ReferenceEqualityComparer.Instance);
         var failedTextures = new HashSet<ViewerTexture>(ReferenceEqualityComparer.Instance);
         try
         {
@@ -303,8 +309,11 @@ public sealed unsafe partial class ModelRenderer : IDisposable
             CreateBones(model);
             foreach (var mesh in model.Meshes)
             {
-                if (!materials.TryGetValue(mesh.Material, out var material))
-                    materials[mesh.Material] = material = CreateMaterial(mesh.Material, failedTextures, problems);
+                if (!materials.TryGetValue(mesh.Material, out var variants))
+                    materials[mesh.Material] = variants = [];
+                var stampNumber = GetStampNumber(mesh);
+                if (!variants.TryGetValue(stampNumber, out var material))
+                    variants[stampNumber] = material = CreateMaterial(mesh.Material, stampNumber, failedTextures, problems);
 
                 var created = new Mesh
                 {
@@ -381,6 +390,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
                 _isPoseNew = false;
             }
 
+            UpdateStamps(context);
             StartScene(context);
             context->OMSetDepthStencilState(Own.ShadowDepthState.Get(), 0);
             DrawShadowMap(context, Own.ShadowDepth.Get(), ShadowSize, Own.ShadowVertexShader.Get(), Own.ShadowShader.Get());
@@ -440,6 +450,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         context->PSSetSamplers(0, 1, Own.Sampler.GetAddressOf());
         context->PSSetSamplers(1, 1, Own.ShadowSampler.GetAddressOf());
         context->PSSetSamplers(2, 1, Own.FloorSampler.GetAddressOf());
+        BindStamps(context);
         context->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY.D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context->IASetInputLayout(Own.InputLayout.Get());
     }
@@ -528,6 +539,8 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         Own.ShadowView.Dispose();
         Own.ShadowDepth.Dispose();
         Own.ViewConstants.Dispose();
+        Own.StampConstants.Dispose();
+        Own.StampSampler.Dispose();
         Own.TransparentModelBlend.Dispose();
         Own.ModelBlend.Dispose();
         Own.TransparentBlend.Dispose();
@@ -727,7 +740,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         return (minimum + maximum) / 2f;
     }
 
-    private Material CreateMaterial(ViewerMaterial source, HashSet<ViewerTexture> failedTextures, List<string> problems)
+    private Material CreateMaterial(ViewerMaterial source, int stampNumber, HashSet<ViewerTexture> failedTextures, List<string> problems)
     {
         var result = new Material
         {
@@ -767,6 +780,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         var constants = new MaterialConstants
         {
             Surface = (uint)source.Surface,
+            StampNumber = stampNumber,
             SolidOpacity = source.Surface switch
             {
                 ViewerSurface.Tattoo => NeverSolidOpacity,
@@ -938,6 +952,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
             texture.IsUsed = false;
         _meshes.Clear();
         _materials.Clear();
+        _gearNumbers.Clear();
         Own.BoneView.Dispose();
         Own.BoneView = default;
         Own.BoneBuffer.Dispose();

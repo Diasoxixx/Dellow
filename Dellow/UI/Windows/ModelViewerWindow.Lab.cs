@@ -367,10 +367,12 @@ public sealed partial class ModelViewerWindow
         _labPhoto = null;
         var character = _labCharacter?.FullName;
         var choices = _labChoices;
+        var addStamps = PrepareStamps();
         _dellow.ExecuteTrackedTask("Saving the outfit", async task =>
         {
             try
             {
+                look = await addStamps(look).ConfigureAwait(false);
                 SnapshotMixResult result;
                 using (_dellow.SnapshotFileService.BlockChanges())
                     result = OutfitLabComposer.Save(look, workingDirectory, name, task.Report, source);
@@ -441,10 +443,12 @@ public sealed partial class ModelViewerWindow
         var workingDirectory = _dellow.Configuration.WorkingDirectory;
         _isSavingLab = true;
         _isPreparingSpawn = true;
-        _dellow.ExecuteTrackedTask("Preparing the outfit", task =>
+        var addStamps = PrepareStamps();
+        _dellow.ExecuteTrackedTask("Preparing the outfit", async task =>
         {
             try
             {
+                look = await addStamps(look).ConfigureAwait(false);
                 _labSpawnFolder ??= SnapshotStagingUtil.Create(workingDirectory);
                 var name = $"Outfit lab {DateTime.Now:HH-mm-ss}";
                 var path = OutfitLabComposer.Save(look, _labSpawnFolder, name, task.Report).SnapshotPath;
@@ -459,8 +463,6 @@ public sealed partial class ModelViewerWindow
             {
                 _dellow.QueueAction(() => _isSavingLab = _isPreparingSpawn = false);
             }
-
-            return Task.CompletedTask;
         });
     }
 
@@ -661,7 +663,8 @@ public sealed partial class ModelViewerWindow
         var version = ++_version;
         var entry = _chosenLook;
         IReadOnlyList<OutfitLabChoice>? choices = _labCharacter == null ? null : [.. _labChoices];
-        var adjustments = _adjustments;
+        var adjustments = GetReadAdjustments();
+        _readStamps = adjustments.Stamps;
         var bodies = CreateBodyLibrary(character.FullName);
         var skeletons = _dellow.CreateSkeletonLibrary();
         var shapes = _dellow.LookBodies.GetShapes();
