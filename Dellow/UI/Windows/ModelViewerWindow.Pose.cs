@@ -291,7 +291,8 @@ public sealed partial class ModelViewerWindow
         };
         // Another animation would not be at the same point.
         var pausedTime = _pose == null || _pose.Animation?.Name == _animation?.Name ? _pausedTime : null;
-        _pausedTime = null;
+        // Until it is there, another look can be picked, which still has to stand still.
+        _pausedTime = pausedTime;
         _poseError = null;
 
         BeginPose();
@@ -325,6 +326,7 @@ public sealed partial class ModelViewerWindow
                 if (version != _poseVersion)
                     return;
 
+                _pausedTime = null;
                 _poseError = error;
                 animator.IsPlaying = pausedTime == null;
                 if (pausedTime is { } time)
