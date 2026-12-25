@@ -254,12 +254,19 @@ public partial class SnapshotFileService : ISnapshotFileService
                 $"[Dellow] Skipped {skippedMissingFiles.Count} missing file(s) while capturing '{capture.CharacterName}'.");
         }
 
-        var missingSounds = AddAnimationSounds(snapshotData, capture.PenumbraPaths.CollectionFiles, paths,
-            Svc.Data.FileExists);
-        // Sounds that are neither in the game nor in the own mods are just not there. Those of synced players are.
-        if (capture.UseLiveData)
-            missingSounds = [];
-        missingSounds.AddRange(skippedMissingFiles.Where(IsSound));
+        var sounds = new AnimationSounds(snapshotData.FileReplacements, snapshotData.FileSwaps, paths, Svc.Data.FileExists);
+        sounds.AddFrom(capture.PenumbraPaths.CollectionFiles);
+        // What is not in the own collection was turned off. Synced players have sounds that did not get here.
+        var foundSounds = 0;
+        string[] missingSounds = [];
+        if (!capture.UseLiveData)
+        {
+            foundSounds = await sounds.AddFromOwnFilesAsync(capture.ModDirectory, _configuration.WorkingDirectory);
+            missingSounds = sounds.GetMissing().Concat(skippedMissingFiles.Where(AnimationSounds.IsSound))
+                .Where(path => !snapshotData.FileReplacements.ContainsKey(path)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+
+        sounds.MoveMusic();
 
         UpdateFileMaps(snapshotInfo, snapshotData, resolvedCurrentMap, resolvedCurrentFileSwaps,
             includeRemovals, now);
@@ -344,10 +351,15 @@ public partial class SnapshotFileService : ISnapshotFileService
         else
             Notify.Success($"Look for '{capture.CharacterName}' updated successfully.");
 
-        if (missingSounds.Count > 0)
+        if (foundSounds > 0)
+            Notify.Info($"{foundSounds} sound(s) of the dances of '{capture.CharacterName}' did not come from the sync plugin and were taken from your installed mods or other looks.");
+
+        if (missingSounds.Length > 0)
             Notify.Warning(
-                $"The look of '{capture.CharacterName}' may be missing music or sounds that your sync plugin has not downloaded. "
-                + "If a dance stays silent, allow sounds for this person in the sync plugin, ask them to do the dance once, then save the look again.");
+                $"The look of '{capture.CharacterName}' is missing {missingSounds.Length} sound(s), e.g. '{missingSounds[0]}'. "
+                + (missingSounds.Any(AnimationSounds.IsMusic)
+                    ? "Sync plugins cannot send music of this kind. Install the same dance mod, it can stay off, then save the look again."
+                    : "Allow sounds for this person in the sync plugin and ask them to do the dance once, or install the same mod. Then save the look again."));
 
         if (skippedMissingFiles.Count > 0)
         {
