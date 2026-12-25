@@ -18,25 +18,10 @@ public static class LookVersionWriter
         if (!GlamourerDesignUtil.TryEncodeDesignJson(source.Design, out var design))
             throw new InvalidDataException("The Glamourer look could not be saved.");
 
-        Directory.CreateDirectory(source.Paths.FilesDirectory);
-        foreach (var (path, hash) in source.Files)
-            if (look.NewFiles.TryGetValue(hash, out var content) && source.Paths.FindAnyExistingHashedFilePath(hash) == null)
-            {
-                var target = source.Paths.GetPreferredHashedFilePath(hash, path);
-                var temporary = AtomicFileUtil.CreateTemporaryOutputPath(target);
-                try
-                {
-                    await File.WriteAllBytesAsync(temporary, content).ConfigureAwait(false);
-                    AtomicFileUtil.Complete(temporary, target);
-                }
-                finally
-                {
-                    AtomicFileUtil.TryDelete(temporary);
-                }
-            }
-
         await service.ChangeSnapshotAsync(source.Paths.RootPath, (info, glamourerHistory, _) =>
         {
+            // Only written now, so that deleting a version cannot clean them up before the new one uses them.
+            WriteNewFiles(look);
             var now = DateTime.UtcNow;
             var files = FileMapUtil.ResolveFileMap(info, info.CurrentFileMapId);
             var swaps = FileMapUtil.ResolveFileSwaps(info, info.CurrentFileMapId);
@@ -65,6 +50,27 @@ public static class LookVersionWriter
             glamourerHistory.Entries.Add(GlamourerHistoryEntry.Create(design, description, id,
                 source.CustomizePlus?.CustomizeData ?? string.Empty));
         }).ConfigureAwait(false);
+    }
+
+    private static void WriteNewFiles(OutfitLabLook look)
+    {
+        var source = look.Look;
+        Directory.CreateDirectory(source.Paths.FilesDirectory);
+        foreach (var (path, hash) in source.Files)
+            if (look.NewFiles.TryGetValue(hash, out var content) && source.Paths.FindAnyExistingHashedFilePath(hash) == null)
+            {
+                var target = source.Paths.GetPreferredHashedFilePath(hash, path);
+                var temporary = AtomicFileUtil.CreateTemporaryOutputPath(target);
+                try
+                {
+                    File.WriteAllBytes(temporary, content);
+                    AtomicFileUtil.Complete(temporary, target);
+                }
+                finally
+                {
+                    AtomicFileUtil.TryDelete(temporary);
+                }
+            }
     }
 
     /// <summary> Changed files are still from the same mods. </summary>

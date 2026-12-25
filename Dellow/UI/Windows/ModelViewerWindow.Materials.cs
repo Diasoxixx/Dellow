@@ -239,7 +239,13 @@ public sealed partial class ModelViewerWindow
             string? error = null;
             try
             {
-                change(SnapshotPaths.From(snapshotPath));
+                // Otherwise deleting a version could clean up the new files before the list of them is written.
+                using var block = _dellow.SnapshotFileService.BlockChanges();
+                var paths = SnapshotPaths.From(snapshotPath);
+                if (!File.Exists(paths.SnapshotFile))
+                    throw new InvalidOperationException("The look is not there anymore.");
+
+                change(paths);
             }
             catch (Exception ex)
             {
