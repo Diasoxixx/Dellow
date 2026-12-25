@@ -38,12 +38,19 @@ public static class UiHelpers
         return ImEx.Icon.LabeledButton(icon.Icon(), text, tooltip, in config);
     }
 
+    private static (string Id, int Frame) _lastRename;
+
     public static void DrawInlineRename(string id, ref string text, Action onCommit, Action onCancel)
     {
         var iconButtonSize = ImGui.GetFrameHeight();
         var buttonsWidth = iconButtonSize * 2 + ImGui.GetStyle().ItemSpacing.X;
         var inputWidth = ImGui.GetContentRegionAvail().X - buttonsWidth - ImGui.GetStyle().ItemSpacing.X;
 
+        // Ready to type as soon as it opens.
+        var frame = ImGui.GetFrameCount();
+        if (_lastRename.Id != id || _lastRename.Frame < frame - 1)
+            ImGui.SetKeyboardFocusHere();
+        _lastRename = (id, frame);
         ImGui.SetNextItemWidth(inputWidth);
         using (var color = ImRaii.PushColor(ImGuiCol.Border, new Vector4(1, 1, 0, 0.5f)))
         {

@@ -311,7 +311,6 @@ public partial class MainWindow
         {
             _historyEntryToRename = entry;
             _tempHistoryEntryName = entry.Description ?? "";
-            ImGui.SetKeyboardFocusHere(-1);
         }
 
         ImGui.SameLine();
