@@ -115,7 +115,8 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
                     _configuration.Save();
                 }
 
-                Im.Tooltip.OnHover(
+                // Says why it is greyed out, so it shows then, too.
+                Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled,
                     "Requires automatic revert to be disabled. Apply looks to yourself while not in GPose.");
             }
         }
@@ -189,7 +190,7 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
                     _configuration.Save();
                 }
 
-                Im.Tooltip.OnHover(
+                Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled,
                     "IPC only includes currently loaded/on-screen files (not the full collection). Use if reflection fails.");
 
                 var includeTempActors = _configuration.IncludeVisibleTempCollectionActors;
@@ -199,7 +200,7 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
                     _configuration.Save();
                 }
 
-                Im.Tooltip.OnHover(
+                Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled,
                     "Adds players that currently have a temporary Penumbra collection to the actor list.");
             }
         }
@@ -229,7 +230,7 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
                     _configuration.Save();
                 }
 
-                Im.Tooltip.OnHover(
+                Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled,
                     "Takes a new picture on every update, also when you chose the current picture yourself.");
             }
         }

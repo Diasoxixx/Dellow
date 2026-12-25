@@ -37,7 +37,8 @@ public sealed partial class ModelViewerWindow
                 Adjust(_adjustments with { FitsHair = fitsHair });
         }
 
-        Im.Tooltip.OnHover("Presses the hair down so that it does not come through the hat of this look. Also for modded hair that was never made for hats."u8);
+        Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled,
+            problem ?? "Presses the hair down so that it does not come through the hat of this look. Also for modded hair that was never made for hats.");
         if (_adjustments.FitsHair && _adjustmentNotes?.HairNote is { } hairNote)
             DrawAdjustmentNote(hairNote);
 
@@ -53,8 +54,9 @@ public sealed partial class ModelViewerWindow
             }
         }
 
-        Im.Tooltip.OnHover("Measures the soles and writes the height into the shoes, so that the feet do not sink into the floor.\n"u8
-                           + "In the game, the plugin Simple Heels reads it and lifts the character. The 3D viewer looks the same."u8);
+        Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled,
+            problem ?? "Measures the soles and writes the height into the shoes, so that the feet do not sink into the floor.\n"
+            + "In the game, the plugin Simple Heels reads it and lifts the character. The 3D viewer looks the same.");
         if (_adjustments.HeelHeight is { } height)
         {
             ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);

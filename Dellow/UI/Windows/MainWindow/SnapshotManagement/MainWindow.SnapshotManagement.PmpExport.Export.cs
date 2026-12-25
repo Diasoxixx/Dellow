@@ -128,7 +128,7 @@ public partial class MainWindow
             _dellow.Configuration.Save();
         }
 
-        Im.Tooltip.OnHover(
+        Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled,
             "Turns on every part when the mod is installed, instead of only those that were visible in the look.\n"
             + "Parts that are alternatives to each other can overlap until you turn one of them off in Penumbra.");
 

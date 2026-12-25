@@ -128,7 +128,9 @@ public sealed partial class ModelViewerWindow
         {
             if (ImGui.Checkbox("Body shape", ref _usesBodyShape))
                 ApplyPoseSettings();
-            Im.Tooltip.OnHover("Uses the height, the bust size and the Customize+ profile of the look."u8);
+            Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled, _showsGamePicture
+                ? "Always on with game graphics."
+                : "Uses the height, the bust size and the Customize+ profile of the look.");
         }
 
         ImGui.SetNextItemWidth(160f * ImGuiHelpers.GlobalScale);
