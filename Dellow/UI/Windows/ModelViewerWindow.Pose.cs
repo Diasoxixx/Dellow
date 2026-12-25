@@ -147,6 +147,8 @@ public sealed partial class ModelViewerWindow
                 _weaponPlace = place;
                 if (_hiddenParts.Remove(ViewerPart.Weapons))
                     _partsChanged = true;
+                if (_shownModel is { } model)
+                    _bounds = GetBounds(model);
                 ApplyPoseSettings();
             }
         }

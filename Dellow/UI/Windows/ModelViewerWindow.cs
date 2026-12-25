@@ -801,9 +801,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
             _report = model.Report;
             SetMissingMaterials(model.MissingMaterials);
             _error = model.Meshes.Count > 0 ? null : "There is nothing to show, because all parts are turned off.";
-            // Weapons are only next to the character if they were asked to be.
-            _bounds = model.Meshes.Count == 0 ? null
-                : StandsStill || _weaponPlace == WeaponPlace.Beside ? model.Bounds : model.Character ?? model.Bounds;
+            _bounds = GetBounds(model);
             _face = _posedFace = model.Face;
             _bones = model.Bones;
             _shownModel = model;
@@ -820,6 +818,11 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
             Fail("The model could not be shown", ex);
         }
     }
+
+    /// <summary> Weapons are only next to the character if they were asked to be. </summary>
+    private ViewerBounds? GetBounds(ViewerModel model)
+        => model.Meshes.Count == 0 ? null
+            : StandsStill || _weaponPlace == WeaponPlace.Beside ? model.Bounds : model.Character ?? model.Bounds;
 
     private int BeginLoading()
     {
