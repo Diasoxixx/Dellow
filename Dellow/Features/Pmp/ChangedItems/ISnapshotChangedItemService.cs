@@ -13,6 +13,9 @@ public interface ISnapshotChangedItemService
 
     Task<IReadOnlyDictionary<EquipSlot, WornItem>> GetWornItemsAsync(string? glamourerBase64);
 
+    /// <summary> The names of the emotes that use each animation. Animations of no known emote are left out. </summary>
+    Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> GetEmoteNamesAsync(IEnumerable<string> gamePaths);
+
     Task<GlamourerCustomizationFilter?> GetCustomizationFilterAsync(string? glamourerBase64);
 
     Task<IReadOnlySet<string>> GetCustomizationKeysFromManipulationsAsync(string? base64Manipulations,

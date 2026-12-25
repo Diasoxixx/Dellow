@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798196517,
-    "Changelog": "Saving a look keeps the music of modded dances where Dellow can find it, warns when it may be missing, and no longer drops saved files that your sync plugin has not downloaded.",
+    "Changelog": "Exported mods (.pmp) now have an option for each dance or emote with music, to turn the music on and off in Penumbra.",
     "DownloadCount": 115
   }
 ]
