@@ -22,14 +22,14 @@ internal sealed class LookFiles(GameRaceData game, SnapshotMixer.Look look)
     public bool Exists(string gamePath)
         => IsModded(gamePath) || game.FileExists(gamePath);
 
-    /// <summary> Files of the snapshot can be listed without being there. </summary>
+    /// <summary> Files of the snapshot can be listed without being there. The game then uses its own, if it has one. </summary>
     public bool HasContent(string gamePath)
-        => look.Files.TryGetValue(gamePath, out var hash) ? look.HasFile(hash) : Exists(gamePath);
+        => look.Files.TryGetValue(gamePath, out var hash) ? look.HasFile(hash) || game.FileExists(gamePath) : Exists(gamePath);
 
     public byte[]? Read(string gamePath)
     {
         if (look.Files.TryGetValue(gamePath, out var hash))
-            return look.ReadFile(hash);
+            return look.ReadFile(hash) ?? game.ReadFile(gamePath);
         return game.ReadFile(look.Swaps.GetValueOrDefault(gamePath, gamePath));
     }
 
