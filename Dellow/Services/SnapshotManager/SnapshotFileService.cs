@@ -720,7 +720,6 @@ public partial class SnapshotFileService : ISnapshotFileService
                                  ?? new CustomizeHistory();
         if (committedInfo != null)
             NormalizeState(committedInfo, committedGlamourer, committedCustomize);
-        var fixes = MaterialFixStore.Read(paths);
         string? validationError = null;
         if (committedInfo == null ||
             !TryCollectReferencedBlobIds(committedInfo, committedGlamourer,
@@ -739,6 +738,18 @@ public partial class SnapshotFileService : ISnapshotFileService
         catch (Exception ex)
         {
             var reason = $"managed snapshot files could not be enumerated ({ex.Message})";
+            PluginLog.Warning($"Unused file cleanup skipped for '{snapshotPath}': {reason}.");
+            return new HistoryEntryDeletionResult(true, CleanupSkippedReason: reason);
+        }
+
+        IReadOnlyList<MaterialFix> fixes;
+        try
+        {
+            fixes = MaterialFixStore.ReadOrThrow(paths);
+        }
+        catch (Exception ex)
+        {
+            var reason = $"the replaced materials could not be read ({ex.Message})";
             PluginLog.Warning($"Unused file cleanup skipped for '{snapshotPath}': {reason}.");
             return new HistoryEntryDeletionResult(true, CleanupSkippedReason: reason);
         }
