@@ -15,7 +15,7 @@ public partial class MainWindow
     private readonly SnapshotCombo _raceWearerCombo;
     private string? _racePath;
     private GlamourerHistory? _raceHistory;
-    private (string SourcePath, string ResultPath)? _raceKnownResult;
+    private RaceResult? _raceKnownResult;
     private bool _raceConversionInProgress;
     private SubRace _raceClan = SubRace.Raen;
     private bool _raceFemale;
@@ -34,13 +34,16 @@ public partial class MainWindow
     private ushort? _raceTailSlot;
     private PartAdjustment _raceHairAdjustment = PartAdjustment.None;
     private PartAdjustment _raceTailAdjustment = PartAdjustment.None;
-    private (string SourcePath, string ResultPath)? _lastRaceConversion;
+    private RaceResult? _lastRaceConversion;
     private bool _canReplaceRaceResult;
     private bool _replaceRaceResult;
 
     /// <summary> What the converted hair and tail can replace on a race. </summary>
     private sealed record RaceSlots((SubRace Clan, bool Female) Race, IReadOnlyList<ushort> Hairstyles,
         IReadOnlyDictionary<ushort, uint> HairIcons, IReadOnlyList<ushort> Tails);
+
+    /// <param name="Options"> What was chosen for it. </param>
+    private sealed record RaceResult(string SourcePath, string ResultPath, RaceConversionOptions Options);
 
     /// <summary> Another look starts over, but reading the same one again keeps the choices. </summary>
     private void PrepareRacePages()
@@ -136,7 +139,7 @@ public partial class MainWindow
         using (ImRaii.Disabled(replace))
         {
             ImGui.SetNextItemWidth(area.X);
-            var name = replace ? Path.GetFileName(_lastRaceConversion!.Value.ResultPath) : _raceName;
+            var name = replace ? Path.GetFileName(_lastRaceConversion!.ResultPath) : _raceName;
             if (Im.Input.Text("##RaceName", ref name) && !replace)
                 _raceName = name;
         }
@@ -145,7 +148,7 @@ public partial class MainWindow
         {
             ImGui.Checkbox("Replace the last result", ref _replaceRaceResult);
             Im.Tooltip.OnHover(
-                $"Useful to try other settings. '{Path.GetFileName(_lastRaceConversion!.Value.ResultPath)}' moves to the recycle bin, where you can restore it.");
+                $"Useful to try other settings. '{Path.GetFileName(_lastRaceConversion!.ResultPath)}' moves to the recycle bin, where you can restore it.");
         }
 
         DrawResultOptions();
@@ -174,18 +177,15 @@ public partial class MainWindow
         _raceRefine = settings.Refine;
         _raceName = GetFreeRaceName();
 
-        var isSameSource = _lastRaceConversion is { } last && last.SourcePath == _selectedSnapshot?.FullName;
+        // Another look may have been selected since then, with other choices.
+        var last = _lastRaceConversion?.SourcePath == _racePath ? _lastRaceConversion?.Options : null;
         FindLastRaceResult();
-        // The list may have been read again since then.
-        var wearerPath = isSameSource ? _raceWearerCombo.Selection?.Value.FullName : null;
-        _raceWearerCombo.SetSelection(Array.Find(_snapshotList, item => item.Value.FullName == wearerPath));
-        if (isSameSource)
-            return;
-
-        _raceHairSlot = null;
-        _raceTailSlot = null;
-        _raceHairAdjustment = PartAdjustment.None;
-        _raceTailAdjustment = PartAdjustment.None;
+        _raceWearerCombo.SetSelection(Array.Find(_snapshotList, item => item.Value.FullName == last?.WearerPath));
+        _raceFemale = last?.Female ?? _raceFemale;
+        _raceHairSlot = last?.HairSlot;
+        _raceTailSlot = last?.TailSlot;
+        _raceHairAdjustment = last?.Hair ?? PartAdjustment.None;
+        _raceTailAdjustment = last?.Tail ?? PartAdjustment.None;
         _replaceRaceResult = false;
     }
 
@@ -480,7 +480,7 @@ public partial class MainWindow
 
         if (!_canReplaceRaceResult || !_replaceRaceResult)
             return GetNewSnapshotNameProblem(_raceName);
-        return _raceUseWearer && _raceWearerCombo.Selection!.Value.FullName == _lastRaceConversion!.Value.ResultPath
+        return _raceUseWearer && _raceWearerCombo.Selection!.Value.FullName == _lastRaceConversion!.ResultPath
             ? "The last result cannot replace itself. Select another character."
             : null;
     }
@@ -538,7 +538,7 @@ public partial class MainWindow
         settings.Refine = _raceRefine;
         _dellow.Configuration.Save();
 
-        var replacedPath = _canReplaceRaceResult && _replaceRaceResult ? _lastRaceConversion!.Value.ResultPath : null;
+        var replacedPath = _canReplaceRaceResult && _replaceRaceResult ? _lastRaceConversion!.ResultPath : null;
         if (replacedPath != null)
             name = Path.GetFileName(replacedPath);
         var workingDirectory = _dellow.Configuration.WorkingDirectory;
@@ -581,7 +581,7 @@ public partial class MainWindow
                 NotifyConverted(name, result);
                 _dellow.InvokeSnapshotsUpdated();
                 useResult(resultPath);
-                _dellow.QueueAction(() => _lastRaceConversion = (source.FullName, resultPath));
+                _dellow.QueueAction(() => _lastRaceConversion = new RaceResult(source.FullName, resultPath, options));
             }
             catch (Exception ex)
             {
