@@ -62,9 +62,7 @@ internal sealed class PcpImportService
                 customizeHistory = CreateCustomizeHistory(characterData);
             var customizeData = customizeHistory.Entries.LastOrDefault()?.CustomizeData ?? string.Empty;
 
-            var glamourerHistory = new GlamourerHistory();
-            if (characterData.Glamourer != null)
-                glamourerHistory = CreateGlamourerHistory(characterData, snapshotInfo.CurrentFileMapId, customizeData);
+            var glamourerHistory = CreateGlamourerHistory(characterData, snapshotInfo.CurrentFileMapId, customizeData);
 
             _snapshotFileService.SaveSnapshotToDisk(paths.RootPath, snapshotInfo, glamourerHistory, customizeHistory);
 
@@ -187,6 +185,10 @@ internal sealed class PcpImportService
                     PluginLog.Warning("Failed to convert Customize+ PCP data to an IPC profile.");
                     return history;
                 }
+        // Penumbra also exports characters without Glamourer. A look without any entry could not be loaded.
+        if (history.Entries.Count == 0)
+            history.Entries.Add(GlamourerHistoryEntry.Create(string.Empty, "Imported from PCP (Only Mods)", fileMapId,
+                customizeData));
 
                 var customizeBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(profileJson));
                 history.Entries.Add(CustomizeHistoryEntry.CreateFromBase64(customizeBase64, profileJson,
