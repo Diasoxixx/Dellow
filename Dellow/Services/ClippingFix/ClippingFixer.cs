@@ -604,6 +604,22 @@ public sealed class ClippingFixer
             var inward = MathF.Min(Vector3.Dot(move, _outward[point]), 0f);
             _positions[point] = _scene.Positions[point] + move - _outward[point] * inward;
         }
+
+        // Parts that keep their shape are taken out of the skin as a whole, or they would bend.
+        foreach (var piece in _rigidPieces)
+        {
+            var (move, outward) = piece.Aggregate((Move: Vector3.Zero, Outward: Vector3.Zero),
+                (sum, point) => (sum.Move + moves[_scene.Same[point]], sum.Outward + _outward[point]));
+            move /= piece.Length;
+            if (outward.LengthSquared() > 1e-8f)
+            {
+                outward = Vector3.Normalize(outward);
+                move -= outward * MathF.Min(Vector3.Dot(move, outward), 0f);
+            }
+
+            foreach (var point in piece)
+                _positions[point] = _scene.Positions[point] + move;
+        }
     }
 
     private Dictionary<MeshKey, Vector3[]> CollectMoves(Vector3[] positions)
