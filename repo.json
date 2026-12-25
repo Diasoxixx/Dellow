@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798197207,
-    "Changelog": "Exported mods (.pmp) now have an option for each dance or emote with music, to turn the music on and off in Penumbra.",
+    "Changelog": "Saving a friend finds missing dance music in your installed mods and other looks, and music that Penumbra never plays for a character now works in saved looks.",
     "DownloadCount": 115
   }
 ]
