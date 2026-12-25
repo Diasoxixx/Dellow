@@ -88,6 +88,24 @@ public sealed class SyncedLook
            || (gamePath.EndsWith(".tex", StringComparison.OrdinalIgnoreCase)
                && gamePath.StartsWith("chara/", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary> Writes down where the files are, and which of them are compressed copies. </summary>
+    /// <returns> Whether a compressed copy was not known before. </returns>
+    public bool AddFiles(IReadOnlyDictionary<string, SyncedFile> files)
+    {
+        var hasNewCopies = false;
+        foreach (var (hash, file) in files)
+        {
+            Places[hash] = file.Path;
+            if (file.IsReduced || string.Equals(file.Hash, hash, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            hasNewCopies |= !string.Equals(Substitutes.GetValueOrDefault(hash), file.Hash, StringComparison.OrdinalIgnoreCase);
+            Substitutes[hash] = file.Hash;
+        }
+
+        return hasNewCopies;
+    }
+
     private string Hash(IEnumerable<KeyValuePair<string, string>> files, IEnumerable<KeyValuePair<string, string>> swaps,
         string manipulation)
     {
@@ -106,7 +124,8 @@ public sealed class SyncedLook
 
 /// <summary> A file of a look that is still there. </summary>
 /// <param name="Hash"> Its own hash, which is another one than the look has if it is a compressed copy. </param>
-public sealed record SyncedFile(string Path, string Hash);
+/// <param name="IsReduced"> The sync plugin only has a smaller version that it made of the file. </param>
+public sealed record SyncedFile(string Path, string Hash, bool IsReduced = false);
 
 /// <summary> What has to be known about a look to show it in a list. </summary>
 /// <param name="Folder"> Has the list of files, and the picture if there is one. </param>

@@ -74,6 +74,26 @@ public sealed class SyncedLookStore(string rootPath)
         }
     }
 
+    /// <summary> Writes down compressed copies that were found out later. Does not count as seeing the person again. </summary>
+    public void SaveCopies(string folder, IReadOnlyDictionary<string, SyncedFile> files)
+    {
+        lock (_lock)
+        {
+            var file = Path.Combine(folder, LookFileName);
+            // It can have been removed in the meantime.
+            if (!File.Exists(file))
+                return;
+
+            var lastSeen = File.GetLastWriteTimeUtc(file);
+            var look = ReadCore(folder);
+            if (!look.AddFiles(files))
+                return;
+
+            Write(file, look);
+            File.SetLastWriteTimeUtc(file, lastSeen);
+        }
+    }
+
     /// <summary> Forgets a look. The files that it lists are not touched. </summary>
     public void Delete(string folder)
     {

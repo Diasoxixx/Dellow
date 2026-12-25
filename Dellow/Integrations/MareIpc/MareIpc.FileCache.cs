@@ -12,6 +12,48 @@ public sealed partial class MareIpc
         "GetFirstFileCacheEntityByHash"
     ];
 
+    private const string CompressedCopiesTypeName = "PlayerSync.FileCache.ICompressedAlternateManager";
+
+    /// <summary>
+    /// Player Sync can download a compressed copy of a texture instead of the one that was sent. The copy is called after its
+    /// own hash. The plugin knows the ones that it came across since the game was started.
+    /// </summary>
+    public string? GetCompressedCopy(string hash)
+    {
+        RefreshPluginAvailability();
+        InitializeAllPlugins();
+        foreach (var plugin in _marePlugins.Values)
+        {
+            if (!plugin.IsAvailable || plugin.CompressedCopies == null || plugin.CompressedCopyLookupMethod == null)
+                continue;
+
+            try
+            {
+                // Upper and lower case are not the same there.
+                foreach (var name in new[] { hash, hash.ToUpperInvariant() }.Distinct())
+                {
+                    var arguments = new object?[] { name, null };
+                    if (plugin.CompressedCopyLookupMethod.Invoke(plugin.CompressedCopies, arguments) is true
+                        && arguments[1] is string { Length: > 0 } copy)
+                        return copy;
+                }
+            }
+            catch (Exception e)
+            {
+                PluginLog.Warning($"Could not ask {plugin.PluginName} for a compressed copy: {e.Message}");
+            }
+        }
+
+        return null;
+    }
+
+    private static MethodInfo? FindCompressedCopyLookupMethod(Type type)
+        => type.GetMethods().FirstOrDefault(method => method.Name == "TryGetCachedCompressedAlternate"
+                                                      && method.ReturnType == typeof(bool)
+                                                      && method.GetParameters() is [{ } hash, { IsOut: true } copy]
+                                                      && hash.ParameterType == typeof(string)
+                                                      && copy.ParameterType.GetElementType() == typeof(string));
+
     public string? GetFileCachePath(string hash)
     {
         RefreshPluginAvailability();

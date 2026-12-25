@@ -7,7 +7,8 @@ namespace Dellow.UI.Windows;
 public partial class MainWindow
 {
     /// <param name="MissingCount"> How many files are not there anymore. </param>
-    private sealed record FriendLookFiles(int FileCount, int MissingCount);
+    /// <param name="ReducedCount"> How many files are only there in a smaller version that the sync plugin made. </param>
+    private sealed record FriendLookFiles(int FileCount, int MissingCount, int ReducedCount = 0);
 
     // Files can be deleted or downloaded at any time.
     private const long FriendFilesLifetimeMs = 60_000;
@@ -161,6 +162,9 @@ public partial class MainWindow
             ImGui.TextWrapped(files.FileCount == 0 ? "This look has no mods." : $"All {files.FileCount} files are there.");
         }
 
+        if (files is { ReducedCount: > 0 })
+            AlbumUi.DrawMessage($"{files.ReducedCount} of them are only there in a smaller version that the sync plugin made, so they can look simpler.");
+
         ImGui.Spacing();
         ReadFriendGear(look);
         if (_friendGear == null)
@@ -263,7 +267,12 @@ public partial class MainWindow
             try
             {
                 var list = _dellow.SyncedLooks.Read(look.Folder);
-                files = files with { MissingCount = look.FileCount - _dellow.SyncedFiles.Find(list, false).Count };
+                var found = _dellow.SyncedFiles.Find(list, false);
+                files = files with
+                {
+                    MissingCount = look.FileCount - found.Count, ReducedCount = found.Values.Count(file => file.IsReduced)
+                };
+                _dellow.SyncedLooks.SaveCopies(look.Folder, found);
             }
             catch (Exception ex)
             {
