@@ -532,9 +532,9 @@ public sealed unsafe partial class ModelRenderer
     {
         try
         {
-            using var code = Compile(GetSource("ModelViewer.hlsl", "Scenery.hlsl", "Post.hlsl", pass.Source), pass.EntryPoint, "ps_5_0");
+            var code = ShaderCache.Get(GetSource("ModelViewer.hlsl", "Scenery.hlsl", "Post.hlsl", pass.Source), pass.EntryPoint, "ps_5_0");
             ID3D11PixelShader* result;
-            Check(Own.Device.Get()->CreatePixelShader(code.Get()->GetBufferPointer(), code.Get()->GetBufferSize(), null, &result));
+            Check(Own.Device.Get()->CreatePixelShader(code.Pointer, code.Size, null, &result));
             return (nint)result;
         }
         catch (Exception ex)

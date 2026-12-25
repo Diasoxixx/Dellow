@@ -150,7 +150,8 @@ public sealed partial class ModelViewerWindow
         DrawAdjustments(snapshot);
         DrawHeading("More");
         if (AlbumUi.Button("Open in its own window", FontAwesomeIcon.ExternalLinkAlt, "Keeps the 3D viewer next to the game."))
-            IsOpen = true;
+            // The other page is still drawn in this frame.
+            _dellow.QueueAction(() => IsOpen = true);
         ImGui.SameLine();
         if (AlbumUi.Button("Read again", FontAwesomeIcon.Sync, "Read the look again, for example after saving to it."))
             OpenSnapshot(snapshot.FullName);

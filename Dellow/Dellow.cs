@@ -15,6 +15,7 @@ using Dellow.Features.Pmp;
 using Dellow.Features.Pmp.ChangedItems;
 using Dellow.Services;
 using Dellow.Services.Bodies;
+using Dellow.Services.ModelViewer;
 using Dellow.Services.RaceConversion;
 using Dellow.Services.SnapshotManager;
 using Dellow.Services.SyncedLooks;
@@ -97,6 +98,12 @@ public sealed partial class Dellow : IDalamudPlugin
         ExecuteBackgroundTask(() =>
         {
             SyncedLooks.Load();
+            return Task.CompletedTask;
+        });
+        ShaderCache.Folder = Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "Shaders");
+        ExecuteBackgroundTask(() =>
+        {
+            ShaderCache.Clean();
             return Task.CompletedTask;
         });
         SyncedLookRecorder = new SyncedLookRecorder(this, SyncedLooks, SyncedFiles);
@@ -227,6 +234,7 @@ public sealed partial class Dellow : IDalamudPlugin
         IpcManager.Dispose(); // Dispose IpcManager to clean up plugin tracking
         Svc.ClientState.Logout -= OnLogout;
         Svc.PluginInterface.UiBuilder.Draw -= DrawUI;
+        // A picture that is still shown stays in memory, because this can be in the middle of a frame.
         Svc.PluginInterface.UiBuilder.OpenConfigUi -= DrawConfigUI;
         Svc.PluginInterface.UiBuilder.OpenMainUi -= ToggleMainUI;
         Svc.PluginInterface.UiBuilder.DisableGposeUiHide = false;

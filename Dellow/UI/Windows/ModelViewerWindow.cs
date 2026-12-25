@@ -529,7 +529,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         _showsGamePicture = UpdateGameView(area, size);
         if (HoldsGamePicture(showedGame))
         {
-            ImGui.GetWindowDrawList().AddImage(new ImTextureID(_shownPicture), topLeft, topLeft + area);
+            ImGui.GetWindowDrawList().AddImage(new ImTextureID(_shownPicture.View), topLeft, topLeft + area);
             return;
         }
 
@@ -544,7 +544,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
             TakePhoto();
 
         var camera = new ViewerCamera(_target + GetBackward() * GetDistance(area), _target, _brightness);
-        var isNew = _showsGamePicture || showedGame || _photoSettingsChanged || _shownPicture == 0;
+        var isNew = _showsGamePicture || showedGame || _photoSettingsChanged || _shownPicture.View == 0;
         if (_needsDrawing || size != _drawnSize)
             try
             {
@@ -561,10 +561,10 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
 
         (_shownArea, _shownCamera) = (area, camera);
         if (isNew)
-            _shownPicture = FinishPicture(size, _renderer.Picture, _renderer.Distances, camera);
+            _shownPicture.Set(FinishPicture(size, _renderer.Picture, _renderer.Distances, camera));
         _photoSettingsChanged = false;
 
-        ImGui.GetWindowDrawList().AddImage(new ImTextureID(_shownPicture), topLeft, topLeft + area);
+        ImGui.GetWindowDrawList().AddImage(new ImTextureID(_shownPicture.View), topLeft, topLeft + area);
         FindHoveredStamp(topLeft, area, isHovered);
         DrawPhotoButton(corner, whole);
         DrawPhotoTools(corner, whole);
@@ -675,6 +675,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     private void OpenSnapshot(string path)
     {
         var version = BeginLoading();
+        _ = ModelRenderer.PrepareAsync();
         _snapshotPath = path;
         _reader = null;
         ForgetAnimator();
@@ -796,7 +797,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     }
 
     private void Read(SnapshotModelReader reader, int version, Func<ViewerModel> read, Action<ViewerModel> show, string name)
-        => _dellow.ExecuteBackgroundTask(() =>
+        => _dellow.ExecuteBackgroundTask(async () =>
         {
             try
             {
@@ -805,18 +806,18 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
                 lock (reader)
                 {
                     if (version != _version)
-                        return Task.CompletedTask;
+                        return;
                     model = read();
                 }
 
+                // The game would stand still if this was done where the model is shown.
+                await ModelRenderer.PrepareAsync().ConfigureAwait(false);
                 Finish(version, () => show(model));
             }
             catch (Exception ex)
             {
                 Finish(version, () => Fail($"{name} could not be read", ex));
             }
-
-            return Task.CompletedTask;
         });
 
     private void ShowModel(ViewerModel model, bool keepsView)
@@ -879,6 +880,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         PluginLog.Error($"[Viewer] {text}: {exception}");
         _error = $"{text}: {exception.Message}";
         ForgetModel();
+        _shownPicture.Set(0);
         _renderer?.Dispose();
         _renderer = null;
     }

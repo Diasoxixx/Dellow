@@ -142,7 +142,7 @@ public sealed partial class ModelViewerWindow
             throw new InvalidOperationException("There is nothing to take a photo of.");
 
         // The one in the window can be used up for the photo, also if it does not work.
-        _shownPicture = 0;
+        _shownPicture.Set(0);
         _needsDrawing = true;
         var size = PhotoSettings.GetPixels(_shownArea, PhotoTools.Size);
         var longSide = Math.Max(size.Width, size.Height);

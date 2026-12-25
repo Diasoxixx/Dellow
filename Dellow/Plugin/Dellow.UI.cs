@@ -1,3 +1,5 @@
+using Dellow.Services.ModelViewer;
+
 namespace Dellow;
 
 public sealed partial class Dellow
@@ -29,6 +31,8 @@ public sealed partial class Dellow
 
     private void DrawUI()
     {
+        // The last frame is on the screen by now.
+        ShownPicture.ReleaseOld();
         while (_mainThreadActions.TryDequeue(out var action))
         {
             try

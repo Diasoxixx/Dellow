@@ -627,12 +627,10 @@ public sealed unsafe class PhotoEffects : IDisposable
                            ?? throw new InvalidOperationException("The photo effects are missing.");
         using var reader = new StreamReader(stream);
         var source = Encoding.UTF8.GetBytes(reader.ReadToEnd());
-        using (var code = Compile(source, "FullMain", "vs_5_0"))
-        {
-            ID3D11VertexShader* shader;
-            Check(_device->CreateVertexShader(code.Get()->GetBufferPointer(), code.Get()->GetBufferSize(), null, &shader));
-            _vertexShader = shader;
-        }
+        var vertexCode = ShaderCache.Get(source, "FullMain", "vs_5_0");
+        ID3D11VertexShader* vertexShader;
+        Check(_device->CreateVertexShader(vertexCode.Pointer, vertexCode.Size, null, &vertexShader));
+        _vertexShader = vertexShader;
 
         foreach (var name in new[]
                  {
@@ -640,30 +638,10 @@ public sealed unsafe class PhotoEffects : IDisposable
                      "LargerMain", "FinishMain"
                  })
         {
-            using var code = Compile(source, name, "ps_5_0");
+            var code = ShaderCache.Get(source, name, "ps_5_0");
             ID3D11PixelShader* shader;
-            Check(_device->CreatePixelShader(code.Get()->GetBufferPointer(), code.Get()->GetBufferSize(), null, &shader));
+            Check(_device->CreatePixelShader(code.Pointer, code.Size, null, &shader));
             _shaders[name] = (nint)shader;
-        }
-    }
-
-    private static ComPtr<ID3DBlob> Compile(byte[] source, string entryPoint, string target)
-    {
-        const uint optimize = 1 << 15; // D3DCOMPILE_OPTIMIZATION_LEVEL3
-        var result = new ComPtr<ID3DBlob>();
-        using var errors = new ComPtr<ID3DBlob>();
-        fixed (byte* pointer = source, entry = Encoding.ASCII.GetBytes(entryPoint + '\0'),
-               profile = Encoding.ASCII.GetBytes(target + '\0'))
-        {
-            var status = D3DCompile(pointer, (nuint)source.Length, null, null, null, (sbyte*)entry, (sbyte*)profile, optimize,
-                0, result.GetAddressOf(), errors.GetAddressOf());
-            if (status.SUCCEEDED)
-                return result;
-
-            var message = errors.Get() == null
-                ? $"error {(int)status:X8}"
-                : Marshal.PtrToStringAnsi((nint)errors.Get()->GetBufferPointer());
-            throw new InvalidOperationException($"The photo effects do not work here: {message}");
         }
     }
 

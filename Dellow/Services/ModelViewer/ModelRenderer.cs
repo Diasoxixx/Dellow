@@ -980,9 +980,8 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         var source = GetSource("ModelViewer.hlsl");
 
         var device = Own.Device.Get();
-        using var vertexCode = Compile(source, "VertexMain", "vs_5_0");
-        var vertex = vertexCode.Get();
-        Check(device->CreateVertexShader(vertex->GetBufferPointer(), vertex->GetBufferSize(), null,
+        var vertex = ShaderCache.Get(source, "VertexMain", "vs_5_0");
+        Check(device->CreateVertexShader(vertex.Pointer, vertex.Size, null,
             Own.VertexShader.GetAddressOf()));
         CreateVertexShader(source, "ShadowVertexMain", ref Own.ShadowVertexShader);
         CreateVertexShader(source, "HeightVertexMain", ref Own.HeightVertexShader);
@@ -1009,7 +1008,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
                 CreateElement(amounts, DXGI_FORMAT.DXGI_FORMAT_R8G8B8A8_UNORM, 84, 1),
                 CreateElement(color, DXGI_FORMAT.DXGI_FORMAT_R32G32B32A32_FLOAT, 88)
             };
-            Check(device->CreateInputLayout(elements, 11, vertex->GetBufferPointer(), vertex->GetBufferSize(),
+            Check(device->CreateInputLayout(elements, 11, vertex.Pointer, vertex.Size,
                 Own.InputLayout.GetAddressOf()));
         }
     }
@@ -1035,15 +1034,15 @@ public sealed unsafe partial class ModelRenderer : IDisposable
 
     private void CreateVertexShader(byte[] source, string entryPoint, ref ComPtr<ID3D11VertexShader> shader)
     {
-        using var code = Compile(source, entryPoint, "vs_5_0");
-        Check(Own.Device.Get()->CreateVertexShader(code.Get()->GetBufferPointer(), code.Get()->GetBufferSize(), null,
+        var code = ShaderCache.Get(source, entryPoint, "vs_5_0");
+        Check(Own.Device.Get()->CreateVertexShader(code.Pointer, code.Size, null,
             shader.GetAddressOf()));
     }
 
     private void CreatePixelShader(byte[] source, string entryPoint, ref ComPtr<ID3D11PixelShader> shader)
     {
-        using var code = Compile(source, entryPoint, "ps_5_0");
-        Check(Own.Device.Get()->CreatePixelShader(code.Get()->GetBufferPointer(), code.Get()->GetBufferSize(), null,
+        var code = ShaderCache.Get(source, entryPoint, "ps_5_0");
+        Check(Own.Device.Get()->CreatePixelShader(code.Pointer, code.Size, null,
             shader.GetAddressOf()));
     }
 
@@ -1059,9 +1058,12 @@ public sealed unsafe partial class ModelRenderer : IDisposable
 
     /// <summary> The files one after the other. What they write depends on whether there is a way from light to the picture. </summary>
     private byte[] GetSource(params ReadOnlySpan<string> names)
+        => GetSource(_hasLight, names);
+
+    private static byte[] GetSource(bool hasLight, params ReadOnlySpan<string> names)
     {
         var result = new StringBuilder();
-        if (_hasLight)
+        if (hasLight)
             result.Append("#define HDR 1\n");
         foreach (var name in names)
             result.Append(ReadSource(name)).Append('\n');
@@ -1076,25 +1078,48 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         return reader.ReadToEnd();
     }
 
-    internal static ComPtr<ID3DBlob> Compile(byte[] source, string entryPoint, string target)
-    {
-        const uint optimize = 1 << 15; // D3DCOMPILE_OPTIMIZATION_LEVEL3
-        var result = new ComPtr<ID3DBlob>();
-        using var errors = new ComPtr<ID3DBlob>();
-        fixed (byte* pointer = source, entry = Encoding.ASCII.GetBytes(entryPoint + '\0'),
-               profile = Encoding.ASCII.GetBytes(target + '\0'))
+    /// <summary>
+    /// Makes everything ready that the renderer needs, so that creating one does not stop the game. Only the first time takes
+    /// a while.
+    /// </summary>
+    public static Task PrepareAsync()
+        => _preparation is { IsCompletedSuccessfully: true } or { IsCompleted: false } ? _preparation : _preparation = Task.Run(() =>
         {
-            var status = D3DCompile(pointer, (nuint)source.Length, null, null, null, (sbyte*)entry, (sbyte*)profile, optimize,
-                0, result.GetAddressOf(), errors.GetAddressOf());
-            if (status.SUCCEEDED)
-                return result;
+            byte[][] sources =
+            [
+                GetSource(true, "ModelViewer.hlsl"), GetSource(true, "ModelViewer.hlsl", "Scenery.hlsl"),
+                GetSource(true, "ModelViewer.hlsl", "Scenery.hlsl", "Post.hlsl")
+            ];
+            // The rest of the game needs some of the processor, too.
+            var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) };
+            // Without one of these, the renderer finds out itself what to do.
+            Parallel.ForEach(Shaders, options, shader =>
+            {
+                try
+                {
+                    ShaderCache.Get(sources[shader.Source], shader.EntryPoint, shader.Target);
+                }
+                catch (Exception ex)
+                {
+                    PluginLog.Warning($"[Viewer] {shader.EntryPoint} is not ready: {ex.Message}");
+                }
+            });
+        });
 
-            var message = errors.Get() == null
-                ? $"error {(int)status:X8}"
-                : Marshal.PtrToStringAnsi((nint)errors.Get()->GetBufferPointer());
-            throw new InvalidOperationException($"The shaders of the viewer do not work here: {message}");
-        }
-    }
+    private static Task? _preparation;
+
+    /// <summary> Everything that is in use with the full range of light. The numbers are how many of the files it needs, less one. </summary>
+    private static readonly (int Source, string EntryPoint, string Target)[] Shaders =
+    [
+        (0, "SolidMain", "ps_5_0"), (0, "TransparentMain", "ps_5_0"), (0, "ShadowMain", "ps_5_0"), (0, "FloorMain", "ps_5_0"),
+        (0, "VertexMain", "vs_5_0"), (0, "ShadowVertexMain", "vs_5_0"), (0, "HeightVertexMain", "vs_5_0"), (0, "FloorVertexMain", "vs_5_0"),
+        (1, "PlaceMain", "ps_5_0"), (1, "ColorsMain", "ps_5_0"), (1, "PictureMain", "ps_5_0"), (1, "CopyMain", "ps_5_0"),
+        (1, "SkyMain", "ps_5_0"), (1, "PlaceShadowMain", "ps_5_0"), (1, "ScreenVertexMain", "vs_5_0"),
+        (1, "PlaceShadowVertexMain", "vs_5_0"), (1, "PlaceVertexMain", "vs_5_0"),
+        (2, "ResolveMain", "ps_5_0"), (2, "OcclusionMain", "ps_5_0"), (2, "SmoothOcclusionMain", "ps_5_0"), (2, "GlowMain", "ps_5_0"),
+        (2, "ShrinkMain", "ps_5_0"), (2, "SpreadMain", "ps_5_0"), (2, "JoinGlowMain", "ps_5_0"), (2, "CombineMain", "ps_5_0"),
+        (2, "ToneMapMain", "ps_5_0"), (2, "PictureOutMain", "ps_5_0")
+    ];
 
     private void CreateStates()
     {
