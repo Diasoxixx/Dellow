@@ -6,6 +6,9 @@ public static class GamePathUtil
     {
         if (string.IsNullOrWhiteSpace(gamePath))
             return string.Empty;
+        // Installed mods can have millions of paths, and nearly all of them are fine already.
+        if (IsNormalized(gamePath))
+            return gamePath;
 
         var segments = gamePath.Replace('\\', '/').Trim().TrimStart('/')
             .Split('/', StringSplitOptions.RemoveEmptyEntries);
@@ -16,6 +19,23 @@ public static class GamePathUtil
             return string.Empty;
 
         return string.Join('/', segments);
+    }
+
+    /// <summary> Whether nothing about a path has to be changed or checked in detail. </summary>
+    private static bool IsNormalized(string gamePath)
+    {
+        if (char.IsWhiteSpace(gamePath[0]) || char.IsWhiteSpace(gamePath[^1]) || gamePath[^1] == '/')
+            return false;
+
+        var isStart = true;
+        foreach (var character in gamePath)
+        {
+            if (character is '\\' or ':' || char.IsControl(character) || (isStart && character is '/' or '.'))
+                return false;
+            isStart = character == '/';
+        }
+
+        return true;
     }
 
     public static Dictionary<string, string> NormalizeFileMap(
