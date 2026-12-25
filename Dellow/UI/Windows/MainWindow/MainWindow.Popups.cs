@@ -128,7 +128,12 @@ public partial class MainWindow
             )
         )
         {
-            if (modal)
+            // The look can be gone by now, for example because its folder was removed.
+            if (_selectedSnapshot == null && modal)
+            {
+                ImGui.CloseCurrentPopup();
+            }
+            else if (modal)
             {
                 Im.Text(
                     $"Move the look '{_selectedSnapshot?.Name}' to the recycle bin?\nYou can restore it for {SnapshotRecycleBin.RetentionDays} days in Settings > Storage.\nIt keeps using disk space until then."
@@ -153,7 +158,11 @@ public partial class MainWindow
             )
         )
         {
-            if (modal)
+            if (_selectedSnapshot == null && modal)
+            {
+                ImGui.CloseCurrentPopup();
+            }
+            else if (modal)
             {
                 Im.Text("Edit the source actor used for finding the look of a character again.");
                 Im.Text("Name and home world identify the character in your album.");
