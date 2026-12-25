@@ -127,19 +127,24 @@ public class SnapshotIndexService : ISnapshotIndexService
         if (character == null || !character.IsValid())
             return null;
 
-        var actorName = character.Name.TextValue;
+        return TryGetWorldId(character, out var worldId)
+            ? FindSnapshotPath(character.Name.TextValue, worldId, ExcelWorldHelper.GetName((uint)worldId))
+            : FindSnapshotPath(character.Name.TextValue, null, null);
+    }
+
+    public string? FindSnapshotPath(string actorName, int? worldId, string? worldName)
+    {
         var (baseName, _) = SplitActorName(actorName);
         var snapshotIndex = Volatile.Read(ref _snapshotIndex);
         if (!snapshotIndex.TryGetValue(baseName, out var entries) || entries.Count == 0)
             return null;
 
-        if (TryGetWorldId(character, out var worldId))
+        if (worldId is > 0)
         {
             var byWorldId = entries.FirstOrDefault(e => e.WorldId == worldId);
             if (byWorldId != null)
                 return byWorldId.Path;
 
-            var worldName = ExcelWorldHelper.GetName((uint)worldId);
             if (!string.IsNullOrWhiteSpace(worldName))
             {
                 var byWorldName = entries.FirstOrDefault(e =>
@@ -157,6 +162,24 @@ public class SnapshotIndexService : ISnapshotIndexService
 
         // Actor world unknown (e.g. some GPose entities): name-only match only if unique.
         return entries.Count == 1 ? entries[0].Path : null;
+    }
+
+    /// <summary> Whether a snapshot may be of this character. The home world only matters if both have one. </summary>
+    internal static bool IsOfActor(SnapshotInfo info, string actorName, int? worldId, string? worldName)
+    {
+        if (string.IsNullOrWhiteSpace(info.SourceActor))
+            return false;
+
+        var (baseName, sourceWorldName) = SplitActorName(info.SourceActor);
+        if (!string.Equals(baseName, SplitActorName(actorName).BaseName, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (info.SourceWorldId is > 0 && worldId is > 0)
+            return info.SourceWorldId == worldId;
+
+        if (!string.IsNullOrWhiteSpace(info.SourceWorldName))
+            sourceWorldName = info.SourceWorldName;
+        return string.IsNullOrWhiteSpace(sourceWorldName) || string.IsNullOrWhiteSpace(worldName)
+               || string.Equals(sourceWorldName, worldName, StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsNamedAfterCharacter(SnapshotIndexEntry entry, string baseName)

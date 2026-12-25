@@ -52,12 +52,46 @@ public partial class SnapshotFileService : ISnapshotFileService
         await _snapshotMutationGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            return await Task.Run(() => UpdateSnapshotFromCaptureAsync(capture, progress)).ConfigureAwait(false);
+            return await Task.Run(async () =>
+            {
+                // Only looked up now, because the look may have been renamed while this was waiting.
+                var snapshotPath = await FindSnapshotPathAsync(capture).ConfigureAwait(false);
+                return await UpdateSnapshotFromCaptureAsync(capture with { SnapshotPath = snapshotPath }, progress)
+                    .ConfigureAwait(false);
+            }).ConfigureAwait(false);
         }
         finally
         {
             _snapshotMutationGate.Release();
         }
+    }
+
+    /// <summary> Finds the look of the character, or a place for a new one. </summary>
+    private async Task<string> FindSnapshotPathAsync(SnapshotCapture capture)
+    {
+        var knownPath = _snapshotIndexService.FindSnapshotPath(capture.CharacterName, capture.WorldId, capture.WorldName);
+        if (knownPath != null && !File.Exists(SnapshotPaths.From(knownPath).SnapshotFile))
+        {
+            // The index is read in the background, so it does not know yet that the look was renamed or deleted.
+            _snapshotIndexService.RefreshSnapshotIndex();
+            knownPath = _snapshotIndexService.FindSnapshotPath(capture.CharacterName, capture.WorldId, capture.WorldName);
+        }
+
+        if (knownPath != null)
+            return knownPath;
+
+        var defaultPath = BuildDefaultSnapshotPath(_configuration.WorkingDirectory, capture.CharacterName, capture.WorldId,
+            capture.WorldName);
+        var path = defaultPath;
+        for (var number = 2; await IsOfSomeoneElseAsync(path).ConfigureAwait(false); number++)
+            path = $"{defaultPath} ({number})";
+        return path;
+
+        // A mix or the look of someone else can have the name of the character. Damaged ones are not replaced either.
+        async Task<bool> IsOfSomeoneElseAsync(string snapshotPath)
+            => await JsonUtil.DeserializeAsync<SnapshotInfo>(SnapshotPaths.From(snapshotPath).SnapshotFile).ConfigureAwait(false)
+                   is { } info
+               && !SnapshotIndexService.IsOfActor(info, capture.CharacterName, capture.WorldId, capture.WorldName);
     }
 
     public IDisposable BlockChanges()
@@ -88,9 +122,6 @@ public partial class SnapshotFileService : ISnapshotFileService
         var charaName = character.Name.TextValue;
         var objectIndex = character.ObjectIndex;
         var (resolvedWorldId, resolvedWorldName) = ResolveHomeWorld(character, charaName);
-        var snapshotPath = _snapshotIndexService.FindSnapshotPathForActor(character) ??
-                           BuildDefaultSnapshotPath(_configuration.WorkingDirectory, charaName, resolvedWorldId,
-                               resolvedWorldName);
         var useLiveData = _configuration.UseLiveSnapshotData || isLocalPlayer;
         var useResourcePaths = _configuration.UseLiveSnapshotData && _configuration.UsePenumbraIpcResourcePaths;
 
@@ -110,7 +141,7 @@ public partial class SnapshotFileService : ISnapshotFileService
         // Without the collection, the look would be saved without any mods.
         useResourcePaths |= useLiveData && penumbraPaths.CollectionFiles.Count == 0;
 
-        return new SnapshotCapture(charaName, objectIndex, resolvedWorldId, resolvedWorldName, snapshotPath,
+        return new SnapshotCapture(charaName, objectIndex, resolvedWorldId, resolvedWorldName, string.Empty,
             useLiveData, useResourcePaths, !_configuration.UseLiveSnapshotData && !isLocalPlayer, liveState, mareData,
             penumbraPaths, _ipcManager.PenumbraGetModDirectory());
     }
