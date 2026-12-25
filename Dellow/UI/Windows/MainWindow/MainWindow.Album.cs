@@ -28,6 +28,14 @@ public partial class MainWindow
     private void DrawAlbumPage()
     {
         DrawAlbumHeader();
+        // A drive that is not there, or a moved folder. The looks are not lost, so the album must not look new.
+        if (_snapshotList.Length == 0 && !_dellow.Configuration.IsValid())
+        {
+            AlbumUi.DrawMessage($"The folder of your looks cannot be found:\n{_dellow.Configuration.WorkingDirectory}\n"
+                                + "Connect its drive and press the button with the two arrows above, or choose another folder with the button at the bottom left.");
+            return;
+        }
+
         if (_snapshotList.Length == 0)
         {
             AlbumUi.DrawMessage("Your album is empty. Press \"Save my look\" to add your first look, or import one with the button above.");
