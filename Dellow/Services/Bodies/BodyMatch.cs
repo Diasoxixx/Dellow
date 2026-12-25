@@ -72,7 +72,8 @@ internal sealed record BodyMatch(BodyFitness Fitness, string Reason)
                     : $"The same body, as far as the skin shows it: {part.Name}.");
 
             var (share, distance) = BodyRecognizer.Compare(part.Shapes[0].Points, own.Shapes[0].Points);
-            if (share < SmallestShare)
+            // Points for different races are not at the same places.
+            if (share < SmallestShare || part.Shapes[0].Race != own.Shapes[0].Race)
                 return CreateOther(part, own);
             if (distance <= SameDistance && part.IsSizeKnown && own.IsSizeKnown)
                 return new BodyMatch(BodyFitness.Fits, $"Made for {part.Name}, which has nearly the same shape as {own.Name}.");

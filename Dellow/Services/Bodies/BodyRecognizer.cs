@@ -33,7 +33,7 @@ internal sealed record BodyPart(EquipSlot Slot, IReadOnlyList<KnownBody> Shapes,
 
             var names = Shapes.GroupBy(shape => shape.Name).ToArray();
             if (names.Length > 1)
-                return string.Join(" or ", names.Take(3).Select(group => group.Key));
+                return names.Length == 2 ? $"{names[0].Key} or {names[1].Key}" : $"{names[0].Key}, {names[1].Key} or similar";
             if (names[0].Count() > 1 || Shapes[0].Size.Length == 0)
                 return names[0].Key;
 
@@ -59,13 +59,18 @@ internal sealed class BodyRecognizer(IReadOnlyList<KnownBody> shapes)
     // Bodies that are closer to each other than this cannot be told apart.
     private const float SameDistance = 0.0001f;
 
+    /// <summary> Whether there are bodies that were made for a race itself, such as HRBody3 for Roegadyn. </summary>
+    public bool HasBodiesFor(GenderRace race)
+        => shapes.Any(shape => shape.Race == race);
+
     /// <summary> The parts of the body in some skin. A dress has more than one. </summary>
-    public IReadOnlyList<BodyPart> Find(IReadOnlyDictionary<uint, Vector3> points, bool isFemale)
+    /// <param name="race"> The race that the points are for. Only bodies for the same one are compared. </param>
+    public IReadOnlyList<BodyPart> Find(IReadOnlyDictionary<uint, Vector3> points, GenderRace race)
     {
         if (points.Count < SmallestPointCount)
             return [];
 
-        return shapes.Where(shape => shape.IsFemale == isFemale)
+        return shapes.Where(shape => shape.Race == race)
             .Select(shape => (Shape: shape, Result: Compare(points, shape.Points)))
             .Where(item => item.Result is { Share: >= SmallestShare, Distance: <= LargestAverageDistance })
             .Select(item => (item.Shape, item.Result, Rating: item.Result.Distance + (1f - item.Result.Share) * MissingDistance))

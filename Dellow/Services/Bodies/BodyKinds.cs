@@ -11,8 +11,9 @@ internal static class BodyKinds
 
     public static bool IsAddition(string kind)
         => Array.Exists(Additions, addition => kind.Contains(addition, StringComparison.OrdinalIgnoreCase))
-           // Gen3 has its hair here.
-           || kind.Equals("c", StringComparison.OrdinalIgnoreCase);
+           // Gen3 and HRBody3 have their hair here.
+           || kind.Equals("c", StringComparison.OrdinalIgnoreCase)
+           || kind.Equals("h", StringComparison.OrdinalIgnoreCase);
 
     /// <summary> What players call the bodies with this layout. </summary>
     public static string GetName(string kind, bool isFemale)

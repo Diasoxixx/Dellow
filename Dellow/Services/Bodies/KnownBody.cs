@@ -9,11 +9,12 @@ namespace Dellow.Services.Bodies;
 /// <param name="Family"> Bodies of the same family are made from each other, so their parts nearly meet. </param>
 /// <param name="Kind"> The end of the name of its skin material, such as "bibo". It says which textures fit. </param>
 /// <param name="Slot"> The part of the body that it is. </param>
+/// <param name="Race"> The race that the points are for. Nearly all bodies are made for Midlanders, and the game stretches them for the others. </param>
 /// <param name="Points"> See <see cref="BodyPoints"/>. </param>
-internal sealed record KnownBody(string Name, string Size, string Family, string Kind, EquipSlot Slot, bool IsFemale,
+internal sealed record KnownBody(string Name, string Size, string Family, string Kind, EquipSlot Slot, GenderRace Race,
     IReadOnlyDictionary<uint, Vector3> Points)
 {
-    private const int FileVersion = 1;
+    private const int FileVersion = 2;
     private const float Precision = 10000f;
     private const string ResourceName = "Bodies.bin";
 
@@ -22,6 +23,9 @@ internal sealed record KnownBody(string Name, string Size, string Family, string
     /// <summary> The bodies that Dellow comes with. </summary>
     public static IReadOnlyList<KnownBody> Known
         => KnownBodies.Value;
+
+    public bool IsFemale
+        => Race.Split().Item1 == Gender.Female;
 
     public string FullName
         => Size.Length == 0 ? Name : $"{Name} ({Size})";
@@ -44,7 +48,7 @@ internal sealed record KnownBody(string Name, string Size, string Family, string
         for (var i = 0; i < result.Length; ++i)
         {
             var (name, size, family, kind) = (reader.ReadString(), reader.ReadString(), reader.ReadString(), reader.ReadString());
-            var (slot, isFemale) = ((EquipSlot)reader.ReadByte(), reader.ReadBoolean());
+            var (slot, race) = ((EquipSlot)reader.ReadByte(), (GenderRace)reader.ReadUInt16());
             // Sizes of the same body are next to each other and have the same places on the texture.
             if (reader.ReadBoolean())
             {
@@ -58,7 +62,7 @@ internal sealed record KnownBody(string Name, string Size, string Family, string
             for (var axis = 0; axis < 3; ++axis)
                 for (var j = 0; j < values.Length; ++j)
                     values[j][axis] = reader.ReadInt16() / Precision;
-            result[i] = new KnownBody(name, size, family, kind, slot, isFemale,
+            result[i] = new KnownBody(name, size, family, kind, slot, race,
                 keys.Zip(values).ToDictionary(item => item.First, item => item.Second));
         }
 
@@ -79,7 +83,7 @@ internal sealed record KnownBody(string Name, string Size, string Family, string
             writer.Write(shape.Family);
             writer.Write(shape.Kind);
             writer.Write((byte)shape.Slot);
-            writer.Write(shape.IsFemale);
+            writer.Write((ushort)shape.Race);
             var keys = shape.Points.Keys.Order().ToArray();
             var isNew = !keys.AsSpan().SequenceEqual(known);
             writer.Write(isNew);

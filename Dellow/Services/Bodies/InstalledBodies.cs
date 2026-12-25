@@ -24,8 +24,8 @@ internal static partial class InstalledBodies
         var result = new List<KnownBody>();
         var hashes = new HashSet<string>();
         foreach (var group in library.FindInstalled()
-                     .Where(body => body.Race is not (GenderRace.LalafellMale or GenderRace.LalafellFemale))
-                     .GroupBy(body => (body.Folder, body.Slot, IsFemale: body.Race.Split().Item1 == Gender.Female)))
+                     .GroupBy(body => (body.Folder, body.Slot, IsFemale: body.Race.Split().Item1 == Gender.Female,
+                         IsLalafell: body.Race is GenderRace.LalafellMale or GenderRace.LalafellFemale)))
             foreach (var stored in group.OrderByDescending(body => body.Race is GenderRace.MidlanderFemale or GenderRace.MidlanderMale)
                          .DistinctBy(body => body.FilePath, StringComparer.OrdinalIgnoreCase).Take(MaximumPerPart))
             {
@@ -54,7 +54,7 @@ internal static partial class InstalledBodies
     private static string? FindFamily(KnownBody body, IEnumerable<KnownBody> known)
     {
         var family = body.Family;
-        foreach (var other in known.Where(other => other.Slot == body.Slot && other.IsFemale == body.IsFemale))
+        foreach (var other in known.Where(other => other.Slot == body.Slot && other.Race == body.Race))
         {
             var (share, distance) = BodyRecognizer.Compare(body.Points, other.Points);
             if (share >= SmallestSameShare && distance <= SameDistance)

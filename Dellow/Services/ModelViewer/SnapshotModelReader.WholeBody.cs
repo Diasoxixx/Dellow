@@ -312,10 +312,8 @@ public sealed partial class SnapshotModelReader
                     || !model.Bones.All(hasBone))
                     return null;
 
-                // Bodies are known in the shape of this race.
-                IReadOnlyList<string> names = stored.Race is GenderRace.MidlanderFemale or GenderRace.MidlanderMale
-                    ? GetNames(recognizer.Find(BodyPoints.Read(ReadShape(model, material)), isFemale)).ToArray()
-                    : [];
+                // Bodies are known in the shape of the race that they are made for.
+                IReadOnlyList<string> names = GetNames(recognizer.Find(BodyPoints.Read(ReadShape(model, material)), stored.Race)).ToArray();
                 if (stored.Race != _race)
                     new RacialModelDeformer(_deformers.Value, stored.Race, _race).Apply(model, SnapshotRaceConverter.GetDefaultBone(slot));
                 return new BodyCandidate(stored, model, material, ReadShape(model, material)) { Names = names };

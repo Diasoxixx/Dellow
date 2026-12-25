@@ -25,8 +25,14 @@ public sealed partial class SnapshotModelReader
         if (model.LodCount == 0 || FindSkinMaterialName(model) is not { } material)
             return new GearBody(piece.Slot, piece.Name, _race, isFemale, string.Empty, 0, new Dictionary<uint, Vector3>(), []);
 
-        var points = ReadBodyPoints(model, material, piece.Slot, GetGearRace(piece.ModelPath), _race, _deformers);
-        var parts = recognizer.Find(points, isFemale);
+        var gearRace = GetGearRace(piece.ModelPath);
+        var target = GetBodyRace(_race);
+        IReadOnlyList<BodyPart> parts = gearRace != target && recognizer.HasBodiesFor(gearRace)
+            ? recognizer.Find(BodyPoints.Read(ReadShape(model, material)), gearRace)
+            : [];
+        var points = ReadBodyPoints(model, material, piece.Slot, gearRace, target, _deformers);
+        parts = parts.Concat(recognizer.Find(points, target)).GroupBy(part => part.Slot)
+            .Select(group => group.MinBy(part => part.Distance)!).ToArray();
         return new GearBody(piece.Slot, piece.Name, _race, isFemale, GetBodyKind(material), points.Count,
             parts.Count == 0 ? points : new Dictionary<uint, Vector3>(), parts);
     }
@@ -39,19 +45,22 @@ public sealed partial class SnapshotModelReader
         if (model.LodCount == 0 || FindSkinMaterialName(model) is not { } material)
             return null;
 
-        var points = ReadBodyPoints(model, material, slot, race, race, deformers);
+        var target = GetBodyRace(race);
+        var points = ReadBodyPoints(model, material, slot, race, target, deformers);
         return points.Count < BodyRecognizer.SmallestPointCount
             ? null
-            : new KnownBody(name, size, family, GetBodyKind(material), slot, race.Split().Item1 == Gender.Female, points);
+            : new KnownBody(name, size, family, GetBodyKind(material), slot, target, points);
     }
 
     /// <summary> Bodies are compared in the shape of the race that nearly all of them are made for. </summary>
-    private static Dictionary<uint, Vector3> ReadBodyPoints(MdlFile model, string material, EquipSlot slot, GenderRace gearRace,
-        GenderRace race, Lazy<PbdFile> deformers)
-    {
-        var target = race is GenderRace.LalafellMale or GenderRace.LalafellFemale ? GenderRace.LalafellMale
+    private static GenderRace GetBodyRace(GenderRace race)
+        => race is GenderRace.LalafellMale or GenderRace.LalafellFemale ? race
             : race.Split().Item1 == Gender.Female ? GenderRace.MidlanderFemale
             : GenderRace.MidlanderMale;
+
+    private static Dictionary<uint, Vector3> ReadBodyPoints(MdlFile model, string material, EquipSlot slot, GenderRace gearRace,
+        GenderRace target, Lazy<PbdFile> deformers)
+    {
         if (gearRace != target)
             new RacialModelDeformer(deformers.Value, gearRace, target).Apply(model, SnapshotRaceConverter.GetDefaultBone(slot));
         return BodyPoints.Read(ReadShape(model, material));
