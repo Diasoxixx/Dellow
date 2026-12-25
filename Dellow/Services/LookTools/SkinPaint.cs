@@ -1,5 +1,6 @@
 using System.Runtime.ExceptionServices;
 using System.Text.RegularExpressions;
+using Dellow.Services.Bodies;
 using Dellow.Services.ModelViewer;
 using Dellow.Services.RaceConversion;
 using Dellow.Services.SnapshotManager;
@@ -195,7 +196,20 @@ internal static partial class SkinPaint
             if (failure != null)
                 ExceptionDispatchInfo.Throw(failure);
             if (!isPainted)
-                _problems.Add("The tattoos are for another kind of body mod, so they do not fit.");
+                _problems.Add(GetOtherBodyProblem(targets.Keys));
+        }
+
+        private string GetOtherBodyProblem(IEnumerable<string> targets)
+        {
+            var made = GetNames(_source.GetSkinMaterials().Keys, _source);
+            var own = GetNames(targets, _wearer);
+            return made.Length == 0 || own.Length == 0
+                ? "The tattoos are for another kind of body mod, so they do not fit."
+                : $"The tattoos are for {made} textures, and the character has {own}, so they do not fit.";
+
+            static string GetNames(IEnumerable<string> kinds, SnapshotModelReader reader)
+                => string.Join(" or ", kinds.Where(kind => !kind.Equals(BodyKinds.Game, StringComparison.OrdinalIgnoreCase) && !BodyKinds.IsAddition(kind))
+                    .Select(kind => BodyKinds.GetName(kind, reader.Race.Split().Item1 == Gender.Female)).Distinct());
         }
 
         private static bool IsSkin(SnapshotModelReader reader, string path)

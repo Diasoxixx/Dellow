@@ -8,7 +8,8 @@ namespace Dellow.Services.ModelViewer;
 /// <param name="Race"> The race that it is made for. </param>
 /// <param name="Source"> Where it is from, to tell the user. </param>
 /// <param name="Folder"> The snapshot or mod that has it. Parts of the same one fit together. </param>
-internal sealed record StoredBody(EquipSlot Slot, GenderRace Race, string Source, string Folder, string FilePath);
+/// <param name="ModName"> The name of the installed mod, or null if it is from a snapshot. </param>
+internal sealed record StoredBody(EquipSlot Slot, GenderRace Race, string Source, string Folder, string FilePath, string? ModName);
 
 /// <summary>
 /// Finds modded bodies without gear. Snapshots only have the models that were in use, and under gear that is not the body. But
@@ -24,11 +25,15 @@ public sealed partial class BodyLibrary(string snapshotPath, string workingDirec
     internal IEnumerable<StoredBody> Find(EquipSlot slot)
         => (_bodies ??= Search()).Where(body => body.Slot == slot);
 
+    /// <summary> The bodies of the installed mods. </summary>
+    internal IEnumerable<StoredBody> FindInstalled()
+        => (_bodies ??= Search()).Where(body => body.ModName != null);
+
     private StoredBody[] Search()
         => Files.Find(snapshotPath, workingDirectory, modDirectory).Select(file =>
         {
             var (slot, race) = Parse(file.GamePath);
-            return new StoredBody(slot, race, file.Source, file.Folder, file.FilePath);
+            return new StoredBody(slot, race, file.Source, file.Folder, file.FilePath, file.ModName);
         }).DistinctBy(body => (body.Slot, body.Race, body.FilePath.ToLowerInvariant())).ToArray();
 
     private static (EquipSlot Slot, GenderRace Race) Parse(string gamePath)

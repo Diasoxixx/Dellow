@@ -254,7 +254,8 @@ public sealed partial class ModelViewerWindow
                 Pick(offer.Path, false);
             if (ImGui.IsItemHovered())
             {
-                var text = $"{offer.Name}{GetRaceNote(offer)}";
+                var text = string.Join('\n', new[] { $"{offer.Name}{GetRaceNote(offer)}", BodyMatchUi.Describe(GetBodyMatch(offer.Path, part)) }
+                    .Where(line => line.Length > 0));
                 if (_mainWindow.PreviewCache.Get(offer.Path) is { } picture)
                     UiHelpers.DrawImageTooltip(picture, text);
                 else

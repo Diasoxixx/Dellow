@@ -1,4 +1,5 @@
 using Dalamud.Interface.Textures.TextureWraps;
+using Dellow.Services.Bodies;
 using Dellow.Services.LookTools;
 using Dellow.Services.ModelViewer;
 using Dellow.Services.OutfitLab;
@@ -314,6 +315,12 @@ public sealed partial class ModelViewerWindow
             { SnapshotPath: { } path } => $"Now: {GetLabSource(path)?.Pieces.GetValueOrDefault(_mixPart)} from {Path.GetFileName(path)}"
         };
         ImGui.AlignTextToFramePadding();
+        if (choice is { SnapshotPath: { } chosen } && GetBodyMatch(chosen, _mixPart) is { } match)
+        {
+            BodyMatchUi.DrawLabel(match);
+            ImGui.SameLine();
+        }
+
         ImGui.TextDisabled(AlbumUi.Shorten(text, ImGui.GetContentRegionAvail().X - buttonWidth));
         if (viewerParts.Length == 0)
             return;
@@ -330,6 +337,16 @@ public sealed partial class ModelViewerWindow
         else
             _hiddenParts.UnionWith(viewerParts);
         _partsChanged = true;
+    }
+
+    /// <summary> How a piece of another look goes with the body of the character, or null if that is not known yet. </summary>
+    private BodyMatch? GetBodyMatch(string path, RaceConversionParts parts)
+    {
+        if ((parts & BodyMatchUi.Parts) == 0 || _labCharacter is not { } character
+            || _dellow.LookBodies.Get(character.FullName) is not { } wearer)
+            return null;
+
+        return _dellow.LookBodies.Get(path) is { } body ? BodyMatchUi.Compare(body, wearer, parts) : null;
     }
 
     private void DrawMixPhotos(Snapshot character, OutfitLabSource? own)
@@ -370,11 +387,14 @@ public sealed partial class ModelViewerWindow
             if (AlbumUi.Photo(offer.Path, offer.Name, _mainWindow.PreviewCache.Get(offer.Path), size, isSelected,
                     note: isOutfit ? string.Empty : offer.Pieces.GetValueOrDefault(part) ?? string.Empty))
                 SetLabPart(part, offer.Path, false);
+            var match = GetBodyMatch(offer.Path, part);
+            if (match != null)
+                BodyMatchUi.DrawBadge(match);
             if (!ImGui.IsItemHovered())
                 return;
 
             var mod = isOutfit ? null : offer.Mods.GetValueOrDefault(part);
-            var details = string.Join('\n', new[] { GetRaceNote(offer).Trim(), mod == null ? string.Empty : $"Mod: {mod}" }
+            var details = string.Join('\n', new[] { GetRaceNote(offer).Trim(), mod == null ? string.Empty : $"Mod: {mod}", BodyMatchUi.Describe(match) }
                 .Where(text => text.Length > 0));
             if (details.Length > 0)
                 Im.Tooltip.OnHover(details);
