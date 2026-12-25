@@ -75,6 +75,9 @@ public partial class MainWindow : DellowWindow, IDisposable
 
     private SnapshotInfo? _selectedSnapshotInfo;
 
+    /// <summary> Why the selected look could not be read. </summary>
+    private string? _selectedSnapshotError;
+
     private Luna.IFileSystemData<Snapshot>[] _snapshotList = Array.Empty<Luna.IFileSystemData<Snapshot>>();
 
     internal IReadOnlyList<Luna.IFileSystemData<Snapshot>> Snapshots

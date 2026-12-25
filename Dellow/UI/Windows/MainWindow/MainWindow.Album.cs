@@ -284,7 +284,8 @@ public partial class MainWindow
 
         if (ImGui.Selectable("Open its folder"))
             Util.OpenLink(snapshot.FullName);
-        if (ImGui.Selectable("Change whose look it is..."))
+        if (ImGui.Selectable("Change whose look it is...", false,
+                _selectedSnapshotInfo == null ? ImGuiSelectableFlags.Disabled : ImGuiSelectableFlags.None))
             _openRenameActorPopup = true;
         Im.Tooltip.OnHover(
             $"Saving this character again adds a version to this look.\nNow: {_selectedSnapshotInfo?.SourceActor ?? "Unknown"}");

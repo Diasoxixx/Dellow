@@ -1,9 +1,18 @@
+using Dalamud.Interface.Colors;
+
 namespace Dellow.UI.Windows;
 
 public partial class MainWindow
 {
     private void DrawHistoryTabs()
     {
+        if (_selectedSnapshotError != null)
+        {
+            using var _ = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudRed);
+            Im.TextWrapped(_selectedSnapshotError);
+            return;
+        }
+
         using var tabBar = Im.TabBar.Begin("HistoryTabs"u8);
         if (!tabBar)
             return;

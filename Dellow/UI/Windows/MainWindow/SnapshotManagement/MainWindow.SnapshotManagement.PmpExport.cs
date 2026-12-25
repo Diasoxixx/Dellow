@@ -43,6 +43,13 @@ public partial class MainWindow
     /// <summary> Lets the person pick a version of the look, and starts to read what is modded in it. </summary>
     private bool DrawLookVersionSelection(string noSnapshotText)
     {
+        if (_selectedSnapshot != null && _selectedSnapshotError != null)
+        {
+            using var _ = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudRed);
+            Im.TextWrapped(_selectedSnapshotError);
+            return false;
+        }
+
         if (_selectedSnapshotInfo == null || _selectedSnapshot == null)
         {
             Im.Text(_selectedSnapshot == null ? noSnapshotText : "Reading the look...");

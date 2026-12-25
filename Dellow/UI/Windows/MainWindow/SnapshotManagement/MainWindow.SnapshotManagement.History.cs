@@ -109,6 +109,14 @@ public partial class MainWindow
     private void DrawHistoryList<T>(string type, List<T> entries)
         where T : HistoryEntryBase
     {
+        if (entries.Count == 0)
+        {
+            AlbumUi.DrawMessage(_selectedSnapshotInfo == null ? "Reading the look..."
+                : typeof(T) == typeof(CustomizeHistoryEntry) ? "No Customize+ profile was saved with this look."
+                : "This look has no saved version.");
+            return;
+        }
+
         using var child = Im.Child.Begin(
             "HistoryList" + type,
             new Vector2(0, -1),

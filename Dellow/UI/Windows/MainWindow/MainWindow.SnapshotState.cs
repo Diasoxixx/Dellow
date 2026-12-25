@@ -204,6 +204,7 @@ public partial class MainWindow
         _glamourerHistory = new GlamourerHistory();
         _customizeHistory = new CustomizeHistory();
         _selectedSnapshotInfo = null;
+        _selectedSnapshotError = null;
         _pcpGlamourerCombo.SetSelection(null);
         _pcpCustomizeCombo.SetSelection(null);
         _pcpPlayerNameOverride = string.Empty;
@@ -251,7 +252,8 @@ public partial class MainWindow
                     return;
 
                 var snapshotName = _selectedSnapshot?.Name ?? Path.GetFileName(snapshotPath);
-                Notify.Error($"Failed to load history for {snapshotName}\n{e.Message}");
+                _selectedSnapshotError = $"This look could not be read. Its files may be damaged.\n{e.Message}";
+                Notify.Error($"Could not read the look '{snapshotName}'.\n{e.Message}");
                 PluginLog.Error($"Failed to load history for {snapshotName}: {e}");
             });
         }
