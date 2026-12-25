@@ -151,9 +151,11 @@ public sealed class PenumbraIpc : IpcSubscriber
         }
     }
 
+    /// <summary> Returns whether the collection is gone. Also works while the mods are turned off in Penumbra. </summary>
     public bool RemoveTemporaryCollection(Guid collection)
     {
-        if (!IsReady()) return false;
+        // Penumbra only has them in memory, so nothing is left of them after it was unloaded.
+        if (!IsPluginLoaded()) return true;
 
         PluginLog.Information($"[Penumbra] Deleting temporary collection {collection}");
         if (!TryDeleteCollection(collection, out var ret))
