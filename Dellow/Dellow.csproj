@@ -32,6 +32,7 @@
       <Private>false</Private>
     </Reference>
     <EmbeddedResource Include="Services\Bodies\Bodies.bin" LogicalName="Bodies.bin" />
+    <EmbeddedResource Include="Services\Bodies\BodyDetails.bin" LogicalName="BodyDetails.bin" />
     <EmbeddedResource Include="Services\ModelViewer\ModelViewer.hlsl" LogicalName="ModelViewer.hlsl" />
     <EmbeddedResource Include="Services\ModelViewer\Scenery.hlsl" LogicalName="Scenery.hlsl" />
     <EmbeddedResource Include="Services\GameView\GameView.hlsl" LogicalName="GameView.hlsl" />

@@ -1,4 +1,5 @@
 using Dellow.Services.Bodies;
+using Dellow.Services.BodySwap;
 using ECommons.GameHelpers;
 using Penumbra.GameData.Enums;
 
@@ -59,10 +60,31 @@ public partial class MainWindow
         DrawBodyPieces(body, wearer);
 
         ImGui.Spacing();
+        DrawBodyButtons(snapshot, body, wearer);
+        ImGui.Spacing();
         AlbumUi.DrawMessage("Fits: made for the same body and size.\n"
                             + "Close: related bodies or another size. Small gaps at the waist, wrists or ankles are possible.\n"
                             + "Won't fit: another body. Expect visible seams or wrong skin.\n"
-                            + "This only tells you. Nothing about the look is changed.");
+                            + "This page only tells you. The buttons open the 3D viewer, and the look only changes when you save it there.");
+    }
+
+    private void DrawBodyButtons(Snapshot snapshot, LookBody body, LookBody? wearer)
+    {
+        var problem = BodyChoices.GetChangeProblem(body);
+        if (AlbumUi.Button("Change body or size...", FontAwesomeIcon.Child,
+                problem ?? "Reshape the gear for another size or another body mod. You see the result in 3D before you save it.",
+                disabled: problem != null))
+            _dellow.ModelViewerWindow.ShowBody(snapshot.FullName);
+
+        var width = AlbumUi.GetButtonWidth("Make it fit...", FontAwesomeIcon.Magic);
+        ImGui.SameLine();
+        if (ImGui.GetContentRegionAvail().X < width)
+            ImGui.NewLine();
+        var name = _bodyWearerPath is { } path ? Path.GetFileName(path) : "your character";
+        problem = wearer == null ? "The body to compare with is not known yet." : BodyChoices.GetFitProblem(body, wearer);
+        if (AlbumUi.Button("Make it fit...", FontAwesomeIcon.Magic,
+                problem ?? $"Opens the same choices, already set to the body of {name}.", disabled: problem != null))
+            _dellow.ModelViewerWindow.ShowBody(snapshot.FullName, wearer, name);
     }
 
     private void DrawBodyWearerCombo()

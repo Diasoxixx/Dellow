@@ -47,7 +47,7 @@ public static class LookVersionWriter
             info.FileReplacements = new Dictionary<string, string>(source.Files, StringComparer.OrdinalIgnoreCase);
             info.FileSwaps = new Dictionary<string, string>(source.Swaps, StringComparer.OrdinalIgnoreCase);
             info.ManipulationString = info.FileMaps[^1].ManipulationString!;
-            RememberMods(info, look.NewFiles.Originals);
+            RememberMods(info, source.Files.Values, look.NewFiles.Originals);
             glamourerHistory.Entries.Add(GlamourerHistoryEntry.Create(design, description, id,
                 source.CustomizePlus?.CustomizeData ?? string.Empty));
         }).ConfigureAwait(false);
@@ -94,12 +94,14 @@ public static class LookVersionWriter
     }
 
     /// <summary> Changed files are still from the same mods. </summary>
-    private static void RememberMods(SnapshotInfo info, IReadOnlyDictionary<string, string> originals)
+    private static void RememberMods(SnapshotInfo info, IEnumerable<string> hashes, IReadOnlyDictionary<string, string> originals)
     {
+        // Files can be changed more than once, and only the last ones are saved.
+        var changed = hashes.Distinct(StringComparer.OrdinalIgnoreCase).Where(originals.ContainsKey).ToArray();
         foreach (var mod in info.SourceMods)
             foreach (var key in mod.Files.ToArray())
-                foreach (var (hash, original) in originals)
-                    if (string.Equals(SourceModUtil.GetHash(key), original, StringComparison.OrdinalIgnoreCase))
-                        mod.Files.Add(hash + key[original.Length..]);
+                foreach (var hash in changed)
+                    if (string.Equals(SourceModUtil.GetHash(key), originals[hash], StringComparison.OrdinalIgnoreCase))
+                        mod.Files.Add(hash + key[originals[hash].Length..]);
     }
 }

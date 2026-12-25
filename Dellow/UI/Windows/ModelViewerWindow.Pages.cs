@@ -147,7 +147,6 @@ public sealed partial class ModelViewerWindow
         DrawHeading("Clipping");
         DrawClippingButton();
         DrawClipping(snapshot);
-        DrawHeading("Hat and shoes");
         DrawAdjustments(snapshot);
         DrawHeading("More");
         if (AlbumUi.Button("Open in its own window", FontAwesomeIcon.ExternalLinkAlt, "Keeps the 3D viewer next to the game."))
@@ -416,9 +415,7 @@ public sealed partial class ModelViewerWindow
         {
             if (picture)
             {
-                DrawClipping(character);
-                if (_isClippingOpen)
-                    DrawAdjustments(character);
+                DrawRepairs(character);
                 UpdatePose();
                 UpdateBackground();
                 // An error of the outfit is shown below the picture.
@@ -509,8 +506,8 @@ public sealed partial class ModelViewerWindow
         DrawBackgroundPopup();
         ImGui.SameLine();
         if (AlbumUi.Button("Fix", FontAwesomeIcon.Magic, _isClippingOpen
-                    ? "Hide the clipping fixer."
-                    : "Fix clipping: find skin that comes through the gear in different poses, and reshape the gear.", width,
+                    ? "Hide the clipping fixer and the other changes."
+                    : "Fix clipping: find skin that comes through the gear in different poses, and reshape the gear.\nThe choices for body and size, hat, shoes and tattoos are here as well.", width,
                 _isClippingOpen ? AlbumButton.Primary : AlbumButton.Normal))
             _isClippingOpen ^= true;
     }
