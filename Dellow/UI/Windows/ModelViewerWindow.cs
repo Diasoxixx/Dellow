@@ -481,7 +481,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         var missing = _missingMaterials.Count > 0
             ? string.Join(", ", _missingMaterials.Select(material => material.GamePaths.FirstOrDefault() ?? material.Name))
             : "none";
-        ImGui.SetClipboardText($"Dellow {typeof(ModelViewerWindow).Assembly.GetName().Version} 3D viewer\ngraphics: {GetGraphicsReport()}\nproblems: {problems}\nmissing: {missing}\n{_report}");
+        ImGui.SetClipboardText($"Dellow {typeof(ModelViewerWindow).Assembly.GetName().Version} 3D viewer\ngraphics: {GetGraphicsReport()}\nmovement: {_animator?.Movement ?? "none"}\nproblems: {problems}\nmissing: {missing}\n{_report}");
         Notify.Success("Copied the report.");
     }
 
