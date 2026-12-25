@@ -70,6 +70,8 @@ public static class SnapshotImportUtil
         var sanitizedName = PathSanitizer.SanitizeFileSystemName(
             directoryName,
             $"Snapshot_{DateTime.Now:yyyyMMddHHmmss}");
+        if (IsDeviceName(sanitizedName))
+            sanitizedName = "_" + sanitizedName;
         var snapshotPath = Path.CombineSafely(workingDirectory, sanitizedName);
 
         var counter = 1;
@@ -84,6 +86,15 @@ public static class SnapshotImportUtil
 
         Directory.CreateDirectory(snapshotPath);
         return snapshotPath;
+    }
+
+    /// <summary> Windows keeps these names for devices, also with anything after a dot, and makes no folder with them. </summary>
+    private static bool IsDeviceName(string name)
+    {
+        var stem = name.Split('.')[0].TrimEnd(' ').ToUpperInvariant();
+        return stem is "CON" or "PRN" or "AUX" or "NUL"
+               || (stem.Length == 4 && (stem.StartsWith("COM", StringComparison.Ordinal) || stem.StartsWith("LPT", StringComparison.Ordinal))
+                                    && char.IsAsciiDigit(stem[3]));
     }
 
     public static string SanitizeDirectoryName(string? name, string fallbackPrefix)
