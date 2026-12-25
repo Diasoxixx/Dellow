@@ -208,16 +208,19 @@ internal sealed partial class CharacterAppearance
 
     /// <summary> Whether an attribute is for a facial feature that the character does not have. </summary>
     public bool IsHidden(CharacterModel model, string attribute)
+        => model.Slot == HumanSlot.Face && IsFeatureHidden(attribute, GetValue);
+
+    /// <summary> Whether an attribute of a face is for a facial feature that is turned off. </summary>
+    internal static bool IsFeatureHidden(string attribute, Func<CustomizeIndex, byte> getValue)
     {
         const string prefix = "atr_fv_";
-        if (model.Slot != HumanSlot.Face || attribute.Length != prefix.Length + 1
-                                         || !attribute.StartsWith(prefix, StringComparison.Ordinal))
+        if (attribute.Length != prefix.Length + 1 || !attribute.StartsWith(prefix, StringComparison.Ordinal))
             return false;
 
         // The legacy tattoo follows the seven features.
         var feature = attribute[^1] - 'a';
         return feature is >= 0 and <= CustomizeIndex.LegacyTattoo - CustomizeIndex.FacialFeature1
-               && GetValue((CustomizeIndex)((int)CustomizeIndex.FacialFeature1 + feature)) == 0;
+               && getValue((CustomizeIndex)((int)CustomizeIndex.FacialFeature1 + feature)) == 0;
     }
 
     /// <summary> Whether a shape is the one that was picked for a part of the face. </summary>

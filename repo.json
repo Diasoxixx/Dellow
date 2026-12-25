@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798162610,
-    "Changelog": "Fixed: a tail with its own ears no longer shows the ears of the game as well in Mix, and a tail without ears no longer removes the modded ears of the character.",
+    "Changelog": "Fixed: the ears of the game no longer show next to the modded ears of a tail in Mix, also if the look of the tail hides them with a face option.",
     "DownloadCount": 105
   }
 ]

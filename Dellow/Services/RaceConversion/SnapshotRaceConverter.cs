@@ -1,3 +1,4 @@
+using Dellow.Services.ModelViewer;
 using System.Buffers.Binary;
 using System.Text.RegularExpressions;
 using Dellow.Services.SnapshotManager;
@@ -649,6 +650,16 @@ public sealed partial class SnapshotRaceConverter
         }
     }
 
+    /// <summary> Whether a look shows the parts of its hair, face or tail that have an attribute. </summary>
+    private static bool IsShown(Look look, string name, HumanSlot slot, PrimaryId id, GenderRace race)
+    {
+        if (slot == HumanSlot.Face && CharacterAppearance.IsFeatureHidden(name,
+                index => ReadCustomize((JObject)look.Design["Customize"]!, index)))
+            return false;
+        return !ShapeAttributeString.TryRead(name, out var attribute) || !attribute.ValidateCustomAttributeString()
+                                                                    || IsShown(look.Manipulations, attribute, slot, id, race);
+    }
+
     private static bool IsShown(MetaDictionary manipulations, ShapeAttributeString attribute, HumanSlot slot, PrimaryId id,
         GenderRace race)
     {
@@ -812,7 +823,7 @@ public sealed partial class SnapshotRaceConverter
         if (hasWearer)
         {
             // Tails without ears must not take the ones of the wearer away.
-            ears = TailEars.HasEars(model) ? null : ReadWearerEars();
+            ears = TailEars.HasEars(model, name => IsShown(_source, name, HumanSlot.Ear, sourceId, _from)) ? null : ReadWearerEars();
             RemoveFolder(GetFolder(_to, BodySlot.Tail, id));
             if (HasSecondClanMaterials(_to, id))
                 RemoveFolder(GetFolder(_to, BodySlot.Tail, GetSecondClanId(id)));
@@ -866,9 +877,7 @@ public sealed partial class SnapshotRaceConverter
         try
         {
             return new LookFiles(_game, _wearer).Read(GetTailModelPath(_to, id)) is { } data
-                ? TailEars.TakeFrom(new MdlFile(data), name => !ShapeAttributeString.TryRead(name, out var attribute)
-                                                               || !attribute.ValidateCustomAttributeString()
-                                                               || IsShown(_wearer.Manipulations, attribute, HumanSlot.Ear, id, _to))
+                ? TailEars.TakeFrom(new MdlFile(data), name => IsShown(_wearer, name, HumanSlot.Ear, id, _to))
                 : null;
         }
         catch (Exception ex)
@@ -897,15 +906,14 @@ public sealed partial class SnapshotRaceConverter
             foreach (var slot in new[] { BodySlot.Hair, BodySlot.Face })
             {
                 var path = FindModel(result, slot);
-                if (path == null || (!hidesEars && FindModel(owner, slot) is { } original && ReadFrom(owner, original) is { } other
-                                                && TailEars.HasEars(other)))
+                if (path is not { } shown || (!hidesEars && FindModel(owner, slot) is { } original && HasEars(owner, original.Path,
+                        slot == BodySlot.Hair ? HumanSlot.Hair : HumanSlot.Face, original.Id)))
                     continue;
-                if (ReadFrom(result, path) is { } model && TailEars.RemoveFrom(model))
-                    _files[path] = _newFiles.Add(model.Write(), _files.GetValueOrDefault(path));
-                else
+                if (ReadFrom(result, shown.Path) is not { } model || !TailEars.RemoveFrom(model))
                     continue;
 
-                _swaps.Remove(path);
+                _files[shown.Path] = _newFiles.Add(model.Write(), _files.GetValueOrDefault(shown.Path));
+                _swaps.Remove(shown.Path);
             }
         }
         catch (Exception ex)
@@ -920,13 +928,21 @@ public sealed partial class SnapshotRaceConverter
         {
             var clan = GetClan(look.Design).Clan;
             var race = GetGenderRace(look.Design);
-            return HasTail(clan) && ReadFrom(look, GetTailModelPath(race, FindTail(look, race, clan))) is { } tail && TailEars.HasEars(tail);
+            if (!HasTail(clan))
+                return false;
+
+            var id = FindTail(look, race, clan);
+            return HasEars(look, GetTailModelPath(race, id), HumanSlot.Ear, id);
         }
+
+        bool HasEars(Look look, string path, HumanSlot slot, PrimaryId id)
+            => ReadFrom(look, path) is { } model
+               && TailEars.HasEars(model, name => IsShown(look, name, slot, id, GetGenderRace(look.Design)));
 
         MdlFile? ReadFrom(Look look, string path)
             => new LookFiles(_game, look).Read(path) is { } data ? new MdlFile(data) : null;
 
-        string? FindModel(Look look, BodySlot slot)
+        (PrimaryId Id, string Path)? FindModel(Look look, BodySlot slot)
         {
             var race = GetGenderRace(look.Design);
             var number = ReadCustomize((JObject)look.Design["Customize"]!,
@@ -934,9 +950,11 @@ public sealed partial class SnapshotRaceConverter
             var ids = slot == BodySlot.Hair ? [new PrimaryId(number)] : GetTailIds(number);
             if (slot == BodySlot.Face && (byte)GetClan(look.Design).Clan % 2 == 0)
                 Array.Reverse(ids);
-            var paths = ids.Select(id => GamePaths.Mdl.Customization(race, slot, id, slot.ToCustomizationType())).ToArray();
+            var models = ids.Select(id => ((PrimaryId, string Path)?)(id,
+                GamePaths.Mdl.Customization(race, slot, id, slot.ToCustomizationType()))).ToArray();
             var files = new LookFiles(_game, look);
-            return paths.FirstOrDefault(files.IsModded) ?? paths.FirstOrDefault(files.Exists);
+            return models.FirstOrDefault(model => files.IsModded(model!.Value.Path))
+                   ?? models.FirstOrDefault(model => files.Exists(model!.Value.Path));
         }
     }
 
