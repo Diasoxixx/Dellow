@@ -170,7 +170,17 @@ public sealed class PenumbraIpc : IpcSubscriber
 
     public void Redraw(int objIdx)
     {
-        if (IsReady()) _redraw.Invoke(objIdx);
+        if (!IsReady()) return;
+
+        try
+        {
+            _redraw.Invoke(objIdx);
+        }
+        catch (Exception ex)
+        {
+            // Whoever asks for it still has to remember or take back the look.
+            PluginLog.Error($"[Penumbra] Failed to redraw object index {objIdx}: {ex}");
+        }
     }
 
     /// <summary> Where Penumbra keeps the installed mods. Empty if Penumbra is not available. </summary>

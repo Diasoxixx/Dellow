@@ -127,9 +127,8 @@ public sealed class GlamourerIpc : IpcSubscriber
         if (!IsReady() || obj.Address == IntPtr.Zero) return;
 
         PluginLog.Information($"Glamourer explicitly unlocking state for object index {obj.ObjectIndex} with key.");
-        var result = _unlockState.Invoke(obj.ObjectIndex, Constants.GlamourerLockKey);
-        if (result is not (GlamourerApiEc.Success or GlamourerApiEc.NothingDone))
-            PluginLog.Warning($"Failed to unlock Glamourer state for object index {obj.ObjectIndex}. Result: {result}");
+        TryInvoke($"unlock the state of object index {obj.ObjectIndex}",
+            () => _unlockState.Invoke(obj.ObjectIndex, Constants.GlamourerLockKey));
     }
 
     public void RevertToAutomation(IGameObject obj)
@@ -137,9 +136,22 @@ public sealed class GlamourerIpc : IpcSubscriber
         if (!IsReady() || obj.Address == IntPtr.Zero) return;
 
         PluginLog.Information($"Glamourer reverting to automation for object index {obj.ObjectIndex}.");
-        var revertResult = _revertToAutomation.Invoke(obj.ObjectIndex);
-        if (revertResult is not (GlamourerApiEc.Success or GlamourerApiEc.NothingDone))
-            PluginLog.Warning($"Failed to revert to automation for object index {obj.ObjectIndex}. Result: {revertResult}");
+        TryInvoke($"revert object index {obj.ObjectIndex} to automation", () => _revertToAutomation.Invoke(obj.ObjectIndex));
+    }
+
+    /// <summary> An error with one character must not keep the others from getting their own look back. </summary>
+    private static void TryInvoke(string action, Func<GlamourerApiEc> invoke)
+    {
+        try
+        {
+            var result = invoke();
+            if (result is not (GlamourerApiEc.Success or GlamourerApiEc.NothingDone))
+                PluginLog.Warning($"Glamourer could not {action}: {result}");
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Error($"Glamourer could not {action}: {ex}");
+        }
     }
 
     public string GetCharacterCustomization(ICharacter c, bool includeLocked = true)
