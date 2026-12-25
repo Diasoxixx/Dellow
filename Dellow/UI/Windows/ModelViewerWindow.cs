@@ -124,13 +124,15 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     private static string? GetUnsavedProblem(Snapshot snapshot)
         => UnsavedLookFiles.Contains(snapshot.FullName) ? "This look is not in your album. Save it under \"People nearby\" first." : null;
 
-    /// <summary> The person that is shown is not the look that is chosen in the album. </summary>
-    private void DrawUnsavedNote(Snapshot snapshot)
+    /// <summary> A person or a new look can be shown that is not the one that is chosen in the album. </summary>
+    private void DrawOpenedNote(Snapshot snapshot)
     {
-        if (!UnsavedLookFiles.Contains(snapshot.FullName))
+        if (_opened == null || snapshot.FullName == _mainWindow.SelectedSnapshot?.FullName)
             return;
 
-        ImGui.TextWrapped($"Showing {snapshot.Name}, who is not saved to your album.");
+        ImGui.TextWrapped(UnsavedLookFiles.Contains(snapshot.FullName)
+            ? $"Showing {snapshot.Name}, who is not saved to your album."
+            : $"Showing {snapshot.Name}.");
         if (AlbumUi.Button("Back to the album look", FontAwesomeIcon.ArrowLeft))
             _opened = null;
     }
@@ -141,7 +143,9 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
             return _labCharacter;
 
         var selected = _mainWindow.SelectedSnapshot;
-        if (_opened is { } opened && opened.SelectedPath == selected?.FullName)
+        if (_opened is { } opened && opened.SelectedPath == selected?.FullName
+            // It can be gone by the time that it is read again. What is there already can still be shown.
+            && (_snapshotPath == opened.Snapshot.FullName || Directory.Exists(opened.Snapshot.FullName)))
             return opened.Snapshot;
 
         _opened = null;

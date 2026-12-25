@@ -75,7 +75,7 @@ public sealed partial class ModelViewerWindow
         if (GetSnapshot() is not { } snapshot)
             return;
 
-        DrawUnsavedNote(snapshot);
+        DrawOpenedNote(snapshot);
         using var child = ImRaii.Child("ViewerSettings", Vector2.Zero, false);
         if (!child)
             return;
