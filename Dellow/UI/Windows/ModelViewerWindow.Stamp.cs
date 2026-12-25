@@ -250,6 +250,18 @@ public partial class ModelViewerWindow
             : _stampPlaces.Length != _adjustments.Stamps.Count ? null
             : SkinStamper.GetNote(_adjustments.Stamps, _stampPlaces.Select(place => place.IsPlaced), _stampPlaces.Aggregate(SkinStamper.TextureSharing.None, (all, place) => all | place.Sharing));
 
+    private string GetStampReport()
+    {
+        var parts = _adjustments.Stamps.Select((stamp, i) => $"{Describe(stamp)} on {stamp.GearPath ?? "skin"}, "
+            + (i < _stampPlaces.Length ? $"placed {_stampPlaces[i].IsPlaced}, shared {_stampPlaces[i].Sharing}" : "not checked")).ToList();
+        if (_stampPlacement is { } placement)
+            parts.Add($"{Describe(placement.Stamp)} is being placed, below the mouse: {(_hoveredStamp is { } hovered ? hovered.GearPath ?? "skin" : "nothing")}");
+        return parts.Count == 0 ? "none" : $"{string.Join("; ", parts)}; in the textures: {_shownStamps.Count}";
+
+        static string Describe(SkinStamp stamp)
+            => $"{stamp.Picture.Width} x {stamp.Picture.Height}, {stamp.Size * Centimeters:0.#} cm, strength {stamp.Strength:0.##}";
+    }
+
     private void OpenStampPicture()
         => _dellow.FileDialogManager.OpenFileDialog("Open Picture", "Pictures{.png,.jpg,.jpeg,.bmp,.webp}", (isPicked, paths) =>
         {
