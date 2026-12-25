@@ -195,6 +195,7 @@ public sealed partial class Dellow : IDalamudPlugin
             PluginLog.Error($"Failed to revert active snapshots during unload: {ex}");
         }
 
+        StopSelfTest();
         WindowSystem.RemoveAllWindows();
         Svc.Commands.RemoveHandler(CommandName);
         Svc.Commands.RemoveHandler(ShortCommandName);

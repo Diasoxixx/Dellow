@@ -12,6 +12,18 @@ public sealed partial class Dellow
             return;
         }
 
+        if (args == "selftest")
+        {
+            StartSelfTest();
+            return;
+        }
+
+        if (args == "selftest stop")
+        {
+            StopSelfTest();
+            return;
+        }
+
         ToggleMainUI();
     }
 
