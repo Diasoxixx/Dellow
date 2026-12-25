@@ -154,7 +154,7 @@ public partial class MainWindow
         {
             ImGui.TextWrapped($"{files.MissingCount} of {files.FileCount} files are not in your sync folders.");
             AlbumUi.DrawMessage("The sync plugin may have deleted them to save space, or never downloaded them, like paused sounds and animations. "
-                                + "They are found again if it downloads them again. More storage in the settings of the sync plugin keeps files longer.");
+                                + "Dellow looks for them again while this friend is near and wears the look. More storage in the settings of the sync plugin keeps files longer.");
         }
         else if (files != null)
         {
@@ -263,7 +263,7 @@ public partial class MainWindow
             try
             {
                 var list = _dellow.SyncedLooks.Read(look.Folder);
-                files = files with { MissingCount = look.FileCount - _dellow.SyncedFiles.Find(list.Files.Values, list.Places, false).Count };
+                files = files with { MissingCount = look.FileCount - _dellow.SyncedFiles.Find(list, false).Count };
             }
             catch (Exception ex)
             {
@@ -318,11 +318,11 @@ public partial class MainWindow
         }
     }
 
-    private (SyncedLook Look, Dictionary<string, string> Files) ReadFriendLook(SyncedLookEntry entry)
+    private (SyncedLook Look, Dictionary<string, SyncedFile> Files) ReadFriendLook(SyncedLookEntry entry)
     {
         var look = _dellow.SyncedLooks.Read(entry.Folder);
         _dellow.SyncedFiles.Refresh();
-        return (look, _dellow.SyncedFiles.Find(look.Files.Values, look.Places, true));
+        return (look, _dellow.SyncedFiles.Find(look, true));
     }
 
     private void AddFriendLook(SyncedLookEntry entry)
