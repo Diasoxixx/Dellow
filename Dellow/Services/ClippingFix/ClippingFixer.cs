@@ -78,13 +78,34 @@ public sealed class ClippingFixer
     // and this share of what came through in it before.
     private const float AllowedShare = 0.02f;
     private const int RepairRounds = 8;
+    // With a known body, the gear around a place moves along over at least this distance, and over more if it moves far.
+    private const float SmallestWidth = 0.015f;
+    private const float WidthForMove = 6f;
+    private const float LargestWidth = 0.05f;
+    private const float Plateau = 0.008f;
+    // Places this close to each other count as one.
+    private const float NeedSize = 0.003f;
+    // Skin that comes out more sideways than this is not what the gear is above.
+    private const float SmallestUpward = 0.2f;
+    private const float SmallestUpwardShare = 0.5f;
+    // Small parts this close to larger gear are on it. All others, such as nails and rings, stay on the body.
+    private const float AttachedDistance = 0.004f;
+    private const int GuidedSmoothingSteps = 12;
+    // How much farther bent poses may lift the gear than it needs without a pose. More looks loose while standing.
+    private const float LargestLiftForPose = 0.008f;
+    private const int TrimRounds = 5;
+    private const float TrimShare = 0.2f;
 
     // The game keeps running in the meantime.
-    private static readonly ParallelOptions Threads = new() { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) };
+    internal static readonly ParallelOptions Threads = new() { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) };
 
     private readonly ClippingScene _scene;
     private readonly IReadOnlyList<ClippingPose> _poses;
     private readonly ClippingOptions _options;
+    // Whether the shape of the whole body is known, and the gear moves straight away from it.
+    private readonly bool _isGuided;
+    // How far each point of the gear has to be lifted without a pose.
+    private float[] _stillHeights;
 
     private readonly Vector3[] _positions;
     // Which way is out of the skin for each point of the gear, or zero if there is no skin near it.
@@ -109,7 +130,7 @@ public sealed class ClippingFixer
 
     private readonly record struct Contact(int Triangle, float Depth, Vector3 Direction, float Area);
 
-    private ClippingFixer(ViewerModel model, IReadOnlyList<ClippingPose> poses, ClippingOptions options)
+    private ClippingFixer(ViewerModel model, IReadOnlyList<ClippingPose> poses, ClippingOptions options, BodyGuide? guide = null)
     {
         _scene = new ClippingScene(model);
         // The first one is the shape that the models were made in, which shows gear that never fitted.
@@ -126,6 +147,14 @@ public sealed class ClippingFixer
             .Select(piece => piece.ToArray()).ToArray();
         _wrapped = _rigidPieces.Where(IsWrapped).Select(piece => _scene.Piece[piece[0]]).ToHashSet();
         _neighbors = FindNeighbors();
+        _isGuided = guide != null;
+        _stillHeights = new float[_positions.Length];
+        if (guide != null)
+        {
+            UseGuide(guide);
+            _wrapped.UnionWith(FindLooseParts());
+        }
+
         _shapes = _poses.AsParallel().AsOrdered().WithDegreeOfParallelism(Threads.MaxDegreeOfParallelism)
             .Select(pose => new SkinShape(_scene, pose.Bones)).ToArray();
         _covered = FindCovered();
@@ -134,9 +163,10 @@ public sealed class ClippingFixer
         _visible = Array.ConvertAll(_shapes, _ => new sbyte[_covered.Length]);
     }
 
+    /// <param name="guide"> The body that the gear was made for. Without it, only the skin that is left says where the body is. </param>
     public static ClippingResult Fix(ViewerModel model, IReadOnlyList<ClippingPose> poses, ClippingOptions options,
-        Action<float>? progress = null, CancellationToken cancellation = default)
-        => new ClippingFixer(model, poses, options).Run(progress, cancellation);
+        Action<float>? progress = null, CancellationToken cancellation = default, BodyGuide? guide = null)
+        => new ClippingFixer(model, poses, options, guide).Run(progress, cancellation);
 
     private ClippingResult Run(Action<float>? progress, CancellationToken cancellation)
     {
@@ -150,7 +180,7 @@ public sealed class ClippingFixer
             cancellation.ThrowIfCancellationRequested();
             progress?.Invoke((i + 1f) / (Rounds + 1f));
             var previous = (Vector3[])_positions.Clone();
-            if (!Push(contacts))
+            if (!(_isGuided ? PushFromBody(contacts) : Push(contacts)))
                 break;
 
             var next = Measure(_positions);
@@ -174,6 +204,9 @@ public sealed class ClippingFixer
             var area = GetArea(contactsLeft);
             best = area < fair.Area ? (area, contactsLeft, positions) : fair;
         }
+
+        if (_isGuided && best.Area < GetArea(original))
+            best = Trim(original, best, cancellation);
 
         return CreateResult(best.Positions, best.Contacts);
 
@@ -229,7 +262,58 @@ public sealed class ClippingFixer
             contacts = Measure(positions);
         }
 
+        if (_isGuided && UndoWorsePieces(original, contacts, positions))
+        {
+            contacts = Measure(positions);
+            if (!FindWorsePoses(original, contacts).Any())
+                return (positions, contacts);
+        }
+
         return ((Vector3[])_scene.Positions.Clone(), original);
+    }
+
+    /// <summary> Gives the connected parts of the gear that got worse in any pose their old shape back. </summary>
+    private bool UndoWorsePieces(List<Contact>[] before, List<Contact>[] after, Vector3[] positions)
+    {
+        var worse = new HashSet<int>();
+        foreach (var (old, current) in before.Zip(after))
+        {
+            var changes = new Dictionary<int, float>();
+            foreach (var (contacts, sign) in new[] { (old, -1f), (current, 1f) })
+                foreach (var contact in contacts)
+                {
+                    var piece = _scene.Piece[_scene.Cloth[contact.Triangle * 3]];
+                    changes[piece] = changes.GetValueOrDefault(piece) + contact.Area * sign;
+                }
+
+            worse.UnionWith(changes.Where(item => item.Value > 0f).Select(item => item.Key));
+        }
+
+        foreach (var point in _scene.ClothPoints.Where(point => worse.Contains(_scene.Piece[point])))
+            positions[point] = _scene.Positions[point];
+        return worse.Count > 0;
+    }
+
+    /// <summary> Lowers the gear again where it does not have to be as high as it is. </summary>
+    private (float Area, List<Contact>[] Contacts, Vector3[] Positions) Trim(List<Contact>[] original,
+        (float Area, List<Contact>[] Contacts, Vector3[] Positions) best, CancellationToken cancellation)
+    {
+        var limit = best.Area * (1f + AllowedShare) + Allowance;
+        for (var i = 0; i < TrimRounds; ++i)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            var positions = best.Positions.Zip(_scene.Positions, (current, old) => Vector3.Lerp(current, old, TrimShare)).ToArray();
+            var contacts = Measure(positions);
+            if (UndoWorse(best.Contacts, contacts, best.Positions, positions))
+                contacts = Measure(positions);
+            var area = contacts.Sum(pose => pose.Sum(contact => contact.Area));
+            if (area > limit || FindWorsePoses(original, contacts).Any())
+                break;
+
+            best = (area, contacts, positions);
+        }
+
+        return best;
     }
 
     private Dictionary<string, ClippingGearArea> GetGearAreas(List<Contact>[] before, List<Contact>[] after)
@@ -632,6 +716,151 @@ public sealed class ClippingFixer
 
         Smooth(needs.Keys);
         return true;
+    }
+
+    /// <summary> Takes the directions from the whole body where it is known. The rest gets them from the skin or from what is next to it. </summary>
+    private void UseGuide(BodyGuide guide)
+    {
+        var directions = new Vector3[_positions.Length];
+        foreach (var part in _scene.Parts.Where(part => !part.Mesh.IsSkin))
+            if (guide.GetOutward(part.Key) is { } outward && outward.Length == part.Mesh.Vertices.Length)
+                for (var i = 0; i < outward.Length; ++i)
+                    directions[_scene.Same[part.Start + i]] += outward[i];
+
+        // Everything in the same place has to go in the same direction, or it would tear.
+        var points = _scene.ClothPoints.Select(point => _scene.Same[point]).Distinct().ToArray();
+        foreach (var point in _scene.ClothPoints)
+            if (directions[_scene.Same[point]] == Vector3.Zero)
+                directions[_scene.Same[point]] = _outward[point];
+        for (var step = 0; step < GuidedSmoothingSteps; ++step)
+        {
+            var next = (Vector3[])directions.Clone();
+            foreach (var point in points)
+            {
+                var sum = _neighbors[point].Aggregate(directions[point], (total, other) => total + directions[other]);
+                next[point] = sum.LengthSquared() > 1e-8f ? Vector3.Normalize(sum) : Vector3.Zero;
+            }
+
+            directions = next;
+        }
+
+        foreach (var point in _scene.ClothPoints)
+            _outward[point] = directions[_scene.Same[point]];
+    }
+
+    /// <summary> Small parts that are on the body and not on other gear. </summary>
+    private IEnumerable<int> FindLooseParts()
+    {
+        var large = new PointGrid(_scene.ClothPoints.Where(point => !_scene.IsSmall[_scene.Piece[point]])
+            .Select(point => _scene.Positions[point]).ToArray(), AttachedDistance);
+        return _rigidPieces.Where(piece => _scene.IsSmall[_scene.Piece[piece[0]]] && !piece.Any(point => large.HasAny(_scene.Positions[point])))
+            .Select(piece => _scene.Piece[piece[0]]);
+    }
+
+    /// <summary> Moves the gear straight away from the body, only as far as it has to, and evenly around these places. </summary>
+    /// <returns> Whether there was anything that may move. </returns>
+    private bool PushFromBody(List<Contact>[] contacts)
+    {
+        var heights = new float[_positions.Length];
+        foreach (var point in _scene.ClothPoints)
+            heights[_scene.Same[point]] = Vector3.Dot(_positions[point] - _scene.Positions[point], _outward[point]);
+
+        // How far above its old place each point has to be. The pose that needs the most decides.
+        // The first one is without a pose, and comes before the others.
+        var needs = new Dictionary<int, float>();
+        foreach (var (number, pose) in contacts.Index())
+        {
+            foreach (var contact in pose)
+                for (var i = 0; i < 3; ++i)
+                {
+                    var point = _scene.Cloth[contact.Triangle * 3 + i];
+                    var key = _scene.Same[point];
+                    if (_pinned[key] || _wrapped.Contains(_scene.Piece[point]))
+                        continue;
+
+                    var upward = Vector3.Dot(Vector3.TransformNormal(_outward[point], Blend(_scene.Weights[point], _poses[number].Bones)),
+                        contact.Direction);
+                    if (upward < SmallestUpward)
+                        continue;
+
+                    var need = heights[key] + (contact.Depth + Margin) / MathF.Max(upward, SmallestUpwardShare) * _trust[point];
+                    if (number > 0)
+                        need = MathF.Min(need, _stillHeights[key] + LargestLiftForPose);
+                    needs[key] = MathF.Max(needs.GetValueOrDefault(key), MathF.Min(need, _options.MaximumMove));
+                }
+
+            if (number == 0 && needs.Count > 0)
+                _stillHeights = Lift(_stillHeights, needs);
+        }
+
+        if (needs.Count == 0)
+            return false;
+
+        var next = Lift(heights, needs);
+        Even(next);
+        foreach (var point in _scene.ClothPoints)
+            _positions[point] = _scene.Positions[point] + _outward[point] * next[_scene.Same[point]];
+
+        // Parts that keep their shape move as a whole.
+        foreach (var piece in _rigidPieces)
+        {
+            var sum = piece.Aggregate(Vector3.Zero, (total, point) => total + _positions[point] - _scene.Positions[point]);
+            var length = piece.Sum(point => next[_scene.Same[point]]);
+            var move = length <= 0f || _wrapped.Contains(_scene.Piece[piece[0]]) || piece.Any(point => _pinned[_scene.Same[point]])
+                       || sum.Length() < length * SmallestAgreement
+                ? Vector3.Zero
+                : Vector3.Normalize(sum) * MathF.Max(sum.Length() / piece.Length, piece.Max(point => next[_scene.Same[point]]) / 2f);
+            foreach (var point in piece)
+                _positions[point] = _scene.Positions[point] + move;
+        }
+
+        return true;
+    }
+
+    /// <summary> Raises the heights around the places that need it. </summary>
+    private float[] Lift(float[] heights, IReadOnlyDictionary<int, float> needs)
+    {
+        // Dense gear has many points next to each other that need nearly the same.
+        var places = needs.GroupBy(need => GetCell(_scene.Positions[need.Key], NeedSize)).Select(group => group.MaxBy(need => need.Value))
+            .Select(need => (Position: _scene.Positions[need.Key], Outward: _outward[need.Key], Need: need.Value,
+                Width: Math.Clamp(need.Value * WidthForMove, SmallestWidth, LargestWidth))).ToArray();
+        var grid = new PointGrid(Array.ConvertAll(places, place => place.Position), LargestWidth + Plateau);
+        var next = (float[])heights.Clone();
+        Parallel.ForEach(_scene.ClothPoints.DistinctBy(point => _scene.Same[point]), Threads, point =>
+        {
+            var key = _scene.Same[point];
+            if (_pinned[key] || _wrapped.Contains(_scene.Piece[point]))
+                return;
+
+            var height = heights[key];
+            grid.Visit(_scene.Positions[point], (index, distance) =>
+            {
+                var place = places[index];
+                // Everything right around it goes as far, or thin parts would twist.
+                var away = MathF.Max(MathF.Sqrt(distance) - Plateau, 0f) / place.Width;
+                var share = 1f - away * away;
+                // Gear on the other side of an arm or between the legs stays.
+                if (share > 0f)
+                    height = MathF.Max(height, place.Need * share * share * Math.Clamp(Vector3.Dot(place.Outward, _outward[point]) * 2f, 0f, 1f));
+            });
+            next[key] = height;
+        });
+        return next;
+    }
+
+    /// <summary> Evens out how far neighbors are lifted. </summary>
+    private void Even(float[] heights)
+    {
+        var points = _scene.ClothPoints.Select(point => _scene.Same[point]).Distinct()
+            .Where(point => !_pinned[point] && _neighbors[point].Length > 0).ToArray();
+        var next = (float[])heights.Clone();
+        for (var step = 0; step < GuidedSmoothingSteps; ++step)
+        {
+            foreach (var point in points)
+                next[point] = (heights[point] + _neighbors[point].Average(other => heights[other])) / 2f;
+
+            Array.Copy(next, heights, next.Length);
+        }
     }
 
     private int[][] FindNeighbors()

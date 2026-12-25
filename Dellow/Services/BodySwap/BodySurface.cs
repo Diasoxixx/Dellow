@@ -8,6 +8,8 @@ internal sealed class BodySurface
 {
     // How far the skin around a point is taken into account.
     private const float Width = 0.007f;
+    // Closer than this to the middle of the body, both of its sides decide which way is out.
+    private const float MiddleWidth = 0.03f;
 
     // Clothes that are this close to the skin lie on it.
     private const float TightHeight = 0.005f;
@@ -92,6 +94,39 @@ internal sealed class BodySurface
 
         var missing = MathF.Min(old.Height, ShowingHeight) - current.Height;
         return missing > 0f ? current.Normal * missing : Vector3.Zero;
+    }
+
+    /// <summary> Which way is out of the body around a place. Small creases do not matter, so places next to each other get nearly the same. </summary>
+    /// <param name="width"> How much of the skin counts. </param>
+    /// <returns> Zero if the place is not close to the skin. </returns>
+    public Vector3 GetOutward(Vector3 position, float width)
+    {
+        var nearest = float.MaxValue;
+        // The points are only on one side of the body, and near the middle both sides count.
+        var isMirrored = position.X < 0f;
+        position.X = MathF.Abs(position.X);
+        _grid.Visit(position, (_, distance) => nearest = MathF.Min(nearest, distance));
+        var own = Vector3.Zero;
+        _grid.Visit(position, (index, distance) => own += _points[index].Normal * GetWeight(distance));
+        if (own.LengthSquared() < 1e-8f)
+            return Vector3.Zero;
+
+        var result = own;
+        var middle = 1f - position.X / MiddleWidth;
+        own = Vector3.Normalize(own);
+        _grid.Visit(position with { X = -position.X }, (index, distance) =>
+        {
+            var normal = _points[index].Normal;
+            normal.X = -normal.X;
+            // The other leg faces this one, and has nothing to do with it, unless the place is right between them.
+            result += normal * GetWeight(distance) * Math.Clamp(MathF.Max(Vector3.Dot(normal, own) * 2f, middle), 0f, 1f);
+        });
+        if (isMirrored)
+            result.X = -result.X;
+        return result.LengthSquared() > 1e-8f ? Vector3.Normalize(result) : Vector3.Zero;
+
+        float GetWeight(float distance)
+            => MathF.Exp((nearest - distance) / (width * width));
     }
 
     /// <summary> How far something is above the skin, or below it if this is negative, and which way is up. Null if it is not close to it. </summary>

@@ -1,4 +1,5 @@
 using System.Threading;
+using Dellow.Services.Bodies;
 using Dellow.Services.ClippingFix;
 using Dellow.Services.ModelViewer;
 using Dellow.Services.OutfitLab;
@@ -28,8 +29,9 @@ public sealed partial class ModelViewerWindow
     /// <param name="Look"> The same look with the new gear, or null if nothing changes. </param>
     /// <param name="Unchanged"> The gear that was left out when the fix was made, so that it has none. </param>
     /// <param name="CanFix"> Whether moving any gear helps. </param>
+    /// <param name="Body"> The body mods whose whole shape was the guide, or null if there was only the skin of the look. </param>
     private sealed record ClippingFix(SnapshotModelReader Reader, ClippingResult Result, OutfitLabLook? Look,
-        IReadOnlySet<string> Unchanged, bool CanFix);
+        IReadOnlySet<string> Unchanged, bool CanFix, string? Body);
 
     private bool _isClippingOpen;
     // In centimeters.
@@ -197,6 +199,12 @@ public sealed partial class ModelViewerWindow
     private void DrawClippingResult(Snapshot snapshot, ClippingFix fix)
     {
         var result = fix.Result;
+        ImGui.TextWrapped(fix.Body != null
+            ? $"Used the full body shape: {fix.Body}"
+            : "Used only the visible skin, because Dellow does not know this body.");
+        Im.Tooltip.OnHover(fix.Body != null
+            ? "Dellow knows the body that the gear was made for, also where its skin was left out. Hands and feet are still estimated from the skin."u8
+            : "The fix works like in older versions. If you install the body mod, Dellow can use its full shape. Lalafell always use the visible skin."u8);
         if (fix.Look == null)
         {
             ImGui.TextWrapped(result.CoveredArea <= 0f ? "This look has no skin below its gear, so nothing can come through."
@@ -279,6 +287,7 @@ public sealed partial class ModelViewerWindow
         var unchanged = GetUnfixedModels(reader);
         var options = new ClippingOptions(_clippingMove / 100f, unchanged);
         var problems = _labLook?.Problems ?? [];
+        var recognizer = _dellow.LookBodies.GetRecognizer();
         var animations = ClippingPoses.Select(name => _animations.FirstOrDefault(animation
             => animation.Group == AnimationCatalog.PoseGroup && animation.Name == name)).OfType<AnimationEntry>().ToArray();
 
@@ -310,9 +319,12 @@ public sealed partial class ModelViewerWindow
             try
             {
                 var (model, samples) = await poses.ConfigureAwait(false);
+                _clippingStep = "Looking for the body below the gear...";
+                var guide = CreateBodyGuide(reader, recognizer);
+                cancellation.ThrowIfCancellationRequested();
                 _clippingStep = "Looking for clipping and reshaping the gear...";
                 var result = ClippingFixer.Fix(model, samples.Select(sample => new ClippingPose(sample.Name, sample.Bones)).ToArray(),
-                    options, progress => _clippingProgress = progress, cancellation);
+                    options, progress => _clippingProgress = progress, cancellation, guide);
                 OutfitLabLook? look = null;
                 var canFix = result.Moves.Count > 0 && result.Before - result.After >= SmallestClipping;
                 if (canFix)
@@ -320,7 +332,7 @@ public sealed partial class ModelViewerWindow
                         look = GearReshaper.Apply(reader, result.Moves, problems);
                 Finish(() =>
                 {
-                    _clippingFix = new ClippingFix(reader, result, look, unchanged, canFix);
+                    _clippingFix = new ClippingFix(reader, result, look, unchanged, canFix, guide?.Description);
                     _showsClippingFix = true;
                     _partsChanged |= look != null;
                 });
@@ -347,6 +359,23 @@ public sealed partial class ModelViewerWindow
                 _clippingReader = null;
                 action();
             });
+    }
+
+    /// <summary> The fix also works without the shape of the body, so nothing that goes wrong here may stop it. </summary>
+    private static BodyGuide? CreateBodyGuide(SnapshotModelReader reader, Lazy<BodyRecognizer> recognizer)
+    {
+        try
+        {
+            // The first time, this reads the installed body mods.
+            var bodies = recognizer.Value;
+            lock (reader)
+                return BodyGuide.Create(reader, bodies);
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"[Clipping] The body of the look could not be read, so only its skin is used: {ex}");
+            return null;
+        }
     }
 
     /// <summary> Puts the new shape of the gear on a model that was read without it. </summary>
