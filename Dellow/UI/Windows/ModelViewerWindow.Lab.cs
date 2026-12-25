@@ -286,7 +286,10 @@ public sealed partial class ModelViewerWindow
         {
             UiHelpers.DrawStatusIcon(FontAwesomeIcon.ExclamationTriangle, new Vector4(1f, 0.75f, 0.2f, 1f));
             ImGui.SameLine();
-            ImGui.TextWrapped($"{look.Problems.Count} piece(s) could not be fitted.");
+            // Not all of them are about something that is missing, such as makeup that was made for another face.
+            ImGui.TextWrapped(look.Problems.Count == 1
+                ? "There is a note about the outfit. Hover to read it."
+                : $"There are {look.Problems.Count} notes about the outfit. Hover to read them.");
             if (ImGui.IsItemHovered())
                 Im.Tooltip.OnHover(string.Join('\n', look.Problems));
         }
