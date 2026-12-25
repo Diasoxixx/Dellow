@@ -113,7 +113,9 @@ public static class LookAdjuster
         if (result.Moves.Count > 0)
             look = GearReshaper.Apply(reader, result.Moves, look.Problems);
 
-        var part = string.Create(CultureInfo.InvariantCulture, $"{result.Before * 100f:0.#}%");
+        var part = result.Before < 0.001f
+            ? "Less than 0.1%"
+            : string.Create(CultureInfo.InvariantCulture, $"{result.Before * 100f:0.#}%");
         return (look, result.Before > 0f
             ? $"{part} of the hair behind the hat came through it. Now it stays below.{(wasBald ? " The hair that was missing is back." : string.Empty)}"
             : wasBald ? "The hair is back under the hat." : "No hair came through the hat.");
