@@ -4,6 +4,12 @@ public interface ISnapshotFileService
 {
     Task<string?> UpdateSnapshotAsync(ICharacter character, bool isLocalPlayer, Action<float>? progress = null);
 
+    /// <summary>
+    /// Prepares the current look of a character to be shown, without saving it. The folder only gets the list of its files.
+    /// Returns the path of the look, which works like a saved one with <see cref="UnsavedLookFiles"/>.
+    /// </summary>
+    Task<string?> ReadUnsavedLookAsync(ICharacter character, bool isLocalPlayer, string parentFolder);
+
     /// <summary> Waits until no snapshot is being saved and prevents it until disposed. Not for the main thread. </summary>
     IDisposable BlockChanges();
 

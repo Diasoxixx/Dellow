@@ -116,6 +116,20 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
             _mainWindow.ShowViewerPage();
     }
 
+    private static string? GetUnsavedProblem(Snapshot snapshot)
+        => UnsavedLookFiles.Contains(snapshot.FullName) ? "This look is not in your album. Save it under \"People nearby\" first." : null;
+
+    /// <summary> The person that is shown is not the look that is chosen in the album. </summary>
+    private void DrawUnsavedNote(Snapshot snapshot)
+    {
+        if (!UnsavedLookFiles.Contains(snapshot.FullName))
+            return;
+
+        ImGui.TextWrapped($"Showing {snapshot.Name}, who is not saved to your album.");
+        if (AlbumUi.Button("Back to the album look", FontAwesomeIcon.ArrowLeft))
+            _opened = null;
+    }
+
     private Snapshot? GetSnapshot()
     {
         if (_labCharacter != null)
@@ -200,7 +214,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         DrawClippingButton();
         ImGui.SameLine();
         ImGui.AlignTextToFramePadding();
-        Im.Text(snapshot.Name);
+        Im.Text(UnsavedLookFiles.Contains(snapshot.FullName) ? $"{snapshot.Name} (not saved)" : snapshot.Name);
         if (_looks.Count > 1)
             DrawLookCombo(snapshot);
 
