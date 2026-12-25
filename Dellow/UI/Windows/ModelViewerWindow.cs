@@ -89,10 +89,12 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
 
     public void Dispose()
     {
-        Reset();
-        _gameView?.Dispose();
+        // Nothing is queued anymore.
         if (_photo is { } photo)
             SnapshotPreviewService.Discard(photo.Picture);
+        _photo = null;
+        Reset();
+        _gameView?.Dispose();
         DiscardLabPhoto();
         DeleteLabSpawnFolder();
     }
@@ -885,6 +887,8 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         ForgetBackground();
         ForgetGameView();
         ForgetStamps();
+        // Its window is closed now, too.
+        DiscardPhoto();
         _isLoading = false;
         _renderer?.Dispose();
         _renderer = null;
