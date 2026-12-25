@@ -14,6 +14,7 @@ using Dellow.Features.Pcp;
 using Dellow.Features.Pmp;
 using Dellow.Features.Pmp.ChangedItems;
 using Dellow.Services;
+using Dellow.Services.Bodies;
 using Dellow.Services.RaceConversion;
 using Dellow.Services.SnapshotManager;
 using Dellow.UI.Windows;
@@ -70,6 +71,8 @@ public sealed partial class Dellow : IDalamudPlugin
         McdfManager = new McdfManager(Configuration, SnapshotFileService, () => QueueAction(InvokeSnapshotsUpdated));
         PcpManager = new PcpManager(Configuration, SnapshotFileService, () => QueueAction(InvokeSnapshotsUpdated));
         SnapshotChangedItemService = new SnapshotChangedItemService(Log);
+        LookBodies = new LookBodies(this, SnapshotChangedItemService);
+        SnapshotsUpdated += LookBodies.Update;
         PmpManager = new PmpExportManager(Configuration, SnapshotChangedItemService, IpcManager.PenumbraGetModDirectory);
         SnapshotFS = new Luna.BaseFileSystem("DellowSnapshots", Log, false);
 
@@ -166,6 +169,7 @@ public sealed partial class Dellow : IDalamudPlugin
     public string Version =>
         Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "Unknown";
 
+    internal LookBodies LookBodies { get; }
     internal ConfigWindow ConfigWindow { get; }
     internal MainWindow MainWindow { get; }
     internal SceneWindow SceneWindow { get; }

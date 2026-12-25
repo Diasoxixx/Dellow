@@ -71,6 +71,7 @@ public partial class MainWindow
                 "The two characters have a different race or gender. This reshapes the modded gear and accessories, so that they fit and show on the character. Small gaps or clipping are possible.");
         }
 
+        DrawMixBodyMatch(outfit, character, width);
         DrawResultOptions();
 
         ImGui.Spacing();

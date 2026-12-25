@@ -12,6 +12,7 @@ public partial class MainWindow
         Overview,
         Mods,
         Card,
+        Body,
         Versions
     }
 
@@ -145,6 +146,10 @@ public partial class MainWindow
                 DrawLookPageHeader("Look card");
                 DrawLookCard(snapshot);
                 break;
+            case LookPage.Body:
+                DrawLookPageHeader("Body match");
+                DrawBodyPage(snapshot);
+                break;
             case LookPage.Versions:
                 DrawLookPageHeader("Saved versions");
                 DrawHistoryTabs();
@@ -205,22 +210,34 @@ public partial class MainWindow
                 half, disabled: partProblem != null))
             LoadLookOntoSelectedActor(newest, SnapshotLoadComponents.All, SnapshotLookPart.Character);
 
-        var quarter = new Vector2((area.X - spacing.X * 3f) / 4f, height);
-        if (AlbumUi.Button("See in 3D", FontAwesomeIcon.Cube, "Look at it from all sides without wearing it.", quarter))
-            _page = AlbumPage.Viewer;
-        ImGui.SameLine();
-        if (AlbumUi.Button("Mods used", FontAwesomeIcon.PuzzlePiece, "See which of your installed mods this look uses.", quarter))
-            _lookPage = LookPage.Mods;
-        ImGui.SameLine();
-        if (AlbumUi.Button("Card", FontAwesomeIcon.IdCard, "Make a picture with the photo, gear, dyes, mods and creators, to post or send.",
-                quarter))
-            _lookPage = LookPage.Card;
-        ImGui.SameLine();
-        if (AlbumUi.Button("Versions", FontAwesomeIcon.History, "Wear, rename or delete older versions of this look.", quarter))
-            _lookPage = LookPage.Versions;
-
+        DrawLookPageButtons(area.X, height);
         if (inGpose)
             DrawSpawnButton(snapshot, new Vector2(area.X, height));
+    }
+
+    private void DrawLookPageButtons(float width, float height)
+    {
+        var buttons = new (string Text, FontAwesomeIcon Icon, string Tooltip, Action Open)[]
+        {
+            ("3D", FontAwesomeIcon.Cube, "Look at it from all sides without wearing it.", () => _page = AlbumPage.Viewer),
+            ("Mods", FontAwesomeIcon.PuzzlePiece, "See which of your installed mods this look uses.", () => _lookPage = LookPage.Mods),
+            ("Body", FontAwesomeIcon.Child, "See which body mod the gear is made for, and whether it fits your body.", OpenBodyPage),
+            ("Card", FontAwesomeIcon.IdCard, "Make a picture with the photo, gear, dyes, mods and creators, to post or send.",
+                () => _lookPage = LookPage.Card),
+            ("Versions", FontAwesomeIcon.History, "Wear, rename or delete older versions of this look.", () => _lookPage = LookPage.Versions)
+        };
+        // Each one gets the same room around its text, since the texts are not equally long.
+        var space = width - ImGui.GetStyle().ItemSpacing.X * (buttons.Length - 1);
+        var showsIcons = buttons.Sum(button => AlbumUi.GetButtonWidth(button.Text, button.Icon)) <= space;
+        var widths = Array.ConvertAll(buttons, button => AlbumUi.GetButtonWidth(button.Text, showsIcons ? button.Icon : null));
+        var extra = (space - widths.Sum()) / buttons.Length;
+        foreach (var (index, (text, icon, tooltip, open)) in buttons.Index())
+        {
+            if (index > 0)
+                ImGui.SameLine();
+            if (AlbumUi.Button(text, showsIcons ? icon : null, tooltip, new Vector2(widths[index] + extra, height)))
+                open();
+        }
     }
 
     private void DrawLookPicture(Snapshot snapshot, Vector2 size)

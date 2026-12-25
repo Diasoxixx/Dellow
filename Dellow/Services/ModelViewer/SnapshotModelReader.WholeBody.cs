@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using System.Text;
 using Dellow.Features.Pmp;
+using Dellow.Services.Bodies;
 using Dellow.Services.RaceConversion;
 using Penumbra.GameData.Data;
 using Penumbra.GameData.Enums;
@@ -19,6 +20,8 @@ public sealed partial class SnapshotModelReader
     private const float LargestCertainDistance = 0.015f;
     // With this much of the skin of another part in it, a piece of gear is worn instead of that part, such as a dress.
     private const float SmallestCover = 0.3f;
+    // The body of the game is used unless another one is at least this much closer to the skin in the gear.
+    private const float SmallestImprovement = 0.001f;
     // Bodies with many versions rarely have more than this many for one race.
     private const int MaximumBodies = 32;
 
@@ -43,6 +46,9 @@ public sealed partial class SnapshotModelReader
         public float? Difference { get; init; }
 
         public string Description { get; init; } = string.Empty;
+
+        /// <summary> The names of the body mods that it can be. </summary>
+        public IReadOnlyList<string> Names { get; init; } = [];
     }
 
     /// <summary> The bodies that are visible with some parts hidden. </summary>
@@ -95,7 +101,7 @@ public sealed partial class SnapshotModelReader
     private static string? FindSkinMaterialName(MdlFile model)
         => GetMeshIndices(model).Where(index => model.Meshes[index].MaterialIndex < model.Materials.Length)
             .GroupBy(index => model.Materials[model.Meshes[index].MaterialIndex])
-            .Where(group => SkinMaterialNameRegex().IsMatch(GamePathUtil.Normalize(group.Key)))
+            .Where(group => SkinMaterialNameRegex().IsMatch(GamePathUtil.Normalize(group.Key)) && !BodyKinds.IsAddition(GetBodyKind(group.Key)))
             .MaxBy(group => group.Sum(index => model.Meshes[index].IndexCount))?.Key;
 
     /// <summary> What kind of body a material is for. Bodies of the same kind have the same texture. </summary>
@@ -174,17 +180,19 @@ public sealed partial class SnapshotModelReader
         var skins = worn.GroupBy(item => GetBodyKind(item.Value.Material))
             .Select(group => (Kind: group.Key, Meshes: group.ToDictionary(item => item.Key, item => ReadShape(item.Value.Model, item.Value.Material))))
             .MaxBy(group => BodyCover.GetArea(group.Meshes.SelectMany(item => item.Value)));
-        // This is the kind of the game, which already has a whole body.
-        if (skins.Kind == "a")
-            return result;
-
         var knownBones = worn.SelectMany(item => item.Value.Model.Bones).ToHashSet(StringComparer.Ordinal);
         var skeletons = new Lazy<List<string>>(ReadSkeletonTexts);
         var fits = skins.Meshes.ToDictionary(item => item.Key, item => new BodyFit(item.Value));
-        var candidates = SkinSlots.ToDictionary(slot => slot, slot => FindCandidates(slot, skins.Kind, HasBone)
+        var recognizer = new BodyRecognizer(KnownBody.Known);
+        var candidates = SkinSlots.ToDictionary(slot => slot, slot => FindCandidates(slot, skins.Kind, HasBone, recognizer)
             .Select(candidate => skins.Meshes.TryGetValue(slot, out var skin) ? Compare(candidate, fits[slot], skin) : candidate)
             .OfType<BodyCandidate>().ToArray());
 
+        // Older body mods use the same texture as the game, which already has a whole body.
+        if (skins.Kind == BodyKinds.Game && !skins.Meshes.Any(item => IsBetterThanGame(item.Key, item.Value)))
+            return result;
+
+        var names = ReadBody(recognizer).Pieces.Values.Where(piece => piece.Kind == skins.Kind).SelectMany(piece => GetNames(piece.Parts)).ToHashSet();
         var chosen = new Dictionary<EquipSlot, BodyCandidate>();
         var moves = new Dictionary<EquipSlot, Vector3[][]>();
         var edges = new List<(Vector3 Position, Vector3 Offset)>();
@@ -198,6 +206,7 @@ public sealed partial class SnapshotModelReader
             var isEnd = slot is EquipSlot.Hands or EquipSlot.Feet;
             if (candidates[slot].OrderBy(candidate => isEnd ? MathF.Round(BodyFit.MeasureGap(candidate.Meshes, edges) * 1000f) : 0f)
                     .ThenBy(candidate => candidate.Difference ?? 0f)
+                    .ThenBy(candidate => !candidate.Names.Any(names.Contains))
                     .ThenBy(candidate => folders.IndexOf(candidate.Stored.Folder) is >= 0 and var index ? index : folders.Count)
                     .FirstOrDefault() is not { } best)
                 continue;
@@ -238,6 +247,18 @@ public sealed partial class SnapshotModelReader
                || knownBones.Contains(bone) || skeletons.Value.Count == 0
                || skeletons.Value.Any(text => text.Contains(bone, StringComparison.Ordinal));
 
+        bool IsBetterThanGame(EquipSlot slot, List<ViewerMesh> skin)
+        {
+            if (candidates[slot].Min(candidate => candidate.Difference) is not { } best)
+                return false;
+
+            var game = TryRead(() => FindBodyWithoutGear(slot) is { IsModded: false } piece && ReadAdjustedModel(piece) is { } model
+                                     && FindSkinMaterialName(model) is { } material
+                ? Compare(new BodyCandidate(null!, model, material, ReadShape(model, material)), fits[slot], skin)
+                : null);
+            return game?.Difference is not { } difference || best + SmallestImprovement < difference;
+        }
+
         // A dress can have the skin of the legs in it, too.
         Vector3?[] FindOffsets(EquipSlot slot, ViewerMesh mesh, Vector3?[]? own)
         {
@@ -267,7 +288,7 @@ public sealed partial class SnapshotModelReader
     }
 
     /// <summary> The bodies of a kind, in the shape of the race. The ones that are made for it come first. </summary>
-    private IEnumerable<BodyCandidate> FindCandidates(EquipSlot slot, string kind, Func<string, bool> hasBone)
+    private IEnumerable<BodyCandidate> FindCandidates(EquipSlot slot, string kind, Func<string, bool> hasBone, BodyRecognizer recognizer)
     {
         var races = _race.Dependencies().Prepend(_race).ToList();
         var isFemale = _race.Split().Item1 == Gender.Female;
@@ -291,9 +312,11 @@ public sealed partial class SnapshotModelReader
                     || !model.Bones.All(hasBone))
                     return null;
 
+                // Bodies are known in the shape of the race that they are made for.
+                IReadOnlyList<string> names = GetNames(recognizer.Find(BodyPoints.Read(ReadShape(model, material)), stored.Race)).ToArray();
                 if (stored.Race != _race)
                     new RacialModelDeformer(_deformers.Value, stored.Race, _race).Apply(model, SnapshotRaceConverter.GetDefaultBone(slot));
-                return new BodyCandidate(stored, model, material, ReadShape(model, material));
+                return new BodyCandidate(stored, model, material, ReadShape(model, material)) { Names = names };
             });
             if (candidate == null)
                 continue;
@@ -302,6 +325,9 @@ public sealed partial class SnapshotModelReader
             yield return candidate;
         }
     }
+
+    private static IEnumerable<string> GetNames(IEnumerable<BodyPart> parts)
+        => parts.Where(part => part.IsKnown).SelectMany(part => part.Shapes).Select(shape => shape.Name).Distinct();
 
     /// <summary> Finds out how well a body fits the skin in the gear, or returns null if it is of another kind. </summary>
     private static BodyCandidate? Compare(BodyCandidate candidate, BodyFit fit, List<ViewerMesh> skin)

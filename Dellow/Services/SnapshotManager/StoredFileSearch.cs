@@ -10,7 +10,8 @@ namespace Dellow.Services.SnapshotManager;
 /// <param name="GamePath"> What it replaces. </param>
 /// <param name="Source"> Where it is from, to tell the user. </param>
 /// <param name="Folder"> The snapshot or mod that has it. Files of the same one fit together. </param>
-internal sealed record StoredFile(string GamePath, string Source, string Folder, string FilePath);
+/// <param name="ModName"> The name of the installed mod, or null if it is from a snapshot. </param>
+internal sealed record StoredFile(string GamePath, string Source, string Folder, string FilePath, string? ModName = null);
 
 /// <summary>
 /// Finds files in all snapshots and installed mods. Reading all of them takes a while, and they rarely change, so what was
@@ -83,7 +84,7 @@ internal sealed class StoredFileSearch(Regex gamePaths, params string[] marks)
         foreach (var container in mod.Containers)
             foreach (var (gamePath, target) in PmpExportPlan.GetPaths(container, "Files"))
                 if (gamePaths.IsMatch(gamePath) && mod.GetFilePath(target) is { } file && File.Exists(file))
-                    yield return new StoredFile(gamePath, $"the mod {mod.Info.Name}", folder, file);
+                    yield return new StoredFile(gamePath, $"the mod {mod.Info.Name}", folder, file, mod.Info.Name);
     }
 
     private bool MayHaveFiles(string text)
