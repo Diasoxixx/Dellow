@@ -117,12 +117,11 @@ public sealed class SavedVersionOptions(PmpExportPlan plan, IReadOnlyDictionary<
         foreach (var (index, (name, files)) in item.Versions.Index())
             options.Add(CreateOption($"Version {index + 2} - {name}", files));
 
-        // No version may show files of another one.
-        foreach (var path in item.Versions.SelectMany(version => version.Files.Keys).Concat(current.Keys))
-        {
+        // No version may show files of another one. What only another version uses can be in the look for something else,
+        // such as the skin, so that stays without any option.
+        foreach (var path in current.Keys)
             plan.Files.Remove(path);
-            plan.ClaimedPaths.Add(path);
-        }
+        plan.ClaimedPaths.UnionWith(current.Keys.Concat(item.Versions.SelectMany(version => version.Files.Keys)));
 
         plan.Groups.Add(new JObject
         {
