@@ -71,7 +71,7 @@ public class ActiveSnapshotManager : IActiveSnapshotManager
                 continue;
             _activeSnapshots.Remove(snapshot);
             if (redrawIndex.HasValue)
-                indicesToRedraw.Add(redrawIndex.Value);
+                AddRedraw(indicesToRedraw, snapshot, redrawIndex.Value, localPlayer);
         }
 
         foreach (var index in indicesToRedraw)
@@ -296,8 +296,9 @@ public class ActiveSnapshotManager : IActiveSnapshotManager
                 continue;
             }
             revertedCount++;
+            // When GPose closes, only looks are taken back that the real character never had.
             if (redrawIndex.HasValue)
-                indicesToRedraw.Add(redrawIndex.Value);
+                AddRedraw(indicesToRedraw, snapshot, redrawIndex.Value, respectConfig ? null : localPlayer);
         }
 
         _activeSnapshots.Clear();
@@ -356,6 +357,17 @@ public class ActiveSnapshotManager : IActiveSnapshotManager
             _ipcManager.RevertMissingGlamourerState(snapshot.CharacterName);
 
         return true;
+    }
+
+    /// <summary>
+    /// The own character in GPose is a copy. A look that was put on before stays on the real one until that is redrawn as
+    /// well, which Penumbra does as soon as GPose is over.
+    /// </summary>
+    private static void AddRedraw(HashSet<int> indices, ActiveSnapshot snapshot, int index, IGameObject? localPlayer)
+    {
+        indices.Add(index);
+        if (snapshot.IsOnLocalPlayer && index == ObjectIndex.GPosePlayer.Index && localPlayer != null)
+            indices.Add(localPlayer.ObjectIndex);
     }
 
     private static IGameObject? ResolveSnapshotTarget(ActiveSnapshot snapshot, IGameObject? localPlayer,
