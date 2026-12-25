@@ -952,7 +952,7 @@ public sealed partial class SnapshotModelReader
             var material = new MtrlFile(_files.Read(path) ?? throw new FileNotFoundException("The material is missing."));
             var result = CreateMaterial(material, path, source, source.GetRows(material, index));
             if (result != null)
-                result = result with { Description = Describe(path, material, result) };
+                result = result with { Path = path, Description = Describe(path, material, result) };
             _materials[key] = (result, [.. _problems]);
             return result;
         }

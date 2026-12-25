@@ -8,15 +8,23 @@ namespace Dellow.Services.LookTools;
 
 /// <param name="FitsHair"> Whether hair is pressed down below the hat. </param>
 /// <param name="HeelHeight"> How far to lift the character, in meters, or null to leave it as it is. </param>
-public sealed record LookAdjustments(bool FitsHair, float? HeelHeight)
+/// <param name="Stamps"> The pictures on the skin, from the lowest to the highest one. </param>
+public sealed record LookAdjustments(bool FitsHair, float? HeelHeight, IReadOnlyList<SkinStamp> Stamps)
 {
-    public static readonly LookAdjustments None = new(false, null);
+    public static readonly LookAdjustments None = new(false, null, []);
+
+    public bool Equals(LookAdjustments? other)
+        => other != null && FitsHair == other.FitsHair && HeelHeight == other.HeelHeight && Stamps.SequenceEqual(other.Stamps);
+
+    public override int GetHashCode()
+        => HashCode.Combine(FitsHair, HeelHeight, Stamps.Count);
 }
 
 /// <param name="Look"> The changed look. </param>
 /// <param name="HairNote"> What happened to the hair, or null if nothing was asked for. </param>
 /// <param name="HeelNote"> Why the height could not be set, or null. </param>
-public sealed record AdjustedLook(OutfitLabLook Look, string? HairNote, string? HeelNote);
+/// <param name="StampNote"> Why pictures are not on the skin, or null. </param>
+public sealed record AdjustedLook(OutfitLabLook Look, string? HairNote, string? HeelNote, string? StampNote = null);
 
 /// <summary> Changes the models of a look in ways that do not need anything from another one. </summary>
 public static class LookAdjuster
@@ -38,7 +46,21 @@ public static class LookAdjuster
             (look, heelNote) = SetHeels(look, height, await open(look.Look).ConfigureAwait(false));
         if (adjustments.FitsHair)
             (look, hairNote) = await FitHairAsync(look, open).ConfigureAwait(false);
-        return new AdjustedLook(look, hairNote, heelNote);
+        string? stampNote = null;
+        if (adjustments.Stamps.Count > 0)
+            (look, stampNote) = Stamp(look, adjustments.Stamps, await open(look.Look).ConfigureAwait(false));
+        return new AdjustedLook(look, hairNote, heelNote, stampNote);
+    }
+
+    private static (OutfitLabLook, string?) Stamp(OutfitLabLook look, IReadOnlyList<SkinStamp> stamps, SnapshotModelReader reader)
+    {
+        var parts = reader.Parts.Where(part => part != ViewerPart.Weapons).ToHashSet();
+        var dressed = reader.ReadCharacter(parts);
+        parts.ExceptWith([ViewerPart.Body, ViewerPart.Hands, ViewerPart.Legs, ViewerPart.Feet]);
+        var undressed = reader.ReadCharacter(parts);
+        var newFiles = look.NewFiles.Clone();
+        var (changed, note) = SkinStamper.Apply(reader, [dressed, undressed], stamps, newFiles);
+        return (new OutfitLabLook(changed, newFiles, look.Problems), note);
     }
 
     private static (OutfitLabLook, string?) SetHeels(OutfitLabLook look, float height, SnapshotModelReader reader)

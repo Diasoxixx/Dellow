@@ -52,6 +52,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     private readonly HashSet<ViewerPart> _hiddenParts = [ViewerPart.Weapons];
     private bool _partsChanged;
     private bool _isUpdatingParts;
+    private ViewerModel? _shownModel;
 
     // The model itself is only on the graphics card.
     private ViewerBounds? _bounds;
@@ -184,6 +185,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         {
             _chosenLook = null;
             _looks = [];
+            ForgetStamps();
             _adjustments = LookAdjustments.None;
             OpenSnapshot(snapshot.FullName);
         }
@@ -469,6 +471,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
             // The next look is loading.
             _gameView?.Hold();
             _showsGamePicture = false;
+            _gamePictureHeldSince = null;
             return;
         }
 
@@ -482,12 +485,20 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         // The photo buttons are on top of it.
         ImGui.SetItemAllowOverlap();
         PickFocus(topLeft, area);
+        HandleStamp(topLeft, area);
+        var isHovered = ImGui.IsItemHovered();
         HandleMouse(bounds, area);
         LimitToGround(area);
 
         var size = (GetPictureSize(area.X), GetPictureSize(area.Y));
         var showedGame = _showsGamePicture;
         _showsGamePicture = UpdateGameView(area, size);
+        if (HoldsGamePicture(showedGame))
+        {
+            ImGui.GetWindowDrawList().AddImage(new ImTextureID(_shownPicture), topLeft, topLeft + area);
+            return;
+        }
+
         if (_renderer.ShowsModel == _showsGamePicture)
         {
             _renderer.ShowsModel = !_showsGamePicture;
@@ -520,6 +531,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         _photoSettingsChanged = false;
 
         ImGui.GetWindowDrawList().AddImage(new ImTextureID(_shownPicture), topLeft, topLeft + area);
+        DrawStampGhost(topLeft, area, isHovered);
         DrawPhotoButton(corner, whole);
         DrawPhotoTools(corner, whole);
     }
@@ -719,6 +731,12 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         var shown = reader.Parts.Where(part => !_hiddenParts.Contains(part)).ToHashSet();
         Read(reader, version, () => reader.ReadCharacter(shown), model =>
         {
+            if (_isAnimatorOld && _animator != null && _reader == reader)
+            {
+                ReplaceAnimator(reader, () => ShowModel(model, keepsView));
+                return;
+            }
+
             ShowModel(model, keepsView);
             // Only now, so that the character does not have to wait for its animations.
             OpenAnimator(reader);
@@ -764,6 +782,8 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
                 : StandsStill || _weaponPlace == WeaponPlace.Beside ? model.Bounds : model.Character ?? model.Bounds;
             _face = _posedFace = model.Face;
             _bones = model.Bones;
+            _shownModel = model;
+            _picker = null;
             _weapons = model.Weapons;
             _needsPose = true;
             if (keepsView)
@@ -812,6 +832,8 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         _bounds = null;
         _face = _posedFace = null;
         _bones = [];
+        _shownModel = null;
+        _picker = null;
         _weapons = [];
         _problems = [];
         _missingMaterials = [];
@@ -840,6 +862,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         ForgetModel();
         ForgetBackground();
         ForgetGameView();
+        ForgetStamps();
         _isLoading = false;
         _renderer?.Dispose();
         _renderer = null;

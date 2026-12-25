@@ -3,7 +3,7 @@
   <!-- Plugin manifest -->
   <PropertyGroup>
     <Name>Dellow</Name>
-    <Version>0.46.0.0</Version>
+    <Version>0.47.0.0</Version>
     <Author>Diasoxixx, Eqbot, Vivi, astrodoobs, BeSlightly</Author>
     <RepoUrl>https://github.com/Diasoxixx/Dellow</RepoUrl>
     <IconUrl>https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png</IconUrl>
@@ -40,6 +40,7 @@
 
   <!-- NuGet -->
   <ItemGroup>
+    <PackageReference Include="BCnEncoder.Net" Version="2.2.1" />
     <PackageReference Include="ECommons" Version="3.2.1.15" />
     <PackageReference Include="lz4net" Version="1.0.15.93" />
   </ItemGroup>

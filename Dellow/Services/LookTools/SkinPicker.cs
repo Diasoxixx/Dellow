@@ -1,0 +1,190 @@
+using System.Threading;
+using Dellow.Services.ModelViewer;
+
+namespace Dellow.Services.LookTools;
+
+/// <summary> A point on the surface of a character. </summary>
+/// <param name="Mesh"> The number of the mesh in the model. </param>
+/// <param name="Triangle"> The number of its first index. </param>
+/// <param name="Weights"> How close it is to each corner. All of them together are one. </param>
+public readonly record struct SkinPoint(int Mesh, int Triangle, Vector3 Weights);
+
+/// <summary> Finds places on the skin of a character that is in a pose. Not for several threads at the same time. </summary>
+public sealed class SkinPicker(ViewerModel model)
+{
+    // Thin clothes and the skin below them are nearly at the same place.
+    private const float SmallestGap = 0.002f;
+
+    private readonly bool[] _isSkin = model.Meshes.Select(SkinStamper.IsSkin).ToArray();
+    // Hair and lashes lie over skin, and most of them are holes.
+    private readonly bool[] _isCover = model.Meshes.Select(mesh => !SkinStamper.IsSkin(mesh) && mesh.Material is
+    {
+        IsTransparent: false, Surface: ViewerSurface.Gear or ViewerSurface.Stockings
+    }).ToArray();
+    private readonly Vector3[]?[] _posed = new Vector3[]?[model.Meshes.Count];
+    private Matrix4x4[] _bones = [];
+
+    public ViewerModel Model
+        => model;
+
+    /// <param name="bones"> What the renderer gets. </param>
+    public void SetPose(Matrix4x4[] bones)
+    {
+        _bones = bones;
+        Array.Clear(_posed);
+    }
+
+    /// <summary> Finds the skin that is seen in a direction. </summary>
+    /// <param name="isCovered"> Whether there is something else in front of it. </param>
+    public SkinPoint? Find(Vector3 origin, Vector3 direction, out bool isCovered)
+    {
+        direction = Vector3.Normalize(direction);
+        var (skin, skinDistance, coverDistance) = (default(SkinPoint?), float.MaxValue, float.MaxValue);
+        for (var i = 0; i < model.Meshes.Count; ++i)
+        {
+            if (!_isSkin[i] && !_isCover[i])
+                continue;
+
+            var limit = _isSkin[i] ? skinDistance : coverDistance;
+            if (Find(i, origin, direction, limit, _isSkin[i]) is not { } hit)
+                continue;
+
+            if (_isSkin[i])
+                (skin, skinDistance) = (hit.Point, hit.Distance);
+            else
+                coverDistance = hit.Distance;
+        }
+
+        isCovered = coverDistance < skinDistance - SmallestGap;
+        return isCovered ? null : skin;
+    }
+
+    private (SkinPoint Point, float Distance)? Find(int number, Vector3 origin, Vector3 direction, float limit, bool onlyFront)
+    {
+        var mesh = model.Meshes[number];
+        var points = GetPosed(number);
+        var gate = new Lock();
+        (SkinPoint Point, float Distance)? closest = null;
+        Parallel.For(0, (mesh.Indices.Length / 3 + PartSize - 1) / PartSize, part =>
+        {
+            (SkinPoint Point, float Distance)? best = null;
+            var end = Math.Min((part + 1) * PartSize * 3, mesh.Indices.Length - 2);
+            for (var i = part * PartSize * 3; i < end; i += 3)
+            {
+                var (a, b, c) = (points[mesh.Indices[i]], points[mesh.Indices[i + 1]], points[mesh.Indices[i + 2]]);
+                var (first, second) = (b - a, c - a);
+                var across = Vector3.Cross(direction, second);
+                var determinant = Vector3.Dot(first, across);
+                // Counterclockwise from the front.
+                if (onlyFront ? determinant < 1e-12f : MathF.Abs(determinant) < 1e-12f)
+                    continue;
+
+                var toOrigin = origin - a;
+                var weightB = Vector3.Dot(toOrigin, across) / determinant;
+                if (weightB is < 0f or > 1f)
+                    continue;
+
+                var other = Vector3.Cross(toOrigin, first);
+                var weightC = Vector3.Dot(direction, other) / determinant;
+                if (weightC < 0f || weightB + weightC > 1f)
+                    continue;
+
+                var distance = Vector3.Dot(second, other) / determinant;
+                if (distance > 0f && distance < (best?.Distance ?? limit))
+                    best = (new SkinPoint(number, i, new Vector3(1f - weightB - weightC, weightB, weightC)), distance);
+            }
+
+            if (best is not { } found)
+                return;
+
+            lock (gate)
+                if (closest == null || found.Distance < closest.Value.Distance)
+                    closest = found;
+        });
+        return closest;
+    }
+
+    private const int PartSize = 2048;
+
+    /// <summary> Finds a place that was picked on another version of the same character. </summary>
+    /// <param name="position"> The place before any pose. </param>
+    public SkinPoint? FindClosest(Vector3 position, Vector3 normal)
+    {
+        SkinPoint? closest = null;
+        var smallest = float.MaxValue;
+        for (var number = 0; number < model.Meshes.Count; ++number)
+        {
+            if (!_isSkin[number])
+                continue;
+
+            var mesh = model.Meshes[number];
+            for (var i = 0; i + 2 < mesh.Indices.Length; i += 3)
+            {
+                var (a, b, c) = (mesh.Vertices[mesh.Indices[i]], mesh.Vertices[mesh.Indices[i + 1]], mesh.Vertices[mesh.Indices[i + 2]]);
+                var distance = Vector3.DistanceSquared((a.Position + b.Position + c.Position) / 3f, position);
+                if (distance >= smallest || Vector3.Dot(a.Normal + b.Normal + c.Normal, normal) <= 0f)
+                    continue;
+
+                (smallest, closest) = (distance, new SkinPoint(number, i, new Vector3(1f / 3f)));
+            }
+        }
+
+        return closest;
+    }
+
+    /// <summary> The place before any pose. </summary>
+    public (Vector3 Position, Vector3 Normal) GetPlace(SkinPoint point)
+    {
+        var (a, b, c) = GetCorners(point);
+        var normal = a.Normal * point.Weights.X + b.Normal * point.Weights.Y + c.Normal * point.Weights.Z;
+        return (a.Position * point.Weights.X + b.Position * point.Weights.Y + c.Position * point.Weights.Z,
+            normal.LengthSquared() > 1e-12f ? Vector3.Normalize(normal) : Vector3.UnitZ);
+    }
+
+    /// <summary> How the pose moves what is at this place. </summary>
+    public Matrix4x4 GetMovement(SkinPoint point)
+    {
+        var (a, b, c) = GetCorners(point);
+        return GetMovement(a.Weights) * point.Weights.X + GetMovement(b.Weights) * point.Weights.Y + GetMovement(c.Weights) * point.Weights.Z;
+    }
+
+    private (ViewerVertex A, ViewerVertex B, ViewerVertex C) GetCorners(SkinPoint point)
+    {
+        var mesh = model.Meshes[point.Mesh];
+        return (mesh.Vertices[mesh.Indices[point.Triangle]], mesh.Vertices[mesh.Indices[point.Triangle + 1]],
+            mesh.Vertices[mesh.Indices[point.Triangle + 2]]);
+    }
+
+    private Vector3[] GetPosed(int number)
+    {
+        if (_posed[number] is { } known)
+            return known;
+
+        var vertices = model.Meshes[number].Vertices;
+        var result = new Vector3[vertices.Length];
+        Parallel.For(0, (vertices.Length + PartSize - 1) / PartSize, part =>
+        {
+            for (var i = part * PartSize; i < Math.Min((part + 1) * PartSize, vertices.Length); ++i)
+                result[i] = Vector3.Transform(vertices[i].Position, GetMovement(vertices[i].Weights));
+        });
+        return _posed[number] = result;
+    }
+
+    /// <summary> The same as in the vertex shader. </summary>
+    private Matrix4x4 GetMovement(in ViewerBoneWeights weights)
+    {
+        var result = new Matrix4x4();
+        var total = 0f;
+        for (var i = 0; i < ViewerBoneWeights.Count; ++i)
+        {
+            if (weights.Amounts[i] == 0)
+                continue;
+
+            var amount = weights.Amounts[i] / (float)byte.MaxValue;
+            total += amount;
+            result += (weights.Bones[i] < _bones.Length ? _bones[weights.Bones[i]] : Matrix4x4.Identity) * amount;
+        }
+
+        return total > 0f ? result : Matrix4x4.Identity;
+    }
+}

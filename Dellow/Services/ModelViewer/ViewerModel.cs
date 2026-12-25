@@ -204,6 +204,9 @@ public sealed record ViewerMaterial(ViewerSurface Surface, bool IsTransparent, b
 {
     public const float DefaultAlphaThreshold = 0.5f;
 
+    /// <summary> Where the game looks for it, or empty if it was not found. </summary>
+    public string Path { get; init; } = string.Empty;
+
     /// <summary> Where it is from, for the report. </summary>
     public string Description { get; init; } = "not read";
 
