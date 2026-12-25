@@ -94,6 +94,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
             SnapshotPreviewService.Discard(photo.Picture);
         _photo = null;
         DiscardPausedPhoto();
+        DiscardPhotoForDialog();
         Reset();
         _gameView?.Dispose();
         DiscardLabPhoto();

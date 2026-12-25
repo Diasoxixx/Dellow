@@ -22,6 +22,8 @@ public sealed partial class ModelViewerWindow
     private bool _wantsPhoto;
     // Becomes the photo of the outfit in the lab once that is saved.
     private Task<IDalamudTextureWrap>? _labPhoto;
+    // Waits for the file dialog of "Save as...".
+    private NewPhoto? _photoForDialog;
 
     /// <summary> On top of the picture, so that it is at the same place in every page. </summary>
     private void DrawPhotoButton(Vector2 topLeft, Vector2 area)
@@ -151,8 +153,15 @@ public sealed partial class ModelViewerWindow
     private void SavePhotoToFile(NewPhoto photo)
     {
         _photo = null;
+        // There is only one file dialog at a time. One that was replaced never answers, so its photo is let go here.
+        DiscardPhotoForDialog();
+        _photoForDialog = photo;
         _dellow.FileDialogManager.SaveFileDialog("Save photo", ".png", $"{photo.Name}.png", ".png", (isChosen, path) =>
         {
+            if (_photoForDialog != photo)
+                return;
+
+            _photoForDialog = null;
             if (!isChosen || string.IsNullOrEmpty(path))
             {
                 SnapshotPreviewService.Discard(photo.Picture);
@@ -201,6 +210,13 @@ public sealed partial class ModelViewerWindow
 
         _photo = null;
         _dellow.QueueAction(() => SnapshotPreviewService.Discard(photo.Picture));
+    }
+
+    private void DiscardPhotoForDialog()
+    {
+        if (_photoForDialog is { } photo)
+            SnapshotPreviewService.Discard(photo.Picture);
+        _photoForDialog = null;
     }
 
     private void DiscardLabPhoto()
