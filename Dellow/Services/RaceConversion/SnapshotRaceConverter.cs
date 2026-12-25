@@ -82,6 +82,7 @@ public sealed partial class SnapshotRaceConverter
     private readonly PbdFile _deformers;
     private readonly RacialModelDeformer _deformer;
 
+    private readonly Look? _wearer;
     private readonly JObject _design;
     private Dictionary<string, string> _files;
     private Dictionary<string, string> _swaps;
@@ -102,6 +103,7 @@ public sealed partial class SnapshotRaceConverter
         _game = game;
         _newFiles = newFiles;
         _source = source;
+        _wearer = wearer;
         _sourceFiles = _originalFiles = new LookFiles(game, source);
         _from = GetGenderRace(source.Design);
         _to = GetGenderRace(clan, female);
@@ -204,6 +206,8 @@ public sealed partial class SnapshotRaceConverter
             converter.PickHairstyle(clan, female);
         if (options.Parts.HasFlag(RaceConversionParts.Tail))
             converter.ConvertTail(clan, female, wearer != null, options.TailSlot);
+        if (wearer != null && (options.Parts & (RaceConversionParts.Hair | RaceConversionParts.Tail)) != 0)
+            converter.RemoveDoubleEars(source, wearer, options.Parts);
 
         var result = converter.CreateResult(wearer);
         if (ExtraBones.Keep(game, skeletons, source, wearer, result, newFiles) is { } problem)
@@ -603,34 +607,24 @@ public sealed partial class SnapshotRaceConverter
         if (skeleton != EstEntry.Zero)
             CopySkeleton(EstType.Hair, race, skeleton);
         AddRaceConditions(slot => slot is HumanSlot.Hair, original => original == sourceId ? id : original);
-        KeepHairParts(model, race, sourceId, id);
+        KeepParts(model, HumanSlot.Hair, race, sourceId, id);
     }
 
     /// <summary>
-    /// Mods use the same names for the parts of different hairstyles, and settings can be for all slots at once. So what is
-    /// left of the wearer, or meant for the replaced hairstyle, must not show or hide other parts than in the original.
+    /// Mods use the same names for the parts of different hairstyles and tails, and settings can be for all slots at once. So
+    /// what is left of the wearer, or meant for the replaced one, must not show or hide other parts than in the original.
     /// </summary>
-    private void KeepHairParts(MdlFile model, GenderRace race, PrimaryId sourceId, PrimaryId id)
+    private void KeepParts(MdlFile model, HumanSlot slot, GenderRace race, PrimaryId sourceId, PrimaryId id)
     {
         foreach (var name in model.Attributes)
         {
             if (!ShapeAttributeString.TryRead(name, out var attribute) || !attribute.ValidateCustomAttributeString())
                 continue;
 
-            var isShown = IsShown(_source.Manipulations, sourceId, race);
-            var identifier = new AtrIdentifier(HumanSlot.Hair, id, attribute, _to);
-            if (isShown != IsShown(_manipulations, id, _to) && !_manipulations.TryAdd(identifier, new AtrEntry(isShown)))
+            var isShown = IsShown(_source.Manipulations, attribute, slot, sourceId, race);
+            var identifier = new AtrIdentifier(slot, id, attribute, _to);
+            if (isShown != IsShown(_manipulations, attribute, slot, id, _to) && !_manipulations.TryAdd(identifier, new AtrEntry(isShown)))
                 _manipulations.Update(identifier, new AtrEntry(isShown));
-            continue;
-
-            bool IsShown(MetaDictionary manipulations, PrimaryId hair, GenderRace hairRace)
-            {
-                var entries = new ShapeAttributeHashSet();
-                foreach (var (item, entry) in manipulations.Atr)
-                    if (item.Attribute == attribute)
-                        entries.TrySet(item.Slot, item.Id, item.GenderRaceCondition, entry.Value, out _);
-                return entries.CheckEntry(HumanSlot.Hair, hair, hairRace) ?? true;
-            }
         }
 
         foreach (var name in model.Shapes.Select(shape => shape.ShapeName))
@@ -639,20 +633,30 @@ public sealed partial class SnapshotRaceConverter
                 continue;
 
             var isOn = IsOn(_source.Manipulations, sourceId, race);
-            var identifier = new ShpIdentifier(HumanSlot.Hair, id, shape, ShapeConnectorCondition.None, _to);
+            var identifier = new ShpIdentifier(slot, id, shape, ShapeConnectorCondition.None, _to);
             if (isOn != IsOn(_manipulations, id, _to) && !_manipulations.TryAdd(identifier, new ShpEntry(isOn)))
                 _manipulations.Update(identifier, new ShpEntry(isOn));
             continue;
 
-            bool IsOn(MetaDictionary manipulations, PrimaryId hair, GenderRace hairRace)
+            bool IsOn(MetaDictionary manipulations, PrimaryId part, GenderRace partRace)
             {
                 var entries = new ShapeAttributeHashSet();
                 foreach (var (item, entry) in manipulations.Shp)
                     if (item.Shape == shape && item.ConnectorCondition == ShapeConnectorCondition.None)
                         entries.TrySet(item.Slot, item.Id, item.GenderRaceCondition, entry.Value, out _);
-                return entries.CheckEntry(HumanSlot.Hair, hair, hairRace) ?? false;
+                return entries.CheckEntry(slot, part, partRace) ?? false;
             }
         }
+    }
+
+    private static bool IsShown(MetaDictionary manipulations, ShapeAttributeString attribute, HumanSlot slot, PrimaryId id,
+        GenderRace race)
+    {
+        var entries = new ShapeAttributeHashSet();
+        foreach (var (item, entry) in manipulations.Atr)
+            if (item.Attribute == attribute)
+                entries.TrySet(item.Slot, item.Id, item.GenderRaceCondition, entry.Value, out _);
+        return entries.CheckEntry(slot, id, race) ?? true;
     }
 
     /// <summary> The hairstyles that most races share show how hair has to change to fit the head of each race. </summary>
@@ -751,16 +755,20 @@ public sealed partial class SnapshotRaceConverter
     }
 
     /// <param name="materials"> The new names that are already in use, and the files that they show. </param>
+    /// <param name="look"> The look that has the material, or null for the converted one. </param>
     private string CopyMaterial(string source, string newName, Func<string, IEnumerable<string>> getTargets,
-        Dictionary<string, string> materials)
+        Dictionary<string, string> materials, Look? look = null)
     {
+        // Both looks can have different materials at the same path.
+        var key = look == null ? source : $"{source}|{look.Paths.RootPath}";
+        look ??= _source;
         // Merged models can have materials that only differ in the part that was replaced.
-        for (var i = 2; materials.TryGetValue(newName, out var other) && other != source; ++i)
+        for (var i = 2; materials.TryGetValue(newName, out var other) && other != key; ++i)
             newName = Path.ChangeExtension(newName, null).Split("_dellow")[0] + $"_dellow{i}.mtrl";
-        materials[newName] = source;
+        materials[newName] = key;
         foreach (var target in getTargets(newName))
-            CopyPath(target, source);
-        GetTextures(_source).Keep(source, getTargets(newName).ToArray());
+            CopyPath(target, source, look);
+        GetTextures(look).Keep(source, getTargets(newName).ToArray());
         return newName;
     }
 
@@ -778,7 +786,7 @@ public sealed partial class SnapshotRaceConverter
             return;
         }
 
-        var sourceId = FindSourceTail(sourceClan);
+        var sourceId = FindTail(_source, _from, sourceClan);
         var path = GetTailModelPath(_from, sourceId);
         var customize = (JObject)_design["Customize"]!;
         var shape = slot is { } value && GetTailSlots(_game, clan, female).Contains(value)
@@ -800,32 +808,136 @@ public sealed partial class SnapshotRaceConverter
     {
         var target = GetTailModelPath(_to, id);
         var model = ReadModel(path);
+        MdlFile? ears = null;
         if (hasWearer)
         {
+            // Tails without ears must not take the ones of the wearer away.
+            ears = TailEars.HasEars(model) ? null : ReadWearerEars();
             RemoveFolder(GetFolder(_to, BodySlot.Tail, id));
             if (HasSecondClanMaterials(_to, id))
                 RemoveFolder(GetFolder(_to, BodySlot.Tail, GetSecondClanId(id)));
         }
 
         var materials = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (ears != null)
+        {
+            var wearerId = FindTail(_wearer!, _to, GetClan(_wearer!.Design).Clan);
+            CopyTailMaterials(ears, _wearer, _to, wearerId, id, materials);
+        }
+
+        CopyTailMaterials(model, null, _from, sourceId, id, materials);
+        _deformer.Apply(model, "j_kosi", GetTailMatrices(sourceId, target));
+        _tailAdjustment.Apply(model, TailFitter.FirstBone, TailFitter.IsTailBone);
+        AddModel(target, ears == null ? model : TailEars.Combine(model, ears), path);
+        KeepParts(model, HumanSlot.Ear, _from, sourceId, id);
+    }
+
+    /// <param name="look"> The look that has the model, or null for the converted one. </param>
+    /// <param name="race"> The race of the look. </param>
+    /// <param name="sourceId"> The tail that the look has the model at. </param>
+    /// <param name="materials"> The new names that are already in use, and the files that they show. </param>
+    private void CopyTailMaterials(MdlFile model, Look? look, GenderRace race, PrimaryId sourceId, PrimaryId id,
+        Dictionary<string, string> materials)
+    {
         for (var i = 0; i < model.Materials.Length; ++i)
         {
             var fileName = model.Materials[i];
             if (SnapshotMixer.IsFullPath(fileName))
-                CopyMaterial(fileName, fileName, name => [name], materials);
+                CopyMaterial(fileName, fileName, name => [name], materials, look);
             if (!fileName.StartsWith('/'))
                 continue;
 
-            var source = FindTailMaterial(sourceId, fileName);
+            var source = FindTailMaterial(look ?? _source, race, sourceId, fileName);
             var newName = TailMaterialRegex().Replace(fileName, $"/mt_c{_to.ToRaceCode()}t{id.Id:D4}_");
             model.Materials[i] = CopyMaterial(source, newName, name => HasSecondClanMaterials(_to, id)
                 ? [.. GetTailMaterialPaths(_to, id, name), GetSecondClanMaterialPath(_to, id, name)]
-                : GetTailMaterialPaths(_to, id, name), materials);
+                : GetTailMaterialPaths(_to, id, name), materials, look);
+        }
+    }
+
+    /// <summary> The ears that the wearer has in the model of their own tail, or null if there are none. </summary>
+    private MdlFile? ReadWearerEars()
+    {
+        var clan = GetClan(_wearer!.Design).Clan;
+        if (!HasTail(clan))
+            return null;
+
+        var id = FindTail(_wearer, _to, clan);
+        try
+        {
+            return new LookFiles(_game, _wearer).Read(GetTailModelPath(_to, id)) is { } data
+                ? TailEars.TakeFrom(new MdlFile(data), name => !ShapeAttributeString.TryRead(name, out var attribute)
+                                                               || !attribute.ValidateCustomAttributeString()
+                                                               || IsShown(_wearer.Manipulations, attribute, HumanSlot.Ear, id, _to))
+                : null;
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"Could not read the ears of the wearer: {ex}");
+            _problems.Add("Tail: the ears of the character could not be kept.");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Tails with ears of their own go with hair and faces that have none. If the ones of the wearer do, or a new hairstyle
+    /// does, there would be two pairs.
+    /// </summary>
+    private void RemoveDoubleEars(Look source, Look wearer, RaceConversionParts parts)
+    {
+        try
+        {
+            var result = CreateResult(wearer);
+            if (!HasTailEars(result))
+                return;
+
+            // The look that the ears are from shows what goes with them.
+            var owner = parts.HasFlag(RaceConversionParts.Tail) && HasTailEars(source) ? source : wearer;
+            var hidesEars = owner.Manipulations.GlobalEqp.Any(item => item.Type == GlobalEqpType.HideMiqoteEars);
+            foreach (var slot in new[] { BodySlot.Hair, BodySlot.Face })
+            {
+                var path = FindModel(result, slot);
+                if (path == null || (!hidesEars && FindModel(owner, slot) is { } original && ReadFrom(owner, original) is { } other
+                                                && TailEars.HasEars(other)))
+                    continue;
+                if (ReadFrom(result, path) is { } model && TailEars.RemoveFrom(model))
+                    _files[path] = _newFiles.Add(model.Write(), _files.GetValueOrDefault(path));
+                else
+                    continue;
+
+                _swaps.Remove(path);
+            }
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"Could not compare the ears of the looks: {ex}");
+            _problems.Add("Tail: there may be two pairs of ears.");
         }
 
-        _deformer.Apply(model, "j_kosi", GetTailMatrices(sourceId, target));
-        _tailAdjustment.Apply(model, TailFitter.FirstBone, TailFitter.IsTailBone);
-        AddModel(target, model, path);
+        return;
+
+        bool HasTailEars(Look look)
+        {
+            var clan = GetClan(look.Design).Clan;
+            var race = GetGenderRace(look.Design);
+            return HasTail(clan) && ReadFrom(look, GetTailModelPath(race, FindTail(look, race, clan))) is { } tail && TailEars.HasEars(tail);
+        }
+
+        MdlFile? ReadFrom(Look look, string path)
+            => new LookFiles(_game, look).Read(path) is { } data ? new MdlFile(data) : null;
+
+        string? FindModel(Look look, BodySlot slot)
+        {
+            var race = GetGenderRace(look.Design);
+            var number = ReadCustomize((JObject)look.Design["Customize"]!,
+                slot == BodySlot.Hair ? CustomizeIndex.Hairstyle : CustomizeIndex.Face);
+            var ids = slot == BodySlot.Hair ? [new PrimaryId(number)] : GetTailIds(number);
+            if (slot == BodySlot.Face && (byte)GetClan(look.Design).Clan % 2 == 0)
+                Array.Reverse(ids);
+            var paths = ids.Select(id => GamePaths.Mdl.Customization(race, slot, id, slot.ToCustomizationType())).ToArray();
+            var files = new LookFiles(_game, look);
+            return paths.FirstOrDefault(files.IsModded) ?? paths.FirstOrDefault(files.Exists);
+        }
     }
 
     private IReadOnlyDictionary<string, TransformMatrix>? GetTailMatrices(PrimaryId sourceId, string target)
@@ -841,18 +953,18 @@ public sealed partial class SnapshotRaceConverter
     private static PrimaryId[] GetTailIds(byte shape)
         => [new PrimaryId(shape), new PrimaryId((ushort)(shape + SecondClanOffset))];
 
-    private PrimaryId FindSourceTail(SubRace clan)
+    private PrimaryId FindTail(Look look, GenderRace race, SubRace clan)
     {
-        var ids = GetTailIds(Math.Max((byte)1, ReadCustomize((JObject)_source.Design["Customize"]!, CustomizeIndex.TailShape)));
-        if (clan == SubRace.Xaela && _game.FileExists(GetTailModelPath(_from, ids[1])))
+        var ids = GetTailIds(Math.Max((byte)1, ReadCustomize((JObject)look.Design["Customize"]!, CustomizeIndex.TailShape)));
+        if (clan == SubRace.Xaela && _game.FileExists(GetTailModelPath(race, ids[1])))
             Array.Reverse(ids);
 
         // Tails can share textures, so these say the least about which one is shown.
         foreach (var part in new[] { "model/", "material/", "texture/" })
             foreach (var id in ids)
             {
-                var folder = GetFolder(_from, BodySlot.Tail, id) + part;
-                if (_source.Files.Keys.Concat(_source.Swaps.Keys)
+                var folder = GetFolder(race, BodySlot.Tail, id) + part;
+                if (look.Files.Keys.Concat(look.Swaps.Keys)
                     .Any(path => path.StartsWith(folder, StringComparison.OrdinalIgnoreCase)))
                     return id;
             }
@@ -860,17 +972,18 @@ public sealed partial class SnapshotRaceConverter
         return ids[0];
     }
 
-    private string FindTailMaterial(PrimaryId id, string fileName)
+    private string FindTailMaterial(Look look, GenderRace race, PrimaryId id, string fileName)
     {
-        if (GetClan(_source.Design).Clan == SubRace.Xaela && HasSecondClanMaterials(_from, id))
+        var files = new LookFiles(_game, look);
+        if (GetClan(look.Design).Clan == SubRace.Xaela && HasSecondClanMaterials(race, id))
         {
-            var path = GetSecondClanMaterialPath(_from, id, fileName);
-            if (IsModded(path) || _game.FileExists(path))
+            var path = GetSecondClanMaterialPath(race, id, fileName);
+            if (files.IsModded(path) || _game.FileExists(path))
                 return path;
         }
 
-        var paths = GetTailMaterialPaths(_from, id, fileName).ToArray();
-        return paths.FirstOrDefault(IsModded, paths[0]);
+        var paths = GetTailMaterialPaths(race, id, fileName).ToArray();
+        return paths.FirstOrDefault(files.IsModded, paths[0]);
     }
 
     /// <summary>
@@ -1083,14 +1196,15 @@ public sealed partial class SnapshotRaceConverter
     }
 
     /// <summary> Shows the file that the source uses for one path at another one. </summary>
-    private void CopyPath(string target, string source)
+    private void CopyPath(string target, string source, Look? look = null)
     {
-        if (_source.Files.TryGetValue(source, out var hash))
+        look ??= _source;
+        if (look.Files.TryGetValue(source, out var hash))
         {
             _files[target] = hash;
             _swaps.Remove(target);
         }
-        else if (_source.Swaps.TryGetValue(source, out var swap))
+        else if (look.Swaps.TryGetValue(source, out var swap))
         {
             _swaps[target] = swap;
             _files.Remove(target);
