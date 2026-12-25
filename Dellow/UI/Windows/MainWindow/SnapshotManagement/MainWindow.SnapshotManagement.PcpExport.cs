@@ -155,6 +155,11 @@ public partial class MainWindow
 
         var snapshotName = snapshot.Name;
         var snapshotPath = snapshot.FullName;
+        // Another look can be selected while the dialog is open.
+        var glam = PcpSelectedGlamourerEntry;
+        var cust = PcpSelectedCustomizeEntry;
+        var nameOverride = _pcpPlayerNameOverride;
+        var worldOverride = _pcpSelectedWorldIdOverride;
         _dellow.FileDialogManager.SaveFileDialog(
             "Export PCP",
             ".pcp",
@@ -166,10 +171,6 @@ public partial class MainWindow
                     return;
 
                 Notify.Info($"Starting PCP export for '{snapshotName}'...");
-                var glam = PcpSelectedGlamourerEntry;
-                var cust = PcpSelectedCustomizeEntry;
-                var nameOverride = _pcpPlayerNameOverride;
-                var worldOverride = _pcpSelectedWorldIdOverride;
                 _dellow.ExecuteTrackedTask("Exporting PCP", task =>
                     _pcpManager.ExportPcp(snapshotPath, path, glam, cust, nameOverride, worldOverride,
                         task.Report));
@@ -186,6 +187,9 @@ public partial class MainWindow
 
         var snapshotName = snapshot.Name;
         var snapshotPath = snapshot.FullName;
+        // Another look can be selected while the dialog is open.
+        var glam = PcpSelectedGlamourerEntry;
+        var cust = PcpSelectedCustomizeEntry;
         _dellow.FileDialogManager.SaveFileDialog(
             "Export MCDF",
             ".mcdf",
@@ -197,8 +201,6 @@ public partial class MainWindow
                     return;
 
                 Notify.Info($"Starting MCDF export for '{snapshotName}'...");
-                var glam = PcpSelectedGlamourerEntry;
-                var cust = PcpSelectedCustomizeEntry;
                 _dellow.ExecuteTrackedTask("Exporting MCDF",
                     task => _mcdfManager.ExportMcdf(snapshotPath, path, glam, cust, task.Report));
             },
