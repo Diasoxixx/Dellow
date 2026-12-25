@@ -368,8 +368,8 @@ public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state
             if (!ModConditions.Evaluate(state.Group["Condition"], enabled))
                 continue;
 
-            if (state.Type == "Imc")
-                Count(state, HasSameParts(state, enabled));
+            if (state.Type == "Imc" && HasSameParts(state, enabled) is { } sameParts)
+                Count(state, sameParts && HasSameEntry(state.Group));
             foreach (var container in GetActive(state, enabled))
             {
                 foreach (var (path, matches) in ComparePaths(container))
@@ -431,6 +431,21 @@ public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state
         }
 
         return FindCurrentEntry(state.Group)?.AttributeMask == mask;
+    }
+
+    /// <summary>
+    /// A group also sets the material and effects of the item, unless it only changes parts. Those of the mod can differ from
+    /// the snapshot, for example if another mod changed them.
+    /// </summary>
+    private bool HasSameEntry(JObject group)
+    {
+        if (group["OnlyAttributes"]?.Value<bool>() == true || group["DefaultEntry"] is not JObject defaultEntry
+            || FindCurrentEntry(group) is not { } current || ReadImcIdentifier(group) is not { } identifier)
+            return true;
+
+        var serialized = MetaDictionary.Serialize(identifier, current with { AttributeMask = 0 })["Manipulation"]!["Entry"]!;
+        return new[] { "MaterialId", "DecalId", "VfxId", "MaterialAnimationId", "SoundId" }
+            .All(name => serialized[name]?.Value<int>() == (defaultEntry[name]?.Value<int>() ?? 0));
     }
 
     /// <param name="group"> The group. </param>
