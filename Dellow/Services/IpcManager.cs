@@ -11,6 +11,8 @@ public class IpcManager : IIpcManager, IDisposable
     private readonly GlamourerIpc _glamourer;
     private readonly MareIpc _mare;
     private readonly PenumbraIpc _penumbra;
+    // Looks can still be loading in the background when the plugin is unloaded. Nobody would take back what they put on then.
+    private volatile bool _isDisposed;
 
     public IpcManager()
     {
@@ -80,7 +82,8 @@ public class IpcManager : IIpcManager, IDisposable
     public bool PenumbraSetTempMods(ICharacter character, int? idx, Dictionary<string, string> mods, string manips,
         out Guid collectionId)
     {
-        return _penumbra.SetTemporaryMods(character, idx, mods, manips, out collectionId);
+        collectionId = Guid.Empty;
+        return !_isDisposed && _penumbra.SetTemporaryMods(character, idx, mods, manips, out collectionId);
     }
 
     public bool PenumbraReplaceTempMods(Guid collectionId, Dictionary<string, string> mods, string manips)
@@ -101,7 +104,7 @@ public class IpcManager : IIpcManager, IDisposable
 
     public bool ApplyGlamourerState(string? base64, ICharacter c)
     {
-        return _glamourer.ApplyState(base64, c);
+        return !_isDisposed && _glamourer.ApplyState(base64, c);
     }
 
     public Action? ApplyTemporaryGlamourerState(string base64, ICharacter c)
@@ -137,7 +140,7 @@ public class IpcManager : IIpcManager, IDisposable
 
     public Guid? SetCustomizePlusScale(IntPtr address, string scale)
     {
-        return _customize.SetScale(address, scale);
+        return _isDisposed ? null : _customize.SetScale(address, scale);
     }
 
     public void RevertCustomizePlusScale(Guid profileId)
@@ -166,7 +169,7 @@ public class IpcManager : IIpcManager, IDisposable
 
     public IGameObject? SpawnBrioActor()
     {
-        return _brio.SpawnActor();
+        return _isDisposed ? null : _brio.SpawnActor();
     }
 
     public bool MoveBrioActor(IGameObject actor, Vector3 offset)
@@ -239,6 +242,7 @@ public class IpcManager : IIpcManager, IDisposable
 
     public void Dispose()
     {
+        _isDisposed = true;
         try
         {
             Svc.PluginInterface.ActivePluginsChanged -= OnActivePluginsChanged;
