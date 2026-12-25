@@ -140,10 +140,16 @@ internal sealed unsafe class LookCardRenderer : IDisposable
     private float DrawDetails(float left)
     {
         var y = Margin - 10f;
-        // Long names get smaller letters before they are cut off.
-        Measure(_card.Title, TitleSize, out var titleWidth, true);
-        var titleSize = Math.Clamp(TitleSize * TextWidth / MathF.Max(titleWidth, 1f) * 0.98f, SmallestTitleSize, TitleSize);
-        y += DrawText(_card.Title, titleSize, Text, new Vector2(left, y + (TitleSize - titleSize) / 2f), TextWidth, true) + TitleSize - titleSize;
+        // The title can be left out, and should not leave a hole then.
+        if (_card.Title.Length > 0)
+        {
+            // Long names get smaller letters before they are cut off.
+            Measure(_card.Title, TitleSize, out var titleWidth, true);
+            var titleSize = Math.Clamp(TitleSize * TextWidth / MathF.Max(titleWidth, 1f) * 0.98f, SmallestTitleSize, TitleSize);
+            y += DrawText(_card.Title, titleSize, Text, new Vector2(left, y + (TitleSize - titleSize) / 2f), TextWidth, true) + TitleSize
+                - titleSize;
+        }
+
         if (_card.Subtitle.Length > 0)
             y += DrawText(_card.Subtitle, 25f, MutedText, new Vector2(left, y + 2f), TextWidth) + 2f;
 
