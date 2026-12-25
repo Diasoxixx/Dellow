@@ -44,8 +44,7 @@ public sealed partial class Dellow : IDalamudPlugin
         );
 
         ImportLegacySettings();
-        EzConfig.Migrate<Configuration>();
-        Configuration = EzConfig.Init<Configuration>();
+        Configuration = LoadSettings();
 
         if (string.IsNullOrEmpty(Configuration.WorkingDirectory))
         {
