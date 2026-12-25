@@ -79,6 +79,8 @@ public sealed partial class ModelViewerWindow
 
         problem ??= GetUnsavedProblem(snapshot) ?? (_labError != null ? "This does not work."
             : _labLook == null ? "The look is still loading..."
+            // The height would be missing in the saved look, and the box would be empty again.
+            : _isMeasuringHeels ? "The shoes are being measured..."
             : null);
         if (_labError is { } error)
             ImGui.TextWrapped(error);
