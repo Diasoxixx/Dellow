@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798183900,
-    "Changelog": "Over 100 fixes and improvements all over Dellow: safer saving, backups, imports and exports, fewer crashes with damaged files, faster opening of looks, and many small fixes in the 3D view, Mix, the race converter, the album and the settings.",
+    "Changelog": "Added /dellow selftest, which checks your saved looks inside the game and writes the results to the Dalamud log. It changes nothing.",
     "DownloadCount": 111
   }
 ]
