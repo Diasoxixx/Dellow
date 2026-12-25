@@ -40,8 +40,7 @@ public class McdfManager : IMcdfManager
             }
 
             using var fileStream = File.OpenRead(filePath);
-            using var lz4Stream = new LZ4Stream(fileStream, LZ4StreamMode.Decompress,
-                LZ4StreamFlags.HighCompression);
+            using var lz4Stream = new McdfStream(fileStream);
             using var reader = new BinaryReader(lz4Stream);
 
             var charaFile = McdfHeader.FromBinaryReader(reader);
