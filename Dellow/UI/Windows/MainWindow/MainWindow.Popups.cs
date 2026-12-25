@@ -209,6 +209,7 @@ public partial class MainWindow
     private void MoveToRecycleBin(Snapshot snapshot)
     {
         var snapshotPath = snapshot.FullName;
+        var isFavorite = IsFavorite(snapshot.Name);
         _dellow.ExecuteTrackedTask("Deleting look", _ =>
         {
             try
@@ -217,6 +218,8 @@ public partial class MainWindow
                 // A save that is still running would make the folder again, but only with a part of the files.
                 using (_snapshotFileService.BlockChanges())
                     recycled = SnapshotRecycleBin.MoveToBin(snapshotPath, DateTime.UtcNow);
+                if (isFavorite)
+                    MoveFavoriteToBin(recycled);
                 _dellow.QueueAction(() =>
                 {
                     _activeSnapshotManager.OnSnapshotMoved(snapshotPath, recycled.SnapshotPath);
@@ -237,6 +240,21 @@ public partial class MainWindow
 
         // Nothing may read the files of the look while its folder is moved.
         ClearSnapshotSelection();
+    }
+
+    /// <summary> The heart goes along, and comes back if the look is restored. </summary>
+    private void MoveFavoriteToBin(RecycledSnapshot recycled)
+    {
+        try
+        {
+            SnapshotRecycleBin.KeepFavorite(recycled);
+            _dellow.QueueAction(() => SetFavorite(recycled.Name, false));
+        }
+        catch (Exception ex)
+        {
+            // The look is in the bin all the same, and its name keeps the heart.
+            PluginLog.Warning($"Could not note that '{recycled.Name}' was a favorite: {ex.Message}");
+        }
     }
 
     private void CompleteHistoryEntryDeletion(string snapshotPath, HistoryEntryDeletionResult result)

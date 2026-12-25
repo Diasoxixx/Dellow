@@ -275,7 +275,14 @@ public sealed partial class ConfigWindow
                     _isDeletingPermanently))
                 ChangeRecycleBin("restore the look", () =>
                 {
+                    var isFavorite = SnapshotRecycleBin.IsFavorite(entry);
                     var restoredPath = SnapshotRecycleBin.Restore(_configuration.WorkingDirectory, entry);
+                    if (isFavorite)
+                    {
+                        _configuration.FavoriteSnapshots.Add(Path.GetFileName(restoredPath));
+                        _configuration.Save();
+                    }
+
                     _activeSnapshotManager.OnSnapshotMoved(entry.SnapshotPath, restoredPath);
                     Notify.Success($"Restored '{Path.GetFileName(restoredPath)}'.");
                     _dellow.InvokeSnapshotsUpdated();

@@ -15,6 +15,8 @@ public static class SnapshotRecycleBin
 {
     public const int RetentionDays = 30;
     public const string DirectoryName = ".dellow_recycle_bin";
+    // An empty file next to the look. Favorites go by name, and a new look can get the name of a deleted one.
+    private const string FavoriteFileName = "favorite";
     private const string TimestampFormat = "yyyyMMdd'T'HHmmss'Z'";
 
     /// <returns> The new entry, to restore it if needed. </returns>
@@ -37,6 +39,13 @@ public static class SnapshotRecycleBin
             throw;
         }
     }
+
+    public static void KeepFavorite(RecycledSnapshot entry)
+        => File.WriteAllBytes(Path.Combine(entry.EntryPath, FavoriteFileName), []);
+
+    /// <summary> Whether it was a favorite. Has to be asked before it is restored. </summary>
+    public static bool IsFavorite(RecycledSnapshot entry)
+        => File.Exists(Path.Combine(entry.EntryPath, FavoriteFileName));
 
     /// <summary> Lists all restorable snapshots, most recently deleted first. </summary>
     public static IReadOnlyList<RecycledSnapshot> List(string workingDirectory)
@@ -61,6 +70,7 @@ public static class SnapshotRecycleBin
             targetPath = Path.Combine(workingDirectory, $"{entry.Name} ({number})");
 
         Directory.Move(entry.SnapshotPath, targetPath);
+        File.Delete(Path.Combine(entry.EntryPath, FavoriteFileName));
         if (!Directory.EnumerateFileSystemEntries(entry.EntryPath).Any())
             Directory.Delete(entry.EntryPath);
         return targetPath;
