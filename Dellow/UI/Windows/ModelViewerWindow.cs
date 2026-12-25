@@ -107,7 +107,11 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     /// <summary> Shows a snapshot without selecting it in the main window. </summary>
     internal void Show(string snapshotPath)
     {
-        CloseLab();
+        // The outfit is still there when the page for it is opened again.
+        if (IsOpen)
+            CloseLab();
+        else
+            PauseLab();
         _opened = (new Snapshot(snapshotPath), _mainWindow.SelectedSnapshot?.FullName);
         // The files can be new, even if the path is not.
         _snapshotPath = null;
