@@ -59,6 +59,10 @@ internal sealed class BodyRecognizer(IReadOnlyList<KnownBody> shapes)
     // Bodies that are closer to each other than this cannot be told apart.
     private const float SameDistance = 0.0001f;
 
+    /// <summary> All bodies that are known. </summary>
+    public IReadOnlyList<KnownBody> Shapes
+        => shapes;
+
     /// <summary> Whether there are bodies that were made for a race itself, such as HRBody3 for Roegadyn. </summary>
     public bool HasBodiesFor(GenderRace race)
         => shapes.Any(shape => shape.Race == race);

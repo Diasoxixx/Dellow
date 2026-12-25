@@ -1,3 +1,5 @@
+using Dellow.Services.Bodies;
+using Dellow.Services.BodySwap;
 using Dellow.Services.ClippingFix;
 using Dellow.Services.ModelViewer;
 using Dellow.Services.OutfitLab;
@@ -13,18 +15,26 @@ public sealed record LookAdjustments(bool FitsHair, float? HeelHeight, IReadOnly
 {
     public static readonly LookAdjustments None = new(false, null, []);
 
+    /// <summary> The bodies that the gear is reshaped for. </summary>
+    public IReadOnlyList<BodyTarget> Bodies { get; init; } = [];
+
     public bool Equals(LookAdjustments? other)
-        => other != null && FitsHair == other.FitsHair && HeelHeight == other.HeelHeight && Stamps.SequenceEqual(other.Stamps);
+        => other != null && FitsHair == other.FitsHair && HeelHeight == other.HeelHeight && Stamps.SequenceEqual(other.Stamps)
+           && Bodies.SequenceEqual(other.Bodies);
 
     public override int GetHashCode()
-        => HashCode.Combine(FitsHair, HeelHeight, Stamps.Count);
+        => HashCode.Combine(FitsHair, HeelHeight, Stamps.Count, Bodies.Count);
 }
 
 /// <param name="Look"> The changed look. </param>
 /// <param name="HairNote"> What happened to the hair, or null if nothing was asked for. </param>
 /// <param name="HeelNote"> Why the height could not be set, or null. </param>
 /// <param name="StampNote"> Why pictures are not on the skin, or null. </param>
-public sealed record AdjustedLook(OutfitLabLook Look, string? HairNote, string? HeelNote, string? StampNote = null);
+public sealed record AdjustedLook(OutfitLabLook Look, string? HairNote, string? HeelNote, string? StampNote = null)
+{
+    /// <summary> What happened to the gear for another body, or null if nothing was asked for. </summary>
+    internal BodySwapResult? BodyResult { get; init; }
+}
 
 /// <summary> Changes the models of a look in ways that do not need anything from another one. </summary>
 public static class LookAdjuster
@@ -37,9 +47,18 @@ public static class LookAdjuster
     private const float SmallestCoverage = 0.02f;
 
     /// <param name="open"> Creates a reader for a look. </param>
+    /// <param name="shapes"> All bodies that are known, or null for the ones that Dellow comes with. </param>
     internal static async Task<AdjustedLook> ApplyAsync(OutfitLabLook look, LookAdjustments adjustments,
-        Func<SnapshotMixer.Look, Task<SnapshotModelReader>> open)
+        Func<SnapshotMixer.Look, Task<SnapshotModelReader>> open, IReadOnlyList<KnownBody>? shapes = null)
     {
+        // First, since everything else depends on the shape of the gear.
+        BodySwapResult? bodyResult = null;
+        if (adjustments.Bodies.Count > 0)
+        {
+            bodyResult = BodySwapper.Apply(look, await open(look.Look).ConfigureAwait(false), adjustments.Bodies, shapes ?? KnownBody.Known);
+            look = bodyResult.Look;
+        }
+
         string? hairNote = null;
         string? heelNote = null;
         if (adjustments.HeelHeight is { } height)
@@ -49,7 +68,7 @@ public static class LookAdjuster
         string? stampNote = null;
         if (adjustments.Stamps.Count > 0)
             (look, stampNote) = Stamp(look, adjustments.Stamps, await open(look.Look).ConfigureAwait(false));
-        return new AdjustedLook(look, hairNote, heelNote, stampNote);
+        return new AdjustedLook(look, hairNote, heelNote, stampNote) { BodyResult = bodyResult };
     }
 
     private static (OutfitLabLook, string?) Stamp(OutfitLabLook look, IReadOnlyList<SkinStamp> stamps, SnapshotModelReader reader)

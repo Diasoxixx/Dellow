@@ -58,13 +58,23 @@ internal sealed class LookBodies(Dellow dellow, ISnapshotChangedItemService chan
     /// <summary> Something that reads a single look in the background. </summary>
     public Func<string, Task<LookBody>> CreateReader()
     {
-        var recognizer = _recognizer ??= CreateRecognizer(dellow.IpcManager.PenumbraGetModDirectory());
+        var recognizer = GetRecognizer();
         return async path =>
         {
             var reader = await SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), changedItemService, path).ConfigureAwait(false);
             return reader.ReadBody(recognizer.Value);
         };
     }
+
+    /// <summary> All bodies that are known, including installed ones. Only read its value in the background. </summary>
+    public Lazy<IReadOnlyList<KnownBody>> GetShapes()
+    {
+        var recognizer = GetRecognizer();
+        return new Lazy<IReadOnlyList<KnownBody>>(() => recognizer.Value.Shapes);
+    }
+
+    private Lazy<BodyRecognizer> GetRecognizer()
+        => _recognizer ??= CreateRecognizer(dellow.IpcManager.PenumbraGetModDirectory());
 
     private void ReadNext()
     {
