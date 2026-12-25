@@ -1043,7 +1043,7 @@ public sealed partial class SnapshotModelReader
         {
             var paths = races.Distinct().Select(race => race.ToRaceCode())
                 .Select(race => $"chara/human/c{race}/obj/body/b{body}/material/v0001/mt_c{race}b{body}_{suffix}.mtrl").ToArray();
-            if ((paths.FirstOrDefault(_files.IsModded) ?? paths.FirstOrDefault(_files.Exists)) is { } found)
+            if ((paths.FirstOrDefault(path => _files.IsModded(path) && _files.HasContent(path)) ?? paths.FirstOrDefault(_files.HasContent)) is { } found)
                 return found;
         }
 
@@ -1051,7 +1051,7 @@ public sealed partial class SnapshotModelReader
         var isFemale = _race.Split().Item1 == Gender.Female;
         return _files.Look.Files.Keys.Concat(_files.Look.Swaps.Keys)
                    .Select(path => (Path: path, Match: SnapshotRaceConverter.SkinMaterialRegex().Match(path)))
-                   .Where(item => item.Match.Success
+                   .Where(item => item.Match.Success && _files.HasContent(item.Path)
                                   && string.Equals(item.Match.Groups["suffix"].Value, suffix, StringComparison.OrdinalIgnoreCase))
                    .OrderByDescending(item => GetGender(item.Path) == isFemale)
                    .Select(item => item.Path).FirstOrDefault()
