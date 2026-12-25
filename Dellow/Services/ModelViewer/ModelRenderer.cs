@@ -306,8 +306,9 @@ public sealed unsafe partial class ModelRenderer : IDisposable
             _tileNormals = GetTiles(model.TileNormals, problems);
             _tileOrb = GetTiles(model.TileOrb, problems);
             _spheres = GetTiles(model.Spheres, problems);
-            CreateBones(model);
-            foreach (var mesh in model.Meshes)
+            var sizes = Sizes.GetValue(model, MeasureNow);
+            CreateBones(model, sizes);
+            foreach (var (number, mesh) in model.Meshes.Index())
             {
                 if (!materials.TryGetValue(mesh.Material, out var variants))
                     materials[mesh.Material] = variants = [];
@@ -319,7 +320,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
                 {
                     Material = material,
                     IndexCount = (uint)mesh.Indices.Length,
-                    Center = GetCenter(mesh)
+                    Center = sizes.Centers[number]
                 };
                 _meshes.Add(created);
                 created.Vertices = CreateBuffer<ViewerVertex>(mesh.Vertices, D3D11_BIND_FLAG.D3D11_BIND_VERTEX_BUFFER,
@@ -635,13 +636,24 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         };
     }
 
-    /// <summary> Prepares the bones for the vertex shader, and finds out how far each of them reaches. </summary>
-    private void CreateBones(ViewerModel model)
+    /// <summary> Measures a model ahead, as it takes a moment to go through all of its points. Can be used from every thread. </summary>
+    internal static void Measure(ViewerModel model)
+        => Sizes.GetValue(model, MeasureNow);
+
+    // The same model is shown again after others, such as when the fixed gear is compared with the old one.
+    private static readonly ConditionalWeakTable<ViewerModel, ModelSizes> Sizes = [];
+
+    /// <param name="BoneBoxes"> How far each bone reaches. </param>
+    /// <param name="FixedBox"> The points that have no bones. </param>
+    /// <param name="Centers"> The middle of each mesh. </param>
+    private sealed record ModelSizes(BoneBox[] BoneBoxes, BoneBox FixedBox, Vector3[] Centers);
+
+    private static ModelSizes MeasureNow(ViewerModel model)
     {
         var boxes = new List<BoneBox>();
         foreach (var _ in model.Bones)
             boxes.Add(new BoneBox());
-        _fixedBox = new BoneBox();
+        var fixedBox = new BoneBox();
         // Meshes keep the points of the parts that are not shown, and those must not count.
         foreach (var vertex in model.Meshes.SelectMany(GetUsedVertices))
         {
@@ -659,11 +671,17 @@ public sealed unsafe partial class ModelRenderer : IDisposable
             }
 
             if (!hasBone)
-                _fixedBox.Add(vertex.Position);
+                fixedBox.Add(vertex.Position);
         }
 
-        _boneBoxes = boxes.ToArray();
-        _pose = new Matrix4x4[boxes.Count];
+        return new ModelSizes([.. boxes], fixedBox, [.. model.Meshes.Select(GetCenter)]);
+    }
+
+    /// <summary> Prepares the bones for the vertex shader. </summary>
+    private void CreateBones(ViewerModel model, ModelSizes sizes)
+    {
+        (_boneBoxes, _fixedBox) = (sizes.BoneBoxes, sizes.FixedBox);
+        _pose = new Matrix4x4[_boneBoxes.Length];
         SetPose([]);
         // Only characters stand on something.
         _floor = model.Face != null && !_bounds.IsEmpty ? Math.Clamp(_bounds.Minimum.Y, -MaximumFloorDepth, 0f) : null;
@@ -867,7 +885,8 @@ public sealed unsafe partial class ModelRenderer : IDisposable
     {
         if (!_knownTextures.TryGetValue(source, out var result) || result.View == 0)
         {
-            result = new Texture { View = create(source) };
+            var view = UploadedTextures.Take(source);
+            result = new Texture { View = view != 0 ? view : create(source) };
             _textures.Add(result);
             _knownTextures.AddOrUpdate(source, result);
         }
@@ -879,18 +898,28 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         return result.View;
     }
 
+    /// <summary> Whether a texture is on the graphics card already. Can be asked from every thread. </summary>
+    public bool Knows(object texture)
+        => _knownTextures.TryGetValue(texture, out var known) && known.View != 0;
+
     private nint CreateTexture(ViewerTexture texture)
-        => CreateTexture(texture.Width, texture.Height, texture.Format, texture.Levels.Count, null,
-            texture.Levels.Select(level => (level.Data, level.RowSize)).ToArray());
+        => CreateTexture(Own.Device.Get(), texture);
 
     private nint CreateTextureArray(ViewerTextureArray texture)
-        => CreateTexture(texture.Width, texture.Height, texture.Format, texture.Levels.Count, texture.LayerCount,
+        => CreateTextureArray(Own.Device.Get(), texture);
+
+    internal static nint CreateTexture(ID3D11Device* device, ViewerTexture texture)
+        => CreateTexture(device, texture.Width, texture.Height, texture.Format, texture.Levels.Count, null,
+            texture.Levels.Select(level => (level.Data, level.RowSize)).ToArray());
+
+    internal static nint CreateTextureArray(ID3D11Device* device, ViewerTextureArray texture)
+        => CreateTexture(device, texture.Width, texture.Height, texture.Format, texture.Levels.Count, texture.LayerCount,
             Enumerable.Range(0, texture.LayerCount).SelectMany(layer => texture.Levels.Select(level =>
                 (level.Data.Slice(layer * level.LayerSize, level.LayerSize), level.RowSize))).ToArray());
 
     /// <param name="layerCount"> Null for a texture that is not an array. </param>
     /// <param name="parts"> All levels of the first layer, then those of the next one. </param>
-    private nint CreateTexture(int width, int height, DXGI_FORMAT format, int levelCount, int? layerCount,
+    private static nint CreateTexture(ID3D11Device* device, int width, int height, DXGI_FORMAT format, int levelCount, int? layerCount,
         (ReadOnlyMemory<byte> Data, int RowSize)[] parts)
     {
         var description = new D3D11_TEXTURE2D_DESC
@@ -924,9 +953,9 @@ public sealed unsafe partial class ModelRenderer : IDisposable
 
             using var resource = new ComPtr<ID3D11Texture2D>();
             fixed (D3D11_SUBRESOURCE_DATA* contents = data)
-                Check(Own.Device.Get()->CreateTexture2D(&description, contents, resource.GetAddressOf()));
+                Check(device->CreateTexture2D(&description, contents, resource.GetAddressOf()));
             ID3D11ShaderResourceView* view;
-            Check(Own.Device.Get()->CreateShaderResourceView((ID3D11Resource*)resource.Get(),
+            Check(device->CreateShaderResourceView((ID3D11Resource*)resource.Get(),
                 layerCount == null ? null : &viewDescription, &view));
             return (nint)view;
         }

@@ -59,7 +59,7 @@ public partial class ModelViewerWindow
 
         if (IsPlacingStamp)
         {
-            ImGui.TextWrapped("Click on the skin or the gear where the picture should be. You can still turn the view.");
+            ImGui.TextWrapped("Move the mouse over the character to see the picture, then click to put it there. You can still turn the view.");
             if (AlbumUi.Button("Cancel", null))
                 StopPlacingStamp();
         }
@@ -351,6 +351,8 @@ public partial class ModelViewerWindow
         _hoveredStamp = isHovered ? FindStampPlace(placement.Stamp, topLeft, area, out isCovered) : null;
         if (isCovered)
             Im.Tooltip.OnHover("Pictures do not work on this. Take it off with \"Parts\" to get to what is below.");
+        else if (isHovered && _hoveredStamp == null)
+            Im.Tooltip.OnHover("Move the mouse over the character to see the picture.");
     }
 
     private SkinStamp? FindStampPlace(SkinStamp stamp, Vector2 topLeft, Vector2 area, out bool isCovered)

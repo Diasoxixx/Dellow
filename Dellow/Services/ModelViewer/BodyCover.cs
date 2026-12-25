@@ -42,8 +42,10 @@ internal sealed class BodyCover
         var used = mesh.Indices.Distinct().ToArray();
         var isCovered = new bool[vertices.Length];
         var moves = new List<(ViewerVertex Vertex, Vector3 Offset)>();
-        foreach (var index in used)
-            if (FindMove(vertices[index]) is { } offset)
+        var offsets = new Vector3?[used.Length];
+        Parallel.For(0, used.Length, i => offsets[i] = FindMove(vertices[used[i]]));
+        foreach (var (i, index) in used.Index())
+            if (offsets[i] is { } offset)
             {
                 isCovered[index] = true;
                 moves.Add((vertices[index], offset));
@@ -58,9 +60,8 @@ internal sealed class BodyCover
             return null;
 
         // The rest follows the points around the hole, so that it gets the size of the modded body.
-        foreach (var index in used)
-            if (!isCovered[index])
-                vertices[index] = vertices[index] with { Position = vertices[index].Position + Blend(vertices[index], moves) };
+        Parallel.ForEach(used.Where(index => !isCovered[index]).ToArray(), index =>
+            vertices[index] = vertices[index] with { Position = vertices[index].Position + Blend(vertices[index], moves) });
         return mesh with { Vertices = vertices, Indices = indices.ToArray() };
     }
 

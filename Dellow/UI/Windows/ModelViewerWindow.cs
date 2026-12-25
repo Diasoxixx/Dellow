@@ -812,6 +812,17 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
 
                 // The game would stand still if this was done where the model is shown.
                 await ModelRenderer.PrepareAsync().ConfigureAwait(false);
+                if (version != _version)
+                    return;
+
+                ModelRenderer.Measure(model);
+                var uploaded = new UploadedTextures(Svc.PluginInterface.UiBuilder.DeviceHandle, model, texture => _renderer?.Knows(texture) == true);
+                _dellow.QueueAction(() =>
+                {
+                    // Something else was picked in the meantime.
+                    if (version != _version)
+                        uploaded.Dispose();
+                });
                 Finish(version, () => show(model));
             }
             catch (Exception ex)
