@@ -72,6 +72,9 @@ public sealed record ViewerTexture(int Width, int Height, DXGI_FORMAT Format, IR
             TexFile.TextureFormat.B5G5R5A1 => DXGI_FORMAT.DXGI_FORMAT_B5G5R5A1_UNORM,
             TexFile.TextureFormat.B8G8R8A8 => DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM,
             TexFile.TextureFormat.B8G8R8X8 => DXGI_FORMAT.DXGI_FORMAT_B8G8R8X8_UNORM,
+            TexFile.TextureFormat.R32F => DXGI_FORMAT.DXGI_FORMAT_R32_FLOAT,
+            TexFile.TextureFormat.R16G16F => DXGI_FORMAT.DXGI_FORMAT_R16G16_FLOAT,
+            TexFile.TextureFormat.R32G32F => DXGI_FORMAT.DXGI_FORMAT_R32G32_FLOAT,
             TexFile.TextureFormat.R16G16B16A16F => DXGI_FORMAT.DXGI_FORMAT_R16G16B16A16_FLOAT,
             TexFile.TextureFormat.R32G32B32A32F => DXGI_FORMAT.DXGI_FORMAT_R32G32B32A32_FLOAT,
             TexFile.TextureFormat.BC1 => DXGI_FORMAT.DXGI_FORMAT_BC1_UNORM,
@@ -79,6 +82,7 @@ public sealed record ViewerTexture(int Width, int Height, DXGI_FORMAT Format, IR
             TexFile.TextureFormat.BC3 => DXGI_FORMAT.DXGI_FORMAT_BC3_UNORM,
             TexFile.TextureFormat.BC4 => DXGI_FORMAT.DXGI_FORMAT_BC4_UNORM,
             TexFile.TextureFormat.BC5 => DXGI_FORMAT.DXGI_FORMAT_BC5_UNORM,
+            TexFile.TextureFormat.BC6H => DXGI_FORMAT.DXGI_FORMAT_BC6H_SF16,
             TexFile.TextureFormat.BC7 => DXGI_FORMAT.DXGI_FORMAT_BC7_UNORM,
             _ => throw new InvalidDataException($"The texture has an unknown format ({format}).")
         };
@@ -89,11 +93,11 @@ public sealed record ViewerTexture(int Width, int Height, DXGI_FORMAT Format, IR
         {
             DXGI_FORMAT.DXGI_FORMAT_R8_UNORM or DXGI_FORMAT.DXGI_FORMAT_A8_UNORM => (1, false),
             DXGI_FORMAT.DXGI_FORMAT_B4G4R4A4_UNORM or DXGI_FORMAT.DXGI_FORMAT_B5G5R5A1_UNORM => (2, false),
-            DXGI_FORMAT.DXGI_FORMAT_R16G16B16A16_FLOAT => (8, false),
+            DXGI_FORMAT.DXGI_FORMAT_R16G16B16A16_FLOAT or DXGI_FORMAT.DXGI_FORMAT_R32G32_FLOAT => (8, false),
             DXGI_FORMAT.DXGI_FORMAT_R32G32B32A32_FLOAT => (16, false),
             DXGI_FORMAT.DXGI_FORMAT_BC1_UNORM or DXGI_FORMAT.DXGI_FORMAT_BC4_UNORM => (8, true),
             DXGI_FORMAT.DXGI_FORMAT_BC2_UNORM or DXGI_FORMAT.DXGI_FORMAT_BC3_UNORM or DXGI_FORMAT.DXGI_FORMAT_BC5_UNORM
-                or DXGI_FORMAT.DXGI_FORMAT_BC7_UNORM => (16, true),
+                or DXGI_FORMAT.DXGI_FORMAT_BC6H_SF16 or DXGI_FORMAT.DXGI_FORMAT_BC7_UNORM => (16, true),
             _ => (4, false)
         };
 }
