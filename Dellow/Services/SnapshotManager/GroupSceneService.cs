@@ -18,6 +18,8 @@ public sealed class GroupSceneService(
     IIpcManager ipcManager,
     IActorService actorService)
 {
+    private const string ActorGone = "The actor is not there anymore.";
+
     /// <summary>
     /// Finds an actor for every entry and returns its position in <paramref name="actors"/>, or null if there are not
     /// enough. Actors with the right name are used first. The other entries get the people that are left, in order.
@@ -82,6 +84,8 @@ public sealed class GroupSceneService(
             problems.Add($"Not enough actors for: {string.Join(", ", unusedSnapshots)}.");
 
         var loaded = 0;
+        // A new actor can take the place of one that was deleted meanwhile.
+        var spawnedPlaces = new HashSet<int>();
         for (var i = 0; i < targets.Count; i++)
         {
             progress(i / (float)targets.Count);
@@ -94,14 +98,20 @@ public sealed class GroupSceneService(
             var target = targets[i];
             try
             {
-                target = target with { Actor = target.Actor ?? await SpawnActorAsync().ConfigureAwait(false) };
+                var isSpawned = target.Actor == null;
+                if (isSpawned)
+                    target = target with { Actor = await SpawnActorAsync().ConfigureAwait(false) };
                 if (target.Actor == null)
                 {
                     problems.Add($"{target.Entry.SnapshotName}: Brio could not spawn an actor.");
                     continue;
                 }
 
-                var problem = await LoadTargetAsync(workingDirectory, target.Entry, target.Actor).ConfigureAwait(false);
+                if (isSpawned)
+                    spawnedPlaces.Add(target.Actor.ObjectIndex);
+                var problem = !isSpawned && spawnedPlaces.Contains(target.Actor.ObjectIndex)
+                    ? ActorGone
+                    : await LoadTargetAsync(workingDirectory, target.Entry, target.Actor).ConfigureAwait(false);
                 if (problem == null)
                     loaded++;
                 else
@@ -166,11 +176,20 @@ public sealed class GroupSceneService(
         }).ConfigureAwait(false);
 
         // Changes that are made before the actor is shown would get lost.
-        if (actor != null)
-            await SnapshotApplicationService.WaitForRedrawAsync(actor.ObjectIndex, actor.Character.Address)
-                .ConfigureAwait(false);
-        return actor;
+        if (actor == null)
+            return null;
+
+        await SnapshotApplicationService.WaitForRedrawAsync(actor.ObjectIndex, actor.Character.Address)
+            .ConfigureAwait(false);
+        // Brio may only know the name of a new actor once it is shown.
+        return await Svc.Framework.RunOnFrameworkThread(() => IsInPlace(actor)
+            ? actor with { Name = actorService.GetDisplayName(actor.Character) }
+            : actor).ConfigureAwait(false);
     }
+
+    /// <summary> The memory of an actor that left may not be read, so the object table is asked first. </summary>
+    private static bool IsInPlace(GroupSceneActor actor)
+        => Svc.Objects[actor.ObjectIndex]?.Address == actor.Character.Address && actor.Character.IsValid();
 
     /// <summary> Returns what went wrong, or null if the look was loaded. </summary>
     private async Task<string?> LoadTargetAsync(string workingDirectory, GroupSceneEntry entry,
@@ -189,6 +208,11 @@ public sealed class GroupSceneService(
             if (look == null)
                 return $"The chosen look was deleted from '{entry.SnapshotName}'.";
         }
+
+        // The actors were matched before the first look was loaded. Since then, another one can have taken this place.
+        if (!await Svc.Framework.RunOnFrameworkThread(() =>
+                IsInPlace(actor) && actorService.GetDisplayName(actor.Character) == actor.Name).ConfigureAwait(false))
+            return ActorGone;
 
         return await snapshotApplicationService.LoadSnapshotAsync(actor.Character, actor.ObjectIndex,
             paths.RootPath, look, notifySuccess: false).ConfigureAwait(false)
