@@ -271,6 +271,8 @@ public sealed partial class ModelViewerWindow
     {
         _pose = choice;
         _pausedTime = null;
+        // The same file can have another pose by now.
+        (_gamePosePath, _gamePose) = (null, null);
         StartPose();
     }
 
