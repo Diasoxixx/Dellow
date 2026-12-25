@@ -62,6 +62,14 @@ internal sealed class HistoryEntryCombo<T> : SimpleFilterCombo<T?>
         return false;
     }
 
+    /// <summary> The list is as wide as its longest entry, because the dropdown itself is narrow in small windows. </summary>
+    protected override void SetPopupWindowSize(float previewWidth)
+    {
+        var longest = _generator().Select(entry => ImGui.CalcTextSize(HistoryEntryUtil.FormatEntryPreview(entry)).X).DefaultIfEmpty(0f).Max();
+        var style = ImGui.GetStyle();
+        base.SetPopupWindowSize(Math.Max(previewWidth, longest + style.WindowPadding.X * 2f + style.FramePadding.X * 2f + style.ScrollbarSize));
+    }
+
     public bool Draw(string label, string preview, float width)
     {
         if (!base.Draw(label, preview, string.Empty, width, out var resultItem))

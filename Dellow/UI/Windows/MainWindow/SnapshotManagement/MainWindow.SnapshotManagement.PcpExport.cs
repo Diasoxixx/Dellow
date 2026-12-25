@@ -5,6 +5,9 @@ namespace Dellow.UI.Windows;
 
 public partial class MainWindow
 {
+    // Below this, a page of the export tab has no room for things beside each other.
+    private const float NarrowExportWidth = 500f;
+
     private void DrawCharacterExportTab()
     {
         // Same footer layout as PMP Export: content region + separator + full-width action row.
@@ -45,12 +48,15 @@ public partial class MainWindow
 
         Im.Text("History"u8);
         ImGui.Spacing();
-        using (var selectors = ImRaii.Table("PcpExportSelectors", 2, ImGuiTableFlags.SizingStretchProp))
+        // Below each other in a small window, where half of the page is too narrow for an entry.
+        var columns = ImGui.GetContentRegionAvail().X < NarrowExportWidth * ImGuiHelpers.GlobalScale ? 1 : 2;
+        using (var selectors = ImRaii.Table("PcpExportSelectors", columns, ImGuiTableFlags.SizingStretchProp))
         {
             if (selectors)
             {
                 ImGui.TableSetupColumn("Left", ImGuiTableColumnFlags.WidthStretch, 0.5f);
-                ImGui.TableSetupColumn("Right", ImGuiTableColumnFlags.WidthStretch, 0.5f);
+                if (columns > 1)
+                    ImGui.TableSetupColumn("Right", ImGuiTableColumnFlags.WidthStretch, 0.5f);
 
                 ImGui.TableNextColumn();
                 ImGui.AlignTextToFramePadding();
@@ -60,8 +66,8 @@ public partial class MainWindow
                 _pcpGlamourerCombo.Draw("##PcpGlamourerEntry", _pcpGlamourerCombo.PreviewLabel,
                     ImGui.GetContentRegionAvail().X);
 
-                Im.Tooltip.OnHover(
-                    "Pick a specific Glamourer design to include in the export. If not selected, the latest design will be used.");
+                Im.Tooltip.OnHover(GetExportTooltip(_pcpGlamourerCombo.PreviewLabel,
+                    "Pick a specific Glamourer design to include in the export. If not selected, the latest design will be used."));
 
                 ImGui.TableNextColumn();
                 ImGui.AlignTextToFramePadding();
@@ -71,8 +77,8 @@ public partial class MainWindow
                 _pcpCustomizeCombo.Draw("##PcpCustomizeEntry", _pcpCustomizeCombo.PreviewLabel,
                     ImGui.GetContentRegionAvail().X);
 
-                Im.Tooltip.OnHover(
-                    "Pick a specific Customize+ profile/template to include in the export. If not selected, the one that belongs to the design will be used.");
+                Im.Tooltip.OnHover(GetExportTooltip(_pcpCustomizeCombo.PreviewLabel,
+                    "Pick a specific Customize+ profile/template to include in the export. If not selected, the one that belongs to the design will be used."));
             }
         }
 
@@ -146,6 +152,10 @@ public partial class MainWindow
             ExportSelectedCharacterAsMcdf();
         }
     }
+
+    /// <summary> With the whole name of what is chosen, which can be cut off in the dropdown. </summary>
+    private static string GetExportTooltip(string chosen, string explanation)
+        => chosen.Length > 0 ? $"{chosen}\n\n{explanation}" : explanation;
 
     private void ExportSelectedCharacterAsPcp()
     {
