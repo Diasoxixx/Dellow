@@ -157,8 +157,16 @@ internal static partial class SkinPaint
                 CopyFeatureColor();
             CopyTexture(GamePaths.Tex.LegacyDecal);
 
+            // The colors would end up all over the wrong places.
+            if (!HasSameBodyLayout(_source, _wearer))
+            {
+                _problems.Add("The tattoos in the skin were not taken, because the two bodies have another layout.");
+                return;
+            }
+
             var isPainted = false;
-            foreach (var (kind, target) in _wearer.GetSkinMaterials())
+            var targets = _wearer.GetSkinMaterials();
+            foreach (var (kind, target) in targets)
             {
                 if (_source.FindBodyMaterial(kind) is not { } source || !IsSkin(_source, source) || !IsSkin(_wearer, target))
                     continue;
@@ -169,7 +177,7 @@ internal static partial class SkinPaint
                 else
                     CopyColorTextures(source, target, false);
                 // Only a body mod can have another one for the same path.
-                isPainted |= kind != "a" || !_wearer.GetSkinMaterials().Keys.Any(other => other != "a");
+                isPainted |= kind != "a" || !targets.Keys.Any(other => other != "a");
             }
 
             if (!isPainted)
@@ -179,6 +187,16 @@ internal static partial class SkinPaint
         private static bool IsSkin(SnapshotModelReader reader, string path)
             => reader.Files.Read(path) is { } data
                && CharacterAppearance.GetSurface(new MtrlFile(data), reader.Race, path) is ViewerSurface.Skin or ViewerSurface.Fur;
+
+        /// <summary> The bodies of one gender share a layout, apart from Lalafell and male Hrothgar, which have their own. </summary>
+        private static bool HasSameBodyLayout(SnapshotModelReader first, SnapshotModelReader second)
+        {
+            return first.Race == second.Race
+                   || (first.Race.Split().Item1 == second.Race.Split().Item1 && !HasOwnBody(first.Race) && !HasOwnBody(second.Race));
+
+            static bool HasOwnBody(GenderRace race)
+                => race is GenderRace.LalafellMale or GenderRace.LalafellFemale or GenderRace.HrothgarMale;
+        }
 
         private static bool IsAuRa(SnapshotModelReader reader)
             => reader.Race is GenderRace.AuRaFemale or GenderRace.AuRaMale;
