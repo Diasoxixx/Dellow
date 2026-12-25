@@ -60,6 +60,9 @@ public sealed partial class ModelViewerWindow
         ReadLabSources();
         // Shows the whole character, because that is what is changed.
         _showsCharacter = true;
+        // The same character keeps its version and what was changed about it.
+        if (_snapshotPath != character.FullName)
+            ForgetChanges();
         OpenSnapshot(character.FullName);
     }
 

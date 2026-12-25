@@ -227,7 +227,6 @@ public sealed partial class ModelViewerWindow
             // Someone else can try on the same outfit. Their own pieces do not have to be picked.
             var choices = _labChoices.Where(choice => choice.SnapshotPath != item.Value.FullName).ToList();
             ForgetLab();
-            _chosenLook = null;
             OpenLab(item.Value, choices);
             _labWidthChange = 0f;
         }

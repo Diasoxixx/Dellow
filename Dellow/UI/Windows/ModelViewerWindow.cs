@@ -183,10 +183,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
 
         if (_snapshotPath != snapshot.FullName)
         {
-            _chosenLook = null;
-            _looks = [];
-            ForgetStamps();
-            _adjustments = LookAdjustments.None;
+            ForgetChanges();
             OpenSnapshot(snapshot.FullName);
         }
 
@@ -195,6 +192,15 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         else if (_partsChanged && !_isLoading && !_isUpdatingParts)
             UpdateParts();
         return snapshot;
+    }
+
+    /// <summary> What was chosen for the last look does not fit another one. </summary>
+    private void ForgetChanges()
+    {
+        _chosenLook = null;
+        _looks = [];
+        ForgetStamps();
+        _adjustments = LookAdjustments.None;
     }
 
     private void DrawViewer(Snapshot snapshot)
