@@ -21,6 +21,16 @@ public class Configuration
     public bool AutomaticBackups { get; set; }
     public int AutomaticBackupCopies { get; set; } = 3;
     public string AutomaticBackupDirectory { get; set; } = string.Empty;
+    /// <summary> Whether Dellow writes down which files synced players wear. </summary>
+    public bool RememberSyncedLooks { get; set; }
+    /// <summary> The names with home worlds of the people whose looks are not written down. </summary>
+    public HashSet<string> SyncedPeopleToSkip
+    {
+        get;
+        set => field = new HashSet<string>(value ?? [], StringComparer.OrdinalIgnoreCase);
+    } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary> Where the sync plugins keep their files, if they do not tell it themselves. </summary>
+    public List<string> SyncFolders { get; set; } = [];
     public SnapshotSortMode SnapshotSortMode { get; set; } = SnapshotSortMode.NameAscending;
     /// <summary> The names of the snapshots with a heart. </summary>
     public HashSet<string> FavoriteSnapshots

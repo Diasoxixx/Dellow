@@ -126,7 +126,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     }
 
     private static string? GetUnsavedProblem(Snapshot snapshot)
-        => UnsavedLookFiles.Contains(snapshot.FullName) ? "This look is not in your album. Save it under \"People nearby\" first." : null;
+        => UnsavedLookFiles.Contains(snapshot.FullName) ? "This look is not in your album. Save it under \"People nearby\" first, or add it on the Friends page." : null;
 
     /// <summary> A person or a new look can be shown that is not the one that is chosen in the album. </summary>
     private bool IsOpenedInstead(Snapshot snapshot)

@@ -31,7 +31,8 @@ public sealed partial class MareIpc
                     marePlugin.FileCacheManager, hash);
 
                 var filePath = fileCacheEntityObject?.GetFoP("ResolvedFilepath") as string;
-                if (!string.IsNullOrEmpty(filePath))
+                // With several sync plugins, one can still know a file that it deleted and another one has.
+                if (!string.IsNullOrEmpty(filePath) && File.Exists(filePath))
                 {
                     PluginLog.Debug($"Found file cache path from {marePlugin.PluginName}: {filePath}");
                     return filePath;

@@ -12,6 +12,7 @@ public partial class MainWindow
         Race,
         Viewer,
         Scenes,
+        Friends,
         Export
     }
 
@@ -24,6 +25,7 @@ public partial class MainWindow
         (AlbumPage.Race, FontAwesomeIcon.PeopleArrows, "Race", "Make a look fit another race"),
         (AlbumPage.Viewer, FontAwesomeIcon.Cube, "3D", "Look at a look from all sides without wearing it"),
         (AlbumPage.Scenes, FontAwesomeIcon.Users, "Scenes", "Load the looks of a whole group in GPose with one click"),
+        (AlbumPage.Friends, FontAwesomeIcon.UserFriends, "Friends", "What your synced friends wore, and which files belong to it"),
         (AlbumPage.Export, FontAwesomeIcon.BoxOpen, "Export", "Make a file of a look")
     ];
 

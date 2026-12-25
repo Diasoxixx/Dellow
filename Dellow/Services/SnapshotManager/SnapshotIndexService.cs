@@ -14,7 +14,8 @@ public class SnapshotIndexService : ISnapshotIndexService
     private sealed record SnapshotIndexEntry(string Path, int? WorldId, string? WorldName, string SourceActor);
 
     /// <summary> What was read from the file of a look, and how the file was then. </summary>
-    private sealed record ReadFile(DateTime Changed, long Length, string SourceActor, int? WorldId, string? WorldName);
+    private sealed record ReadFile(DateTime Changed, long Length, string SourceActor, int? WorldId, string? WorldName,
+        bool IsRememberedLook);
 
     // The files are large, and the index is read again after every change, mostly with all of them as before.
     private Dictionary<string, ReadFile> _readFiles = new(StringComparer.Ordinal);
@@ -95,12 +96,13 @@ public class SnapshotIndexService : ISnapshotIndexService
                             continue;
 
                         read = new ReadFile(changed, length, snapshotInfo.SourceActor, snapshotInfo.SourceWorldId,
-                            snapshotInfo.SourceWorldName);
+                            snapshotInfo.SourceWorldName, snapshotInfo.IsRememberedLook);
                     }
 
                     nextReadFiles[dir] = read;
                     var actorName = read.SourceActor;
-                    if (string.IsNullOrWhiteSpace(actorName))
+                    // What someone wears now must not get into a look that they wore another time.
+                    if (string.IsNullOrWhiteSpace(actorName) || read.IsRememberedLook)
                         continue;
 
                     var (baseName, actorWorldName) = SplitActorName(actorName);

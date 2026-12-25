@@ -238,6 +238,9 @@ public partial class MainWindow : DellowWindow, IDisposable
             case AlbumPage.Scenes:
                 AlbumUi.DrawSinglePage(bookSize, DrawScenesPage);
                 break;
+            case AlbumPage.Friends:
+                AlbumUi.DrawBook(bookSize, DrawFriendsPage, DrawFriendLookPage);
+                break;
             case AlbumPage.Export:
                 AlbumUi.DrawBook(bookSize, DrawModPackPage, DrawCharacterExportPage);
                 break;

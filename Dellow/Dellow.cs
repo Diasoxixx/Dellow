@@ -17,6 +17,7 @@ using Dellow.Services;
 using Dellow.Services.Bodies;
 using Dellow.Services.RaceConversion;
 using Dellow.Services.SnapshotManager;
+using Dellow.Services.SyncedLooks;
 using Dellow.UI.Windows;
 using Module = ECommons.Module;
 
@@ -90,6 +91,14 @@ public sealed partial class Dellow : IDalamudPlugin
         var actorSpreader = new ActorSpreader(IpcManager, ActorService);
         GroupSceneService = new GroupSceneService(Configuration, SnapshotApplicationService, actorSpreader,
             IpcManager, ActorService);
+        SyncedLooks = new SyncedLookStore(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "SyncedLooks"));
+        SyncedFiles = new SyncedFileFinder(() => Configuration.SyncFolders.ToArray(), IpcManager.GetMareFileCachePath);
+        ExecuteBackgroundTask(() =>
+        {
+            SyncedLooks.Load();
+            return Task.CompletedTask;
+        });
+        SyncedLookRecorder = new SyncedLookRecorder(this, SyncedLooks, SyncedFiles);
         SceneWindow = new SceneWindow(this, MainWindow, ActorService, ActiveSnapshotManager, GroupSceneService,
             actorSpreader, SnapshotIndexService, IpcManager);
         WindowSystem.AddWindow(MainWindow);
@@ -169,6 +178,9 @@ public sealed partial class Dellow : IDalamudPlugin
     public string Version =>
         Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "Unknown";
 
+    internal SyncedLookStore SyncedLooks { get; }
+    internal SyncedFileFinder SyncedFiles { get; }
+    internal SyncedLookRecorder SyncedLookRecorder { get; }
     internal LookBodies LookBodies { get; }
     internal ConfigWindow ConfigWindow { get; }
     internal MainWindow MainWindow { get; }
@@ -200,6 +212,7 @@ public sealed partial class Dellow : IDalamudPlugin
         }
 
         StopSelfTest();
+        SyncedLookRecorder.Dispose();
         WindowSystem.RemoveAllWindows();
         Svc.Commands.RemoveHandler(CommandName);
         Svc.Commands.RemoveHandler(ShortCommandName);

@@ -1,3 +1,5 @@
+using Dellow.Services.SyncedLooks;
+
 namespace Dellow.Services.SnapshotManager;
 
 public interface ISnapshotFileService
@@ -9,6 +11,13 @@ public interface ISnapshotFileService
     /// Returns the path of the look, which works like a saved one with <see cref="UnsavedLookFiles"/>.
     /// </summary>
     Task<string?> ReadUnsavedLookAsync(ICharacter character, bool isLocalPlayer, string parentFolder);
+
+    /// <summary> Saves a look that a synced player wore before, with copies of the files that are still there. </summary>
+    /// <param name="files"> Where the files are, by their hash. </param>
+    Task<string?> SaveSyncedLookAsync(SyncedLook look, IReadOnlyDictionary<string, string> files, Action<float>? progress = null);
+
+    /// <summary> Like <see cref="ReadUnsavedLookAsync"/>, for a look that a synced player wore before. </summary>
+    string ReadUnsavedSyncedLook(SyncedLook look, IReadOnlyDictionary<string, string> files, string parentFolder);
 
     /// <summary> Waits until no snapshot is being saved and prevents it until disposed. Not for the main thread. </summary>
     IDisposable BlockChanges();

@@ -99,7 +99,7 @@ public partial class SnapshotFileService
 
             if (!places.ContainsKey(hash))
             {
-                var file = _ipcManager.GetMareFileCachePath(hash);
+                var file = data.ResolvedPaths.GetValueOrDefault(hash) ?? _ipcManager.GetMareFileCachePath(hash);
                 if (string.IsNullOrEmpty(file) || !File.Exists(file))
                     file = capture.PenumbraPaths.CollectionFiles.GetValueOrDefault(gamePath) ?? resourcePaths.GetValueOrDefault(gamePath);
                 if (string.IsNullOrEmpty(file) || !File.Exists(file))

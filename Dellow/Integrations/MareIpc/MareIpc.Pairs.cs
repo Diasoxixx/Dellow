@@ -28,7 +28,8 @@ public sealed partial class MareIpc
 
         InitializeAllPlugins();
 
-        foreach (var marePlugin in availablePlugins)
+        // Someone can be known to several sync plugins, but one that does not show them now may have an old look of them.
+        foreach (var marePlugin in availablePlugins.OrderByDescending(plugin => IsShownBy(plugin, character.Address)))
         {
             var pairObject = GetMarePairFromPlugin(character, marePlugin);
             if (pairObject == null) continue;
@@ -80,15 +81,16 @@ public sealed partial class MareIpc
     {
         try
         {
-            foreach (var pairObject in EnumeratePairsFromPlugin(pluginInfo))
-            {
-                if (IsMatchingPairObject(pairObject, character))
-                    return pairObject;
+            var candidates = EnumeratePairsFromPlugin(pluginInfo)
+                .SelectMany(pair => new[] { pair, pair.GetFoP("Handler") }).OfType<object>().ToArray();
+            if (Array.Find(candidates, candidate => GetPairAddress(candidate) == character.Address) is { } exact)
+                return exact;
 
-                var handler = pairObject.GetFoP("Handler");
-                if (handler != null && IsMatchingPairObject(handler, character))
-                    return handler;
-            }
+            // People from different worlds can have the same name.
+            var named = candidates.Where(candidate => string.Equals(GetPairName(candidate), character.Name.TextValue, StringComparison.Ordinal))
+                .ToArray();
+            if (named.Select(GetPairAddress).Where(address => address != nint.Zero).Distinct().Count() <= 1)
+                return named.FirstOrDefault();
         }
         catch (Exception e)
         {
@@ -135,16 +137,15 @@ public sealed partial class MareIpc
         }
     }
 
-    private static bool IsMatchingPairObject(object pairObject, ICharacter character)
-    {
-        var address = GetPairAddress(pairObject);
-        if (address == character.Address)
-            return true;
-
-        var handlerName = GetPairName(pairObject);
-        return !string.IsNullOrEmpty(handlerName)
-            && string.Equals(handlerName, character.Name.TextValue, StringComparison.Ordinal);
-    }
+    private bool IsShownBy(MarePluginInfo plugin, nint address)
+        => (_marePlugins.First(other => other.Value == plugin).Key switch
+        {
+            LightlessSyncPluginKey => GetCurrentLightlessAddresses(),
+            SnowcloakPluginKey => GetCurrentSnowcloakAddresses(),
+            MareSempiternePluginKey => GetCurrentPlayerSyncAddresses(),
+            LaciSynchroniPluginKey => GetCurrentLaciAddresses(),
+            _ => []
+        }).Contains(address);
 
     private static IEnumerable<string> GetPairProbeOrder(MarePluginInfo pluginInfo)
     {

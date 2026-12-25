@@ -24,6 +24,13 @@ public sealed class MareSnapshotDataBuilder
             return null;
         }
 
+        return Build(mareCharaData, character.Name.TextValue);
+    }
+
+    /// <summary> Reads the data of a sync plugin. Can be used from any thread. </summary>
+    /// <param name="name"> Whose data it is, for the log. </param>
+    public SnapshotData Build(object mareCharaData, string name)
+    {
         var newManipulation = GetStringProperty(mareCharaData, "ManipulationString", "ManipulationData");
         var newGlamourer = GetPlayerStringFromDictionary(mareCharaData, "GlamourerString", "GlamourerData");
         var remoteB64Customize =
@@ -39,7 +46,7 @@ public sealed class MareSnapshotDataBuilder
             catch (Exception ex)
             {
                 PluginLog.Warning(
-                    $"Failed to decode Customize+ data from Mare for {character.Name.TextValue}: {ex.Message}");
+                    $"Failed to decode Customize+ data from Mare for {name}: {ex.Message}");
             }
         }
 

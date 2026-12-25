@@ -1,0 +1,97 @@
+using System.Security.Cryptography;
+
+namespace Dellow.Services.SyncedLooks;
+
+/// <summary>
+/// What a synced player wore. Only lists the files, which stay in the folder of the sync plugin and are called after their
+/// hash there, so that nobody could tell whose they are without this list.
+/// </summary>
+public sealed class SyncedLook
+{
+    public int FormatVersion { get; set; } = 1;
+    public string Person { get; set; } = string.Empty;
+    public int? WorldId { get; set; }
+    public string? WorldName { get; set; }
+    public DateTime FirstSeenUtc { get; set; }
+    public string Glamourer { get; set; } = string.Empty;
+    public string Customize { get; set; } = string.Empty;
+    public string Manipulation { get; set; } = string.Empty;
+
+    /// <summary> The hash of the file for each path of the game. </summary>
+    public Dictionary<string, string> Files { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public Dictionary<string, string> Swaps { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary> Where each file was, by its hash. </summary>
+    public Dictionary<string, string> Places { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    [JsonIgnore]
+    public string FullName
+        => GetFullName(Person, WorldName);
+
+    public static string GetFullName(string person, string? worldName)
+        => string.IsNullOrWhiteSpace(worldName) ? person : $"{person}@{worldName}";
+
+    /// <summary>
+    /// The same for as long as someone wears the same. Sync plugins add the files of an emote or a spell when it is used for
+    /// the first time, and that is not another look.
+    /// </summary>
+    public string GetId()
+        => Hash(Files.Where(file => IsWorn(file.Key)), Swaps.Where(swap => IsWorn(swap.Key)), string.Empty);
+
+    /// <summary> Changes with everything that is in the list. </summary>
+    public string GetContentId()
+        => Hash(Files, Swaps, Manipulation);
+
+    /// <summary> Takes over what is new. Files that were only sent while they were used are kept. </summary>
+    public void Update(SyncedLook newer)
+    {
+        WorldId = newer.WorldId ?? WorldId;
+        WorldName = newer.WorldName ?? WorldName;
+        Manipulation = newer.Manipulation;
+        foreach (var (path, hash) in newer.Files)
+        {
+            Files[path] = hash;
+            Swaps.Remove(path);
+        }
+
+        foreach (var (path, target) in newer.Swaps)
+        {
+            Swaps[path] = target;
+            Files.Remove(path);
+        }
+
+        foreach (var (hash, place) in newer.Places)
+            Places[hash] = place;
+        var used = Files.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var hash in Places.Keys.Where(hash => !used.Contains(hash)).ToArray())
+            Places.Remove(hash);
+    }
+
+    /// <summary> Whether a file is part of what can be seen, unlike sounds, animations and effects. </summary>
+    public static bool IsWorn(string gamePath)
+        => gamePath.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase)
+           || gamePath.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase)
+           || (gamePath.EndsWith(".tex", StringComparison.OrdinalIgnoreCase)
+               && gamePath.StartsWith("chara/", StringComparison.OrdinalIgnoreCase));
+
+    private string Hash(IEnumerable<KeyValuePair<string, string>> files, IEnumerable<KeyValuePair<string, string>> swaps,
+        string manipulation)
+    {
+        var text = new StringBuilder();
+        text.Append(Glamourer).Append('\n').Append(Customize).Append('\n').Append(manipulation).Append('\n');
+        foreach (var list in new[] { files, swaps })
+        {
+            foreach (var (path, target) in list.OrderBy(file => file.Key, StringComparer.OrdinalIgnoreCase))
+                text.Append(path.ToLowerInvariant()).Append('|').Append(target.ToLowerInvariant()).Append('\n');
+            text.Append('\n');
+        }
+
+        return Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(text.ToString())));
+    }
+}
+
+/// <summary> What has to be known about a look to show it in a list. </summary>
+/// <param name="Folder"> Has the list of files, and the picture if there is one. </param>
+public sealed record SyncedLookEntry(string Folder, string FullName, DateTime FirstSeenUtc, DateTime LastSeenUtc,
+    int FileCount, string Glamourer);
