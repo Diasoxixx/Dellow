@@ -45,8 +45,10 @@ public partial class MainWindow
                 if (refreshVersion != _snapshotRefreshVersion)
                     return;
 
+                var loadVersion = _historyLoadVersion;
                 LoadSnapshots(snapshots);
-                if (_selectedSnapshot != null && Directory.Exists(_selectedSnapshot.FullName))
+                // Already read again if the selection changed, such as to the same look with another date.
+                if (loadVersion == _historyLoadVersion && _selectedSnapshot != null && Directory.Exists(_selectedSnapshot.FullName))
                     BeginLoadHistoryForSelectedSnapshot();
                 if (_objIdxSelected != null || _selectedActorAddress != null)
                     UpdateSelectedActorStateIfNeeded(true);
