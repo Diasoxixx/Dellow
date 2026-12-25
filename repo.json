@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798161080,
-    "Changelog": "New: put your own picture on the skin as a tattoo on the 3D page, then move, turn and resize it. Fixed: characters no longer twist while a new outfit loads in Mix.",
+    "Changelog": "Fixed: a tail with its own ears no longer shows the ears of the game as well in Mix, and a tail without ears no longer removes the modded ears of the character.",
     "DownloadCount": 101
   }
 ]

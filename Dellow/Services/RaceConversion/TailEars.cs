@@ -1,0 +1,162 @@
+using System.Buffers.Binary;
+using Dellow.Services.ModelViewer;
+using Penumbra.GameData.Files;
+using Penumbra.GameData.Files.ModelStructs;
+
+namespace Dellow.Services.RaceConversion;
+
+/// <summary>
+/// The ears of Miqo'te are a part of the hair, and the skin inside of them is a part of the face. Most mods for tails have
+/// ears of their own in the model of the tail, and hairstyles that go with them have none.
+/// </summary>
+public static class TailEars
+{
+    private const string EarBone = "j_mimi";
+    // Ears also follow the head where they start.
+    private const float SmallestShare = 0.25f;
+    private const float SmallestWeight = 0.3f;
+
+    // The ears, and what else can be on a head.
+    private static readonly string[] HeadBones = [EarBone, "j_kao", "j_kubi", "j_kami", "j_zer", "j_f_", "j_ago", "j_ex_h", "j_ear", "n_ear"];
+
+    /// <summary> Whether anything in the most detailed level of the model follows the ears. </summary>
+    public static bool HasEars(MdlFile model)
+        => FindEars(model).Any(item => item.Lod == 0);
+
+    /// <summary> Takes the ears out of hair or a face. Everything else stays, also the shapes for hats. </summary>
+    /// <returns> Whether there were any. </returns>
+    public static bool RemoveFrom(MdlFile model)
+    {
+        var ears = FindEars(model).ToArray();
+        foreach (var (mesh, lod, isEar) in ears)
+        {
+            var indices = GetIndices(model, mesh, lod);
+            var start = model.Meshes[mesh].StartIndex;
+            // Shapes replace corners, which must not bring anything back.
+            foreach (var shape in model.Shapes)
+                foreach (var part in model.ShapeMeshes.AsSpan(shape.ShapeMeshStartIndex[lod], shape.ShapeMeshCount[lod]))
+                    if (part.MeshIndexOffset == start)
+                        foreach (ref var value in model.ShapeValues.AsSpan((int)part.ShapeValueOffset, (int)part.ShapeValueCount))
+                            if (value.BaseIndicesIndex < indices.Length / sizeof(ushort) && isEar[ReadIndex(indices, value.BaseIndicesIndex)])
+                                value.ReplacingVertexIndex = 0;
+
+            for (var i = 0; i + 2 < indices.Length / sizeof(ushort); i += 3)
+                if (isEar[ReadIndex(indices, i)])
+                    indices.Slice(i * sizeof(ushort), 3 * sizeof(ushort)).Clear();
+        }
+
+        return ears.Length > 0;
+    }
+
+    /// <param name="isShown"> Whether something with this attribute is shown. </param>
+    /// <returns> Only what a tail model has on the head, or null if there is nothing. </returns>
+    public static MdlFile? TakeFrom(MdlFile tail, Func<string, bool> isShown)
+    {
+        if (!HasEars(tail))
+            return null;
+
+        // The settings of the other mod may use the same names for something else.
+        for (var i = 0; i < tail.SubMeshes.Length; ++i)
+        {
+            for (var j = 0; j < Math.Min(tail.Attributes.Length, 32); ++j)
+                if ((tail.SubMeshes[i].AttributeIndexMask & (1u << j)) != 0 && !isShown(tail.Attributes[j]))
+                    tail.SubMeshes[i].IndexCount = 0;
+            tail.SubMeshes[i].AttributeIndexMask = 0;
+        }
+
+        return BodyModelWriter.Write(tail, [(tail, mesh => FindOnHead(tail, mesh))]) is { } data ? new MdlFile(data) : null;
+    }
+
+    /// <summary> Puts a tail and what <see cref="TakeFrom"/> returns in one model. </summary>
+    public static MdlFile Combine(MdlFile tail, MdlFile ears)
+        => new(BodyModelWriter.Write(tail, new[] { tail, ears }.Select(model
+            => (model, (Func<int, bool[]>)(mesh => Enumerable.Repeat(true, model.Meshes[mesh].VertexCount).ToArray()))))
+               ?? throw new InvalidDataException("The tail and the ears are empty."));
+
+    /// <returns> For each point of a mesh, whether it is on the head. </returns>
+    private static bool[] FindOnHead(MdlFile model, int mesh)
+    {
+        return RacialModelDeformer.ReadWeights(model, model.Meshes[mesh], model.VertexDeclarations[mesh].VertexElements, 0)
+            .Select(weights => weights.Sum(item => IsOnHead(item.Bone) ? item.Weight : -item.Weight) > 0f).ToArray();
+
+        static bool IsOnHead(string bone)
+            => HeadBones.Any(name => bone.StartsWith(name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary> The meshes that have ears, and which of their points belong to these. </summary>
+    private static IEnumerable<(int Mesh, int Lod, bool[] IsEar)> FindEars(MdlFile model)
+    {
+        if (!model.Bones.Any(bone => bone.StartsWith(EarBone, StringComparison.OrdinalIgnoreCase)))
+            yield break;
+
+        for (var i = 0; i < model.Meshes.Length; ++i)
+        {
+            var lod = RacialModelDeformer.FindLod(model, i);
+            if (lod < 0 || lod >= model.LodCount || model.Meshes[i].VertexCount == 0 || model.Meshes[i].IndexCount == 0)
+                continue;
+
+            var isEar = FindEars(model, i, lod);
+            if (isEar.Contains(true))
+                yield return (i, lod, isEar);
+        }
+    }
+
+    /// <summary> Finds the connected pieces that follow the ears at least partly. </summary>
+    private static bool[] FindEars(MdlFile model, int number, int lod)
+    {
+        var mesh = model.Meshes[number];
+        var isMoved = RacialModelDeformer.ReadWeights(model, mesh, model.VertexDeclarations[number].VertexElements, lod)
+            .Select(weights => weights.Where(item => item.Bone.StartsWith(EarBone, StringComparison.OrdinalIgnoreCase))
+                .Sum(item => item.Weight) >= SmallestWeight).ToArray();
+        var result = new bool[mesh.VertexCount];
+        if (!isMoved.Contains(true))
+            return result;
+
+        // Points at the same place belong together, even if the texture has a seam there.
+        var parents = Enumerable.Range(0, mesh.VertexCount).ToArray();
+        var places = new Dictionary<Vector3, int>();
+        var positions = RacialModelDeformer.ReadPositions(model, number, lod).Positions;
+        for (var i = 0; i < positions.Length; ++i)
+            if (!places.TryAdd(positions[i], i))
+                Join(i, places[positions[i]]);
+        var indices = GetIndices(model, number, lod);
+        var isUsed = new bool[mesh.VertexCount];
+        for (var i = 0; i + 2 < indices.Length / sizeof(ushort); i += 3)
+        {
+            var (a, b, c) = (ReadIndex(indices, i), ReadIndex(indices, i + 1), ReadIndex(indices, i + 2));
+            if (a == b || b == c || a == c)
+                continue;
+
+            Join(a, b);
+            Join(b, c);
+            isUsed[a] = isUsed[b] = isUsed[c] = true;
+        }
+
+        var ears = Enumerable.Range(0, mesh.VertexCount).Where(i => isUsed[i]).GroupBy(Find)
+            .Where(piece => piece.Average(i => isMoved[i] ? 1f : 0f) >= SmallestShare)
+            .Select(piece => piece.Key).ToHashSet();
+        for (var i = 0; i < result.Length; ++i)
+            result[i] = isUsed[i] && ears.Contains(Find(i));
+        return result;
+
+        int Find(int point)
+        {
+            while (parents[point] != point)
+                point = parents[point] = parents[parents[point]];
+            return point;
+        }
+
+        void Join(int first, int second)
+            => parents[Find(first)] = Find(second);
+    }
+
+    private static Span<byte> GetIndices(MdlFile model, int number, int lod)
+    {
+        MeshStruct mesh = model.Meshes[number];
+        return model.RemainingData.AsSpan(checked((int)(model.IndexOffset[lod] + mesh.StartIndex * sizeof(ushort))),
+            checked((int)mesh.IndexCount * sizeof(ushort)));
+    }
+
+    private static ushort ReadIndex(ReadOnlySpan<byte> indices, int number)
+        => BinaryPrimitives.ReadUInt16LittleEndian(indices[(number * sizeof(ushort))..]);
+}

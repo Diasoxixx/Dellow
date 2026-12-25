@@ -21,6 +21,7 @@ internal sealed class BodyModelWriter
     private readonly List<BoneTableStruct> _boneTables = [];
     private readonly List<ushort> _partBones = [];
     private readonly List<string> _materials = [];
+    private readonly List<string> _attributes = [];
     private readonly List<string> _bones = [];
     private readonly List<MdlStructs.BoundingBoxStruct> _boneBounds = [];
     private readonly MemoryStream _vertices = new();
@@ -39,6 +40,90 @@ internal sealed class BodyModelWriter
             if (mesh.Indices.Length > 0)
                 writer.Add(model, mesh);
         return writer._meshes.Count == 0 ? null : writer.Finish(template);
+    }
+
+    /// <summary> Makes a model out of some parts of others. Only has the most detailed level, and no shapes. </summary>
+    /// <param name="template"> Has the settings of the new model, such as how far away it is still shown. </param>
+    /// <param name="models"> The models, and what tells for each of their meshes which points to use. </param>
+    /// <returns> The file, or null if there is nothing in it. </returns>
+    public static byte[]? Write(MdlFile template, IEnumerable<(MdlFile Model, Func<int, bool[]> GetIncluded)> models)
+    {
+        var writer = new BodyModelWriter();
+        foreach (var (model, getIncluded) in models)
+            for (var i = 0; i < model.Lods[0].MeshCount; ++i)
+                writer.Add(model, model.Lods[0].MeshIndex + i, getIncluded(model.Lods[0].MeshIndex + i));
+        return writer._meshes.Count == 0 ? null : writer.Finish(template);
+    }
+
+    private void Add(MdlFile model, int number, bool[] isIncluded)
+    {
+        var mesh = model.Meshes[number];
+        var start = _indices.Count;
+        var parts = new List<MdlStructs.SubmeshStruct>();
+        foreach (var part in model.SubMeshes.AsSpan(mesh.SubMeshIndex, mesh.SubMeshCount))
+        {
+            var partStart = _indices.Count;
+            for (var i = 0u; i + 2 < part.IndexCount; i += 3)
+            {
+                var (a, b, c) = (Read(part.IndexOffset + i), Read(part.IndexOffset + i + 1), Read(part.IndexOffset + i + 2));
+                if (isIncluded[a] && isIncluded[b] && isIncluded[c])
+                    _indices.AddRange([a, b, c]);
+            }
+
+            if (_indices.Count > partStart)
+                parts.Add(part with
+                {
+                    IndexOffset = (uint)partStart, IndexCount = (uint)(_indices.Count - partStart),
+                    AttributeIndexMask = GetAttributes(model, part.AttributeIndexMask)
+                });
+        }
+
+        if (parts.Count == 0)
+            return;
+
+        var bones = AddBones(model, mesh);
+        var positions = RacialModelDeformer.ReadPositions(model, number, 0).Positions;
+        foreach (var index in _indices.Skip(start))
+        {
+            _minimum = Vector3.Min(_minimum, positions[index]);
+            _maximum = Vector3.Max(_maximum, positions[index]);
+        }
+
+        var result = mesh;
+        result.MaterialIndex = GetNumber(_materials, model.Materials[mesh.MaterialIndex]);
+        result.IndexCount = (uint)(_indices.Count - start);
+        result.StartIndex = (uint)start;
+        result.SubMeshIndex = (ushort)_parts.Count;
+        result.SubMeshCount = (ushort)parts.Count;
+        result.BoneTableIndex = (ushort)_boneTables.Count;
+        result.VertexBufferOffset1 = AddStream(model, mesh, 0);
+        result.VertexBufferOffset2 = AddStream(model, mesh, 1);
+        result.VertexBufferOffset3 = AddStream(model, mesh, 2);
+        _parts.AddRange(parts.Select(part => part with
+        {
+            BoneStartIndex = (ushort)_partBones.Count, BoneCount = (ushort)bones.Length
+        }));
+        _partBones.AddRange(bones);
+        _boneTables.Add(new BoneTableStruct { BoneIndex = bones, BoneCount = (uint)bones.Length });
+        _declarations.Add(model.VertexDeclarations[number]);
+        _meshes.Add(result);
+        while (_indices.Count * sizeof(ushort) % Alignment != 0)
+            _indices.Add(0);
+        return;
+
+        ushort Read(uint index)
+            => BinaryPrimitives.ReadUInt16LittleEndian(
+                model.RemainingData.AsSpan(checked((int)(model.IndexOffset[0] + index * sizeof(ushort)))));
+    }
+
+    /// <summary> A part is hidden with any of its attributes, which are bits by their place in the list. </summary>
+    private uint GetAttributes(MdlFile model, uint mask)
+    {
+        var result = 0u;
+        for (var i = 0; i < Math.Min(model.Attributes.Length, 32); ++i)
+            if ((mask & (1u << i)) != 0)
+                result |= 1u << GetNumber(_attributes, model.Attributes[i]);
+        return result;
     }
 
     private void Add(MdlFile model, ViewerMesh source)
@@ -198,6 +283,7 @@ internal sealed class BodyModelWriter
             SubMeshBoneMap = [.. _partBones],
             BoneBoundingBoxes = [.. _boneBounds],
             Materials = [.. _materials],
+            Attributes = [.. _attributes],
             Bones = [.. _bones],
             Lods = [lod, empty, empty],
             RemainingData = data,
