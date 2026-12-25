@@ -109,7 +109,7 @@ public static class SnapshotImportUtil
         long available;
         try
         {
-            available = new DriveInfo(Path.GetFullPath(directory)).AvailableFreeSpace;
+            available = new DriveInfo(FollowLinks(directory)).AvailableFreeSpace;
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
         {
@@ -120,6 +120,20 @@ public static class SnapshotImportUtil
         if (size > available)
             throw new IOException(string.Create(CultureInfo.InvariantCulture,
                 $"There is not enough space on the disk. It needs {size / gigabyte:0.0} GB, but only {available / gigabyte:0.0} GB are free."));
+    }
+
+    /// <summary>
+    /// Where the files really end up. A folder can be a link to another disk, but the space is looked up by the drive letter.
+    /// </summary>
+    private static string FollowLinks(string directory, int depth = 0)
+    {
+        var path = Path.GetFullPath(directory);
+        // Links can point back to themselves.
+        for (var current = new DirectoryInfo(path); depth < 8 && current != null; current = current.Parent)
+            if (current.LinkTarget != null && current.ResolveLinkTarget(true) is { Exists: true } target)
+                return FollowLinks(Path.Combine(target.FullName, Path.GetRelativePath(current.FullName, path)), depth + 1);
+
+        return path;
     }
 
     /// <summary> What to tell the user about an import that failed. </summary>
