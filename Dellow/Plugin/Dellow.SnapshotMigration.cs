@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Threading;
 using Newtonsoft.Json.Linq;
 using Dellow.Common;
 using Dellow.Services;
@@ -7,6 +8,9 @@ namespace Dellow;
 
 public sealed partial class Dellow
 {
+    // The button in the settings can be clicked while the check at the start still runs.
+    private readonly SemaphoreSlim _migrationGate = new(1, 1);
+
     private async Task<SnapshotFormat> DetectSnapshotFormat(string snapshotJsonPath)
     {
         try
@@ -56,6 +60,20 @@ public sealed partial class Dellow
     }
 
     private async Task PerformMigrationAsync(bool isManual, Action<float> progress)
+    {
+        // Two at once would fail to back up the files that the other one is changing.
+        await _migrationGate.WaitAsync();
+        try
+        {
+            await PerformNextMigrationAsync(isManual, progress);
+        }
+        finally
+        {
+            _migrationGate.Release();
+        }
+    }
+
+    private async Task PerformNextMigrationAsync(bool isManual, Action<float> progress)
     {
         if (!Configuration.IsValid())
         {
