@@ -26,6 +26,8 @@ internal static class SkinStamper
     private const float SharedPart = 0.1f;
     // In meters. What is this close to the middle of the body is on both sides.
     private const float MiddleWidth = 0.001f;
+    // For textures that no other look uses.
+    private const string OwnFolder = "chara/dellow/";
 
     /// <param name="Shape"> The number of the body that this is from. The first one that has a place on the texture decides. </param>
     private readonly record struct Triangle(ViewerVertex A, ViewerVertex B, ViewerVertex C, int Shape);
@@ -54,6 +56,7 @@ internal static class SkinStamper
         var problems = new List<string>();
         var isStamped = new bool[stamps.Count];
         var isMirrored = false;
+        var replaced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         // Clothes can have bits of other skin, where it does not matter.
         var middles = stamps.Select(stamp => FindMaterial(bodies[0], stamp.Position)).ToArray();
         foreach (var skin in skins)
@@ -68,8 +71,10 @@ internal static class SkinStamper
                 {
                     var hash = newFiles.Add(content, look.Files.GetValueOrDefault(original));
                     // Other materials can use the same texture without the picture.
-                    var path = $"chara/dellow/{hash[..16]}/{Path.GetFileName(original)}";
+                    var path = $"{OwnFolder}{hash[..16]}/{Path.GetFileName(original)}";
                     files[path] = hash;
+                    if (original.StartsWith(OwnFolder, StringComparison.OrdinalIgnoreCase))
+                        replaced.Add(original);
                     result.Material.Textures[index].Path = path;
                     result.Material.Textures[index].DX11 = false;
                 }
@@ -84,11 +89,44 @@ internal static class SkinStamper
             }
         }
 
+        RemoveUnused(reader, newFiles, files, replaced);
         var note = problems.Count > 0 ? $"Some of the skin could not be changed. {problems[0]}"
             : isStamped.Contains(false) ? "A picture is not on any skin. Place it again."
             : isMirrored ? "This skin has one texture for both sides, so the picture is on the other side as well."
             : null;
         return (look with { Files = files, Swaps = swaps, NewFiles = newFiles }, note);
+    }
+
+    /// <summary>
+    /// The textures of an earlier picture are large, and nothing shows them anymore once there is another one on the same skin.
+    /// Without this, every new version of a look would keep the ones of all versions before it.
+    /// </summary>
+    /// <param name="replaced"> Textures that only Dellow knows, and that some of the skin does not use anymore. </param>
+    private static void RemoveUnused(SnapshotModelReader reader, NewFiles newFiles, Dictionary<string, string> files, HashSet<string> replaced)
+    {
+        if (replaced.Count == 0)
+            return;
+
+        try
+        {
+            foreach (var (path, hash) in files.Where(file => file.Key.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase)))
+                if ((newFiles.GetValueOrDefault(hash) ?? reader.Files.Read(path)) is { } data)
+                    foreach (var texture in new MtrlFile(data).Textures)
+                    {
+                        GamePaths.Tex.HandleDx11Path(texture, out var other);
+                        replaced.Remove(other);
+                        replaced.Remove(texture.Path);
+                    }
+        }
+        catch (Exception ex)
+        {
+            // It may be one of the materials that still use them.
+            PluginLog.Warning($"[Stamp] The textures of an earlier picture stay in the look: {ex.Message}");
+            return;
+        }
+
+        foreach (var path in replaced)
+            files.Remove(path);
     }
 
     private static string? FindMaterial(ViewerModel body, Vector3 position)
