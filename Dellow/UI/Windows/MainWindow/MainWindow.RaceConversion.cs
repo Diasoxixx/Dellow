@@ -64,6 +64,10 @@ public partial class MainWindow
                 _raceName = GetFreeRaceName();
         }
 
+        // The list may have been read again, and the look may be gone or have another name since then.
+        if (_raceWearerCombo.Selection is { } wearer && !_snapshotList.Contains(wearer))
+            _raceWearerCombo.SetSelection(Array.Find(_snapshotList, item => item.Value.FullName == wearer.Value.FullName));
+
         if (ReferenceEquals(_raceHistory, _glamourerHistory) || _glamourerHistory.Entries.Count == 0)
             return;
 
@@ -471,6 +475,9 @@ public partial class MainWindow
                 return "Select the look of the character first.";
             if (_raceWearerCombo.Selection.Value.FullName == source.FullName)
                 return "Select another look than the one to convert.";
+            if (_raceWearer is { } wearer && SnapshotRaceConverter.GetGenderRace(race.Clan, race.Female)
+                == SnapshotRaceConverter.GetGenderRace(wearer.Clan, wearer.Female))
+                return "Both looks already have the same race and gender. Use mix and match to combine them.";
         }
         else if (SnapshotRaceConverter.GetGenderRace(race.Clan, race.Female)
                  == SnapshotRaceConverter.GetGenderRace(_raceClan, _raceFemale))
