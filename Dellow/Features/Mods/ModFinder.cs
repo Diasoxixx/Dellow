@@ -43,7 +43,8 @@ public sealed partial class ModFinder(Func<string, bool> gameFileExists)
         public readonly Dictionary<string, HashSet<ModInfo>> Mods = new(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, HashSet<ModInfo>> Declared = new(StringComparer.OrdinalIgnoreCase);
         public readonly HashSet<string> Saved = new(StringComparer.OrdinalIgnoreCase);
-        public readonly HashSet<(ModInfo Mod, string Path)> Resaved = [];
+        /// <summary> Which mods only have a file in another form. Mods can write the same path with other capitals. </summary>
+        public readonly Dictionary<string, HashSet<ModInfo>> Resaved = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<ModInfo, int> Totals = [];
 
         /// <summary> In how many pieces a file is. </summary>
@@ -51,6 +52,9 @@ public sealed partial class ModFinder(Func<string, bool> gameFileExists)
 
         public bool Has(string path, ModInfo mod)
             => Mods.TryGetValue(path, out var mods) && mods.Contains(mod);
+
+        public bool IsResaved(string path, ModInfo mod)
+            => Resaved.TryGetValue(path, out var mods) && mods.Contains(mod);
     }
 
     /// <param name="items"> The pieces of the look. </param>
@@ -86,7 +90,7 @@ public sealed partial class ModFinder(Func<string, bool> gameFileExists)
                 {
                     AddTo(evidence.Mods, path, mod);
                     if (match == FileMatch.Resaved)
-                        evidence.Resaved.Add((mod, path));
+                        AddTo(evidence.Resaved, path, mod);
                 }
 
                 foreach (var path in candidate.Declared)
@@ -149,15 +153,15 @@ public sealed partial class ModFinder(Func<string, bool> gameFileExists)
     private static void KeepBestMatches(Evidence evidence, Dictionary<string, HashSet<ModInfo>> guesses)
     {
         foreach (var (path, mods) in evidence.Mods)
-            if (mods.Any(mod => !evidence.Resaved.Contains((mod, path))))
-                mods.RemoveWhere(mod => evidence.Resaved.Contains((mod, path)));
+            if (mods.Any(mod => !evidence.IsResaved(path, mod)))
+                mods.RemoveWhere(mod => evidence.IsResaved(path, mod));
 
         foreach (var (path, stored) in guesses)
         {
             // If several names are stored for the content, the installed mods can tell which of them has it at this path.
             var installed = evidence.Mods.GetValueOrDefault(path, []).Where(stored.Contains).ToHashSet();
             evidence.Mods[path] = installed.Count > 0 ? installed : stored;
-            evidence.Resaved.RemoveWhere(match => match.Path == path);
+            evidence.Resaved.Remove(path);
             evidence.Saved.Add(path);
         }
     }
@@ -167,7 +171,7 @@ public sealed partial class ModFinder(Func<string, bool> gameFileExists)
     {
         var modsByHash = new Dictionary<string, HashSet<ModInfo>>(StringComparer.OrdinalIgnoreCase);
         foreach (var (path, mods) in evidence.Mods)
-            foreach (var mod in mods.Where(mod => !evidence.Resaved.Contains((mod, path))))
+            foreach (var mod in mods.Where(mod => !evidence.IsResaved(path, mod)))
                 AddTo(modsByHash, files[path], mod);
 
         foreach (var path in evidence.Uses.Keys)
@@ -280,7 +284,7 @@ public sealed partial class ModFinder(Func<string, bool> gameFileExists)
             var best = candidates[0];
             var found = remaining.Where(path => evidence.Has(path, best)).ToArray();
             var others = candidates.Skip(1).Where(mod => found.All(path => evidence.Has(path, mod))).ToArray();
-            result.Add(new PieceMod(best, found.Length, found.Count(path => evidence.Resaved.Contains((best, path))),
+            result.Add(new PieceMod(best, found.Length, found.Count(path => evidence.IsResaved(path, best)),
                 found.All(evidence.Saved.Contains), !own.Any(path => evidence.Has(path, best)), others));
             remaining.ExceptWith(found);
         }
