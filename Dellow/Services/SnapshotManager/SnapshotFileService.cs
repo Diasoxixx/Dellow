@@ -238,8 +238,12 @@ public partial class SnapshotFileService : ISnapshotFileService
                 continue;
             }
 
-            snapshotData.FileReplacements.Remove(gamePath);
             skippedMissingFiles.Add(gamePath);
+            // Not being downloaded now is no reason to take away what was saved before.
+            if (resolvedCurrentMap.TryGetValue(gamePath, out var saved) && existingHashes.Contains(saved))
+                snapshotData.FileReplacements[gamePath] = saved;
+            else
+                snapshotData.FileReplacements.Remove(gamePath);
             PluginLog.Warning(
                 $"Skipping missing source file for '{gamePath}' (hash: {hash}); not present in Mare cache or Penumbra backfill.");
         }
@@ -249,6 +253,13 @@ public partial class SnapshotFileService : ISnapshotFileService
             PluginLog.Warning(
                 $"[Dellow] Skipped {skippedMissingFiles.Count} missing file(s) while capturing '{capture.CharacterName}'.");
         }
+
+        var missingSounds = AddAnimationSounds(snapshotData, capture.PenumbraPaths.CollectionFiles, paths,
+            Svc.Data.FileExists);
+        // Sounds that are neither in the game nor in the own mods are just not there. Those of synced players are.
+        if (capture.UseLiveData)
+            missingSounds = [];
+        missingSounds.AddRange(skippedMissingFiles.Where(IsSound));
 
         UpdateFileMaps(snapshotInfo, snapshotData, resolvedCurrentMap, resolvedCurrentFileSwaps,
             includeRemovals, now);
@@ -332,6 +343,11 @@ public partial class SnapshotFileService : ISnapshotFileService
             Notify.Success($"New look for '{capture.CharacterName}' created successfully.");
         else
             Notify.Success($"Look for '{capture.CharacterName}' updated successfully.");
+
+        if (missingSounds.Count > 0)
+            Notify.Warning(
+                $"The look of '{capture.CharacterName}' may be missing music or sounds that your sync plugin has not downloaded. "
+                + "If a dance stays silent, allow sounds for this person in the sync plugin, watch the dance once, then save the look again.");
 
         if (skippedMissingFiles.Count > 0)
         {

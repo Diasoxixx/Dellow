@@ -172,6 +172,14 @@ public sealed class PmpFileDependencyGraph
     /// <summary> Animations and effects have the full paths of the effects and sounds that they start somewhere in them. </summary>
     private void AddNamedFiles(FileEntry entry, ReadOnlySpan<byte> bytes, IReadOnlyDictionary<string, FileEntry> files)
     {
+        foreach (var name in NamedFiles(bytes))
+            AddResolvedDependency(entry.NormalizedPath, name, files);
+    }
+
+    /// <summary> Every game path in the bytes that ends like an effect, sound, animation or effect texture. </summary>
+    public static List<string> NamedFiles(ReadOnlySpan<byte> bytes)
+    {
+        var names = new List<string>();
         foreach (var extension in NamedExtensions)
         {
             var end = 0;
@@ -181,9 +189,11 @@ public sealed class PmpFileDependencyGraph
                 end = start + extension.Length;
                 while (start > 0 && bytes[start - 1] is > (byte)' ' and < 0x7F)
                     --start;
-                AddResolvedDependency(entry.NormalizedPath, Encoding.ASCII.GetString(bytes[start..end]), files);
+                names.Add(Encoding.ASCII.GetString(bytes[start..end]));
             }
         }
+
+        return names;
     }
 
     private void AddResolvedDependency(string parent, string dependency,
