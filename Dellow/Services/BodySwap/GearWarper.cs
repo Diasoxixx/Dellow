@@ -15,6 +15,9 @@ internal static class GearWarper
     // Clothes move evenly over about this distance, since the points of the body are not close enough to each other for all details.
     private const float Softness = 0.01f;
     private const int SofteningSteps = 24;
+    // A side of a triangle that gets this much longer sticks out as a spike.
+    private const float LargestStretch = 2.5f;
+    private const int SmoothingSteps = 20;
 
     // The game keeps running in the meantime.
     public static readonly int ThreadCount = Math.Max(1, Environment.ProcessorCount / 2);
@@ -53,6 +56,7 @@ internal static class GearWarper
         corrections = Soften(corrections, neighbors, isSkin);
         for (var i = 0; i < moves.Length; ++i)
             moves[i] += corrections[i];
+        RemoveFolds(meshes, places, numbers, neighbors, moves);
         KeepRigid(meshes, places, numbers, moves, isSkin);
         return Array.ConvertAll(numbers, own => Array.ConvertAll(own, number => moves[number]));
     }
@@ -110,6 +114,65 @@ internal static class GearWarper
         }
 
         return current;
+    }
+
+    /// <summary>
+    /// Where the skin of a body is uneven or hard to find, a few points can go another way than the ones around them. Triangles
+    /// that would turn inside out or become spikes get the moves of their surroundings instead.
+    /// </summary>
+    private static void RemoveFolds(IReadOnlyList<GearMesh> meshes, List<Vector3> places, int[][] numbers,
+        (int Other, float Weight)[][] neighbors, Vector3[] moves)
+    {
+        var triangles = meshes.Zip(numbers).SelectMany(item => item.First.Indices.Select(index => item.Second[index])).ToArray();
+        var folded = new HashSet<int>();
+        var next = new List<(int Point, Vector3 Move)>();
+        for (var step = 0; step < SmoothingSteps; ++step)
+        {
+            folded.Clear();
+            for (var i = 0; i + 2 < triangles.Length; i += 3)
+            {
+                var (a, b, c) = (triangles[i], triangles[i + 1], triangles[i + 2]);
+                if (!IsFolded(a, b, c))
+                    continue;
+
+                folded.Add(a);
+                folded.Add(b);
+                folded.Add(c);
+            }
+
+            if (folded.Count == 0)
+                return;
+
+            next.Clear();
+            foreach (var point in folded)
+            {
+                var (sum, total) = (moves[point], 1f);
+                foreach (var (other, _) in neighbors[point])
+                {
+                    sum += moves[other];
+                    total += 1f;
+                }
+
+                next.Add((point, sum / total));
+            }
+
+            foreach (var (point, move) in next)
+                moves[point] = move;
+        }
+
+        return;
+
+        bool IsFolded(int a, int b, int c)
+        {
+            var (first, second, third) = (places[a] + moves[a], places[b] + moves[b], places[c] + moves[c]);
+            var before = Vector3.Cross(places[b] - places[a], places[c] - places[a]);
+            return Vector3.Dot(before, Vector3.Cross(second - first, third - first)) < 0f
+                || IsStretched(a, b, first, second) || IsStretched(b, c, second, third) || IsStretched(c, a, third, first);
+        }
+
+        // Very short sides say little.
+        bool IsStretched(int from, int to, Vector3 newFrom, Vector3 newTo)
+            => Vector3.Distance(newFrom, newTo) > LargestStretch * MathF.Max(Vector3.Distance(places[from], places[to]), Softness / 5f);
     }
 
     private static (List<Vector3> Places, int[][] Numbers) FindPlaces(IReadOnlyList<GearMesh> meshes)
