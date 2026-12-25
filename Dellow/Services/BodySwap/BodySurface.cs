@@ -81,6 +81,19 @@ internal sealed class BodySurface
         return current.Normal * (height - current.Height);
     }
 
+    // Closer than this to the skin, it shows through.
+    private const float ShowingHeight = 0.001f;
+
+    /// <summary> What is missing in a move of clothes that were above the skin before this one changed to another, so that they still are. </summary>
+    public Vector3 GetLift(BodySurface after, Vector3 position, Vector3 move)
+    {
+        if (GetHeight(position) is not { Height: >= 0f and < TightHeight } old || after.GetHeight(position + move) is not { } current)
+            return Vector3.Zero;
+
+        var missing = MathF.Min(old.Height, ShowingHeight) - current.Height;
+        return missing > 0f ? current.Normal * missing : Vector3.Zero;
+    }
+
     /// <summary> How far something is above the skin, or below it if this is negative, and which way is up. Null if it is not close to it. </summary>
     public (float Height, Vector3 Normal)? GetHeight(Vector3 position)
     {

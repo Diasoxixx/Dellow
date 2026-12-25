@@ -56,6 +56,12 @@ internal static class GearWarper
         corrections = Soften(corrections, neighbors, isSkin);
         for (var i = 0; i < moves.Length; ++i)
             moves[i] += corrections[i];
+        // Evening out can push tight clothes back into the skin.
+        Parallel.For(0, places.Count, options, i =>
+        {
+            if (!isSkin[i])
+                moves[i] += before.GetLift(after, places[i], moves[i]);
+        });
         RemoveFolds(meshes, places, numbers, neighbors, moves);
         KeepRigid(meshes, places, numbers, moves, isSkin);
         return Array.ConvertAll(numbers, own => Array.ConvertAll(own, number => moves[number]));
