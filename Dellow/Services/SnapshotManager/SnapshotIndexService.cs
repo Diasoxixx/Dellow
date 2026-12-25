@@ -13,6 +13,12 @@ public class SnapshotIndexService : ISnapshotIndexService
 
     private sealed record SnapshotIndexEntry(string Path, int? WorldId, string? WorldName, string SourceActor);
 
+    /// <summary> What was read from the file of a look, and how the file was then. </summary>
+    private sealed record ReadFile(DateTime Changed, long Length, string SourceActor, int? WorldId, string? WorldName);
+
+    // The files are large, and the index is read again after every change, mostly with all of them as before.
+    private Dictionary<string, ReadFile> _readFiles = new(StringComparer.Ordinal);
+
     private static readonly JsonSerializerSettings SnapshotIndexSettings = new()
     {
         Error = (_, args) =>
@@ -63,33 +69,43 @@ public class SnapshotIndexService : ISnapshotIndexService
             return;
         }
 
+        var readFiles = Volatile.Read(ref _readFiles);
+        var nextReadFiles = new Dictionary<string, ReadFile>(StringComparer.Ordinal);
         try
         {
             var snapshotDirs = Directory.GetDirectories(workingDir);
             foreach (var dir in snapshotDirs)
             {
                 var snapshotJsonPath = SnapshotPaths.From(dir).SnapshotFile;
-                if (!File.Exists(snapshotJsonPath))
+                var file = new FileInfo(snapshotJsonPath);
+                if (!file.Exists)
                     continue;
 
                 try
                 {
-                    var snapshotInfo = JsonUtil
-                        .DeserializeAsync<SnapshotInfo>(snapshotJsonPath, SnapshotIndexSettings)
-                        .GetAwaiter()
-                        .GetResult();
-                    if (snapshotInfo == null)
-                        continue;
+                    var changed = file.LastWriteTimeUtc;
+                    var length = file.Length;
+                    if (!readFiles.TryGetValue(dir, out var read) || read.Changed != changed || read.Length != length)
+                    {
+                        var snapshotInfo = JsonUtil
+                            .DeserializeAsync<SnapshotInfo>(snapshotJsonPath, SnapshotIndexSettings)
+                            .GetAwaiter()
+                            .GetResult();
+                        if (snapshotInfo == null)
+                            continue;
 
-                    var actorName = snapshotInfo.SourceActor;
+                        read = new ReadFile(changed, length, snapshotInfo.SourceActor, snapshotInfo.SourceWorldId,
+                            snapshotInfo.SourceWorldName);
+                    }
+
+                    nextReadFiles[dir] = read;
+                    var actorName = read.SourceActor;
                     if (string.IsNullOrWhiteSpace(actorName))
                         continue;
 
                     var (baseName, actorWorldName) = SplitActorName(actorName);
-                    var worldName = string.IsNullOrWhiteSpace(snapshotInfo.SourceWorldName)
-                        ? actorWorldName
-                        : snapshotInfo.SourceWorldName;
-                    var worldId = snapshotInfo.SourceWorldId;
+                    var worldName = string.IsNullOrWhiteSpace(read.WorldName) ? actorWorldName : read.WorldName;
+                    var worldId = read.WorldId;
 
                     var entry = new SnapshotIndexEntry(dir, worldId, worldName, actorName);
                     if (!snapshotIndex.TryGetValue(baseName, out var entries))
@@ -116,6 +132,7 @@ public class SnapshotIndexService : ISnapshotIndexService
             PluginLog.Error($"An error occurred while building snapshot index: {ex.Message}");
         }
 
+        Volatile.Write(ref _readFiles, nextReadFiles);
         Volatile.Write(ref _snapshotIndex, snapshotIndex);
         var totalEntries = snapshotIndex.Values.Sum(list => list.Count);
         PluginLog.Debug(
