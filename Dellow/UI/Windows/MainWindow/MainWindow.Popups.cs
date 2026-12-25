@@ -135,21 +135,8 @@ public partial class MainWindow
                 ImGui.Separator();
                 if (Im.Button("Move to Recycle Bin", new Vector2(180, 0)))
                 {
-                    try
-                    {
-                        var deletedSnapshotName = _selectedSnapshot!.Name;
-                        var recycled = SnapshotRecycleBin.MoveToBin(_selectedSnapshot!.FullName, DateTime.UtcNow);
-                        _activeSnapshotManager.OnSnapshotMoved(_selectedSnapshot!.FullName, recycled.SnapshotPath);
-                        ClearSnapshotSelection();
-                        _dellow.InvokeSnapshotsUpdated();
-                        Notify.Success($"Look '{deletedSnapshotName}' moved to the recycle bin.");
-                    }
-                    catch (Exception e)
-                    {
-                        Notify.Error($"Could not move the look to the recycle bin.\n{e.Message}");
-                        PluginLog.Error($"Could not move the snapshot to the recycle bin: {e}");
-                    }
-
+                    if (_selectedSnapshot != null)
+                        MoveToRecycleBin(_selectedSnapshot);
                     ImGui.CloseCurrentPopup();
                 }
 
@@ -207,6 +194,39 @@ public partial class MainWindow
                 if (Im.Button("Cancel", new Vector2(120, 0))) ImGui.CloseCurrentPopup();
             }
         }
+    }
+
+    private void MoveToRecycleBin(Snapshot snapshot)
+    {
+        var snapshotPath = snapshot.FullName;
+        _dellow.ExecuteTrackedTask("Deleting look", _ =>
+        {
+            try
+            {
+                RecycledSnapshot recycled;
+                // A save that is still running would make the folder again, but only with a part of the files.
+                using (_snapshotFileService.BlockChanges())
+                    recycled = SnapshotRecycleBin.MoveToBin(snapshotPath, DateTime.UtcNow);
+                _dellow.QueueAction(() =>
+                {
+                    _activeSnapshotManager.OnSnapshotMoved(snapshotPath, recycled.SnapshotPath);
+                    _dellow.InvokeSnapshotsUpdated();
+                });
+                Notify.Success($"Look '{recycled.Name}' moved to the recycle bin.");
+            }
+            catch (Exception e)
+            {
+                _dellow.QueueAction(() => _pathToSelect ??= snapshotPath);
+                _dellow.InvokeSnapshotsUpdated();
+                Notify.Error($"Could not move the look to the recycle bin.\n{e.Message}");
+                PluginLog.Error($"Could not move the snapshot to the recycle bin: {e}");
+            }
+
+            return Task.CompletedTask;
+        });
+
+        // Nothing may read the files of the look while its folder is moved.
+        ClearSnapshotSelection();
     }
 
     private void CompleteHistoryEntryDeletion(string snapshotPath, HistoryEntryDeletionResult result)

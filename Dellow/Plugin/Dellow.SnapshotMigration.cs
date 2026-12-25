@@ -121,6 +121,7 @@ public sealed partial class Dellow
         foreach (var dir in dirsToUpdate)
             try
             {
+                using var block = SnapshotFileService.BlockChanges();
                 var paths = SnapshotPaths.From(dir);
                 var snapshotInfo = await JsonUtil.DeserializeAsync<SnapshotInfo>(paths.SnapshotFile);
                 if (snapshotInfo != null)
@@ -152,21 +153,27 @@ public sealed partial class Dellow
             : $"Old looks found. Starting to migrate {dirsToMigrate.Count} of them...";
         Notify.Info(notification);
 
-        var backupSuccess = await CreateMigrationBackup(dirsToMigrate, progress);
-        if (!backupSuccess) return (false, 0);
+        var backupPath = await CreateMigrationBackup(dirsToMigrate, progress);
+        if (backupPath == null) return (false, 0);
 
         var migratedCount = 0;
         foreach (var dir in dirsToMigrate.WithProgress(progress, 0.5f))
         {
+            using var block = SnapshotFileService.BlockChanges();
             if (await SnapshotMigrator.MigrateAsync(dir))
                 migratedCount++;
         }
+
+        // Looks that cannot be migrated are tried again at every start, and each backup has all of their files.
+        if (migratedCount == 0)
+            AtomicFileUtil.TryDelete(backupPath);
 
         if (migratedCount > 0 && !isManual) Notify.Success("Look migration complete.");
         return (true, migratedCount);
     }
 
-    private async Task<bool> CreateMigrationBackup(IReadOnlyCollection<string> dirsToBackup, Action<float> progress)
+    /// <summary> Returns the path of the backup, or null if it could not be created. </summary>
+    private async Task<string?> CreateMigrationBackup(IReadOnlyCollection<string> dirsToBackup, Action<float> progress)
     {
         var backupFileName = $"Dellow_Backup_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.zip";
         var finalBackupPath = Path.Combine(Configuration.WorkingDirectory, backupFileName);
@@ -194,14 +201,14 @@ public sealed partial class Dellow
 
             File.Move(tempZipPath, finalBackupPath, true);
             Notify.Success($"Successfully created backup of {dirsToBackup.Count} directories.");
-            return true;
+            return finalBackupPath;
         }
         catch (Exception ex)
         {
             var errorMsg = "The backup of your looks could not be created, so none of them were changed.";
             Notify.Error($"{errorMsg}\n{ex.Message}");
             PluginLog.Error($"{errorMsg} {ex}");
-            return false;
+            return null;
         }
     }
 
