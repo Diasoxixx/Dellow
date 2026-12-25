@@ -2,6 +2,10 @@ namespace Dellow.Common.Utilities;
 
 public static class SnapshotBlobUtil
 {
+    // What nearly all files of looks have, with the most frequent ones first.
+    private static readonly string[] CommonExtensions =
+        [".tex", ".mtrl", ".mdl", ".pap", ".tmb", ".avfx", ".atex", ".scd", ".sklb", ".phyb", ".eid", ".skp", Constants.DataFileExtension];
+
     public static bool TryNormalizeBlobId(string? value, out string blobId)
     {
         blobId = value?.Trim() ?? string.Empty;
@@ -39,6 +43,11 @@ public static class SnapshotBlobUtil
         var extensionlessPath = Path.Combine(filesDirectory, blobId);
         if (File.Exists(extensionlessPath))
             return extensionlessPath;
+
+        // Going through the whole folder for each file would take long, as looks can have thousands.
+        foreach (var extension in CommonExtensions)
+            if (extensionlessPath + extension is var path && File.Exists(path))
+                return path;
 
         return Directory.EnumerateFiles(filesDirectory, blobId + ".*").FirstOrDefault();
     }

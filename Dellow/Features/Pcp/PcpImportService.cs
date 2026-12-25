@@ -248,27 +248,27 @@ internal sealed class PcpImportService
     {
         var gamePathToHashMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var hashes = new Dictionary<ZipArchiveEntry, string>();
+        var knownHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (gamePath, entry) in entries.WithProgress(progress))
         {
             if (!hashes.TryGetValue(entry, out var hash))
-                hashes[entry] = hash = ExtractEntryToBlob(entry, filesDir, gamePath);
+                hashes[entry] = hash = ExtractEntryToBlob(entry, filesDir, gamePath, knownHashes);
             gamePathToHashMap[gamePath] = hash;
         }
 
         return gamePathToHashMap;
     }
 
-    private static string ExtractEntryToBlob(ZipArchiveEntry entry, string filesDir, string gamePath)
+    private static string ExtractEntryToBlob(ZipArchiveEntry entry, string filesDir, string gamePath, HashSet<string> knownHashes)
     {
         var temporaryPath = Path.Combine(filesDir, $".{Guid.NewGuid():N}.tmp");
         try
         {
             ArchiveUtil.ExtractEntry(entry, temporaryPath);
             var hash = PluginUtil.GetFileHash(temporaryPath);
-            var existingPath = SnapshotBlobUtil.FindAnyExistingBlobPath(filesDir, hash);
-            var outputPath = existingPath ?? SnapshotBlobUtil.GetPreferredBlobPath(filesDir, hash, gamePath);
-            if (!File.Exists(outputPath))
-                File.Move(temporaryPath, outputPath);
+            // The folder is new, so it only has what was extracted before.
+            if (knownHashes.Add(hash))
+                File.Move(temporaryPath, SnapshotBlobUtil.GetPreferredBlobPath(filesDir, hash, gamePath));
 
             return hash;
         }

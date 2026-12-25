@@ -27,7 +27,6 @@ internal static partial class SkinStamper
     // For textures that no other look uses.
     private const string OwnFolder = "chara/dellow/";
 
-    /// <param name="Shape"> The number of the body that this is from. The first one that has a place on the texture decides. </param>
     /// <summary> What else on the character has the same part of the texture as the place below a picture. </summary>
     [Flags]
     public enum TextureSharing
@@ -38,6 +37,7 @@ internal static partial class SkinStamper
         Repeated = 2
     }
 
+    /// <param name="Shape"> The number of the body that this is from. The first one that has a place on the texture decides. </param>
     private readonly record struct Triangle(ViewerVertex A, ViewerVertex B, ViewerVertex C, int Shape);
 
     /// <param name="Distance"> To the piece of the texture that it belongs to, in pixels. </param>

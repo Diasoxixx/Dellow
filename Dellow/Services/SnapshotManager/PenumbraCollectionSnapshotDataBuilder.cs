@@ -10,14 +10,14 @@ public sealed class PenumbraCollectionSnapshotDataBuilder
         var newFileReplacements = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var newFileSwaps = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var resolvedPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var hashCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var hashes = FileHashes.Get(collectionFiles.Values.Where(path => !string.IsNullOrWhiteSpace(path)), progress);
 
-        foreach (var (gamePath, filePath) in collectionFiles.WithProgress(progress))
+        foreach (var (gamePath, filePath) in collectionFiles)
         {
             if (string.IsNullOrWhiteSpace(filePath))
                 continue;
 
-            if (!File.Exists(filePath))
+            if (!hashes.TryGetValue(filePath, out var hash))
             {
                 if (!Path.IsPathRooted(filePath)
                     && !string.Equals(gamePath, filePath, StringComparison.OrdinalIgnoreCase))
@@ -25,13 +25,7 @@ public sealed class PenumbraCollectionSnapshotDataBuilder
                 continue;
             }
 
-            if (!hashCache.TryGetValue(filePath, out var hash))
-            {
-                hash = PluginUtil.GetFileHash(filePath);
-                hashCache[filePath] = hash;
-                resolvedPaths[hash] = filePath;
-            }
-
+            resolvedPaths[hash] = filePath;
             newFileReplacements[gamePath] = hash;
         }
 

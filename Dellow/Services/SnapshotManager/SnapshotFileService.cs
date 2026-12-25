@@ -592,7 +592,6 @@ public partial class SnapshotFileService : ISnapshotFileService
         if (resolvedByGamePath.Count == 0)
             return;
 
-        var hashCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         int backfilled = 0;
         int mismatched = 0;
         int skippedVerify = 0;
@@ -612,14 +611,7 @@ public partial class SnapshotFileService : ISnapshotFileService
             var resolvedHash = expectedHash;
             if (isSha1)
             {
-                if (!hashCache.TryGetValue(filePath, out var actualHash))
-                {
-                    actualHash = PluginUtil.GetFileHash(filePath);
-                    if (string.IsNullOrEmpty(actualHash))
-                        continue;
-                    hashCache[filePath] = actualHash;
-                }
-
+                var actualHash = FileHashes.Get(filePath);
                 if (!string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
                     mismatched++;
 

@@ -14,7 +14,7 @@ public sealed unsafe class UploadedTextures : IDisposable
 {
     private static readonly ConditionalWeakTable<object, Upload> Uploads = [];
 
-    private readonly List<Upload> _uploads = [];
+    private readonly List<(object Texture, Upload Upload)> _uploads = [];
 
     /// <param name="device"> The device of the game, which can be used from every thread. </param>
     /// <param name="isKnown"> Whether the renderer has a texture already. </param>
@@ -40,7 +40,7 @@ public sealed unsafe class UploadedTextures : IDisposable
                     ? ModelRenderer.CreateTextureArray(own.Get(), array)
                     : ModelRenderer.CreateTexture(own.Get(), (ViewerTexture)texture));
                 Uploads.AddOrUpdate(texture, upload);
-                _uploads.Add(upload);
+                _uploads.Add((texture, upload));
             }
             catch (Exception ex)
             {
@@ -64,8 +64,13 @@ public sealed unsafe class UploadedTextures : IDisposable
     /// <summary> Frees everything that nobody took. </summary>
     public void Dispose()
     {
-        foreach (var upload in _uploads)
+        foreach (var (texture, upload) in _uploads)
+        {
             upload.Release();
+            // Otherwise, it would never be sent ahead again.
+            if (Uploads.TryGetValue(texture, out var current) && current == upload)
+                Uploads.Remove(texture);
+        }
     }
 
     private sealed class Upload(nint view)

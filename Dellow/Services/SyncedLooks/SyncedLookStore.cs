@@ -9,6 +9,7 @@ public sealed class SyncedLookStore(string rootPath)
     private const string LookFileName = "look.json.gz";
     // Two looks of the same person will not have the same start of a hash.
     private const int FolderNameLength = 20;
+    private const int BackupsToKeep = 3;
 
     private readonly object _lock = new();
     private volatile SyncedLookEntry[] _entries = [];
@@ -58,7 +59,12 @@ public sealed class SyncedLookStore(string rootPath)
                 PluginLog.Warning($"Could not read the remembered look in '{entry.Folder}': {ex.Message}");
             }
 
-        foreach (var group in looks.GroupBy(item => item.Folder, StringComparer.OrdinalIgnoreCase))
+        var groups = looks.GroupBy(item => item.Folder, StringComparer.OrdinalIgnoreCase).ToArray();
+        // Putting looks together cannot be undone, so this must not happen without a copy.
+        if (groups.Any(group => group.Count() > 1) && !TryBackUp())
+            return;
+
+        foreach (var group in groups)
         {
             var entries = group.Select(item => item.Entry).OrderBy(entry => entry.LastSeenUtc).ToArray();
             if (entries.Length == 1 && IsIn(entries[0], group.Key))
@@ -74,6 +80,45 @@ public sealed class SyncedLookStore(string rootPath)
                 PluginLog.Warning($"Could not put the remembered looks in '{group.Key}' together: {ex.Message}");
             }
         }
+    }
+
+    /// <summary> Writes all remembered looks to a zip file next to their folder. They only have lists and small pictures. </summary>
+    private bool TryBackUp()
+    {
+        var prefix = $"{Path.GetFullPath(rootPath)} before merging ";
+        var file = $"{prefix}{DateTime.UtcNow.ToString("yyyy-MM-dd HHmmss", CultureInfo.InvariantCulture)}.zip";
+        string? temporaryPath = null;
+        try
+        {
+            temporaryPath = AtomicFileUtil.CreateTemporaryOutputPath(file);
+            ZipFile.CreateFromDirectory(rootPath, temporaryPath, CompressionLevel.Fastest, false);
+            AtomicFileUtil.Complete(temporaryPath, file);
+            PluginLog.Information($"Some remembered looks are the same and are put together. A copy of the old ones is in '{file}'.");
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"Remembered looks that are the same stay as they are, because they could not be backed up: {ex.Message}");
+            return false;
+        }
+        finally
+        {
+            if (temporaryPath != null)
+                AtomicFileUtil.TryDelete(temporaryPath);
+        }
+
+        try
+        {
+            // The names have the time in them, so the oldest ones come first.
+            foreach (var old in Directory.GetFiles(Path.GetDirectoryName(file)!, Path.GetFileName(prefix) + "*.zip").Order(StringComparer.Ordinal)
+                         .SkipLast(BackupsToKeep))
+                File.Delete(old);
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"Could not delete an old copy of the remembered looks: {ex.Message}");
+        }
+
+        return true;
     }
 
     /// <param name="entries"> The one that was worn last comes last. </param>

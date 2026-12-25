@@ -20,8 +20,8 @@ internal sealed class TextureEditor
     private const int OffsetCount = 13;
     private const int Bc7Size = 16;
     private const byte VisibleOpacity = 128;
-    // Blocks that lose more than this get the slow way, which is better for edges between several colors.
-    private const float LargestError = 30f;
+    // Blocks that lose more than this are split in two, which takes longer, but is better for edges between several colors.
+    private const float LargestError = 2f;
     // Skin of a single color often has a tiny texture. A picture would only be a few large spots on it.
     private const int SmallestSize = 64;
     private const int EnlargedSize = 2048;
@@ -249,11 +249,10 @@ internal sealed class TextureEditor
             if (compression == CompressionFormat.Bc7)
             {
                 var block = Bc7BlockEncoder.Encode(pixels, out var error);
-                if (error <= LargestError)
-                {
-                    Bc7BlockEncoder.Write(block, Data.AsSpan(GetBlockOffset(level, column, row), _unitSize));
-                    return;
-                }
+                if (error > LargestError && Bc7PairEncoder.Encode(pixels, out var pairError) is var pair && pairError < error)
+                    block = pair;
+                Bc7BlockEncoder.Write(block, Data.AsSpan(GetBlockOffset(level, column, row), _unitSize));
+                return;
             }
 
             if (compression == CompressionFormat.Bc1)

@@ -208,6 +208,7 @@ public class McdfManager : IMcdfManager
         string filesDir, Action<float>? progress)
     {
         var gamePathToHash = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var knownHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var buffer = new byte[CopyBufferSize];
         foreach (var fileData in (charaFileHeader.CharaFileData.Files ?? []).WithProgress(progress))
         {
@@ -225,7 +226,7 @@ public class McdfManager : IMcdfManager
                 continue;
             }
 
-            var hash = ExtractFileToBlob(reader, fileData.Length, filesDir, gamePaths[0], buffer);
+            var hash = ExtractFileToBlob(reader, fileData.Length, filesDir, gamePaths[0], buffer, knownHashes);
             foreach (var path in gamePaths)
                 gamePathToHash[path] = hash;
         }
@@ -234,7 +235,7 @@ public class McdfManager : IMcdfManager
     }
 
     private static string ExtractFileToBlob(BinaryReader reader, int length, string filesDir, string gamePath,
-        byte[] buffer)
+        byte[] buffer, HashSet<string> knownHashes)
     {
         var temporaryPath = Path.Combine(filesDir, $".{Guid.NewGuid():N}.tmp");
         try
@@ -256,12 +257,11 @@ public class McdfManager : IMcdfManager
 
                 sha1.TransformFinalBlock([], 0, 0);
                 var hash = Convert.ToHexString(sha1.Hash!);
-                var existingPath = SnapshotBlobUtil.FindAnyExistingBlobPath(filesDir, hash);
-                var blobPath = existingPath ?? SnapshotBlobUtil.GetPreferredBlobPath(filesDir, hash, gamePath);
                 output.Flush();
                 output.Close();
-                if (!File.Exists(blobPath))
-                    File.Move(temporaryPath, blobPath);
+                // The folder is new, so it only has what was extracted before.
+                if (knownHashes.Add(hash))
+                    File.Move(temporaryPath, SnapshotBlobUtil.GetPreferredBlobPath(filesDir, hash, gamePath));
 
                 return hash;
             }
