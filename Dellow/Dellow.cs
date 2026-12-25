@@ -99,7 +99,7 @@ public sealed partial class Dellow : IDalamudPlugin
 
         Svc.Commands.AddHandler(
             CommandName,
-            new CommandInfo(OnCommand) { HelpMessage = "Opens main Dellow interface" }
+            new CommandInfo(OnCommand) { HelpMessage = $"Opens the Dellow window. \"{CommandName} config\" opens the settings." }
         );
         Svc.Commands.AddHandler(
             ShortCommandName,

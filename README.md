@@ -19,7 +19,7 @@ For other Mare forks, enable `Use Penumbra/Customize+/Glamourer (fallback)` in S
 
 ## Installation
 
-Add this custom repo to Dalamud, then install Dellow from the plugin installer and open it with `/dellow` or `/dell`:
+Add this custom repo to Dalamud, then install Dellow from the plugin installer and open it with `/dellow` or `/dell` (`/dellow config` opens the settings):
 
 ```text
 https://github.com/Diasoxixx/Dellow/raw/refs/heads/master/repo.json
@@ -29,8 +29,8 @@ https://github.com/Diasoxixx/Dellow/raw/refs/heads/master/repo.json
 
 The window is a photo album of your looks. The list on the left shows the people nearby, and the buttons at the top open the pages **Album**, **Mix**, **Race**, **3D**, **Scenes** and **Export**. The line at the bottom has the folder of your looks and **Take everything off**, which gives everyone their own look back.
 
-1. To start, press the folder button in the bottom-left corner and choose where your looks are saved.
-2. To save, choose someone in the list on the left and press **Save my look** or **Save their look**. If a look is selected, saving adds a new version to it.
+1. Your looks are saved in Dellow's settings folder of Dalamud. To keep them somewhere else, for example on another drive, press the folder button in the bottom-left corner. Looks that you already have are not moved there.
+2. To save, choose someone in the list on the left and press **Save my look** or **Save their look**. If you already have a look of that character, saving adds a new version to it, no matter which look is selected.
 3. To wear a look, enter GPose, choose who wears it on the left, click its photo and press **Wear this look**. **Only outfit** and **Only character** take just that part. Everything else stays as it is, so you can combine parts of several looks on one actor. **Versions** has all older versions of the look. Modded gear fits best when both looks have the same race and gender.
 4. To add a look to GPose without choosing someone, select it and press **Spawn in GPose**. Brio spawns a new actor next to the others, and Dellow loads the newest version of the look onto it. The button is only there in GPose.
 5. To copy an outfit without saving it first, enter GPose, choose the actor that wears it and press **Copy outfit to...**. Choose your own character or any other actor. This works with your own character, looks you loaded with Dellow, players you could save a look of, and actors that no other plugin has changed. Modded gear that has no version for the race and gender of the new wearer shows the normal game model.
