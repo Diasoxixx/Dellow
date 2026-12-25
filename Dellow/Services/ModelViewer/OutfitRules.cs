@@ -1,4 +1,5 @@
 using Dellow.Services.RaceConversion;
+using Newtonsoft.Json.Linq;
 using Penumbra.Collections.Cache;
 using Penumbra.GameData.Enums;
 using Penumbra.GameData.Structs;
@@ -233,7 +234,14 @@ internal sealed class OutfitRules
         HideSlotUnless(HumanSlot.RFinger, EqpEntry.HandShowRingR);
         HideSlotUnless(HumanSlot.LFinger, EqpEntry.HandShowRingL);
         if (_modelRace == ModelRace.Viera)
+        {
             HideSlotUnless(HumanSlot.Ear, EqpEntry.HeadShowEarViera);
+            // Players can also choose to have no ears below what they wear on the head.
+            if (GetId(HumanSlot.Head).Id != 0 && !IsHidden(HumanSlot.Head)
+                                              && _files.Look.Design["Equipment"]?["VieraEars"]?["Show"] is JValue { Value: false })
+                _hiddenSlots.Add(HumanSlot.Ear);
+        }
+
         if (Has(EqpEntry.HeadHideHair) && !Has(EqpEntry.HeadShowHairOverride))
             _hiddenSlots.Add(HumanSlot.Hair);
 
