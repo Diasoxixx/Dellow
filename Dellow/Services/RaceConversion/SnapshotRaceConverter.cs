@@ -1184,7 +1184,9 @@ public sealed partial class SnapshotRaceConverter
         catch (Exception ex)
         {
             // One broken model should not cost the rest of the look.
-            _problems.Add($"{name} ({Path.GetFileName(path)}): {ex.Message}");
+            // Damaged models fail anywhere, with errors that only help to find the place in the code.
+            _problems.Add($"{name} ({Path.GetFileName(path)}): "
+                          + (ex is InvalidDataException or FileNotFoundException ? ex.Message : "The model could not be read."));
             PluginLog.Warning($"Could not convert '{path}' from {_from} to {_to}: {ex}");
             return false;
         }
