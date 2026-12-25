@@ -4,7 +4,7 @@ using Dellow.Services.OutfitLab;
 
 namespace Dellow.UI.Windows;
 
-/// <summary> Small repairs of the shown look: hair that comes through the hat, and shoes that sink into the floor. </summary>
+/// <summary> Small changes of the shown look: gear for another body, hair that comes through the hat, and shoes that sink into the floor. </summary>
 public sealed partial class ModelViewerWindow
 {
     private const string AdjustSavePopupId = "Save adjusted look##ModelViewer";
@@ -19,6 +19,30 @@ public sealed partial class ModelViewerWindow
     private string? _heelNote;
     private SnapshotModelReader? _heelReader;
 
+    // Of the last frame.
+    private float _repairsHeight;
+
+    /// <summary> Everything that can be changed, where it shares the room with the picture. </summary>
+    private void DrawRepairs(Snapshot snapshot)
+    {
+        if (!_isClippingOpen)
+        {
+            DrawClipping(snapshot);
+            return;
+        }
+
+        // The picture would not be visible anymore if all of it was shown.
+        const float largestShare = 0.5f;
+        var height = Math.Max(1f, Math.Min(_repairsHeight, ImGui.GetContentRegionAvail().Y * largestShare));
+        using var child = ImRaii.Child("Repairs", new Vector2(0f, height), false);
+        if (!child)
+            return;
+
+        DrawClipping(snapshot);
+        DrawAdjustments(snapshot);
+        _repairsHeight = ImGui.GetCursorPosY();
+    }
+
     private void DrawAdjustments(Snapshot snapshot)
     {
         using var id = ImRaii.PushId("Adjust");
@@ -30,6 +54,8 @@ public sealed partial class ModelViewerWindow
             : _isLoading || _isUpdatingParts || _labChanged ? "The look is still loading..."
             : _reader == null ? "Choose a look first."
             : null;
+        DrawBodySwap(problem ?? (_isMeasuringHeels ? "The shoes are being measured..." : null));
+        DrawHeading("Hat and shoes");
         using (ImRaii.Disabled(problem != null || _isMeasuringHeels))
         {
             var fitsHair = _adjustments.FitsHair;
@@ -83,6 +109,8 @@ public sealed partial class ModelViewerWindow
             : _labLook == null ? "The look is still loading..."
             // The height would be missing in the saved look, and the box would be empty again.
             : _isMeasuringHeels ? "The shoes are being measured..."
+            : _adjustments with { Bodies = [] } == LookAdjustments.None && _adjustmentNotes?.BodyResult is { ChangedPieces.Count: 0 }
+                ? "No gear was reshaped, so there is nothing to save."
             : null);
         if (_labError is { } error)
             ImGui.TextWrapped(error);
@@ -163,7 +191,11 @@ public sealed partial class ModelViewerWindow
 
     private string DescribeAdjustments()
     {
-        var parts = new List<string>();
+        var parts = _adjustments.Bodies.GroupBy(target => target.Name).Select(group =>
+        {
+            var sizes = string.Join(", ", group.Select(target => target.Size).Where(size => size.Length > 0).Distinct());
+            return sizes.Length > 0 ? $"gear for {group.Key} ({sizes})" : $"gear for {group.Key}";
+        }).ToList();
         if (_adjustments.FitsHair)
             parts.Add("hair under the hat");
         if (_adjustments.HeelHeight != null)

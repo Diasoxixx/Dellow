@@ -73,7 +73,8 @@ internal sealed class LookBodies(Dellow dellow, ISnapshotChangedItemService chan
         return new Lazy<IReadOnlyList<KnownBody>>(() => recognizer.Value.Shapes);
     }
 
-    private Lazy<BodyRecognizer> GetRecognizer()
+    /// <summary> Another one if the bodies are read again. Only read its value in the background. </summary>
+    public Lazy<BodyRecognizer> GetRecognizer()
         => _recognizer ??= CreateRecognizer(dellow.IpcManager.PenumbraGetModDirectory());
 
     private void ReadNext()
