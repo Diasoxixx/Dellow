@@ -169,6 +169,7 @@ public partial class MainWindow : DellowWindow, IDisposable
         CancelModSearch();
         _pmpCategoryIcons.Dispose();
         _previewCache.Dispose();
+        _cardPicture?.Dispose();
         _dellow.GPoseService.GPoseExited -= ClearActorSelection;
         _dellow.SnapshotsUpdated -= OnSnapshotsChanged;
     }

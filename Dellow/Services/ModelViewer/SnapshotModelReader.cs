@@ -128,6 +128,14 @@ public sealed partial class SnapshotModelReader
         => SkinSlots.Select(slot => GearParts.First(item => item.Slot == slot).Part)
             .SelectMany(part => _worn.GetValueOrDefault(part) ?? []).ToArray();
 
+    /// <summary> The pieces on the head, without glasses. </summary>
+    internal IReadOnlyList<ViewerPiece> HeadGear
+        => _worn.GetValueOrDefault(ViewerPart.Head) ?? [];
+
+    /// <summary> The path of the model of the hair, or null without any. </summary>
+    internal string? HairPath
+        => _appearance.Models.FirstOrDefault(model => model.Slot == HumanSlot.Hair)?.ModelPath;
+
     /// <summary> All looks that the snapshot has saved, from the oldest to the newest. </summary>
     public IReadOnlyList<GlamourerHistoryEntry> Looks { get; private init; } = [];
 

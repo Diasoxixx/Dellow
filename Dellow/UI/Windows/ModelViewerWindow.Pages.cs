@@ -14,7 +14,8 @@ public sealed partial class ModelViewerWindow
         (RaceConversionParts.Outfit, "All"), (RaceConversionParts.Head, "Hat"), (RaceConversionParts.Body, "Top"),
         (RaceConversionParts.Hands, "Gloves"), (RaceConversionParts.Legs, "Legs"), (RaceConversionParts.Feet, "Shoes"),
         (RaceConversionParts.Accessories, "Jewelry"), (RaceConversionParts.Weapons, "Weapon"),
-        (RaceConversionParts.Hair, "Hair"), (RaceConversionParts.Tail, "Tail")
+        (RaceConversionParts.Hair, "Hair"), (RaceConversionParts.Tail, "Tail"),
+        (RaceConversionParts.Eyes, "Eyes"), (RaceConversionParts.Makeup, "Makeup"), (RaceConversionParts.Tattoos, "Tattoos")
     ];
 
     // The outfit while another page is open.
@@ -105,6 +106,8 @@ public sealed partial class ModelViewerWindow
         DrawHeading("Clipping");
         DrawClippingButton();
         DrawClipping(snapshot);
+        DrawHeading("Hat and shoes");
+        DrawAdjustments(snapshot);
         DrawHeading("More");
         if (AlbumUi.Button("Open in its own window", FontAwesomeIcon.ExternalLinkAlt, "Keeps the 3D viewer next to the game."))
             IsOpen = true;
@@ -360,6 +363,8 @@ public sealed partial class ModelViewerWindow
             if (picture)
             {
                 DrawClipping(character);
+                if (_isClippingOpen)
+                    DrawAdjustments(character);
                 UpdatePose();
                 UpdateBackground();
                 // An error of the outfit is shown below the picture.

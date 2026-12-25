@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Text;
 using Dellow.Features.Pmp;
 using Dellow.Services.RaceConversion;
@@ -100,6 +101,59 @@ public sealed partial class SnapshotModelReader
     /// <summary> What kind of body a material is for. Bodies of the same kind have the same texture. </summary>
     private static string GetBodyKind(string material)
         => SkinMaterialNameRegex().Match(GamePathUtil.Normalize(material)).Groups["suffix"].Value.ToLowerInvariant();
+
+    /// <summary> The model of the face, or null without one. </summary>
+    internal CharacterModel? Face
+        => _appearance.Models.FirstOrDefault(model => model.Slot == HumanSlot.Face);
+
+    /// <summary> The materials of the face, by the end of their names, such as "iri_a". </summary>
+    internal IReadOnlyDictionary<string, string> GetFaceMaterials()
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (Face is not { } face)
+            return result;
+
+        foreach (var name in ReadModel(face.ModelPath).Materials)
+            if (FaceMaterialNameRegex().Match(name) is { Success: true } match && _appearance.FindMaterial(face, name) is { } path)
+                result.TryAdd(match.Groups["suffix"].Value, path);
+        return result;
+    }
+
+    /// <summary> The materials with the skin of the body in everything that is worn and below it, by the kind of body. </summary>
+    internal IReadOnlyDictionary<string, string> GetSkinMaterials()
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var piece in WornClothes)
+        {
+            if (TryRead(() => ReadModel(piece.ModelPath)) is not { } model)
+                continue;
+
+            foreach (var name in model.Materials)
+                if (SkinMaterialNameRegex().Match(GamePathUtil.Normalize(name)) is { Success: true } match)
+                    Add(match.Groups["suffix"].Value);
+        }
+
+        // The body that is there without gear, which can be a modded one.
+        foreach (var path in _files.Look.Files.Keys.Concat(_files.Look.Swaps.Keys))
+            if (SkinMaterialNameRegex().Match(Path.GetFileName(path)) is { Success: true } match)
+                Add(match.Groups["suffix"].Value);
+        Add("a");
+        return result;
+
+        void Add(string kind)
+        {
+            // Without this kind of body, another one is found.
+            if (!result.ContainsKey(kind) && FindSkinMaterial(kind) is { } path && GetBodyKind(Path.GetFileName(path)) == kind.ToLowerInvariant())
+                result[kind] = path;
+        }
+    }
+
+    /// <summary> The material for a kind of body, also if nothing that is worn has it. </summary>
+    internal string? FindBodyMaterial(string kind)
+        => FindSkinMaterial(kind) is { } path && GetBodyKind(Path.GetFileName(path)) == kind.ToLowerInvariant() ? path : null;
+
+    [GeneratedRegex(@"mt_c\d{4}f\d{4}_(?<suffix>.+)\.mtrl$", RegexOptions.IgnoreCase)]
+    private static partial Regex FaceMaterialNameRegex();
 
     private Dictionary<EquipSlot, WholeBody> FindWholeBodies()
     {

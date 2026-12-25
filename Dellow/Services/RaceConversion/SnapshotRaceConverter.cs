@@ -43,6 +43,16 @@ public enum RaceConversionParts
 
     /// <summary> Emotes, poses and the like. The character keeps its own ones, if it has some. </summary>
     Animations = 512,
+
+    /// <summary> The color and shape of the eyes. The converter does not know these three, only the outfit lab does. </summary>
+    Eyes = 1024,
+
+    /// <summary> Lipstick, face paint and what a mod paints on the face. </summary>
+    Makeup = 2048,
+
+    /// <summary> What a mod paints on the body. </summary>
+    Tattoos = 4096,
+    Paint = Eyes | Makeup | Tattoos,
     Gear = Head | Body | Hands | Legs | Feet | Weapons,
     Outfit = Gear | Accessories
 }
