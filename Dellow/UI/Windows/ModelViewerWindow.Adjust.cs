@@ -194,7 +194,8 @@ public sealed partial class ModelViewerWindow
                 if (!isSaved || _snapshotPath != snapshot.FullName)
                     return;
 
-                // The newest version has it all now.
+                // The newest version has it all now. A picture that was being moved is not one of its own anymore.
+                ForgetStamps();
                 _adjustments = LookAdjustments.None;
                 _chosenLook = null;
                 OpenSnapshot(snapshot.FullName);
