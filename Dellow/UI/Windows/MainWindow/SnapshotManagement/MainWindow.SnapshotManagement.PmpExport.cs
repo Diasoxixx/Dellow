@@ -40,8 +40,8 @@ public partial class MainWindow
         DrawPmpExportButton();
     }
 
-    /// <summary> Draws the selection of a history entry. Returns whether its modded items are known. </summary>
-    private bool DrawLookSelection(string noSnapshotText)
+    /// <summary> Lets the person pick a version of the look, and starts to read what is modded in it. </summary>
+    private bool DrawLookVersionSelection(string noSnapshotText)
     {
         if (_selectedSnapshotInfo == null || _selectedSnapshot == null)
         {
@@ -57,6 +57,15 @@ public partial class MainWindow
             _pmpNeedsRebuild = false;
             RequestPmpChangedItemsBuild();
         }
+
+        return true;
+    }
+
+    /// <summary> Draws the selection of a history entry. Returns whether its modded items are known. </summary>
+    private bool DrawLookSelection(string noSnapshotText)
+    {
+        if (!DrawLookVersionSelection(noSnapshotText))
+            return false;
 
         if (_pmpIsBuilding)
         {

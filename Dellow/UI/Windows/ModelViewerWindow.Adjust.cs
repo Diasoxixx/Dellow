@@ -107,11 +107,12 @@ public sealed partial class ModelViewerWindow
 
     private static string Describe(HeelInfo info)
     {
-        var place = string.Create(CultureInfo.InvariantCulture, $"{MathF.Abs(info.Measured) * Centimeters:0.0} cm {(info.Measured < 0f ? "above" : "below")}");
         var saved = info.Saved is { } height
             ? string.Create(CultureInfo.InvariantCulture, $"Before, the shoes said {height * Centimeters:0.0} cm.")
             : "The shoes had no height.";
-        return $"The soles are {place} the floor. {saved}";
+        return info.Measured <= 0f
+            ? $"These shoes are flat, so they need no height. {saved}"
+            : string.Create(CultureInfo.InvariantCulture, $"The soles are {info.Measured * Centimeters:0.0} cm below the floor. {saved}");
     }
 
     private void MeasureHeels(SnapshotModelReader reader)
@@ -143,8 +144,10 @@ public sealed partial class ModelViewerWindow
                 if (info == null)
                     return;
 
-                _heelHeight = info.Measured * Centimeters;
-                Adjust(_adjustments with { HeelHeight = info.Measured });
+                // The soles of flat shoes are a bit higher than the floor in a model, but not while the character stands on it.
+                var height = Math.Max(0f, info.Measured);
+                _heelHeight = height * Centimeters;
+                Adjust(_adjustments with { HeelHeight = height });
             });
             return Task.CompletedTask;
         });

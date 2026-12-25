@@ -11,6 +11,7 @@ public partial class MainWindow
     {
         Overview,
         Mods,
+        Card,
         Versions
     }
 
@@ -129,6 +130,10 @@ public partial class MainWindow
                 DrawLookPageHeader("Mods used");
                 DrawModsTab();
                 break;
+            case LookPage.Card:
+                DrawLookPageHeader("Look card");
+                DrawLookCard(snapshot);
+                break;
             case LookPage.Versions:
                 DrawLookPageHeader("Saved versions");
                 DrawHistoryTabs();
@@ -189,14 +194,18 @@ public partial class MainWindow
                 half, disabled: partProblem != null))
             LoadLookOntoSelectedActor(newest, SnapshotLoadComponents.All, SnapshotLookPart.Character);
 
-        var third = new Vector2((area.X - spacing.X * 2f) / 3f, height);
-        if (AlbumUi.Button("See in 3D", FontAwesomeIcon.Cube, "Look at it from all sides without wearing it.", third))
+        var quarter = new Vector2((area.X - spacing.X * 3f) / 4f, height);
+        if (AlbumUi.Button("See in 3D", FontAwesomeIcon.Cube, "Look at it from all sides without wearing it.", quarter))
             _page = AlbumPage.Viewer;
         ImGui.SameLine();
-        if (AlbumUi.Button("Mods used", FontAwesomeIcon.PuzzlePiece, "See which of your installed mods this look uses.", third))
+        if (AlbumUi.Button("Mods used", FontAwesomeIcon.PuzzlePiece, "See which of your installed mods this look uses.", quarter))
             _lookPage = LookPage.Mods;
         ImGui.SameLine();
-        if (AlbumUi.Button("Versions", FontAwesomeIcon.History, "Wear, rename or delete older versions of this look.", third))
+        if (AlbumUi.Button("Card", FontAwesomeIcon.IdCard, "Make a picture with the photo, gear, dyes, mods and creators, to post or send.",
+                quarter))
+            _lookPage = LookPage.Card;
+        ImGui.SameLine();
+        if (AlbumUi.Button("Versions", FontAwesomeIcon.History, "Wear, rename or delete older versions of this look.", quarter))
             _lookPage = LookPage.Versions;
 
         if (inGpose)

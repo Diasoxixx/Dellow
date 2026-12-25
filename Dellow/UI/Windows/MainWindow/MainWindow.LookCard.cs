@@ -1,0 +1,215 @@
+using Dalamud.Interface.Textures;
+using Dalamud.Interface.Textures.TextureWraps;
+using Dalamud.Utility;
+using Dellow.Common;
+using Dellow.Features.Mods;
+using Dellow.Services.LookCards;
+using Dellow.Services.ModelViewer;
+using Dellow.Services.RaceConversion;
+using Dellow.Services.SnapshotManager;
+using Lumina.Excel.Sheets;
+
+namespace Dellow.UI.Windows;
+
+/// <summary> Makes a picture with everything about a look, to post or send. </summary>
+public partial class MainWindow
+{
+    private const int MaximumCardTitle = 80;
+
+    /// <summary> Everything that changes what is on the card. </summary>
+    private sealed record CardContent(string SnapshotPath, string? Glamourer, ModSearchResult Mods, DateTime PhotoTime, string Title,
+        bool HasRace, bool HasGear, bool HasMods);
+
+    private CardContent? _cardContent;
+    private IDalamudTextureWrap? _cardPicture;
+    private string? _cardError;
+    private bool _isDrawingCard;
+    private string _cardTitlePath = string.Empty;
+    private string _cardTitle = string.Empty;
+    private bool _cardHasRace = true;
+    private bool _cardHasGear = true;
+    private bool _cardHasMods = true;
+
+    private void DrawLookCard(Snapshot snapshot)
+    {
+        if (!DrawLookVersionSelection("Select a look to make its card."))
+            return;
+
+        if (_pmpChangedItems != null && !ReferenceEquals(_modSearchItems, _pmpChangedItems))
+            SearchMods();
+        // Without any mods there is still the gear.
+        var mods = _pmpChangedItems != null ? _modSearchResult : ModSearchResult.Empty;
+        if (_cardTitlePath != snapshot.FullName)
+        {
+            _cardTitlePath = snapshot.FullName;
+            _cardTitle = GetCardTitle(snapshot);
+        }
+
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
+        ImGui.InputTextWithHint("##CardTitle", "Title of the card", ref _cardTitle, MaximumCardTitle);
+        ImGui.Checkbox("Race", ref _cardHasRace);
+        ImGui.SameLine();
+        ImGui.Checkbox("Gear and dyes", ref _cardHasGear);
+        ImGui.SameLine();
+        ImGui.Checkbox("Mods", ref _cardHasMods);
+        if (_cardHasMods && (_pmpIsBuilding || _modSearch != null))
+        {
+            ImGui.SameLine();
+            ImGui.TextDisabled("Searching mods...");
+        }
+
+        var title = _cardTitle.Trim();
+        var content = new CardContent(snapshot.FullName, PmpSelectedGlamourerBase64, mods,
+            File.GetLastWriteTimeUtc(SnapshotPaths.From(snapshot.FullName).PreviewFile), title, _cardHasRace, _cardHasGear, _cardHasMods);
+        // Not for every letter, only when the last one is finished.
+        if (!_isDrawingCard && !IsSame(content, _cardContent))
+            MakeCard(content);
+
+        var scale = ImGuiHelpers.GlobalScale;
+        var spacing = ImGui.GetStyle().ItemSpacing;
+        var height = 34f * scale;
+        var area = ImGui.GetContentRegionAvail();
+        var size = new Vector2(area.X, Math.Max(60f * scale, area.Y - height * 2f - spacing.Y * 3f));
+        // The card of another look would be confusing while the new one is drawn.
+        var picture = _cardContent?.SnapshotPath == snapshot.FullName ? _cardPicture : null;
+        if (picture == null)
+        {
+            var start = ImGui.GetCursorPos();
+            if (_cardError != null)
+                AlbumUi.DrawMessage($"The card could not be made. {_cardError}");
+            else
+                UiHelpers.DrawLoadingText("Making the card...");
+            ImGui.SetCursorPos(start + new Vector2(0f, size.Y + spacing.Y));
+        }
+        else
+        {
+            AlbumUi.DrawPicture(picture, ImGui.GetCursorScreenPos(), size, showsAll: true);
+            ImGui.Dummy(size);
+        }
+
+        var isReady = picture != null && !_isDrawingCard;
+        var half = new Vector2((area.X - spacing.X) / 2f, height);
+        if (AlbumUi.Button("Copy", FontAwesomeIcon.Copy, "Copy the picture, so that you can paste it into a chat.", half, AlbumButton.Primary,
+                !isReady))
+            FinishCard("copy", picture!, async card =>
+            {
+                await Svc.TextureReadback.CopyToClipboardAsync(card, "Look card", true).ConfigureAwait(false);
+                return "The card was copied. You can paste it now.";
+            });
+
+        var folder = PhotoFiles.GetFolder(_dellow.Configuration.Photo);
+        ImGui.SameLine();
+        if (AlbumUi.Button("Save", FontAwesomeIcon.Save, $"Save it as a picture in {folder}", half, disabled: !isReady))
+        {
+            var name = title.Length > 0 ? $"{title} card" : "Look card";
+            FinishCard("save", picture!, async card =>
+                $"The card was saved.\n{await PhotoFiles.SaveAsync(folder, name, Task.FromResult(card.CreateWrapSharingLowLevelResource())).ConfigureAwait(false)}");
+        }
+
+        if (AlbumUi.Button("Open the folder", FontAwesomeIcon.FolderOpen, folder, new Vector2(area.X, height), disabled: !Directory.Exists(folder)))
+            Util.OpenLink(folder);
+    }
+
+    /// <summary> The names of players do not belong on something that is made to be posted, unless somebody writes them there. </summary>
+    private string GetCardTitle(Snapshot snapshot)
+    {
+        var actor = _selectedSnapshotInfo?.SourceActor.Split('@')[0].Trim() ?? string.Empty;
+        return snapshot.Name.Contains('@') || (actor.Length > 0 && snapshot.Name.Contains(actor, StringComparison.OrdinalIgnoreCase))
+            ? "My look"
+            : snapshot.Name;
+    }
+
+    private static bool IsSame(CardContent content, CardContent? other)
+        // Comparing all mods in every frame would take long.
+        => other != null && ReferenceEquals(content.Mods, other.Mods) && content with { Mods = ModSearchResult.Empty } == other with { Mods = ModSearchResult.Empty };
+
+    private void MakeCard(CardContent content)
+    {
+        var isOther = _cardContent?.SnapshotPath != content.SnapshotPath;
+        _cardContent = content;
+        _cardError = null;
+        _isDrawingCard = true;
+        if (isOther)
+            ReplaceCardPicture(null);
+
+        _dellow.ExecuteBackgroundTask(async () =>
+        {
+            IDalamudTextureWrap? picture = null;
+            string? error = null;
+            try
+            {
+                var drawn = LookCardRenderer.Draw(await ReadCardAsync(content).ConfigureAwait(false));
+                picture = await Svc.Texture.CreateFromRawAsync(RawImageSpecification.Bgra32(drawn.Width, drawn.Height), drawn.Pixels, "Dellow.LookCard")
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                PluginLog.Error($"Could not make the card of '{content.SnapshotPath}': {ex}");
+            }
+
+            _dellow.QueueAction(() =>
+            {
+                _isDrawingCard = false;
+                _cardError = error;
+                ReplaceCardPicture(picture);
+            });
+        });
+    }
+
+    private async Task<LookCard> ReadCardAsync(CardContent content)
+    {
+        var photo = SnapshotPaths.From(content.SnapshotPath).PreviewFile;
+        var pieces = Array.Empty<LookCardPiece>() as IReadOnlyList<LookCardPiece>;
+        if (content.HasGear && GlamourerDesignUtil.TryDecodeDesignJson(content.Glamourer, out var design) && design != null)
+        {
+            var worn = await _snapshotChangedItemService.GetWornItemsAsync(content.Glamourer).ConfigureAwait(false);
+            pieces = LookCardReader.GetPieces(design, worn, FindDye);
+        }
+
+        var race = content.HasRace && content.Glamourer != null
+                   && SnapshotRaceConverter.TryGetRace(content.Glamourer, out var clan, out var female)
+            ? GetRaceName(clan, female)
+            : string.Empty;
+        return new LookCard(content.Title, race, File.Exists(photo) ? photo : null, pieces,
+            content.HasMods ? LookCardReader.GetMods(content.Mods) : []);
+    }
+
+    private static LookCardDye? FindDye(uint id)
+    {
+        if (Svc.Data.GetExcelSheet<Stain>().GetRowOrDefault(id) is not { } stain || stain.Name.ExtractText() is not { Length: > 0 } name)
+            return null;
+
+        var color = stain.Color;
+        return new LookCardDye(name, new Vector3((color >> 16) & 0xFF, (color >> 8) & 0xFF, color & 0xFF) / 255f);
+    }
+
+    /// <param name="finish"> Does something with the picture and returns what to tell the player. </param>
+    private void FinishCard(string name, IDalamudTextureWrap picture, Func<IDalamudTextureWrap, Task<string>> finish)
+    {
+        // The card can be drawn again meanwhile.
+        var card = picture.CreateWrapSharingLowLevelResource();
+        _dellow.ExecuteBackgroundTask(async () =>
+        {
+            try
+            {
+                using (card)
+                    Notify.Success(await finish(card).ConfigureAwait(false));
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Error($"Could not {name} the card: {ex}");
+                Notify.Error($"Could not {name} the card.\n{ex.Message}");
+            }
+        });
+    }
+
+    private void ReplaceCardPicture(IDalamudTextureWrap? picture)
+    {
+        var old = _cardPicture;
+        _cardPicture = picture;
+        // This frame may still show it.
+        if (old != null)
+            _dellow.QueueAction(old.Dispose);
+    }
+}
