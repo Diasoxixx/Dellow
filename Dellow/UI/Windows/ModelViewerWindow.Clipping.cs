@@ -60,8 +60,8 @@ public sealed partial class ModelViewerWindow
     private void DrawClippingButton()
     {
         if (UiHelpers.ButtonEx("Fix clipping", _isClippingOpen
-                ? "Hide the clipping fixer."
-                : "Find skin that comes through the gear in different poses, and reshape the gear.", default))
+                ? "Hide the clipping fixer and the other changes."
+                : "Find skin that comes through the gear in different poses, and reshape the gear.\nThe choices for body and size, hat, shoes and tattoos are here as well.", default))
             _isClippingOpen = !_isClippingOpen;
     }
 
