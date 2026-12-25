@@ -350,9 +350,11 @@ public class ActiveSnapshotManager : IActiveSnapshotManager
         if (snapshot.CustomizePlusProfileId.HasValue)
             _ipcManager.RevertCustomizePlusScale(snapshot.CustomizePlusProfileId.Value);
 
-        // Characters with the same name can share their state, so one that is still there keeps it.
+        // Characters with the same name can share their state, so one that is still there keeps it. A look on the own
+        // character that stays after GPose still has the number that it had in there.
         if (snapshot.HasGlamourerState && !_activeSnapshots.Any(other => other != snapshot && other.HasGlamourerState
-                && other.CharacterName == snapshot.CharacterName && Svc.Objects[other.ObjectIndex] is { } owner
+                && other.CharacterName == snapshot.CharacterName
+                && ResolveSnapshotTarget(other, localPlayer, logOnRetarget: false) is { } owner
                 && IsMatchingName(other, owner)))
             _ipcManager.RevertMissingGlamourerState(snapshot.CharacterName);
 
