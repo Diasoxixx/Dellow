@@ -214,13 +214,13 @@ public sealed class RacialModelDeformer
         var start = 0;
         foreach (var (mesh, own) in meshes)
         {
-            var indices = ReadIndices(model, mesh);
+            var indices = ReadIndices(model, mesh.Mesh, mesh.Lod);
             for (var i = 0; i + 2 < indices.Length; i += 3)
                 if (Math.Max(indices[i], Math.Max(indices[i + 1], indices[i + 2])) < own.Length)
                     triangles.Add((start + indices[i], start + indices[i + 1], start + indices[i + 2]));
 
-            foreach (var shape in model.ShapeMeshes.Where(shape => shape.MeshIndexOffset == mesh.Mesh.StartIndex))
-                foreach (var value in model.ShapeValues.Skip((int)shape.ShapeValueOffset).Take((int)shape.ShapeValueCount))
+            foreach (var values in GetShapeValues(model, mesh.Mesh, mesh.Lod))
+                foreach (var value in values)
                 {
                     int corner = value.BaseIndicesIndex;
                     var first = corner - corner % 3;
@@ -245,23 +245,28 @@ public sealed class RacialModelDeformer
     }
 
     /// <summary> The corners of all triangles, or nothing if the model does not contain them. </summary>
-    private static ushort[] ReadIndices(MdlFile model, MeshData mesh)
+    internal static ushort[] ReadIndices(MdlFile model, MeshStruct mesh, int lod)
     {
-        var start = model.IndexOffset[mesh.Lod] + 2L * mesh.Mesh.StartIndex;
-        if (start + 2L * mesh.Mesh.IndexCount > model.RemainingData.Length)
+        var start = model.IndexOffset[lod] + 2L * mesh.StartIndex;
+        if (start + 2L * mesh.IndexCount > model.RemainingData.Length)
             return [];
 
-        var result = new ushort[mesh.Mesh.IndexCount];
+        var result = new ushort[mesh.IndexCount];
         for (var i = 0; i < result.Length; ++i)
             result[i] = BinaryPrimitives.ReadUInt16LittleEndian(model.RemainingData.AsSpan((int)start + 2 * i));
         return result;
     }
 
+    /// <summary> The corners that each shape replaces in a mesh. Each level of detail has shapes of its own, and counts its corners from zero. </summary>
+    internal static IEnumerable<IEnumerable<MdlStructs.ShapeValueStruct>> GetShapeValues(MdlFile model, MeshStruct mesh, int lod)
+        => model.Shapes.SelectMany(shape => model.ShapeMeshes.Skip(shape.ShapeMeshStartIndex[lod]).Take(shape.ShapeMeshCount[lod]))
+            .Where(part => part.MeshIndexOffset == mesh.StartIndex)
+            .Select(part => model.ShapeValues.Skip((int)part.ShapeValueOffset).Take((int)part.ShapeValueCount));
+
     private static void DeformMesh(MdlFile model, MeshData data, TransformMatrix[] matrices, ExampleFitter? fitter, Bounds bounds)
     {
         var (_, mesh, lod, elements, position, positions, _, _) = data;
-        var directions = elements.Where(element => (MdlFile.VertexUsage)element.Usage
-            is MdlFile.VertexUsage.Normal or MdlFile.VertexUsage.Tangent1 or MdlFile.VertexUsage.Tangent2).ToArray();
+        var directions = elements.Where(IsDirection).ToArray();
 
         // Fitting compares each vertex with thousands of points, which is too slow for detailed models on one core.
         var results = new (Vector3 Position, TransformMatrix Matrix)[positions.Length];
@@ -287,18 +292,11 @@ public sealed class RacialModelDeformer
             foreach (var element in directions)
             {
                 var span = Locate(element, i);
-                // Empty bytes mean that the model has no value here.
-                if (!TryReadDirection(span, element.Type, out var value)
-                    || ((MdlFile.VertexType)element.Type == MdlFile.VertexType.NByte4 && span[..4].IndexOfAnyExcept((byte)0) < 0))
+                if (!TryReadUsedDirection(span, element, out var value))
                     continue;
 
                 var direction = value.AsVector3();
-                var isNormal = (MdlFile.VertexUsage)element.Usage == MdlFile.VertexUsage.Normal;
-                // Mods can also use tangents for other values, which are not directions.
-                if (direction.LengthSquared() < 1e-6f || (!isNormal && MathF.Abs(direction.Length() - 1f) > 0.1f))
-                    continue;
-
-                var turned = isNormal
+                var turned = (MdlFile.VertexUsage)element.Usage == MdlFile.VertexUsage.Normal
                     ? TransformNormal(matrix, direction)
                     : matrix * new Vector4(direction, 0f);
                 if (turned.LengthSquared() > 1e-12f)
@@ -545,10 +543,27 @@ public sealed class RacialModelDeformer
     }
 
     /// <summary> Normals have to stay perpendicular to the surface, which the plain matrix does not ensure. </summary>
-    private static Vector3 TransformNormal(in TransformMatrix matrix, Vector3 normal)
+    internal static Vector3 TransformNormal(in TransformMatrix matrix, Vector3 normal)
         => Vector3.Cross(matrix.YColumn, matrix.ZColumn) * normal.X
            + Vector3.Cross(matrix.ZColumn, matrix.XColumn) * normal.Y
            + Vector3.Cross(matrix.XColumn, matrix.YColumn) * normal.Z;
+
+    /// <summary> Whether a part of a point says where something faces, so that it has to turn with the surface. </summary>
+    internal static bool IsDirection(MdlStructs.VertexElement element)
+        => (MdlFile.VertexUsage)element.Usage is MdlFile.VertexUsage.Normal or MdlFile.VertexUsage.Tangent1 or MdlFile.VertexUsage.Tangent2;
+
+    /// <summary> Reads a direction, or returns false if there is none that can turn. </summary>
+    internal static bool TryReadUsedDirection(ReadOnlySpan<byte> data, MdlStructs.VertexElement element, out Vector4 value)
+    {
+        // Empty bytes mean that the model has no value here.
+        if (!TryReadDirection(data, element.Type, out value)
+            || ((MdlFile.VertexType)element.Type == MdlFile.VertexType.NByte4 && data[..4].IndexOfAnyExcept((byte)0) < 0))
+            return false;
+
+        // Mods can also use tangents for other values, which are not directions.
+        var length = value.AsVector3().Length();
+        return length * length >= 1e-6f && ((MdlFile.VertexUsage)element.Usage == MdlFile.VertexUsage.Normal || !(MathF.Abs(length - 1f) > 0.1f));
+    }
 
     internal static bool TryReadDirection(ReadOnlySpan<byte> data, byte type, out Vector4 value)
     {
