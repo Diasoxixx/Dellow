@@ -335,9 +335,9 @@ public partial class MainWindow
         {
             var restriction = _dellow.Configuration.UseLiveSnapshotData
                 ? _dellow.Configuration.IncludeVisibleTempCollectionActors
-                    ? "Can only save looks of yourself, Mare-paired players, or visible actors with temporary Penumbra collections."
-                    : "Can only save looks of yourself or Mare-paired players."
-                : "Can only save looks of yourself, or players you are paired with in Mare Synchronos.";
+                    ? "Looks can only be saved of yourself, players paired with you in a supported Mare fork, and players with a temporary Penumbra collection."
+                    : "Looks can only be saved of yourself and of players paired with you in a supported Mare fork."
+                : "Looks can only be saved of yourself and of players paired with you in a supported Mare fork.\nSettings > Integrations shows which forks are loaded.";
 
             return (saveText, restriction, true);
         }
@@ -355,15 +355,17 @@ public partial class MainWindow
     private (FontAwesomeIcon Icon, string Tooltip, bool IsDisabled) GetLockButtonState()
     {
         if (!TryGetSelectedActor(out var actor) || _objIdxSelected == null)
-            return (FontAwesomeIcon.Lock, "Select an actor to manage its lock state.", true);
+            return (FontAwesomeIcon.Lock, "Choose someone first.", true);
 
-        if (!_isActorLockedByDellow) return (FontAwesomeIcon.Unlock, "This actor is not locked by Dellow.", true);
+        if (!_isActorLockedByDellow)
+            return (FontAwesomeIcon.Unlock,
+                $"{GetActorDisplayName(actor)} does not wear one of your looks. Only such a look can be locked.", true);
 
         var isLocked = _activeSnapshotManager.IsActorGlamourerLocked(actor);
         if (isLocked)
             return (FontAwesomeIcon.Lock,
-                $"Unlock {GetActorDisplayName(actor)} (click to unlock Glamourer state only)", false);
-        return (FontAwesomeIcon.Unlock, $"Lock {GetActorDisplayName(actor)} (click to lock Glamourer state)",
-            false);
+                $"Let Glamourer change {GetActorDisplayName(actor)} again. They keep wearing the look.", false);
+        return (FontAwesomeIcon.Unlock,
+            $"Lock {GetActorDisplayName(actor)} in Glamourer, so that the look is not changed by accident.", false);
     }
 }
