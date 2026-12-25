@@ -480,7 +480,7 @@ public sealed partial class ModelViewerWindow
             else
             {
                 // Where the camera was in the last picture.
-                animator.Gaze = _shownArea == Vector2.Zero ? Gaze.Natural : new Gaze(_shownCamera.Position, _gaze);
+                animator.Gaze = _shownArea == Vector2.Zero || _gaze == GazeKind.Natural ? Gaze.Natural : new Gaze(_shownCamera.Position, _gaze);
                 _step += ImGui.GetIO().DeltaTime;
                 if (_step < MinimumStep && !_needsPose)
                     return;
