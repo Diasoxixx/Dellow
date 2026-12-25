@@ -336,7 +336,7 @@ public sealed partial class SnapshotRaceConverter
         if (!canRefine && (used == GenderRace.MidlanderMale || used == _to.Fallback()))
             ReuseGear(id, slot, used);
         else
-            TryConvert(path, () => ReshapeGear(id, slot, used, path));
+            TryConvert(slot.ToName(), path, () => ReshapeGear(id, slot, used, path));
     }
 
     /// <summary> Whether the unmodded model shows materials that the one of the new race does not have. </summary>
@@ -504,7 +504,7 @@ public sealed partial class SnapshotRaceConverter
             : FindHairstyle(clan, female, sourceId);
         var path = GetHairModelPath(_from, sourceId);
         // The wearer keeps their own hair if this fails, but a new face needs one that exists.
-        if (!TryConvertOrRestore(path, () => ReshapeHair(sourceId, id, path, hasWearer)) && hasWearer)
+        if (!TryConvertOrRestore("Hair", path, () => ReshapeHair(sourceId, id, path, hasWearer)) && hasWearer)
             return;
 
         var customize = (JObject)_design["Customize"]!;
@@ -806,7 +806,7 @@ public sealed partial class SnapshotRaceConverter
             : ReadCustomize(customize, CustomizeIndex.TailShape);
         var ids = GetTailIds(shape)
             .Where(id => _game.FileExists(GetTailModelPath(_to, id))).ToArray();
-        if (TryConvertOrRestore(path, () =>
+        if (TryConvertOrRestore("Tail", path, () =>
             {
                 if (ids.Length == 0)
                     throw new FileNotFoundException("The new race does not have this tail.");
@@ -1160,20 +1160,21 @@ public sealed partial class SnapshotRaceConverter
                 }, entry);
     }
 
-    private bool TryConvertOrRestore(string path, Action convert)
+    private bool TryConvertOrRestore(string name, string path, Action convert)
     {
         var (files, swaps, manipulations) = (_files, _swaps, _manipulations);
         _files = new Dictionary<string, string>(files, StringComparer.OrdinalIgnoreCase);
         _swaps = new Dictionary<string, string>(swaps, StringComparer.OrdinalIgnoreCase);
         _manipulations = manipulations.Clone();
-        if (TryConvert(path, convert))
+        if (TryConvert(name, path, convert))
             return true;
 
         (_files, _swaps, _manipulations) = (files, swaps, manipulations);
         return false;
     }
 
-    private bool TryConvert(string path, Action convert)
+    /// <param name="name"> What the model is for, to tell the user. </param>
+    private bool TryConvert(string name, string path, Action convert)
     {
         try
         {
@@ -1183,7 +1184,7 @@ public sealed partial class SnapshotRaceConverter
         catch (Exception ex)
         {
             // One broken model should not cost the rest of the look.
-            _problems.Add($"{Path.GetFileName(path)}: {ex.Message}");
+            _problems.Add($"{name} ({Path.GetFileName(path)}): {ex.Message}");
             PluginLog.Warning($"Could not convert '{path}' from {_from} to {_to}: {ex}");
             return false;
         }
