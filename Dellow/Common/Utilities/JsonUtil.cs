@@ -56,7 +56,7 @@ public static class JsonUtil
                 var temporaryPath = AtomicFileUtil.CreateTemporaryOutputPath(outputPath);
                 var stagedWrite = new StagedJsonWrite(outputPath, temporaryPath, File.Exists(outputPath));
                 stagedWrites.Add(stagedWrite);
-                File.WriteAllText(temporaryPath, json);
+                WriteToDisk(temporaryPath, json);
             }
 
             foreach (var write in stagedWrites)
@@ -93,6 +93,14 @@ public static class JsonUtil
         }
     }
 
+    /// <summary> Without waiting for the disk, the files can be full of zeros after the computer crashes. </summary>
+    private static void WriteToDisk(string filePath, string text)
+    {
+        using var stream = new FileStream(filePath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        stream.Write(Encoding.UTF8.GetBytes(text));
+        stream.Flush(true);
+    }
+
     public static async Task<T?> DeserializeAsync<T>(string filePath) where T : class
     {
         if (!File.Exists(filePath)) return null;
@@ -115,7 +123,7 @@ public static class JsonUtil
             return null;
 
         return await DeserializeAsync<T>(filePath)
-               ?? throw new InvalidDataException($"Existing state file '{filePath}' could not be read.");
+               ?? throw new InvalidDataException($"'{filePath}' is damaged or used by another program.");
     }
 
     public static async Task<T?> DeserializeAsync<T>(string filePath, JsonSerializerSettings settings)

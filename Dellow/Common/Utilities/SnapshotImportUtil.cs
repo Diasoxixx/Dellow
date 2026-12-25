@@ -5,6 +5,9 @@ namespace Dellow.Common.Utilities;
 
 public static class SnapshotImportUtil
 {
+    // Some shared files have a whole text as their name, but Windows only allows 255 characters.
+    private const int MaximumNameLength = 100;
+
     private static readonly SemaphoreSlim ImportLock = new(1, 1);
 
     public static bool TryAcquireImportLock(out IDisposable? lease)
@@ -83,6 +86,9 @@ public static class SnapshotImportUtil
     public static string SanitizeDirectoryName(string? name, string fallbackPrefix)
     {
         var fallback = $"{fallbackPrefix}_{DateTime.Now:yyyyMMddHHmmss}";
+        name = name?.Trim();
+        if (name?.Length > MaximumNameLength)
+            name = name[..(char.IsHighSurrogate(name[MaximumNameLength - 1]) ? MaximumNameLength - 1 : MaximumNameLength)];
         return PathSanitizer.SanitizeFileSystemName(name, fallback);
     }
 

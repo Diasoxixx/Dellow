@@ -189,17 +189,16 @@ public partial class SnapshotFileService : ISnapshotFileService
 
         var snapshotInfo = await JsonUtil.DeserializeStateAsync<SnapshotInfo>(paths.SnapshotFile)
                            ?? new SnapshotInfo { SourceActor = capture.CharacterName };
-        snapshotInfo.FileMaps ??= new List<FileMapEntry>();
-        snapshotInfo.FileSwaps ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-        // Backfill missing per-map manipulation data for older snapshots.
-        BackfillManipulationStrings(snapshotInfo);
-        UpdateSourceWorld(snapshotInfo, capture.WorldId, capture.WorldName);
 
         var glamourerHistory = await JsonUtil.DeserializeStateAsync<GlamourerHistory>(paths.GlamourerHistoryFile) ??
                                new GlamourerHistory();
         var customizeHistory = await JsonUtil.DeserializeStateAsync<CustomizeHistory>(paths.CustomizeHistoryFile) ??
                                new CustomizeHistory();
+        NormalizeState(snapshotInfo, glamourerHistory, customizeHistory);
+
+        // Backfill missing per-map manipulation data for older snapshots.
+        BackfillManipulationStrings(snapshotInfo);
+        UpdateSourceWorld(snapshotInfo, capture.WorldId, capture.WorldName);
 
         var resolvedCurrentMap =
             EnsureBaseFileMap(snapshotInfo, glamourerHistory, customizeHistory, now);
@@ -618,7 +617,7 @@ public partial class SnapshotFileService : ISnapshotFileService
             var sanitizedName = PathSanitizer.SanitizeFileSystemName(newName, string.Empty);
             if (!string.Equals(sanitizedName, newName, StringComparison.Ordinal))
             {
-                Notify.Error("Look names cannot contain path separators or invalid filename characters.");
+                Notify.Error("Look names cannot end with a space or a dot, or contain any of these: \\ / : * ? \" < > |");
                 return false;
             }
 
@@ -627,7 +626,7 @@ public partial class SnapshotFileService : ISnapshotFileService
             // Changing only the case finds the look itself.
             if (Directory.Exists(newPath) && !string.Equals(oldName, sanitizedName, StringComparison.OrdinalIgnoreCase))
             {
-                Notify.Error("A directory with that name already exists.");
+                Notify.Error("You already have a look with that name.");
                 return false;
             }
 
@@ -818,6 +817,7 @@ public partial class SnapshotFileService : ISnapshotFileService
         snapshotInfo.FileMaps ??= new List<FileMapEntry>();
         snapshotInfo.FileReplacements ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         snapshotInfo.FileSwaps ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        snapshotInfo.SourceMods ??= new List<SourceMod>();
         glamourerHistory.Entries ??= new List<GlamourerHistoryEntry>();
         customizeHistory.Entries ??= new List<CustomizeHistoryEntry>();
     }

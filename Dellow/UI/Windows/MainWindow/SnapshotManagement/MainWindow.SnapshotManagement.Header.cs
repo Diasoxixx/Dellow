@@ -23,7 +23,9 @@ public partial class MainWindow
             return;
 
         var oldPath = _selectedSnapshot.FullName;
-        var newName = _tempSnapshotName;
+        var newName = _tempSnapshotName.Trim();
+        if (newName == _selectedSnapshot.Name)
+            return;
 
         _dellow.ExecuteTrackedTask("Renaming look", async _ =>
         {
