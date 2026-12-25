@@ -51,7 +51,8 @@ public sealed partial class ModelViewerWindow
     private bool _isSavingLab;
     private string? _labSpawnFolder;
 
-    private void OpenLab(Snapshot character, List<OutfitLabChoice>? choices = null)
+    /// <param name="paused"> Set if the outfit was left for another page, to go on where it was. </param>
+    private void OpenLab(Snapshot character, List<OutfitLabChoice>? choices = null, PausedLab? paused = null)
     {
         _labCharacter = character;
         _labChoices = choices ?? [];
@@ -61,8 +62,11 @@ public sealed partial class ModelViewerWindow
         // Shows the whole character, because that is what is changed.
         _showsCharacter = true;
         // The same character keeps its version and what was changed about it.
-        if (_snapshotPath != character.FullName)
+        if (_snapshotPath != character.FullName || paused != null)
             ForgetChanges();
+        // Before reading, so that the picture has them.
+        if (paused != null)
+            (_chosenLook, _adjustments, _labName) = (paused.Look, paused.Adjustments, paused.Name);
         OpenSnapshot(character.FullName);
     }
 

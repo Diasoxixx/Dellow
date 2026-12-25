@@ -1,6 +1,9 @@
+using Dalamud.Interface.Textures.TextureWraps;
+using Dellow.Services.LookTools;
 using Dellow.Services.ModelViewer;
 using Dellow.Services.OutfitLab;
 using Dellow.Services.RaceConversion;
+using Dellow.Services.SnapshotManager;
 
 namespace Dellow.UI.Windows;
 
@@ -18,8 +21,11 @@ public sealed partial class ModelViewerWindow
         (RaceConversionParts.Eyes, "Eyes"), (RaceConversionParts.Makeup, "Makeup"), (RaceConversionParts.Tattoos, "Tattoos")
     ];
 
-    // The outfit while another page is open.
-    private (Snapshot Character, List<OutfitLabChoice> Choices)? _pausedLab;
+    /// <summary> The outfit while another page is open, with everything that was done for it and is not saved yet. </summary>
+    private sealed record PausedLab(Snapshot Character, List<OutfitLabChoice> Choices, GlamourerHistoryEntry? Look,
+        LookAdjustments Adjustments, Task<IDalamudTextureWrap>? Photo, string Name);
+
+    private PausedLab? _pausedLab;
     private RaceConversionParts _mixPart = RaceConversionParts.Outfit;
     private int _mixPhotoPage;
     private string _mixFilter = string.Empty;
@@ -39,7 +45,11 @@ public sealed partial class ModelViewerWindow
         if (_labCharacter is not { } character)
             return;
 
-        _pausedLab = (character, _labChoices);
+        // One from before the viewer had a window of its own is replaced.
+        DiscardPausedPhoto();
+        _pausedLab = new PausedLab(character, _labChoices, _chosenLook, _adjustments, _labPhoto, _labName);
+        // It is kept, not thrown away with the rest.
+        _labPhoto = null;
         ForgetLab();
         _snapshotPath = null;
     }
@@ -54,18 +64,47 @@ public sealed partial class ModelViewerWindow
     {
         if (_labCharacter == null)
         {
-            var paused = _pausedLab;
-            _pausedLab = null;
-            if (paused is { Choices.Count: > 0 } lab && FindLabLook(lab.Character.FullName) is { } path)
-                OpenLab(new Snapshot(path), FindLabChoices(lab.Choices));
+            if (_pausedLab is { } lab && (lab.Choices.Count > 0 || lab.Adjustments != LookAdjustments.None)
+                                      && FindLabLook(lab.Character.FullName) is { } path)
+                ResumeLab(lab, path);
             else if (selected != null)
                 OpenLab(selected);
+            // What was not taken over is not needed anymore.
+            DiscardPausedPhoto();
+            _pausedLab = null;
         }
 
         // Only a window has to make room.
         _labWidthChange = 0f;
         if (_labCharacter != null)
             UpdateShown();
+    }
+
+    /// <param name="path"> Where the character is now. </param>
+    private void ResumeLab(PausedLab lab, string path)
+    {
+        var choices = FindLabChoices(lab.Choices);
+        var adjustments = lab.Adjustments;
+        // The height was measured for shoes that are gone now.
+        if (choices.Any(choice => choice.Part == RaceConversionParts.Feet)
+            != lab.Choices.Any(choice => choice.Part == RaceConversionParts.Feet))
+            adjustments = adjustments with { HeelHeight = null };
+        OpenLab(new Snapshot(path), choices, lab with { Adjustments = adjustments });
+        // A photo of pieces that are gone does not show the outfit.
+        if (choices.Count == lab.Choices.Count)
+        {
+            _labPhoto = lab.Photo;
+            _pausedLab = lab with { Photo = null };
+        }
+    }
+
+    private void DiscardPausedPhoto()
+    {
+        if (_pausedLab is not { Photo: { } photo } lab)
+            return;
+
+        SnapshotPreviewService.Discard(photo);
+        _pausedLab = lab with { Photo = null };
     }
 
     /// <summary> The left page of the 3D tab: everything that can be set. </summary>
