@@ -107,6 +107,39 @@ public static class CustomizePlusUtil
         }
     }
 
+    /// <summary> The profile of an entry as JSON, or an empty text without one. </summary>
+    public static string GetProfileJson(CustomizeHistoryEntry? entry)
+    {
+        if (entry == null)
+            return string.Empty;
+        if (string.IsNullOrEmpty(entry.CustomizeData))
+            return string.IsNullOrEmpty(entry.CustomizeTemplate)
+                ? string.Empty
+                : DecompressTemplateBase64(entry.CustomizeTemplate);
+
+        try
+        {
+            return Encoding.UTF8.GetString(Convert.FromBase64String(entry.CustomizeData));
+        }
+        catch (FormatException)
+        {
+            return entry.CustomizeData;
+        }
+    }
+
+    /// <summary>
+    /// The text that Customize+ imports as a template from the clipboard, or an empty text without a profile.
+    /// Not every entry has a saved template, such as the ones of mixed looks, so it is made from the profile then.
+    /// </summary>
+    public static string GetClipboardTemplate(CustomizeHistoryEntry entry)
+    {
+        if (!string.IsNullOrEmpty(entry.CustomizeTemplate))
+            return entry.CustomizeTemplate;
+
+        var profileJson = GetProfileJson(entry);
+        return profileJson.Length == 0 ? string.Empty : CreateCustomizePlusTemplate(profileJson);
+    }
+
     private static bool TryGetBones(string json, out JObject bones)
         => TryGetBones(json, out bones, out _);
 

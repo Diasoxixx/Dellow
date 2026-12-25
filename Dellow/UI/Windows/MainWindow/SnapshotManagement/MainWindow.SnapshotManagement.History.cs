@@ -264,17 +264,7 @@ public partial class MainWindow
             )
         )
         {
-            var textToCopy = string.Empty;
-            if (entry is GlamourerHistoryEntry g)
-                textToCopy = g.GlamourerString;
-            else if (entry is CustomizeHistoryEntry c)
-                textToCopy = c.CustomizeTemplate;
-
-            if (!string.IsNullOrEmpty(textToCopy))
-            {
-                Im.Clipboard.Set(textToCopy);
-                Notify.Info("Copied data to clipboard.");
-            }
+            CopyHistoryEntry(entry);
         }
 
         ImGui.SameLine();
@@ -329,6 +319,26 @@ public partial class MainWindow
         var deleteTooltip = _historyDeleteInProgress ? "Another history entry is being deleted..." : "Delete Entry";
         if (UiHelpers.IconButton(FontAwesomeIcon.Trash, deleteTooltip, default, _historyDeleteInProgress))
             _historyEntryToDelete = entry;
+    }
+
+    /// <summary> Copies a design or profile as Glamourer and Customize+ import it from the clipboard. </summary>
+    private static void CopyHistoryEntry(HistoryEntryBase entry)
+    {
+        var (text, name, target) = entry switch
+        {
+            GlamourerHistoryEntry design => (design.GlamourerString, "Glamourer design", "Glamourer"),
+            CustomizeHistoryEntry profile => (CustomizePlusUtil.GetClipboardTemplate(profile), "Customize+ template",
+                "the templates of Customize+"),
+            _ => (string.Empty, "data", string.Empty)
+        };
+        if (string.IsNullOrEmpty(text))
+        {
+            Notify.Error($"This version has no {name} that can be copied.");
+            return;
+        }
+
+        Im.Clipboard.Set(text);
+        Notify.Success($"{name} copied. Import it from the clipboard in {target}.");
     }
 
     private void DrawLoadPartPopup(HistoryEntryBase entry, bool disabled)

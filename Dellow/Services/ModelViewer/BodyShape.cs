@@ -68,7 +68,7 @@ public sealed record BodyShape(float Height, IReadOnlyDictionary<string, IReadOn
             }
         }
 
-        foreach (var (name, change) in ReadCustomizePlus(GetProfile(look.CustomizePlus)))
+        foreach (var (name, change) in ReadCustomizePlus(CustomizePlusUtil.GetProfileJson(look.CustomizePlus)))
             Add(bones, name, change);
         return new BodyShape(height, bones);
     }
@@ -97,25 +97,6 @@ public sealed record BodyShape(float Height, IReadOnlyDictionary<string, IReadOn
                 isRoot || ReadFlag(bone["PropagateTranslation"]),
                 isRoot || ReadFlag(bone["PropagateRotation"]),
                 isRoot || ReadFlag(bone["PropagateScale"])));
-        }
-    }
-
-    private static string GetProfile(CustomizeHistoryEntry? entry)
-    {
-        if (entry == null)
-            return string.Empty;
-        if (entry.CustomizeData.Length == 0)
-            return entry.CustomizeTemplate.Length == 0
-                ? string.Empty
-                : CustomizePlusUtil.DecompressTemplateBase64(entry.CustomizeTemplate);
-
-        try
-        {
-            return Encoding.UTF8.GetString(Convert.FromBase64String(entry.CustomizeData));
-        }
-        catch (FormatException)
-        {
-            return entry.CustomizeData;
         }
     }
 
