@@ -25,7 +25,9 @@ public sealed partial class ModelViewerWindow
         if (_heelReader != null && _adjustments.HeelHeight == null && _heelReader != _reader)
             (_heelReader, _heelNote) = (null, null);
 
-        var problem = _isLoading || _isUpdatingParts || _labChanged ? "The look is still loading..."
+        // What is changed while it is saved would be lost, as the saved look is opened after that.
+        var problem = _isSavingLab ? "The look is being saved..."
+            : _isLoading || _isUpdatingParts || _labChanged ? "The look is still loading..."
             : _reader == null ? "Choose a look first."
             : null;
         using (ImRaii.Disabled(problem != null || _isMeasuringHeels))
@@ -56,7 +58,8 @@ public sealed partial class ModelViewerWindow
         if (_adjustments.HeelHeight is { } height)
         {
             ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
-            ImGui.SliderFloat("##Height", ref _heelHeight, -5f, 30f, "Lift by %.1f cm");
+            using (ImRaii.Disabled(_isSavingLab))
+                ImGui.SliderFloat("##Height", ref _heelHeight, -5f, 30f, "Lift by %.1f cm", ImGuiSliderFlags.AlwaysClamp);
             if (ImGui.IsItemDeactivatedAfterEdit() && MathF.Abs(_heelHeight - height * Centimeters) > 0.01f)
                 Adjust(_adjustments with { HeelHeight = _heelHeight / Centimeters });
         }
@@ -76,7 +79,6 @@ public sealed partial class ModelViewerWindow
 
         problem ??= GetUnsavedProblem(snapshot) ?? (_labError != null ? "This does not work."
             : _labLook == null ? "The look is still loading..."
-            : _isSavingLab ? "The look is being saved..."
             : null);
         if (_labError is { } error)
             ImGui.TextWrapped(error);
