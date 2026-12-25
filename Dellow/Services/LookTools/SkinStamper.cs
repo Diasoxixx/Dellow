@@ -155,8 +155,13 @@ internal static class SkinStamper
         => body.Meshes.Where(IsSkin).Where(mesh => mesh.Vertices.Length > 0)
             .MinBy(mesh => mesh.Vertices.Min(vertex => Vector3.DistanceSquared(vertex.Position, position)))?.Material.Path;
 
+    /// <remarks>
+    /// Many face mods give the teeth their own material with the shader of faces. They are close behind the cheeks and the chin,
+    /// and would get a part of a picture there.
+    /// </remarks>
     public static bool IsSkin(ViewerMesh mesh)
-        => mesh.Material is { Surface: ViewerSurface.Skin or ViewerSurface.Face or ViewerSurface.Fur, Path.Length: > 0 };
+        => mesh.Material is { Surface: ViewerSurface.Skin or ViewerSurface.Face or ViewerSurface.Fur, Path.Length: > 0 }
+        && !mesh.Material.Path.EndsWith("_teeth.mtrl", StringComparison.OrdinalIgnoreCase);
 
     private static IEnumerable<Triangle> GetTriangles(ViewerMesh mesh, int shape)
     {
