@@ -60,6 +60,23 @@ public sealed partial class SnapshotChangedItemService : ISnapshotChangedItemSer
         return new SnapshotChangedItemSet(categories, gamePathsByItem);
     }
 
+    public async Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> GetEmoteNamesAsync(IEnumerable<string> gamePaths)
+    {
+        var identifier = await _gameDataProvider.GetIdentifierAsync();
+        var result = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var gamePath in gamePaths)
+        {
+            var items = new Dictionary<string, IIdentifiedObjectData>(StringComparer.OrdinalIgnoreCase);
+            identifier.Identify(items, gamePath);
+            var names = items.Values.OfType<IdentifiedEmote>().Select(emote => emote.Emote.Name.ExtractText())
+                .Where(name => !string.IsNullOrWhiteSpace(name)).Distinct().ToArray();
+            if (names.Length > 0)
+                result[gamePath] = names;
+        }
+
+        return result;
+    }
+
     public async Task<string> FilterManipulationsAsync(string base64Manipulations, IReadOnlySet<string> selectedItemKeys)
     {
         if (string.IsNullOrEmpty(base64Manipulations) || selectedItemKeys.Count == 0)

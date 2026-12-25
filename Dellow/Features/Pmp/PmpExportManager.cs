@@ -189,6 +189,12 @@ public class PmpExportManager : IPmpExportManager
                     plan.Notes.Add($"It has {count} other version(s) of the gear from your looks.");
             }
 
+            if (_configuration.RebuildTogglesInPmp)
+            {
+                var emoteNames = await _changedItemService.GetEmoteNamesAsync(files.Keys.Where(EmoteSoundOptions.IsAnimation));
+                new EmoteSoundOptions(files, filesDirectory).AddTo(plan, emoteNames);
+            }
+
             if (_configuration is { RebuildTogglesInPmp: true, SplitPiecesInPmp: true })
                 new ModelPieceMarker(temporaryDirectory).Mark(plan);
 

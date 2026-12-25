@@ -117,6 +117,7 @@ public partial class MainWindow
 
         Im.Tooltip.OnHover(
             "Adds options to the mod that show and hide the parts of each piece of gear and each weapon, also those that were hidden.\n"
+            + "Dances and emotes with music get an option that turns it on and off.\n"
             + "Options that swap whole files can only come from installed mods or from other saves.");
 
         ImGui.SameLine();

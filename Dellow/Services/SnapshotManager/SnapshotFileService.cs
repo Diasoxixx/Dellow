@@ -347,7 +347,7 @@ public partial class SnapshotFileService : ISnapshotFileService
         if (missingSounds.Count > 0)
             Notify.Warning(
                 $"The look of '{capture.CharacterName}' may be missing music or sounds that your sync plugin has not downloaded. "
-                + "If a dance stays silent, allow sounds for this person in the sync plugin, watch the dance once, then save the look again.");
+                + "If a dance stays silent, allow sounds for this person in the sync plugin, ask them to do the dance once, then save the look again.");
 
         if (skippedMissingFiles.Count > 0)
         {
