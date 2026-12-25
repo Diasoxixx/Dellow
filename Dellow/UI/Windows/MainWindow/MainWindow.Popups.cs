@@ -34,7 +34,7 @@ public partial class MainWindow
                 _tempSourceWorldId = _selectedSnapshotInfo.SourceWorldId is > 0
                     ? _selectedSnapshotInfo.SourceWorldId.Value
                     : 0;
-                ImGui.OpenPopup("Rename Source Actor");
+                ImGui.OpenPopup("Whose Look Is It?");
             }
 
             _openRenameActorPopup = false;
@@ -153,7 +153,7 @@ public partial class MainWindow
 
         using (
             var modal = ImRaii.PopupModal(
-                "Rename Source Actor",
+                "Whose Look Is It?",
                 ImGuiWindowFlags.AlwaysAutoResize
             )
         )
@@ -164,11 +164,11 @@ public partial class MainWindow
             }
             else if (modal)
             {
-                Im.Text("Edit the source actor used for finding the look of a character again.");
-                Im.Text("Name and home world identify the character in your album.");
+                Im.Text("Saving this character again adds a version to this look.");
+                Im.Text("The name and home world have to be the ones of the character.");
                 ImGui.Separator();
 
-                Im.Text("Source Actor"u8);
+                Im.Text("Character"u8);
                 ImGui.SetNextItemWidth(300 * ImGuiHelpers.GlobalScale);
                 var enterPressed = Im.Input.Text(
                     "##SourceActorName"u8,
@@ -178,11 +178,11 @@ public partial class MainWindow
                 if (ImGui.IsWindowAppearing()) ImGui.SetKeyboardFocusHere(-1);
 
                 ImGui.Spacing();
-                Im.Text("Source World"u8);
+                Im.Text("Home World"u8);
                 ImGui.SetNextItemWidth(300 * ImGuiHelpers.GlobalScale);
                 _renameSourceWorldSelector.Draw(ref _tempSourceWorldId);
                 Im.Tooltip.OnHover(
-                    "Home world stored on the look. Used to match the right character when several share a name."u8);
+                    "Finds the right character when several have the same name."u8);
 
                 ImGui.Separator();
 

@@ -291,14 +291,14 @@ public partial class MainWindow
             }
             catch (Exception ex)
             {
-                Notify.Error($"Failed to save updated look info for '{snapshotName}'.\n{ex.Message}");
+                Notify.Error($"Could not change whose look '{snapshotName}' is.\n{ex.Message}");
                 PluginLog.Error($"Failed to update the source actor of '{snapshotPath}': {ex}");
                 return;
             }
 
             var worldLabel = worldName ?? worldId?.ToString() ?? "none";
             PluginLog.Debug($"Updated source for snapshot '{snapshotName}' to '{sourceActor}' @ {worldLabel}.");
-            Notify.Success($"Source actor updated to '{sourceActor}' @ {worldLabel}.");
+            Notify.Success($"'{snapshotName}' is now a look of {sourceActor}{(worldName == null ? string.Empty : $" from {worldName}")}.");
             _dellow.InvokeSnapshotsUpdated();
         });
     }

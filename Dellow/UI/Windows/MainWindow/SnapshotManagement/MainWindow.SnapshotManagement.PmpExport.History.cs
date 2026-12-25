@@ -89,6 +89,7 @@ public partial class MainWindow
             }
             catch (Exception ex)
             {
+                PluginLog.Error($"Failed to build the list of modded items: {ex}");
                 _dellow.QueueAction(() =>
                 {
                     if (buildToken != _pmpBuildToken)

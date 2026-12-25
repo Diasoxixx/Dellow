@@ -184,7 +184,10 @@ public partial class MainWindow
                 var x = ImGui.GetCursorPosX();
                 var y = initialY + (rowHeight - lineHeight * (hasTime ? 2f : 1f)) / 2f - ImGui.GetStyle().CellPadding.Y;
                 ImGui.SetCursorPosY(y);
+                var isCutOff = ImGui.CalcTextSize(description).X > ImGui.GetContentRegionAvail().X;
                 Im.Text(description);
+                if (isCutOff)
+                    Im.Tooltip.OnHover(description);
                 if (hasTime)
                 {
                     ImGui.SetCursorPos(new Vector2(x, y + lineHeight));

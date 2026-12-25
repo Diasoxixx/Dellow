@@ -154,13 +154,13 @@ public sealed partial class SceneWindow : DellowWindow
             "Spawns an actor for every look that nobody is there for. Needs Brio.\nYour own character only gets a look if the scene names it. Without this, it is used last.");
 
         var spreadOut = _dellow.Configuration.SpreadOutSceneActors;
-        if (ImGui.Checkbox("Spread out overlapping actors after loading a scene or spawning a look", ref spreadOut))
+        if (ImGui.Checkbox("Spread out overlapping actors", ref spreadOut))
         {
             _dellow.Configuration.SpreadOutSceneActors = spreadOut;
             _dellow.Configuration.Save();
         }
 
-        Im.Tooltip.OnHover("Actors that already stand apart stay where you put them. Needs Brio.");
+        Im.Tooltip.OnHover("Happens after a scene was loaded or a look was spawned.\nActors that already stand apart stay where you put them. Needs Brio.");
 
         ImGui.Separator();
         if (Scenes.Count == 0)
@@ -198,7 +198,10 @@ public sealed partial class SceneWindow : DellowWindow
         ImGui.TableNextRow();
         ImGui.TableNextColumn();
         ImGui.AlignTextToFramePadding();
+        var isCutOff = ImGui.CalcTextSize(scene.Name).X > ImGui.GetContentRegionAvail().X;
         Im.Text(scene.Name);
+        if (isCutOff)
+            Im.Tooltip.OnHover(scene.Name);
 
         ImGui.TableNextColumn();
         ImGui.AlignTextToFramePadding();

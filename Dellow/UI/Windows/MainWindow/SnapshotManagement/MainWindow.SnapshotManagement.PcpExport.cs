@@ -30,7 +30,7 @@ public partial class MainWindow
         using (var warningColor = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudYellow))
         {
             Im.TextWrapped(
-                "Character export is experimental — please report issues on GitHub.");
+                "Character export is experimental. Please report issues on GitHub.");
         }
 
         ImGui.Spacing();
