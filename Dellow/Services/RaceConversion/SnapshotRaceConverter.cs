@@ -389,7 +389,8 @@ public sealed partial class SnapshotRaceConverter
             var deformer = used == _from
                 ? _deformer
                 : new RacialModelDeformer(_deformers, used, _to);
-            deformer.Apply(model, bone, smooth: IsFemale(used) != IsFemale(_to));
+            // The bones of a Lalafell are about as far from those of all others as the ones of the other gender.
+            deformer.Apply(model, bone, smooth: IsFemale(used) != IsFemale(_to) || IsLalafell(used) != IsLalafell(_to));
         }
 
         AddModel(GamePaths.Mdl.Gear(id, _to, slot), model, path);
