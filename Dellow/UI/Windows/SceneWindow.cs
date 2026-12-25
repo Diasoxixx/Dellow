@@ -68,6 +68,13 @@ public sealed partial class SceneWindow : DellowWindow
             DrawSceneList();
     }
 
+    /// <summary> The list may be a moment old. Object slots get reused, and the memory of an actor that left may not be read. </summary>
+    private void RefreshCharacters()
+    {
+        _nextCharacterRefreshTick = 0;
+        RefreshCharactersIfNeeded();
+    }
+
     private void RefreshCharactersIfNeeded()
     {
         var now = Environment.TickCount64;
@@ -108,7 +115,11 @@ public sealed partial class SceneWindow : DellowWindow
     private void DrawSceneList()
     {
         if (Im.Button("New Scene"))
+        {
+            RefreshCharacters();
             _draft = new SceneDraft(null, string.Empty, CreateNewEntries());
+        }
+
         Im.Tooltip.OnHover("Choose the looks yourself. In GPose, everyone who is there is added with their look.");
 
         ImGui.SameLine();
@@ -261,9 +272,7 @@ public sealed partial class SceneWindow : DellowWindow
 
     private void LoadScene(GroupScene scene)
     {
-        // The list may be a moment old, and object slots get reused.
-        _nextCharacterRefreshTick = 0;
-        RefreshCharactersIfNeeded();
+        RefreshCharacters();
 
         var matches = GroupSceneService.MatchActors(scene.Entries, _actors, !SpawnsMissingActors);
         var targets = new List<GroupSceneTarget>();

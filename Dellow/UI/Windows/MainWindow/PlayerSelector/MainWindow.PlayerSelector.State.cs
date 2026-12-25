@@ -7,8 +7,10 @@ namespace Dellow.UI.Windows;
 
 public partial class MainWindow
 {
+    /// <param name="ObjectIndex"> Kept, since the memory of an actor that left in the meantime may not be read. </param>
     private readonly record struct ActorRow(
         ICharacter Actor,
+        int ObjectIndex,
         string Label,
         bool IsSnowcloak,
         bool IsLightless,
@@ -161,7 +163,8 @@ public partial class MainWindow
                     displayName = $"{displayName} {{{collectionName}}}";
             }
 
-            _cachedActorRows.Add(new ActorRow(actor, displayName, isSnowcloak, isLightless, isPlayerSync, isLaci));
+            _cachedActorRows.Add(new ActorRow(actor, actor.ObjectIndex, displayName, isSnowcloak, isLightless,
+                isPlayerSync, isLaci));
         }
     }
 

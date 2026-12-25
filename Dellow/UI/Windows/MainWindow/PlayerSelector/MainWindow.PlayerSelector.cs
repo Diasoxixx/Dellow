@@ -28,26 +28,26 @@ public partial class MainWindow
         if (row.IsSnowcloak)
         {
             using var _ = ImRaii.PushColor(ImGuiCol.Text, MareForkColors.Snowcloak);
-            ApplySelectableSelection(selectablePlayer, row.Label, selectablePlayer.ObjectIndex, isSelected);
+            ApplySelectableSelection(selectablePlayer, row.Label, row.ObjectIndex, isSelected);
         }
         else if (row.IsLightless)
         {
             using var _ = ImRaii.PushColor(ImGuiCol.Text, MareForkColors.LightlessSync);
-            ApplySelectableSelection(selectablePlayer, row.Label, selectablePlayer.ObjectIndex, isSelected);
+            ApplySelectableSelection(selectablePlayer, row.Label, row.ObjectIndex, isSelected);
         }
         else if (row.IsPlayerSync)
         {
             using var _ = ImRaii.PushColor(ImGuiCol.Text, MareForkColors.PlayerSync);
-            ApplySelectableSelection(selectablePlayer, row.Label, selectablePlayer.ObjectIndex, isSelected);
+            ApplySelectableSelection(selectablePlayer, row.Label, row.ObjectIndex, isSelected);
         }
         else if (row.IsLaci)
         {
             using var _ = ImRaii.PushColor(ImGuiCol.Text, MareForkColors.LaciSynchroni);
-            ApplySelectableSelection(selectablePlayer, row.Label, selectablePlayer.ObjectIndex, isSelected);
+            ApplySelectableSelection(selectablePlayer, row.Label, row.ObjectIndex, isSelected);
         }
         else
         {
-            ApplySelectableSelection(selectablePlayer, row.Label, selectablePlayer.ObjectIndex, isSelected);
+            ApplySelectableSelection(selectablePlayer, row.Label, row.ObjectIndex, isSelected);
         }
     }
 

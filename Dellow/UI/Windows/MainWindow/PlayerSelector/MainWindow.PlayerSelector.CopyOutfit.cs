@@ -22,9 +22,12 @@ public partial class MainWindow
             return;
 
         var hasTarget = false;
+        // The list may be a moment old, and the memory of an actor that left may not be read.
+        var addresses = Svc.Objects.Select(item => item.Address).ToHashSet();
         foreach (var row in _cachedActorRows)
         {
-            if (row.Actor.Address == source.Address || !row.Actor.IsValid() || !_actorService.IsPerson(row.Actor))
+            if (row.Actor.Address == source.Address || !addresses.Contains(row.Actor.Address)
+                || !_actorService.IsPerson(row.Actor))
                 continue;
 
             hasTarget = true;
