@@ -5,8 +5,11 @@ namespace Dellow.Common.Utilities;
 
 public static class SnapshotImportUtil
 {
-    // Some shared files have a whole text as their name, but Windows only allows 255 characters.
-    private const int MaximumNameLength = 100;
+    /// <summary> The description of an MCDF can be a whole text, but the name of a folder cannot. </summary>
+    private const int MaximumNameLength = 80;
+
+    /// <summary> Far more than any character has. A small file can claim to contain any size. </summary>
+    private const long MaximumImportSize = 16L * 1024 * 1024 * 1024;
 
     private static readonly SemaphoreSlim ImportLock = new(1, 1);
 
@@ -88,7 +91,7 @@ public static class SnapshotImportUtil
         var fallback = $"{fallbackPrefix}_{DateTime.Now:yyyyMMddHHmmss}";
         name = name?.Trim();
         if (name?.Length > MaximumNameLength)
-            name = name[..(char.IsHighSurrogate(name[MaximumNameLength - 1]) ? MaximumNameLength - 1 : MaximumNameLength)];
+            name = name[..(char.IsHighSurrogate(name[MaximumNameLength - 1]) ? MaximumNameLength - 1 : MaximumNameLength)].TrimEnd();
         return PathSanitizer.SanitizeFileSystemName(name, fallback);
     }
 
