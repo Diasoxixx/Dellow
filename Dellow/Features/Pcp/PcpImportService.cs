@@ -36,7 +36,7 @@ internal sealed class PcpImportService
                 return;
             }
 
-            using var archive = ZipFile.OpenRead(filePath);
+            using var archive = OpenArchive(filePath);
 
             var metadata = ArchiveUtil.ReadJsonEntry<PcpMetadata>(archive, "meta.json", Notify.Error,
                 "Invalid PCP file: missing meta.json", "Failed to parse meta.json from PCP file.");
@@ -49,11 +49,13 @@ internal sealed class PcpImportService
             var modData = ReadModData(archive, metadata);
             if (modData == null) return;
 
+            var entries = FindEntries(archive, modData);
+            SnapshotImportUtil.CheckSize(entries.Values.Distinct().Select(entry => entry.Length), _configuration.WorkingDirectory);
             snapshotPath = CreateSnapshotDirectory(metadata.Name);
             var paths = SnapshotPaths.From(snapshotPath);
             Directory.CreateDirectory(paths.FilesDirectory);
 
-            var gamePathToHashMap = ExtractFiles(archive, paths.FilesDirectory, modData, progress);
+            var gamePathToHashMap = ExtractFiles(entries, paths.FilesDirectory, progress);
 
             var snapshotInfo = CreateSnapshotInfo(characterData, gamePathToHashMap, modData);
 
@@ -66,21 +68,35 @@ internal sealed class PcpImportService
 
             _snapshotFileService.SaveSnapshotToDisk(paths.RootPath, snapshotInfo, glamourerHistory, customizeHistory);
 
+            var importedSnapshotName = Path.GetFileName(snapshotPath);
             snapshotPath = null;
             _snapshotsUpdatedCallback();
-            Notify.Success($"Successfully imported PCP: {metadata.Name}");
+            Notify.Success(
+                $"Successfully imported '{Path.GetFileName(filePath)}' as new look '{importedSnapshotName}'.");
         }
         catch (Exception ex)
         {
             if (snapshotPath != null)
                 RemoveIncompleteSnapshot(snapshotPath);
 
-            Notify.Error($"Failed during PCP import for file: {Path.GetFileName(filePath)}\n{ex.Message}");
+            Notify.Error($"Could not import '{Path.GetFileName(filePath)}'.\n{SnapshotImportUtil.DescribeProblem(ex)}");
             PluginLog.Error($"Failed during PCP import for file: {Path.GetFileName(filePath)}: {ex}");
         }
         finally
         {
             importLease!.Dispose();
+        }
+    }
+
+    private static ZipArchive OpenArchive(string filePath)
+    {
+        try
+        {
+            return ZipFile.OpenRead(filePath);
+        }
+        catch (InvalidDataException ex)
+        {
+            throw new InvalidDataException("This is not a PCP file, or it is not complete. Try to get it again.", ex);
         }
     }
 
@@ -169,6 +185,10 @@ internal sealed class PcpImportService
                 PluginLog.Warning($"Failed to process Glamourer data from PCP: {ex.Message}");
             }
 
+        // Penumbra also exports characters without Glamourer. A look without any entry could not be loaded.
+        if (history.Entries.Count == 0)
+            history.Entries.Add(GlamourerHistoryEntry.Create(string.Empty, "Imported from PCP (Only Mods)", fileMapId,
+                customizeData));
         return history;
     }
 
@@ -185,10 +205,6 @@ internal sealed class PcpImportService
                     PluginLog.Warning("Failed to convert Customize+ PCP data to an IPC profile.");
                     return history;
                 }
-        // Penumbra also exports characters without Glamourer. A look without any entry could not be loaded.
-        if (history.Entries.Count == 0)
-            history.Entries.Add(GlamourerHistoryEntry.Create(string.Empty, "Imported from PCP (Only Mods)", fileMapId,
-                customizeData));
 
                 var customizeBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(profileJson));
                 history.Entries.Add(CustomizeHistoryEntry.CreateFromBase64(customizeBase64, profileJson,
@@ -202,13 +218,14 @@ internal sealed class PcpImportService
         return history;
     }
 
-    private static Dictionary<string, string> ExtractFiles(ZipArchive archive, string filesDir, PcpModData modData,
-        Action<float>? progress)
+    /// <summary> Finds the file for each game path. </summary>
+    private static Dictionary<string, ZipArchiveEntry> FindEntries(ZipArchive archive, PcpModData modData)
     {
-        var gamePathToHashMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var archivePathToHash = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var (rawGamePath, rawArchivePath) in (modData.Files ?? []).WithProgress(progress))
+        var entries = archive.Entries.DistinctBy(entry => ArchiveUtil.NormalizeArchivePath(entry.FullName),
+                StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(entry => ArchiveUtil.NormalizeArchivePath(entry.FullName), StringComparer.OrdinalIgnoreCase);
+        var result = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (rawGamePath, rawArchivePath) in modData.Files ?? [])
         {
             var gamePath = GamePathUtil.Normalize(rawGamePath);
             if (string.IsNullOrWhiteSpace(gamePath))
@@ -218,17 +235,23 @@ internal sealed class PcpImportService
             if (string.IsNullOrWhiteSpace(archivePath))
                 throw new InvalidDataException($"PCP file path is empty for '{gamePath}'.");
 
-            if (!archivePathToHash.TryGetValue(archivePath, out var hash))
-            {
-                var entry = ArchiveUtil.FindEntry(archive, archivePath);
-                if (entry == null)
-                    throw new InvalidDataException(
-                        $"PCP archive entry '{rawArchivePath}' for '{gamePath}' is missing.");
+            result[gamePath] = entries.GetValueOrDefault(archivePath)
+                               ?? throw new InvalidDataException(
+                                   $"PCP archive entry '{rawArchivePath}' for '{gamePath}' is missing.");
+        }
 
-                hash = ExtractEntryToBlob(entry, filesDir, gamePath);
-                archivePathToHash[archivePath] = hash;
-            }
+        return result;
+    }
 
+    private static Dictionary<string, string> ExtractFiles(Dictionary<string, ZipArchiveEntry> entries, string filesDir,
+        Action<float>? progress)
+    {
+        var gamePathToHashMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var hashes = new Dictionary<ZipArchiveEntry, string>();
+        foreach (var (gamePath, entry) in entries.WithProgress(progress))
+        {
+            if (!hashes.TryGetValue(entry, out var hash))
+                hashes[entry] = hash = ExtractEntryToBlob(entry, filesDir, gamePath);
             gamePathToHashMap[gamePath] = hash;
         }
 
@@ -240,10 +263,7 @@ internal sealed class PcpImportService
         var temporaryPath = Path.Combine(filesDir, $".{Guid.NewGuid():N}.tmp");
         try
         {
-            using (var entryStream = entry.Open())
-            using (var outputStream = File.Create(temporaryPath))
-                entryStream.CopyTo(outputStream);
-
+            ArchiveUtil.ExtractEntry(entry, temporaryPath);
             var hash = PluginUtil.GetFileHash(temporaryPath);
             var existingPath = SnapshotBlobUtil.FindAnyExistingBlobPath(filesDir, hash);
             var outputPath = existingPath ?? SnapshotBlobUtil.GetPreferredBlobPath(filesDir, hash, gamePath);

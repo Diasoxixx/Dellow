@@ -95,6 +95,39 @@ public static class SnapshotImportUtil
         return PathSanitizer.SanitizeFileSystemName(name, fallback);
     }
 
+    /// <summary> Makes sure that the files of an import fit on the disk, before the first of them is written. </summary>
+    /// <param name="sizes"> The sizes of the files, in bytes. </param>
+    /// <param name="directory"> Where they go. </param>
+    public static void CheckSize(IEnumerable<long> sizes, string directory)
+    {
+        const double gigabyte = 1024 * 1024 * 1024;
+        var size = 0L;
+        foreach (var next in sizes)
+            if ((size += next) > MaximumImportSize)
+                throw new InvalidDataException("The file claims to contain far more than a character can have, so it is not safe to import.");
+
+        long available;
+        try
+        {
+            available = new DriveInfo(Path.GetFullPath(directory)).AvailableFreeSpace;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+        {
+            // Not known for network folders.
+            return;
+        }
+
+        if (size > available)
+            throw new IOException(string.Create(CultureInfo.InvariantCulture,
+                $"There is not enough space on the disk. It needs {size / gigabyte:0.0} GB, but only {available / gigabyte:0.0} GB are free."));
+    }
+
+    /// <summary> What to tell the user about an import that failed. </summary>
+    public static string DescribeProblem(Exception exception)
+        => exception is EndOfStreamException or JsonException or NullReferenceException
+            ? "The file is damaged or not complete. Try to get it again."
+            : exception.Message;
+
     private sealed class ImportLockLease : IDisposable
     {
         private int _released;
