@@ -184,7 +184,56 @@ public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state
             plan.Groups.Add(CreateGroup(state, mod, ids));
         }
 
+        AddUsedDefaults(groups, defaultFiles, defaultSwaps);
         return true;
+    }
+
+    /// <summary>
+    /// A look only has the materials and textures of the options that were on. What the other options need can be part of the
+    /// mod itself instead of the option, so without this they would be missing as soon as someone turns them on.
+    /// </summary>
+    private void AddUsedDefaults(IEnumerable<GroupState> groups, IReadOnlyDictionary<string, string> defaultFiles,
+        IReadOnlyDictionary<string, string> defaultSwaps)
+    {
+        // Models only name the file of a material, but materials have the whole path of their textures.
+        var unused = defaultFiles.Keys.Concat(defaultSwaps.Keys).Where(path => !IsKnown(path)).ToArray();
+        var materials = unused.Where(path => path.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase))
+            .ToLookup(Path.GetFileName, StringComparer.OrdinalIgnoreCase);
+        var textures = unused.Where(path => path.EndsWith(".tex", StringComparison.OrdinalIgnoreCase))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (materials.Count == 0 && textures.Count == 0)
+            return;
+
+        var pending = new Queue<(string GamePath, string FilePath)>(groups.SelectMany(state => state.Containers)
+            .SelectMany(container => PmpExportPlan.GetPaths(container, "Files")));
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (pending.TryDequeue(out var file))
+        {
+            if (!seen.Add(file.FilePath))
+                continue;
+
+            var used = Path.GetExtension(file.GamePath).ToLowerInvariant() switch
+            {
+                ".mdl" => ReadNames(file.FilePath, ReadMaterials).SelectMany(name => materials[Path.GetFileName(name)]),
+                ".mtrl" => ReadNames(file.FilePath, ReadTextures).Select(GamePathUtil.Normalize).Where(textures.Contains),
+                _ => []
+            };
+            foreach (var path in used.Where(path => !IsKnown(path)).ToArray())
+                if (defaultFiles.TryGetValue(path, out var defaultFile))
+                {
+                    plan.OtherFiles[path] = defaultFile;
+                    pending.Enqueue((path, defaultFile));
+                }
+                else
+                {
+                    plan.Swaps[path] = defaultSwaps[path];
+                }
+        }
+
+        return;
+
+        bool IsKnown(string path)
+            => plan.Files.ContainsKey(path) || plan.Swaps.ContainsKey(path) || plan.OtherFiles.ContainsKey(path);
     }
 
     private static JObject CreateGroup(GroupState state, Mod mod, IReadOnlyDictionary<Guid, Guid> ids)
