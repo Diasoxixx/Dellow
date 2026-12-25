@@ -127,9 +127,12 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         => UnsavedLookFiles.Contains(snapshot.FullName) ? "This look is not in your album. Save it under \"People nearby\" first." : null;
 
     /// <summary> A person or a new look can be shown that is not the one that is chosen in the album. </summary>
+    private bool IsOpenedInstead(Snapshot snapshot)
+        => _labCharacter == null && _opened != null && snapshot.FullName != _mainWindow.SelectedSnapshot?.FullName;
+
     private void DrawOpenedNote(Snapshot snapshot)
     {
-        if (_opened == null || snapshot.FullName == _mainWindow.SelectedSnapshot?.FullName)
+        if (!IsOpenedInstead(snapshot))
             return;
 
         ImGui.TextWrapped(UnsavedLookFiles.Contains(snapshot.FullName)
@@ -231,6 +234,13 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         ImGui.SameLine();
         DrawClippingButton();
         ImGui.SameLine();
+        if (IsOpenedInstead(snapshot))
+        {
+            if (UiHelpers.IconButton(FontAwesomeIcon.ArrowLeft, "Back to the album look"))
+                _opened = null;
+            ImGui.SameLine();
+        }
+
         ImGui.AlignTextToFramePadding();
         Im.Text(UnsavedLookFiles.Contains(snapshot.FullName) ? $"{snapshot.Name} (not saved)" : snapshot.Name);
         if (_looks.Count > 1)
