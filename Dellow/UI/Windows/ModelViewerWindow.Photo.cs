@@ -7,7 +7,7 @@ using TerraFX.Interop.Windows;
 
 namespace Dellow.UI.Windows;
 
-/// <summary> Takes photos of what is shown in 3D, for the album or as a file. </summary>
+/// <summary> Takes photos of what is shown in 3D, for the album, the Friends page or as a file. </summary>
 public sealed partial class ModelViewerWindow
 {
     private const string PhotoButtonText = "Take photo";
@@ -15,8 +15,12 @@ public sealed partial class ModelViewerWindow
 
     /// <summary> A photo that nobody has decided about yet. </summary>
     /// <param name="Look"> The look that is on it, or null for an outfit that is not saved. </param>
-    /// <param name="CanBeUsed"> People who are only shown have no place in the album for it. </param>
-    private sealed record NewPhoto(Task<IDalamudTextureWrap> Picture, Snapshot? Look, string Name, bool CanBeUsed);
+    /// <param name="Folder"> Where the photo of the look belongs. People who are only shown have no place for it. </param>
+    private sealed record NewPhoto(Task<IDalamudTextureWrap> Picture, Snapshot? Look, string Name, string? Folder)
+    {
+        public bool CanBeUsed
+            => Look == null || Folder != null;
+    }
 
     private NewPhoto? _photo;
     private bool _wantsPhoto;
@@ -51,7 +55,7 @@ public sealed partial class ModelViewerWindow
         {
             var picture = DrawPhoto();
             _photo = new NewPhoto(picture, look, look?.Name ?? $"{_labCharacter?.Name} outfit",
-                look == null || !UnsavedLookFiles.Contains(look.FullName));
+                look == null ? null : _mainWindow.GetPhotoFolder(look));
             ImGui.OpenPopup(PhotoPopupId);
         }
         catch (Exception ex)
@@ -101,7 +105,7 @@ public sealed partial class ModelViewerWindow
             ImGui.TextDisabled("They are not in your album.");
         else if (photo.Look == null)
             ImGui.TextDisabled("It is added when you save the new look.");
-        else if (File.Exists(SnapshotPaths.From(photo.Look.FullName).PreviewFile))
+        else if (photo.Folder is { } folder && File.Exists(SnapshotPaths.From(folder).PreviewFile))
             ImGui.TextDisabled("It replaces the photo that the look has now.");
 
         var isReady = photo.Picture.IsCompletedSuccessfully;
@@ -138,7 +142,7 @@ public sealed partial class ModelViewerWindow
     private void UsePhoto(NewPhoto photo)
     {
         _photo = null;
-        if (photo.Look is not { } look)
+        if (photo.Folder is not { } folder)
         {
             DiscardLabPhoto();
             _labPhoto = photo.Picture;
@@ -146,8 +150,8 @@ public sealed partial class ModelViewerWindow
         }
 
         // This frame still draws the picture.
-        _dellow.QueueAction(() => _mainWindow.SaveSnapshotPreview(look.FullName,
-            SnapshotPreviewService.SaveAsync(look.FullName, photo.Picture)));
+        _dellow.QueueAction(() => _mainWindow.SaveSnapshotPreview(folder,
+            SnapshotPreviewService.SaveAsync(folder, photo.Picture)));
     }
 
     private void SavePhotoToFile(NewPhoto photo)

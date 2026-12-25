@@ -128,7 +128,7 @@ public partial class MainWindow
             AddFriendLook(look);
 
         var half = new Vector2((area.X - spacing.X) / 2f, height);
-        if (AlbumUi.Button("See in 3D##Friend", FontAwesomeIcon.Cube, problem ?? "Shows this look without copying anything.", half,
+        if (AlbumUi.Button("See in 3D##Friend", FontAwesomeIcon.Cube, problem ?? "Shows this look without copying anything. A photo that you take there can become its photo here.", half,
                 disabled: problem != null))
             ViewFriendLook(look);
         ImGui.SameLine();
@@ -388,7 +388,7 @@ public partial class MainWindow
             _dellow.QueueAction(() =>
             {
                 _isUsingFriendLook = false;
-                ShowUnsavedLook(path, folder);
+                ShowUnsavedLook(path, folder, entry.Folder);
             });
             return Task.CompletedTask;
         });
