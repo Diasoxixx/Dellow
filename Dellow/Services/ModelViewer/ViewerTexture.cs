@@ -36,12 +36,13 @@ public sealed record ViewerTexture(int Width, int Height, DXGI_FORMAT Format, IR
         {
             var (levelWidth, levelHeight) = (Math.Max(1, width >> i), Math.Max(1, height >> i));
             var rowSize = (isCompressed ? GetBlockCount(levelWidth) : levelWidth) * unitSize;
-            var size = rowSize * (isCompressed ? GetBlockCount(levelHeight) : levelHeight);
+            // A damaged header can ask for more than fits into an int, which would look like a small size.
+            var size = (long)rowSize * (isCompressed ? GetBlockCount(levelHeight) : levelHeight);
             if (size > data.Length - offset)
                 break;
 
-            levels.Add((levelWidth, levelHeight, new Level(data.AsMemory(offset, size), rowSize)));
-            offset += size;
+            levels.Add((levelWidth, levelHeight, new Level(data.AsMemory(offset, (int)size), rowSize)));
+            offset += (int)size;
             if (levelWidth == 1 && levelHeight == 1)
                 break;
         }
