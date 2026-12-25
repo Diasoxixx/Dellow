@@ -43,6 +43,28 @@ internal static class SkinStamper
             => (Distance > 0f, Shape, IsOtherSide, Distance);
     }
 
+    /// <summary> Finds what is below one picture. The textures of a skin often have the same size, so nothing is looked for twice. </summary>
+    private sealed class Surface(SkinStamp stamp, Triangle[] triangles)
+    {
+        private readonly ILookup<bool, Triangle> _triangles = Split(stamp, triangles);
+        private readonly Dictionary<(int, int), (Dictionary<int, Point[]> Blocks, bool IsMirrored)> _known = [];
+
+        /// <inheritdoc cref="SkinStamper.FindPoints"/>
+        public Dictionary<int, Point[]> FindPoints(Level level, out bool isMirrored)
+        {
+            if (!_known.TryGetValue((level.Width, level.Height), out var known))
+                _known[(level.Width, level.Height)] = known = (SkinStamper.FindPoints(level, stamp, _triangles[true], _triangles[false], out var isShared), isShared);
+            isMirrored = known.IsMirrored;
+            return known.Blocks;
+        }
+
+        private static ILookup<bool, Triangle> Split(SkinStamp stamp, Triangle[] triangles)
+        {
+            var projection = new Projection(stamp);
+            return triangles.ToLookup(triangle => IsBelow(projection, triangle));
+        }
+    }
+
     /// <param name="bodies"> The character as it is, and after that without clothes, so that nothing ends below them. </param>
     /// <returns> The changed look, and a note for the user or null. </returns>
     public static (SnapshotMixer.Look Look, string? Note) Apply(SnapshotModelReader reader, IReadOnlyList<ViewerModel> bodies,
@@ -162,10 +184,11 @@ internal static class SkinStamper
         var hasChanged = false;
         foreach (var (index, stamp) in hits)
         {
-            hasChanged |= isStamped[index] |= ChangeColors(colors, details, look, stamp, triangles, out var isShared);
+            var surface = new Surface(stamp, triangles);
+            hasChanged |= isStamped[index] |= ChangeColors(colors, details, look, stamp, surface, out var isShared);
             isMirrored |= isShared && path.Equals(middles[index], StringComparison.OrdinalIgnoreCase);
             if (details != null)
-                ChangeDetails(details, look, stamp, triangles);
+                ChangeDetails(details, look, stamp, surface);
         }
 
         if (!hasChanged)
@@ -195,7 +218,7 @@ internal static class SkinStamper
     }
 
     /// <summary> The shader colors the skin, so the texture gets what looks like the picture after that. </summary>
-    private static bool ChangeColors(TextureEditor colors, TextureEditor? details, ViewerMaterial look, SkinStamp stamp, Triangle[] triangles,
+    private static bool ChangeColors(TextureEditor colors, TextureEditor? details, ViewerMaterial look, SkinStamp stamp, Surface surface,
         out bool isMirrored)
     {
         isMirrored = false;
@@ -204,7 +227,7 @@ internal static class SkinStamper
         var hasChanged = false;
         foreach (var level in colors.Levels)
         {
-            var blocks = FindPoints(level, stamp, triangles, out var isShared);
+            var blocks = surface.FindPoints(level, out var isShared);
             isMirrored |= isShared && level == colors.Levels[0];
             hasChanged |= blocks.Count > 0;
             var detailLevel = details?.Levels.MinBy(item => Math.Abs(item.Width - level.Width)) ?? default;
@@ -252,11 +275,11 @@ internal static class SkinStamper
     }
 
     /// <summary> Takes the color of the skin and of the lips or fur out of what is below the picture. </summary>
-    private static void ChangeDetails(TextureEditor details, ViewerMaterial look, SkinStamp stamp, Triangle[] triangles)
+    private static void ChangeDetails(TextureEditor details, ViewerMaterial look, SkinStamp stamp, Surface surface)
     {
         var hasLayer = look.Surface is ViewerSurface.Face or ViewerSurface.Fur;
         foreach (var level in details.Levels)
-            Parallel.ForEach(FindPoints(level, stamp, triangles, out _), block =>
+            Parallel.ForEach(surface.FindPoints(level, out _), block =>
             {
                 var (column, row) = (block.Key % level.Columns, block.Key / level.Columns);
                 Span<ColorRgba32> pixels = stackalloc ColorRgba32[BlockPixels];
@@ -333,22 +356,18 @@ internal static class SkinStamper
     }
 
     /// <summary> Finds what is below the picture on a level of the texture. </summary>
+    /// <param name="below"> What can be below the picture. </param>
+    /// <param name="others"> The rest of the skin. </param>
     /// <param name="isMirrored"> Whether the other side of the body has the same part of the texture. </param>
     /// <returns> The points of each block that has any. </returns>
-    private static Dictionary<int, Point[]> FindPoints(Level level, SkinStamp stamp, Triangle[] triangles, out bool isMirrored)
+    private static Dictionary<int, Point[]> FindPoints(Level level, SkinStamp stamp, IEnumerable<Triangle> below,
+        IEnumerable<Triangle> others, out bool isMirrored)
     {
         var projection = new Projection(stamp);
         var blocks = new Dictionary<int, Point[]>();
-        var others = new List<Triangle>();
         var mirrored = 0;
-        foreach (var triangle in triangles)
+        foreach (var triangle in below)
         {
-            if (!IsBelow(projection, triangle))
-            {
-                others.Add(triangle);
-                continue;
-            }
-
             var (a, b, c) = (projection.Apply(triangle.A.Position), projection.Apply(triangle.B.Position), projection.Apply(triangle.C.Position));
             var footprint = GetFootprint(level, triangle, stamp.Size);
             var isOtherSide = IsOtherSide(stamp, triangle);
