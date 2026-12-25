@@ -15,7 +15,8 @@ public sealed partial class ModelViewerWindow
 
     /// <summary> A photo that nobody has decided about yet. </summary>
     /// <param name="Look"> The look that is on it, or null for an outfit that is not saved. </param>
-    private sealed record NewPhoto(Task<IDalamudTextureWrap> Picture, Snapshot? Look, string Name);
+    /// <param name="CanBeUsed"> People who are only shown have no place in the album for it. </param>
+    private sealed record NewPhoto(Task<IDalamudTextureWrap> Picture, Snapshot? Look, string Name, bool CanBeUsed);
 
     private NewPhoto? _photo;
     private bool _wantsPhoto;
@@ -47,7 +48,8 @@ public sealed partial class ModelViewerWindow
         try
         {
             var picture = DrawPhoto();
-            _photo = new NewPhoto(picture, look == null || UnsavedLookFiles.Contains(look.FullName) ? null : look, look?.Name ?? $"{_labCharacter?.Name} outfit");
+            _photo = new NewPhoto(picture, look, look?.Name ?? $"{_labCharacter?.Name} outfit",
+                look == null || !UnsavedLookFiles.Contains(look.FullName));
             ImGui.OpenPopup(PhotoPopupId);
         }
         catch (Exception ex)
@@ -90,17 +92,20 @@ public sealed partial class ModelViewerWindow
         }
 
         ImGui.Spacing();
-        ImGui.TextUnformatted(AlbumUi.Shorten(photo.Look == null
-            ? "Use this photo for the new look?"
+        ImGui.TextUnformatted(AlbumUi.Shorten(!photo.CanBeUsed ? $"A photo of {photo.Name}"
+            : photo.Look == null ? "Use this photo for the new look?"
             : $"Use this as the photo of {photo.Look.Name}?", width));
-        if (photo.Look == null)
+        if (!photo.CanBeUsed)
+            ImGui.TextDisabled("They are not in your album.");
+        else if (photo.Look == null)
             ImGui.TextDisabled("It is added when you save the new look.");
         else if (File.Exists(SnapshotPaths.From(photo.Look.FullName).PreviewFile))
             ImGui.TextDisabled("It replaces the photo that the look has now.");
 
         var isReady = photo.Picture.IsCompletedSuccessfully;
-        if (AlbumUi.Button("Use as photo", FontAwesomeIcon.Check, size: new Vector2(width, 38f * scale), kind: AlbumButton.Primary,
-                disabled: !isReady))
+        if (AlbumUi.Button("Use as photo", FontAwesomeIcon.Check,
+                photo.CanBeUsed ? string.Empty : "Save them to your album first, or keep this photo as a picture.",
+                new Vector2(width, 38f * scale), AlbumButton.Primary, !isReady || !photo.CanBeUsed))
         {
             UsePhoto(photo);
             ImGui.CloseCurrentPopup();
