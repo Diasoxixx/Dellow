@@ -285,6 +285,8 @@ public partial class MainWindow
         var fileMessage = result.DeletedFileCount > 0
             ? $" Removed {result.DeletedFileCount} unique file(s)."
             : string.Empty;
+        if (result.KeptFileCount > 0)
+            fileMessage += $" Kept {result.KeptFileCount} file(s) that a character is still wearing.";
         Notify.Success("History entry deleted." + fileMessage);
     }
 }

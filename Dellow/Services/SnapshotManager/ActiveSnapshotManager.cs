@@ -8,6 +8,8 @@ public class ActiveSnapshotManager : IActiveSnapshotManager
     private readonly List<ActiveSnapshot> _activeSnapshots = [];
     private readonly Configuration _configuration;
     private readonly IIpcManager _ipcManager;
+    // A copy, so that it can be read while looks are changed on the main thread.
+    private volatile string[] _filesInUse = [];
 
     public ActiveSnapshotManager(IIpcManager ipcManager, Configuration configuration)
     {
@@ -20,7 +22,14 @@ public class ActiveSnapshotManager : IActiveSnapshotManager
     public void AddSnapshot(ActiveSnapshot snapshot)
     {
         _activeSnapshots.Add(snapshot);
+        UpdateFilesInUse();
     }
+
+    public IReadOnlyCollection<string> GetFilesInUse()
+        => _filesInUse;
+
+    private void UpdateFilesInUse()
+        => _filesInUse = [.. _activeSnapshots.SelectMany(snapshot => snapshot.ModdedPaths.Values)];
 
     public ActiveSnapshot? GetSnapshotForCharacter(ICharacter character)
     {
@@ -30,6 +39,7 @@ public class ActiveSnapshotManager : IActiveSnapshotManager
     public void RemoveAllSnapshotsForCharacter(ICharacter character)
     {
         _activeSnapshots.RemoveAll(s => IsSnapshotForCharacter(s, character));
+        UpdateFilesInUse();
     }
 
     public void RevertAllSnapshots(bool notify = true)
@@ -73,6 +83,8 @@ public class ActiveSnapshotManager : IActiveSnapshotManager
             if (redrawIndex.HasValue)
                 AddRedraw(indicesToRedraw, snapshot, redrawIndex.Value, localPlayer);
         }
+
+        UpdateFilesInUse();
 
         foreach (var index in indicesToRedraw)
             if (Svc.Objects[index] != null)
@@ -179,6 +191,8 @@ public class ActiveSnapshotManager : IActiveSnapshotManager
 
             _activeSnapshots[i] = snapshot;
         }
+
+        UpdateFilesInUse();
 
         string? Move(string? path)
             => string.Equals(path, oldPath, StringComparison.OrdinalIgnoreCase) ? newPath : path;
@@ -303,6 +317,7 @@ public class ActiveSnapshotManager : IActiveSnapshotManager
 
         _activeSnapshots.Clear();
         _activeSnapshots.AddRange(snapshotsToKeep);
+        UpdateFilesInUse();
 
         foreach (var index in indicesToRedraw)
             if (Svc.Objects[index] != null)

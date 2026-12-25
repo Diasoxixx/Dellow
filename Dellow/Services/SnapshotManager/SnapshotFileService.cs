@@ -18,10 +18,11 @@ public partial class SnapshotFileService : ISnapshotFileService
     private readonly LiveSnapshotDataBuilder _liveSnapshotDataBuilder;
     private readonly MareSnapshotDataBuilder _mareSnapshotDataBuilder;
     private readonly ISnapshotIndexService _snapshotIndexService;
+    private readonly Func<IReadOnlyCollection<string>> _getFilesInUse;
     private readonly SemaphoreSlim _snapshotMutationGate = new(1, 1);
 
     public SnapshotFileService(Configuration configuration, IIpcManager ipcManager,
-        ISnapshotIndexService snapshotIndexService)
+        ISnapshotIndexService snapshotIndexService, Func<IReadOnlyCollection<string>>? getFilesInUse = null)
     {
         _configuration = configuration;
         _ipcManager = ipcManager;
@@ -29,6 +30,7 @@ public partial class SnapshotFileService : ISnapshotFileService
         _liveSnapshotDataBuilder = new LiveSnapshotDataBuilder();
         _mareSnapshotDataBuilder = new MareSnapshotDataBuilder(ipcManager);
         _snapshotIndexService = snapshotIndexService;
+        _getFilesInUse = getFilesInUse ?? (() => []);
     }
 
     private static string BuildDefaultSnapshotPath(string workingDirectory, string charaName, int? worldId,
@@ -704,7 +706,7 @@ public partial class SnapshotFileService : ISnapshotFileService
         return (snapshotInfo, glamourerHistory, customizeHistory);
     }
 
-    private static async Task<HistoryEntryDeletionResult> DeleteHistoryEntryCoreAsync(string snapshotPath,
+    private async Task<HistoryEntryDeletionResult> DeleteHistoryEntryCoreAsync(string snapshotPath,
         HistoryEntryBase entry, bool deleteUniqueGlamourerFiles)
     {
         var paths = SnapshotPaths.From(snapshotPath);
@@ -801,12 +803,22 @@ public partial class SnapshotFileService : ISnapshotFileService
         foreach (var fix in fixes)
             AddBlobIds(fix.Files, committedReferences);
 
+        // Characters that wear the deleted version would lose its files the next time they are drawn.
+        var filesInUse = _getFilesInUse().Where(Path.IsPathRooted).Select(Path.GetFullPath)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var deletedFileCount = 0;
         var failedFileCount = 0;
+        var keptFileCount = 0;
         foreach (var (blobId, blobPath) in managedBlobPaths)
         {
             if (committedReferences.Contains(blobId))
                 continue;
+
+            if (filesInUse.Contains(Path.GetFullPath(blobPath)))
+            {
+                keptFileCount++;
+                continue;
+            }
 
             try
             {
@@ -822,7 +834,7 @@ public partial class SnapshotFileService : ISnapshotFileService
         }
 
         return new HistoryEntryDeletionResult(true, deletedFileCount, failedFileCount,
-            CleanupSkippedReason: cleanupSkippedReason);
+            CleanupSkippedReason: cleanupSkippedReason, KeptFileCount: keptFileCount);
     }
 
     private static void NormalizeState(SnapshotInfo snapshotInfo, GlamourerHistory glamourerHistory,
