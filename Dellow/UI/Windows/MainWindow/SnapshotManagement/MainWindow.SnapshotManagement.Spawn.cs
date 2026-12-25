@@ -32,8 +32,7 @@ public partial class MainWindow
                     // Selected, so that other looks can be loaded onto the new actor right away.
                     _dellow.QueueAction(() =>
                     {
-                        _objIdxSelected = actor.ObjectIndex;
-                        _selectedActorAddress = address;
+                        SelectActor(actor.ObjectIndex, address);
                         _actorCacheDirty = true;
                         UpdateSelectedActorStateIfNeeded(true);
                     });

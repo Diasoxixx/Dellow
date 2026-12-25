@@ -63,8 +63,7 @@ public partial class MainWindow
         if (isSelected)
             return;
 
-        _objIdxSelected = objIdx;
-        _selectedActorAddress = selectablePlayer.Address;
+        SelectActor(objIdx, selectablePlayer.Address);
         UpdateSelectedActorStateIfNeeded(true);
     }
 
