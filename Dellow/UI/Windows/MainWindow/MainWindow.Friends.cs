@@ -13,7 +13,7 @@ public partial class MainWindow
     // Files can be deleted or downloaded at any time.
     private const long FriendFilesLifetimeMs = 60_000;
 
-    private string? _friend;
+    private string _friendFilter = string.Empty;
     private int _friendPhotoPage;
     private string? _friendLookFolder;
     private bool _showsFriendSettings;
@@ -25,7 +25,7 @@ public partial class MainWindow
     private string? _friendGearFolder;
     private IReadOnlyList<LookCardPiece>? _friendGear;
 
-    /// <summary> The left page: what a friend wore, with the last look first. </summary>
+    /// <summary> The left page: photos of all looks of all friends, with the last one first. </summary>
     private void DrawFriendsPage()
     {
         DellowTheme.DrawTitle("Friends");
@@ -45,27 +45,25 @@ public partial class MainWindow
             return;
         }
 
-        var people = entries.Select(entry => entry.FullName).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        if (_friend == null || !people.Contains(_friend, StringComparer.OrdinalIgnoreCase))
-            _friend = people[0];
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
-        using (var combo = ImRaii.Combo("##Friend", _friend))
-            if (combo)
-                foreach (var person in people.Order(StringComparer.OrdinalIgnoreCase))
-                    if (ImGui.Selectable(person, person == _friend))
-                    {
-                        _friend = person;
-                        _friendPhotoPage = 0;
-                        _friendLookFolder = null;
-                    }
-
+        if (Im.Input.Text("##FriendFilter", ref _friendFilter, $"Search {entries.Count} looks by friend or world..."))
+            _friendPhotoPage = 0;
         ImGui.Spacing();
-        var looks = entries.Where(entry => string.Equals(entry.FullName, _friend, StringComparison.OrdinalIgnoreCase)).ToArray();
+
+        var filter = _friendFilter.Trim();
+        var looks = entries.Where(entry => entry.FullName.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (looks.Length == 0)
+        {
+            AlbumUi.DrawMessage("No friend has this name.");
+            return;
+        }
+
         AlbumUi.DrawPhotoPages("FriendLooks", looks.Length, ref _friendPhotoPage, ImGui.GetTextLineHeight(), (index, size) =>
         {
             var look = looks[index];
-            if (AlbumUi.Photo(look.Folder, GetFriendLookName(look), _previewCache.Get(look.Folder), size,
-                    look.Folder == _friendLookFolder, note: GetFilesNote(GetFriendFiles(look))))
+            var name = look.FullName.Split('@')[0];
+            if (AlbumUi.Photo(look.Folder, name, _previewCache.Get(look.Folder), size, look.Folder == _friendLookFolder,
+                    note: GetFilesNote(GetFriendFiles(look)) ?? GetFriendLookName(look)))
             {
                 _friendLookFolder = look.Folder;
                 _showsFriendSettings = false;
@@ -246,9 +244,9 @@ public partial class MainWindow
     private static string GetFriendLookName(SyncedLookEntry look)
         => look.LastSeenUtc.ToLocalTime().ToString("g");
 
-    private static string GetFilesNote(FriendLookFiles? files)
-        => files == null ? "Checking..."
-            : files.MissingCount == 0 ? "Complete"
+    /// <summary> What is wrong with the files of a look, or null. </summary>
+    private static string? GetFilesNote(FriendLookFiles? files)
+        => files is null or { MissingCount: 0 } ? null
             : files.MissingCount == files.FileCount ? "Files are gone"
             : $"{files.MissingCount} files missing";
 
