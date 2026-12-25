@@ -458,13 +458,25 @@ public partial class SnapshotFileService : ISnapshotFileService
         // A new look gets its first file map with its first files.
         if (glamourerHistory.Entries.Count > 0 || HasMods(snapshotInfo))
             FileMapUtil.CreateBaseMapIfMissing(snapshotInfo, resolvedCurrentMap, resolvedCurrentFileSwaps, now);
-        if (snapshotInfo.CurrentFileMapId != null)
-        {
-            foreach (var entry in glamourerHistory.Entries.Where(e => string.IsNullOrEmpty(e.FileMapId)))
-                entry.FileMapId = snapshotInfo.CurrentFileMapId;
-        }
+        LinkToFileMaps(snapshotInfo, glamourerHistory.Entries);
 
         return FileMapUtil.ResolveFileMap(snapshotInfo, snapshotInfo.CurrentFileMapId);
+    }
+
+    /// <summary>
+    /// Versions without a file map get the current one. That includes a map that was never written, because of a crash in
+    /// an earlier version of Dellow. Loading such a version uses the current files as well.
+    /// </summary>
+    private static void LinkToFileMaps(SnapshotInfo snapshotInfo, IEnumerable<GlamourerHistoryEntry> entries)
+    {
+        if (snapshotInfo.CurrentFileMapId == null)
+            return;
+
+        var mapIds = snapshotInfo.FileMaps.Select(map => map.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var hasCurrentMap = mapIds.Contains(snapshotInfo.CurrentFileMapId);
+        foreach (var entry in entries)
+            if (string.IsNullOrEmpty(entry.FileMapId) || (hasCurrentMap && !mapIds.Contains(entry.FileMapId)))
+                entry.FileMapId = snapshotInfo.CurrentFileMapId;
     }
 
     private static bool UpdateFileMaps(SnapshotInfo snapshotInfo, SnapshotData snapshotData,
@@ -726,6 +738,8 @@ public partial class SnapshotFileService : ISnapshotFileService
         string? cleanupSkippedReason = null;
         if (deletedGlamourerEntry != null)
         {
+            // A version that points to nothing would keep all files forever.
+            LinkToFileMaps(snapshotInfo, glamourerHistory.Entries.Append(deletedGlamourerEntry));
             cleanupPlanned = TryBuildHistoryDeletionPlan(snapshotInfo, deletedGlamourerEntry, glamourerHistory,
                 out updatedSnapshotInfo, out var planError);
             if (!cleanupPlanned)
@@ -983,10 +997,12 @@ public partial class SnapshotFileService : ISnapshotFileService
         GlamourerHistory glamourerHistory, CustomizeHistory customizeHistory)
     {
         var paths = SnapshotPaths.From(snapshotPath);
+        // The histories point to file maps in the look. After a crash, a map without a version does no harm, unlike the other
+        // way around.
         return JsonUtil.SerializeAll(
+            (info, paths.SnapshotFile),
             (glamourerHistory, paths.GlamourerHistoryFile),
-            (customizeHistory, paths.CustomizeHistoryFile),
-            (info, paths.SnapshotFile));
+            (customizeHistory, paths.CustomizeHistoryFile));
     }
 
     private sealed record SnapshotCapture(
