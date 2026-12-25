@@ -323,6 +323,8 @@ public sealed partial class ModelViewerWindow
             : _labError != null ? "The outfit could not be put together."
             : _labLook == null || _labChanged || _isLoading || _isUpdatingParts ? "The outfit is still being put together."
             : _isSavingLab ? _isPreparingSpawn ? "The outfit is being prepared for GPose..." : "The outfit is being saved..."
+            // The height would be missing in the saved look.
+            : _isMeasuringHeels ? "The shoes are being measured..."
             : _isChoosingClipping ? "The gear is being changed..."
             : null;
 
