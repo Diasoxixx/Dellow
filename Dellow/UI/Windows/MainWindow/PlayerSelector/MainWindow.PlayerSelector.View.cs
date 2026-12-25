@@ -7,6 +7,7 @@ public partial class MainWindow
     private bool _isReadingPerson;
     // Only has lists of files, and is removed again.
     private string? _unsavedLookFolder;
+    private string? _unsavedLookPhotoFolder;
 
     /// <summary> Shows the selected person in 3D without saving them. </summary>
     private void DrawViewPersonButton()
@@ -58,7 +59,8 @@ public partial class MainWindow
 
     /// <param name="path"> The look, or null if it could not be read. </param>
     /// <param name="folder"> The temporary folder that the look is in. </param>
-    private void ShowUnsavedLook(string? path, string folder)
+    /// <param name="photoFolder"> The remembered look on the Friends page that it was read from. New photos of it go there. </param>
+    private void ShowUnsavedLook(string? path, string folder, string? photoFolder = null)
     {
         if (path == null)
         {
@@ -68,14 +70,23 @@ public partial class MainWindow
 
         var oldFolder = _unsavedLookFolder;
         _unsavedLookFolder = folder;
+        _unsavedLookPhotoFolder = photoFolder;
         _dellow.ModelViewerWindow.Show(path);
         DeleteUnsavedLook(oldFolder);
     }
+
+    /// <summary> Where the photo of a look belongs, or null if it is only shown and has no place for one. </summary>
+    internal string? GetPhotoFolder(Snapshot look)
+        => !UnsavedLookFiles.Contains(look.FullName) ? look.FullName
+            : _unsavedLookFolder != null && string.Equals(Path.GetDirectoryName(look.FullName), _unsavedLookFolder, StringComparison.OrdinalIgnoreCase)
+                ? _unsavedLookPhotoFolder
+                : null;
 
     internal void ForgetUnsavedLook()
     {
         DeleteUnsavedLook(_unsavedLookFolder);
         _unsavedLookFolder = null;
+        _unsavedLookPhotoFolder = null;
     }
 
     private static void DeleteUnsavedLook(string? folder)
