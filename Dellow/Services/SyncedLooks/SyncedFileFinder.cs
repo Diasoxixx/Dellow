@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+
 namespace Dellow.Services.SyncedLooks;
 
 /// <summary>
@@ -17,17 +19,21 @@ public sealed class SyncedFileFinder(Func<IReadOnlyList<string>> getFolders, Fun
     private Dictionary<string, string> _index = [];
     private string _indexedFolders = string.Empty;
     private DateTime _indexedUtc;
+    // Asking a sync plugin can mean a search in its database, and old looks can have a lot of files that are gone.
+    private readonly ConcurrentDictionary<string, DateTime> _unknown = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary> Reads the folders again the next time, for example after more files were downloaded. </summary>
     public void Refresh()
     {
+        _unknown.Clear();
         lock (_lock)
             _indexedUtc = default;
     }
 
     /// <summary> Finds what is still there of the files of a look, by the hash that the look has for them. </summary>
     /// <param name="isExact"> Also reads the files that are not called after their hash, since those may have changed. </param>
-    public Dictionary<string, SyncedFile> Find(SyncedLook look, bool isExact)
+    /// <param name="asksAgain"> Asks the sync plugins even if they did not have a file a moment ago. </param>
+    public Dictionary<string, SyncedFile> Find(SyncedLook look, bool isExact, bool asksAgain = false)
     {
         var index = GetIndex();
         var result = new Dictionary<string, SyncedFile>(StringComparer.OrdinalIgnoreCase);
@@ -49,7 +55,7 @@ public sealed class SyncedFileFinder(Func<IReadOnlyList<string>> getFolders, Fun
         SyncedFile? FindFile(string hash, string? place)
         {
             string? reduced = null;
-            foreach (var getPath in new Func<string?>[] { () => place, () => index.GetValueOrDefault(hash), () => askSyncPlugins(hash) })
+            foreach (var getPath in new Func<string?>[] { () => place, () => index.GetValueOrDefault(hash), () => Ask(hash, asksAgain) })
             {
                 if (getPath() is not { } path || !IsUsable(path, hash, isExact, look.FirstSeenUtc))
                     continue;
@@ -62,6 +68,19 @@ public sealed class SyncedFileFinder(Func<IReadOnlyList<string>> getFolders, Fun
             // It is not the file that the hash is for. The album must not mistake it for that one.
             return reduced == null ? null : new SyncedFile(reduced, isExact ? PluginUtil.GetFileHash(reduced) : hash, true);
         }
+    }
+
+    private string? Ask(string hash, bool asksAgain)
+    {
+        if (!asksAgain && _unknown.TryGetValue(hash, out var time) && DateTime.UtcNow - time < IndexLifetime)
+            return null;
+
+        var path = askSyncPlugins(hash);
+        if (path == null)
+            _unknown[hash] = DateTime.UtcNow;
+        else
+            _unknown.TryRemove(hash, out _);
+        return path;
     }
 
     private static bool IsUsable(string path, string hash, bool isExact, DateTime seenUtc)

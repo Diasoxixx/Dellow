@@ -37,8 +37,71 @@ public sealed class SyncedLookStore(string rootPath)
                     }
 
             SetEntries(entries);
+            MergeSameLooks();
         }
     }
+
+    /// <summary>
+    /// Versions before 0.53.2 took other weapons or a moved visor for another look. Puts such looks together, and gives the
+    /// others the folder that they have now.
+    /// </summary>
+    private void MergeSameLooks()
+    {
+        var looks = new List<(SyncedLookEntry Entry, string Folder)>();
+        foreach (var entry in _entries)
+            try
+            {
+                looks.Add((entry, GetFolder(ReadCore(entry.Folder))));
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Warning($"Could not read the remembered look in '{entry.Folder}': {ex.Message}");
+            }
+
+        foreach (var group in looks.GroupBy(item => item.Folder, StringComparer.OrdinalIgnoreCase))
+        {
+            var entries = group.Select(item => item.Entry).OrderBy(entry => entry.LastSeenUtc).ToArray();
+            if (entries.Length == 1 && IsIn(entries[0], group.Key))
+                continue;
+
+            try
+            {
+                Merge(entries, group.Key);
+            }
+            catch (Exception ex)
+            {
+                // Nothing is lost, the old ones are only removed at the end.
+                PluginLog.Warning($"Could not put the remembered looks in '{group.Key}' together: {ex.Message}");
+            }
+        }
+    }
+
+    /// <param name="entries"> The one that was worn last comes last. </param>
+    private void Merge(SyncedLookEntry[] entries, string folder)
+    {
+        var look = ReadCore(entries[0].Folder);
+        foreach (var entry in entries.Skip(1))
+            look.Update(ReadCore(entry.Folder));
+        look.FirstSeenUtc = entries.Min(entry => entry.FirstSeenUtc);
+
+        Directory.CreateDirectory(folder);
+        // The largest is the one with the most detail, such as a photo from the 3D page.
+        var target = SnapshotPaths.From(folder).PreviewFile;
+        var picture = entries.Select(entry => new FileInfo(SnapshotPaths.From(entry.Folder).PreviewFile))
+            .Where(file => file.Exists).MaxBy(file => file.Length);
+        if (picture != null && !string.Equals(picture.FullName, Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase))
+            picture.CopyTo(target, true);
+        var file = Path.Combine(folder, LookFileName);
+        Write(file, look);
+        File.SetLastWriteTimeUtc(file, entries[^1].LastSeenUtc);
+
+        SetEntries(_entries.Except(entries).Append(CreateEntry(folder, look)));
+        foreach (var entry in entries.Where(entry => !IsIn(entry, folder)))
+            DeleteFiles(entry.Folder);
+    }
+
+    private string GetFolder(SyncedLook look)
+        => Path.Combine(rootPath, PathSanitizer.SanitizeFileSystemName(look.FullName, "Unknown"), look.GetId()[..FolderNameLength]);
 
     public SyncedLook Read(string folder)
     {
@@ -51,8 +114,7 @@ public sealed class SyncedLookStore(string rootPath)
     {
         lock (_lock)
         {
-            var folder = Path.Combine(rootPath, PathSanitizer.SanitizeFileSystemName(look.FullName, "Unknown"),
-                look.GetId()[..FolderNameLength]);
+            var folder = GetFolder(look);
             var file = Path.Combine(folder, LookFileName);
             if (File.Exists(file))
                 try
@@ -99,14 +161,19 @@ public sealed class SyncedLookStore(string rootPath)
     {
         lock (_lock)
         {
-            // Only what Dellow put there.
-            File.Delete(Path.Combine(folder, LookFileName));
-            File.Delete(SnapshotPaths.From(folder).PreviewFile);
+            DeleteFiles(folder);
             SetEntries(_entries.Where(entry => !IsIn(entry, folder)));
-            foreach (var path in new[] { folder, Path.GetDirectoryName(folder)! })
-                if (Directory.Exists(path) && !Directory.EnumerateFileSystemEntries(path).Any())
-                    Directory.Delete(path);
         }
+    }
+
+    private static void DeleteFiles(string folder)
+    {
+        // Only what Dellow put there.
+        File.Delete(Path.Combine(folder, LookFileName));
+        File.Delete(SnapshotPaths.From(folder).PreviewFile);
+        foreach (var path in new[] { folder, Path.GetDirectoryName(folder)! })
+            if (Directory.Exists(path) && !Directory.EnumerateFileSystemEntries(path).Any())
+                Directory.Delete(path);
     }
 
     private static bool IsIn(SyncedLookEntry entry, string folder)

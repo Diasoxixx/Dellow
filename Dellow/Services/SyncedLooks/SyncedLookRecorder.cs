@@ -16,6 +16,9 @@ internal sealed class SyncedLookRecorder : IDisposable
 {
     // One person at a time, so that the game does not stutter in a group.
     private const long CheckIntervalMs = 2_000;
+    private const long ShortestCheckIntervalMs = 400;
+    // In a group, everyone should still have a turn in this time.
+    private const long RoundMs = 8_000;
     // People that are further away are too small in a picture.
     private const float PictureDistance = 12f;
     private const int PictureSize = 512;
@@ -83,6 +86,7 @@ internal sealed class SyncedLookRecorder : IDisposable
         if (people.Length == 0)
             return;
 
+        _nextCheck = Environment.TickCount64 + Math.Clamp(RoundMs / people.Length, ShortestCheckIntervalMs, CheckIntervalMs);
         var (person, fullName) = people[_turn++ % people.Length];
         if (_dellow.IpcManager.GetCharacterDataFromMare(person) is not { } data)
         {
@@ -141,7 +145,7 @@ internal sealed class SyncedLookRecorder : IDisposable
             return;
         }
 
-        look.AddFiles(_finder.Find(look, false));
+        look.AddFiles(_finder.Find(look, false, true));
         var fileCount = look.Files.Values.Distinct(StringComparer.OrdinalIgnoreCase).Count();
         if (look.Places.Count < fileCount)
         {

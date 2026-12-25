@@ -7,6 +7,8 @@ internal sealed class SyncedLookWatch
     internal const long MinimumWornMs = 8_000;
     // While a look is loading, its files are not all there yet.
     internal const long SearchAgainMs = 60_000;
+    // Files that did not come for so long are not looked for all the time. This also keeps the date up to date.
+    internal const long LongestPauseMs = 600_000;
 
     private string? _worn;
     private long _wornSince;
@@ -16,6 +18,7 @@ internal sealed class SyncedLookWatch
     private string? _folder;
     private long? _visibleSince;
     private int _foundCount;
+    private long _pause = SearchAgainMs;
 
     /// <summary> What was written down last. </summary>
     public SyncedLook? LastLook { get; private set; }
@@ -36,7 +39,7 @@ internal sealed class SyncedLookWatch
         if (now - _wornSince < MinimumWornMs)
             return false;
 
-        return _savedContent != content || (!_isComplete && now - _savedAt >= SearchAgainMs);
+        return _savedContent != content || now - _savedAt >= (_isComplete ? LongestPauseMs : _pause);
     }
 
     /// <summary>
@@ -52,7 +55,9 @@ internal sealed class SyncedLookWatch
     public void SetSaved(SyncedLook look, string folder, string content, bool isComplete, bool isVisible, long now)
     {
         // Nothing was downloaded since the last time, so what is still missing will not come.
-        isVisible |= _savedContent == content && _foundCount == look.Places.Count;
+        var hasNothingNew = _savedContent == content && _foundCount == look.Places.Count;
+        isVisible |= hasNothingNew;
+        _pause = hasNothingNew ? Math.Min(_pause * 2, LongestPauseMs) : SearchAgainMs;
         _foundCount = look.Places.Count;
         LastLook = look;
         _folder = folder;

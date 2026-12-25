@@ -37,20 +37,22 @@ public sealed class SyncedLook
 
     /// <summary>
     /// The same for as long as someone wears the same. Sync plugins add the files of an emote or a spell when it is used for
-    /// the first time, and that is not another look.
+    /// the first time, and that is not another look. Neither are other weapons, a visor that was moved or wet clothes.
     /// </summary>
     public string GetId()
-        => Hash(Files.Where(file => IsWorn(file.Key)), Swaps.Where(swap => IsWorn(swap.Key)), string.Empty);
+        => Hash(SyncedLookDesign.GetLasting(Glamourer), Files.Where(file => IsWorn(file.Key) && !IsWeapon(file.Key)),
+            Swaps.Where(swap => IsWorn(swap.Key) && !IsWeapon(swap.Key)), string.Empty);
 
     /// <summary> Changes with everything that is in the list. </summary>
     public string GetContentId()
-        => Hash(Files, Swaps, Manipulation);
+        => Hash(Glamourer, Files, Swaps, Manipulation);
 
     /// <summary> Takes over what is new. Files that were only sent while they were used are kept. </summary>
     public void Update(SyncedLook newer)
     {
         WorldId = newer.WorldId ?? WorldId;
         WorldName = newer.WorldName ?? WorldName;
+        Glamourer = newer.Glamourer;
         Manipulation = newer.Manipulation;
         foreach (var (path, hash) in newer.Files)
         {
@@ -88,6 +90,9 @@ public sealed class SyncedLook
            || (gamePath.EndsWith(".tex", StringComparison.OrdinalIgnoreCase)
                && gamePath.StartsWith("chara/", StringComparison.OrdinalIgnoreCase));
 
+    private static bool IsWeapon(string gamePath)
+        => gamePath.StartsWith("chara/weapon/", StringComparison.OrdinalIgnoreCase);
+
     /// <summary> Writes down where the files are, and which of them are compressed copies. </summary>
     /// <returns> Whether a compressed copy was not known before. </returns>
     public bool AddFiles(IReadOnlyDictionary<string, SyncedFile> files)
@@ -106,11 +111,11 @@ public sealed class SyncedLook
         return hasNewCopies;
     }
 
-    private string Hash(IEnumerable<KeyValuePair<string, string>> files, IEnumerable<KeyValuePair<string, string>> swaps,
-        string manipulation)
+    private string Hash(string design, IEnumerable<KeyValuePair<string, string>> files,
+        IEnumerable<KeyValuePair<string, string>> swaps, string manipulation)
     {
         var text = new StringBuilder();
-        text.Append(Glamourer).Append('\n').Append(Customize).Append('\n').Append(manipulation).Append('\n');
+        text.Append(design).Append('\n').Append(Customize).Append('\n').Append(manipulation).Append('\n');
         foreach (var list in new[] { files, swaps })
         {
             foreach (var (path, target) in list.OrderBy(file => file.Key, StringComparer.OrdinalIgnoreCase))

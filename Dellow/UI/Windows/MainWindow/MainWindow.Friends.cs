@@ -8,7 +8,8 @@ public partial class MainWindow
 {
     /// <param name="MissingCount"> How many files are not there anymore. </param>
     /// <param name="ReducedCount"> How many files are only there in a smaller version that the sync plugin made. </param>
-    private sealed record FriendLookFiles(int FileCount, int MissingCount, int ReducedCount = 0);
+    /// <param name="MissingWornCount"> How many of the missing ones can be seen, unlike sounds, animations and effects. </param>
+    private sealed record FriendLookFiles(int FileCount, int MissingCount, int MissingWornCount, int ReducedCount = 0);
 
     // Files can be deleted or downloaded at any time.
     private const long FriendFilesLifetimeMs = 60_000;
@@ -141,7 +142,7 @@ public partial class MainWindow
     private void DrawFriendLookDetails(SyncedLookEntry look)
     {
         DellowTheme.DrawTitle(look.FullName);
-        ImGui.TextDisabled($"Last worn {GetFriendLookName(look)}, first seen {look.FirstSeenUtc.ToLocalTime():g}");
+        ImGui.TextDisabled($"Last worn {look.LastSeenUtc.ToLocalTime():g}, first seen {look.FirstSeenUtc.ToLocalTime():g}");
         var width = ImGui.GetContentRegionAvail().X;
         var size = new Vector2(width, Math.Min(width, 260f * ImGuiHelpers.GlobalScale));
         AlbumUi.DrawPicture(_previewCache.GetFor(look.Folder, size, true), ImGui.GetCursorScreenPos(), size, "No picture yet", true);
@@ -149,7 +150,13 @@ public partial class MainWindow
         ImGui.Spacing();
 
         var files = GetFriendFiles(look);
-        if (files is { MissingCount: > 0 })
+        if (files is { MissingCount: > 0, MissingWornCount: 0 })
+        {
+            ImGui.TextWrapped("Everything that you can see is there.");
+            AlbumUi.DrawMessage($"{files.MissingCount} of {files.FileCount} files are missing, but only for sounds, animations or effects. "
+                                + "Sync plugins often load those later. Dellow looks for them again while this friend is near.");
+        }
+        else if (files is { MissingCount: > 0 })
         {
             ImGui.TextWrapped($"{files.MissingCount} of {files.FileCount} files are not in your sync folders.");
             AlbumUi.DrawMessage("The sync plugin may have deleted them to save space, or never downloaded them, like paused sounds and animations. "
@@ -242,13 +249,21 @@ public partial class MainWindow
     }
 
     private static string GetFriendLookName(SyncedLookEntry look)
-        => look.LastSeenUtc.ToLocalTime().ToString("g");
+    {
+        var time = look.LastSeenUtc.ToLocalTime();
+        return (DateTime.Today - time.Date).Days switch
+        {
+            0 => $"Today {time:t}",
+            1 => $"Yesterday {time:t}",
+            _ => time.ToString("d")
+        };
+    }
 
     /// <summary> What is wrong with the files of a look, or null. </summary>
     private static string? GetFilesNote(FriendLookFiles? files)
-        => files is null or { MissingCount: 0 } ? null
+        => files is null or { MissingWornCount: 0 } ? null
             : files.MissingCount == files.FileCount ? "Files are gone"
-            : $"{files.MissingCount} files missing";
+            : $"{files.MissingWornCount} files missing";
 
     /// <summary> What is still there of a look. Null until that was found out. Only one look is checked at a time. </summary>
     private FriendLookFiles? GetFriendFiles(SyncedLookEntry look)
@@ -261,14 +276,17 @@ public partial class MainWindow
         _checkedFriendFolder = look.Folder;
         _dellow.ExecuteBackgroundTask(() =>
         {
-            var files = new FriendLookFiles(look.FileCount, look.FileCount);
+            var files = new FriendLookFiles(look.FileCount, look.FileCount, look.FileCount);
             try
             {
                 var list = _dellow.SyncedLooks.Read(look.Folder);
                 var found = _dellow.SyncedFiles.Find(list, false);
                 files = files with
                 {
-                    MissingCount = look.FileCount - found.Count, ReducedCount = found.Values.Count(file => file.IsReduced)
+                    MissingCount = look.FileCount - found.Count,
+                    MissingWornCount = list.Files.Where(file => SyncedLook.IsWorn(file.Key) && !found.ContainsKey(file.Value))
+                        .Select(file => file.Value).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+                    ReducedCount = found.Values.Count(file => file.IsReduced)
                 };
                 _dellow.SyncedLooks.SaveCopies(look.Folder, found);
             }
