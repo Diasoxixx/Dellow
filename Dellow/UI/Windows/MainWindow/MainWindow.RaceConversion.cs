@@ -466,7 +466,7 @@ public partial class MainWindow
     private string? GetRaceProblem(Snapshot? source)
     {
         if (source == null || _raceSource is not { } race)
-            return _raceHistory != null ? "This look has no complete Glamourer design." : "Reading the look...";
+            return _raceHistory != null || _selectedSnapshotInfo != null ? "This look has no complete Glamourer design." : "Reading the look...";
         if (GetRaceParts() == RaceConversionParts.None)
             return "Select what to convert first.";
         if (_raceUseWearer)
