@@ -37,7 +37,8 @@ internal sealed class GameViewSession : IDisposable
     // What is asked for.
     private SnapshotModelReader? _reader;
     private HashSet<ViewerPart> _hiddenParts = [];
-    private Task<GameViewLook>? _look;
+    // Poses have to leave out what the body shape already does.
+    private Task<(GameViewLook Look, BodyShape Shape)>? _look;
     private GameViewCamera _camera;
     private Vector2 _size;
     private ViewerMotionChoice? _animation;
@@ -136,10 +137,7 @@ internal sealed class GameViewSession : IDisposable
                 // Nothing else may use the reader at the same time.
                 lock (reader)
                 {
-                    var look = GameViewDresser.Read(reader, hidden);
-                    // Poses have to leave out what the body shape already does.
-                    _shape = BodyShape.FromLook(reader.Files);
-                    return look;
+                    return (GameViewDresser.Read(reader, hidden), BodyShape.FromLook(reader.Files));
                 }
             });
         }
@@ -297,7 +295,10 @@ internal sealed class GameViewSession : IDisposable
             return;
         }
 
-        var look = _look is { IsCompletedSuccessfully: true } ready ? ready.Result : null;
+        // Taken over here, as a look that was asked for before can still be read after this one.
+        var look = _look is { IsCompletedSuccessfully: true } ready ? ready.Result.Look : null;
+        if (look != null)
+            _shape = _look!.Result.Shape;
         if (!_hasScene)
         {
             if (look != null)
