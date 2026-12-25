@@ -351,6 +351,8 @@ public sealed partial class ModelViewerWindow
         _isSavingLab = true;
         var photo = _labPhoto;
         _labPhoto = null;
+        var character = _labCharacter?.FullName;
+        var choices = _labChoices;
         _dellow.ExecuteTrackedTask("Saving the outfit", async task =>
         {
             try
@@ -366,7 +368,13 @@ public sealed partial class ModelViewerWindow
                 else
                     Notify.Success($"Created '{name}'.");
                 _dellow.InvokeSnapshotsUpdated();
-                _dellow.QueueAction(() => _labName = string.Empty);
+                _dellow.QueueAction(() =>
+                {
+                    _labName = string.Empty;
+                    // The page can be another one by now. Its name is taken after this.
+                    if (_pausedLab is { } paused && paused.Name.Trim() == name)
+                        _pausedLab = paused with { Name = string.Empty };
+                });
             }
             catch (Exception ex)
             {
@@ -375,11 +383,26 @@ public sealed partial class ModelViewerWindow
             }
             finally
             {
-                if (photo != null)
-                    SnapshotPreviewService.Discard(photo);
-                _dellow.QueueAction(() => _isSavingLab = false);
+                _dellow.QueueAction(() =>
+                {
+                    _isSavingLab = false;
+                    if (photo != null)
+                        KeepLabPhoto(photo, character, choices);
+                });
             }
         });
+    }
+
+    /// <summary> Gives the photo back to an outfit that could not be saved, so that the next try has it. </summary>
+    private void KeepLabPhoto(Task<IDalamudTextureWrap> photo, string? character, List<OutfitLabChoice> choices)
+    {
+        // Only if it still shows the outfit, and there is no newer one.
+        if (_labPhoto == null && character != null && _labCharacter?.FullName == character && _labChoices.SequenceEqual(choices))
+            _labPhoto = photo;
+        else if (_pausedLab is { Photo: null } paused && paused.Character.FullName == character && paused.Choices.SequenceEqual(choices))
+            _pausedLab = paused with { Photo = photo };
+        else
+            SnapshotPreviewService.Discard(photo);
     }
 
     private static async Task SaveLabPhotoAsync(string snapshotPath, Task<IDalamudTextureWrap> photo)
