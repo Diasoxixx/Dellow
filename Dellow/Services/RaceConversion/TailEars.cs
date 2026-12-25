@@ -19,9 +19,32 @@ public static class TailEars
     // The ears, and what else can be on a head.
     private static readonly string[] HeadBones = [EarBone, "j_kao", "j_kubi", "j_kami", "j_zer", "j_f_", "j_ago", "j_ex_h", "j_ear", "n_ear"];
 
-    /// <summary> Whether anything in the most detailed level of the model follows the ears. </summary>
-    public static bool HasEars(MdlFile model)
-        => FindEars(model).Any(item => item.Lod == 0);
+    /// <summary> Whether anything that is shown in the most detailed level of the model follows the ears. </summary>
+    /// <param name="isShown"> Whether something with this attribute is shown. </param>
+    public static bool HasEars(MdlFile model, Func<string, bool> isShown)
+    {
+        return FindEars(model).Any(item => item.Lod == 0 && IsAnyShown(item.Mesh, item.IsEar));
+
+        bool IsAnyShown(int number, bool[] isEar)
+        {
+            var mesh = model.Meshes[number];
+            var indices = GetIndices(model, number, 0);
+            foreach (var part in model.SubMeshes.AsSpan(mesh.SubMeshIndex, mesh.SubMeshCount))
+            {
+                if (!IsShown(model, part.AttributeIndexMask, isShown))
+                    continue;
+                for (var i = (int)(part.IndexOffset - mesh.StartIndex); i < part.IndexOffset - mesh.StartIndex + part.IndexCount; ++i)
+                    if (isEar[ReadIndex(indices, i)])
+                        return true;
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary> A part is hidden if any of its attributes is. These are bits by their place in the list. </summary>
+    private static bool IsShown(MdlFile model, uint mask, Func<string, bool> isShown)
+        => !model.Attributes.Take(32).Index().Any(item => (mask & (1u << item.Index)) != 0 && !isShown(item.Item));
 
     /// <summary> Takes the ears out of hair or a face. Everything else stays, also the shapes for hats. </summary>
     /// <returns> Whether there were any. </returns>
@@ -52,15 +75,14 @@ public static class TailEars
     /// <returns> Only what a tail model has on the head, or null if there is nothing. </returns>
     public static MdlFile? TakeFrom(MdlFile tail, Func<string, bool> isShown)
     {
-        if (!HasEars(tail))
+        if (!HasEars(tail, isShown))
             return null;
 
         // The settings of the other mod may use the same names for something else.
         for (var i = 0; i < tail.SubMeshes.Length; ++i)
         {
-            for (var j = 0; j < Math.Min(tail.Attributes.Length, 32); ++j)
-                if ((tail.SubMeshes[i].AttributeIndexMask & (1u << j)) != 0 && !isShown(tail.Attributes[j]))
-                    tail.SubMeshes[i].IndexCount = 0;
+            if (!IsShown(tail, tail.SubMeshes[i].AttributeIndexMask, isShown))
+                tail.SubMeshes[i].IndexCount = 0;
             tail.SubMeshes[i].AttributeIndexMask = 0;
         }
 
