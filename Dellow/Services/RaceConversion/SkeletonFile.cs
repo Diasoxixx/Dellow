@@ -42,7 +42,7 @@ internal sealed class SkeletonFile
     private void ReadBones()
     {
         const string skeletonType = "hkaSkeleton";
-        var file = new HavokTagFile(new SklbFile(_data).Skeleton);
+        var file = new HavokTagFile(GetHavokData(_data));
         // The others are of the races that it shares animations with.
         var skeletons = file.Objects.FirstOrDefault(item => item.Type == "hkaAnimationContainer")?.GetValueOrDefault("skeletons");
         var skeleton = file.Find((skeletons as object[])?.FirstOrDefault(), skeletonType)
@@ -53,6 +53,19 @@ internal sealed class SkeletonFile
         var parents = (object[])skeleton["parentIndices"];
         for (var i = 0; i < names.Length; ++i)
             _parents.TryAdd(names[i], i < parents.Length && parents[i] is int parent and >= 0 && parent < names.Length ? names[parent] : null);
+    }
+
+    /// <summary> The part of a skeleton file that Havok can read. </summary>
+    internal static byte[] GetHavokData(byte[] data)
+    {
+        // Newer files say in four bytes where it starts. The reader makes that much room, even if the file is far shorter.
+        if (data.Length >= 16
+            && (SklbFile.SklbVersion)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4))
+                is SklbFile.SklbVersion.V1300 or SklbFile.SklbVersion.V1301
+            && BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(12)) > data.Length)
+            throw new InvalidDataException("The skeleton file is damaged.");
+
+        return new SklbFile(data).Skeleton;
     }
 
     public bool Has(string bone)
