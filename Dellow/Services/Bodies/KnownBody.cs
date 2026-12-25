@@ -18,11 +18,26 @@ internal sealed record KnownBody(string Name, string Size, string Family, string
     private const float Precision = 10000f;
     private const string ResourceName = "Bodies.bin";
 
+    // An installed body can have the name of a known one.
+    private bool _hasDetails;
+
     private static readonly Lazy<IReadOnlyList<KnownBody>> KnownBodies = new(ReadKnown);
 
     /// <summary> The bodies that Dellow comes with. </summary>
     public static IReadOnlyList<KnownBody> Known
         => KnownBodies.Value;
+
+    /// <summary> All points of the body, if Dellow comes with them, and otherwise the same as <see cref="Points"/>. </summary>
+    public IReadOnlyDictionary<uint, Vector3> Details
+        => _hasDetails && BodyDetails.Find(this) is { } details ? details : Points;
+
+    /// <summary> How a smooth surface over the chest moves from this body to another one, or nothing if Dellow does not have it. </summary>
+    public IReadOnlyList<(Vector3 Position, Vector3 Move)> FindChestMoves(KnownBody to)
+        => _hasDetails && to._hasDetails ? BodyDetails.FindChestMoves(this, to) : [];
+
+    /// <summary> Whether <see cref="Details"/> has more than <see cref="Points"/>. </summary>
+    public bool HasDetails
+        => _hasDetails && BodyDetails.Has(this);
 
     public bool IsFemale
         => Race.Split().Item1 == Gender.Female;
@@ -34,7 +49,10 @@ internal sealed record KnownBody(string Name, string Size, string Family, string
     {
         using var stream = typeof(KnownBody).Assembly.GetManifestResourceStream(ResourceName)
                            ?? throw new FileNotFoundException("The list of bodies is missing.");
-        return Read(stream);
+        var result = Read(stream);
+        foreach (var body in result)
+            body._hasDetails = true;
+        return result;
     }
 
     public static KnownBody[] Read(Stream stream)

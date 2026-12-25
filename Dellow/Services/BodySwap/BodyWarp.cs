@@ -24,6 +24,10 @@ internal sealed class BodyWarp
     // Points of the body that are this far away from the skin of the gear are not used in it. Some bodies have the skin twice at
     // the edge of stockings, once pressed in.
     private const float LargestOffset = 0.002f;
+    // Clothes lie smoothly over the chest. How much they go along with a smooth surface there, and how much with the skin itself.
+    private const float ChestShare = 0.5f;
+    private const float ChestReach = 0.02f;
+    private const float ChestSoftness = 0.01f;
     // How far from another part of the body a part starts to go along with it.
     private const float SeamWidth = 0.05f;
 
@@ -53,9 +57,12 @@ internal sealed class BodyWarp
             return null;
 
         // Bodies that were not made from each other have their points at other places, so those are searched between them.
-        var (source, target) = (CreateMap(from), CreateMap(to));
-        var points = new List<Point>(from.Points.Count);
-        foreach (var (key, position) in from.Points)
+        // Points that only one of them has would be compared with places farther away.
+        var hasDetails = from.HasDetails && to.HasDetails;
+        var (all, others) = hasDetails ? (from.Details, to.Details) : (from.Points, to.Points);
+        var (source, target) = (CreateMap(all), CreateMap(others));
+        var points = new List<Point>(all.Count);
+        foreach (var (key, position) in all)
         {
             var uv = BodyPoints.GetUv(key);
             if (target.Find(uv, position) is not { } found)
@@ -67,12 +74,12 @@ internal sealed class BodyWarp
             points.Add(new Point(uv, position, move, FindClothMove(source, target, uv, position, move)));
         }
 
-        return points.Count < from.Points.Count * SmallestShare ? null : new BodyWarp(KeepEnds(points, from.Slot));
+        return points.Count < all.Count * SmallestShare ? null : new BodyWarp(KeepEnds(FollowChest(points, from.FindChestMoves(to)), from.Slot));
     }
 
     /// <summary> For a part of the body that keeps its shape. </summary>
     public static BodyWarp CreateStill(KnownBody body)
-        => new(body.Points.Select(point => new Point(BodyPoints.GetUv(point.Key), point.Value, Vector3.Zero, Vector3.Zero)).ToArray())
+        => new(body.Details.Select(point => new Point(BodyPoints.GetUv(point.Key), point.Value, Vector3.Zero, Vector3.Zero)).ToArray())
         {
             IsStill = true
         };
@@ -133,7 +140,31 @@ internal sealed class BodyWarp
         return point with { Skin = Vector3.Lerp(point.Skin, skin / total, share), Cloth = Vector3.Lerp(point.Cloth, cloth / total, share) };
     }
 
-    private static Point[] KeepEnds(List<Point> points, EquipSlot slot)
+    /// <summary> Lets the clothes go along with a smooth surface over the chest as well. </summary>
+    /// <param name="chest"> How that surface moves, for the side where the first axis is positive. Can be empty. </param>
+    private static IReadOnlyCollection<Point> FollowChest(IReadOnlyCollection<Point> points, IReadOnlyList<(Vector3 Position, Vector3 Move)> chest)
+    {
+        if (chest.Count == 0)
+            return points;
+
+        var both = chest.Concat(chest.Where(point => point.Position.X < ChestReach)
+            .Select(point => (Position: point.Position with { X = -point.Position.X }, Move: point.Move with { X = -point.Move.X }))).ToArray();
+        var grid = new PointGrid(Array.ConvertAll(both, point => point.Position), ChestReach);
+        return points.Select(point =>
+        {
+            var (total, sum) = (0f, Vector3.Zero);
+            grid.Visit(point.Position, (index, squared) =>
+            {
+                var distance = MathF.Sqrt(squared);
+                var weight = (1f - distance / ChestReach) / ((distance + ChestSoftness) * (distance + ChestSoftness));
+                total += weight;
+                sum += both[index].Move * weight;
+            });
+            return total > 0f ? point with { Cloth = Vector3.Lerp(point.Cloth, sum / total, ChestShare) } : point;
+        }).ToArray();
+    }
+
+    private static Point[] KeepEnds(IReadOnlyCollection<Point> points, EquipSlot slot)
     {
         var (lowest, highest, widest) = (points.Min(point => point.Position.Y), points.Max(point => point.Position.Y),
             points.Max(point => point.Position.X));
@@ -195,8 +226,8 @@ internal sealed class BodyWarp
         return move;
     }
 
-    private static SkinMap CreateMap(KnownBody body)
-        => new(body.Points.Select(point => new SkinPoint(BodyPoints.GetUv(point.Key), point.Value, point.Value)).ToArray());
+    private static SkinMap CreateMap(IReadOnlyDictionary<uint, Vector3> points)
+        => new(points.Select(point => new SkinPoint(BodyPoints.GetUv(point.Key), point.Value, point.Value)).ToArray());
 
     /// <summary> How far a point of the skin moves. </summary>
     /// <param name="uv"> Its place on the skin texture. </param>
