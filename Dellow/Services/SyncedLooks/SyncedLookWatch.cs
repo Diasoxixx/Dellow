@@ -15,6 +15,10 @@ internal sealed class SyncedLookWatch
     private long _savedAt;
     private string? _folder;
     private long? _visibleSince;
+    private int _foundCount;
+
+    /// <summary> What was written down last. </summary>
+    public SyncedLook? LastLook { get; private set; }
 
     /// <param name="look"> The same for as long as the same is worn. </param>
     /// <param name="content"> Changes with everything that is known about the look. </param>
@@ -45,8 +49,12 @@ internal sealed class SyncedLookWatch
     /// <param name="folder"> Where the look was saved. </param>
     /// <param name="isComplete"> Whether all files were found. </param>
     /// <param name="isVisible"> Whether all files that can be seen were found. </param>
-    public void SetSaved(string folder, string content, bool isComplete, bool isVisible, long now)
+    public void SetSaved(SyncedLook look, string folder, string content, bool isComplete, bool isVisible, long now)
     {
+        // Nothing was downloaded since the last time, so what is still missing will not come.
+        isVisible |= _savedContent == content && _foundCount == look.Places.Count;
+        _foundCount = look.Places.Count;
+        LastLook = look;
         _folder = folder;
         _visibleSince = isVisible ? _visibleSince ?? now : null;
         _savedContent = content;

@@ -99,22 +99,20 @@ internal sealed class SyncedLookRecorder : IDisposable
         var worldId = (int)person.HomeWorld.RowId;
         var entityId = person.EntityId;
         _isBusy = true;
-        _dellow.ExecuteBackgroundTask(() =>
+        _dellow.ExecuteBackgroundTask(async () =>
         {
             try
             {
-                Remember(watch, data, name, worldId, entityId);
+                await RememberAsync(watch, data, name, worldId, entityId).ConfigureAwait(false);
             }
             finally
             {
                 _isBusy = false;
             }
-
-            return Task.CompletedTask;
         });
     }
 
-    private void Remember(SyncedLookWatch watch, object data, string name, int worldId, uint entityId)
+    private async Task RememberAsync(SyncedLookWatch watch, object data, string name, int worldId, uint entityId)
     {
         var read = _builder.Build(data, name);
         // The sync plugin has nothing yet, or sends no look.
@@ -143,19 +141,46 @@ internal sealed class SyncedLookRecorder : IDisposable
             return;
         }
 
-        look.Places = _finder.Find(look.Files.Values, look.Places, false);
+        AddFiles(look, _finder.Find(look, false));
         var fileCount = look.Files.Values.Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        if (look.Places.Count < fileCount)
+        {
+            var worn = await Svc.Framework.RunOnFrameworkThread(() => GetWornFiles(entityId)).ConfigureAwait(false);
+            AddFiles(look, SyncedSubstitutes.Find(look, worn, watch.LastLook));
+        }
+
         var entry = _store.Save(look);
-        watch.SetSaved(entry.Folder, content, look.Places.Count == fileCount,
+        watch.SetSaved(look, entry.Folder, content, look.Places.Count == fileCount,
             look.Files.All(file => !SyncedLook.IsWorn(file.Key) || look.Places.ContainsKey(file.Value)), now);
         PluginLog.Debug($"Remembered a look of {entry.FullName}: {look.Places.Count} of {fileCount} files are there.");
     }
+
+    private static void AddFiles(SyncedLook look, Dictionary<string, SyncedFile> files)
+    {
+        foreach (var (hash, file) in files)
+        {
+            look.Places[hash] = file.Path;
+            if (!string.Equals(file.Hash, hash, StringComparison.OrdinalIgnoreCase))
+                look.Substitutes[hash] = file.Hash;
+        }
+    }
+
+    /// <summary> What the sync plugin put on someone. Empty if they left. </summary>
+    private Dictionary<string, string> GetWornFiles(uint entityId)
+        => FindPerson(entityId) is { } person && _dellow.IpcManager.PenumbraHasTemporaryCollection(person.ObjectIndex)
+            ? new Dictionary<string, string>(_dellow.IpcManager.PenumbraGetCollectionResolvedFiles(person.ObjectIndex),
+                StringComparer.OrdinalIgnoreCase)
+            : [];
+
+    private static IPlayerCharacter? FindPerson(uint entityId)
+        => Svc.Objects.OfType<IPlayerCharacter>()
+            .FirstOrDefault(other => other.ObjectIndex < ObjectIndex.CutsceneStart.Index && other.EntityId == entityId);
 
     private void TakePicture(string folder, uint entityId)
     {
         // Someone else can have their place by now.
         if (Player.Object is not { } self || PluginUtil.IsInGpose()
-            || Svc.Objects.OfType<IPlayerCharacter>().FirstOrDefault(other => other.EntityId == entityId) is not { } person
+            || FindPerson(entityId) is not { } person
             || Vector3.Distance(person.Position, self.Position) > PictureDistance
             || SnapshotPreviewService.TryCaptureCharacter(person) is not { } picture)
             return;

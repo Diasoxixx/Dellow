@@ -24,24 +24,28 @@ public sealed class SyncedFileFinder(Func<IReadOnlyList<string>> getFolders, Fun
             _indexedUtc = default;
     }
 
-    /// <summary> Finds what is still there of these files. </summary>
-    /// <param name="places"> Where they were before. </param>
+    /// <summary> Finds what is still there of the files of a look, by the hash that the look has for them. </summary>
     /// <param name="isExact"> Also reads the files that are not called after their hash, since those may have changed. </param>
-    public Dictionary<string, string> Find(IEnumerable<string> hashes, IReadOnlyDictionary<string, string> places, bool isExact)
+    public Dictionary<string, SyncedFile> Find(SyncedLook look, bool isExact)
     {
         var index = GetIndex();
-        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var hash in hashes.Distinct(StringComparer.OrdinalIgnoreCase))
+        var result = new Dictionary<string, SyncedFile>(StringComparer.OrdinalIgnoreCase);
+        foreach (var hash in look.Files.Values.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            if (IsUsable(places.GetValueOrDefault(hash), hash, isExact) is { } place)
-                result[hash] = place;
-            else if (IsUsable(index.GetValueOrDefault(hash), hash, isExact) is { } indexed)
-                result[hash] = indexed;
-            else if (IsUsable(askSyncPlugins(hash), hash, isExact) is { } asked)
-                result[hash] = asked;
+            var place = look.Places.GetValueOrDefault(hash);
+            var substitute = look.Substitutes.GetValueOrDefault(hash);
+            // The place is that of the compressed copy if there is one.
+            if ((FindFile(hash, substitute == null ? place : null) ?? (substitute == null ? null : FindFile(substitute, place))) is { } file)
+                result[hash] = file;
         }
 
         return result;
+
+        SyncedFile? FindFile(string hash, string? place)
+            => (IsUsable(place, hash, isExact) ?? IsUsable(index.GetValueOrDefault(hash), hash, isExact)
+                ?? IsUsable(askSyncPlugins(hash), hash, isExact)) is { } path
+                ? new SyncedFile(path, hash)
+                : null;
     }
 
     private static string? IsUsable(string? path, string hash, bool isExact)

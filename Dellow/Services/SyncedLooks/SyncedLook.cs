@@ -25,6 +25,9 @@ public sealed class SyncedLook
     /// <summary> Where each file was, by its hash. </summary>
     public Dictionary<string, string> Places { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary> The hashes of the compressed copies that the sync plugin downloaded instead, by the hash of the original. </summary>
+    public Dictionary<string, string> Substitutes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     [JsonIgnore]
     public string FullName
         => GetFullName(Person, WorldName);
@@ -62,10 +65,20 @@ public sealed class SyncedLook
         }
 
         foreach (var (hash, place) in newer.Places)
+        {
             Places[hash] = place;
+            // The original is there by now.
+            if (!newer.Substitutes.ContainsKey(hash))
+                Substitutes.Remove(hash);
+        }
+
+        foreach (var (hash, substitute) in newer.Substitutes)
+            Substitutes[hash] = substitute;
         var used = Files.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var hash in Places.Keys.Where(hash => !used.Contains(hash)).ToArray())
             Places.Remove(hash);
+        foreach (var hash in Substitutes.Keys.Where(hash => !used.Contains(hash)).ToArray())
+            Substitutes.Remove(hash);
     }
 
     /// <summary> Whether a file is part of what can be seen, unlike sounds, animations and effects. </summary>
@@ -90,6 +103,10 @@ public sealed class SyncedLook
         return Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(text.ToString())));
     }
 }
+
+/// <summary> A file of a look that is still there. </summary>
+/// <param name="Hash"> Its own hash, which is another one than the look has if it is a compressed copy. </param>
+public sealed record SyncedFile(string Path, string Hash);
 
 /// <summary> What has to be known about a look to show it in a list. </summary>
 /// <param name="Folder"> Has the list of files, and the picture if there is one. </param>

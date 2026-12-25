@@ -4,7 +4,7 @@ namespace Dellow.Services.SnapshotManager;
 
 public partial class SnapshotFileService
 {
-    public async Task<string?> SaveSyncedLookAsync(SyncedLook look, IReadOnlyDictionary<string, string> files,
+    public async Task<string?> SaveSyncedLookAsync(SyncedLook look, IReadOnlyDictionary<string, SyncedFile> files,
         Action<float>? progress = null)
     {
         var capture = CreateCapture(look, files);
@@ -26,15 +26,18 @@ public partial class SnapshotFileService
         }
     }
 
-    public string ReadUnsavedSyncedLook(SyncedLook look, IReadOnlyDictionary<string, string> files, string parentFolder)
+    public string ReadUnsavedSyncedLook(SyncedLook look, IReadOnlyDictionary<string, SyncedFile> files, string parentFolder)
         => CreateUnsavedLook(CreateCapture(look, files), parentFolder);
 
     /// <summary> As if the sync plugin sent the look right now. The files were already looked for. </summary>
-    private SnapshotCapture CreateCapture(SyncedLook look, IReadOnlyDictionary<string, string> files)
+    private SnapshotCapture CreateCapture(SyncedLook look, IReadOnlyDictionary<string, SyncedFile> files)
     {
+        // Compressed copies are saved under their own hash.
         var data = new SnapshotData(look.Glamourer, look.Customize, look.Manipulation,
-            new Dictionary<string, string>(look.Files), new Dictionary<string, string>(look.Swaps),
-            new Dictionary<string, string>(files, StringComparer.OrdinalIgnoreCase));
+            look.Files.ToDictionary(file => file.Key, file => files.GetValueOrDefault(file.Value)?.Hash ?? file.Value),
+            new Dictionary<string, string>(look.Swaps),
+            files.Values.DistinctBy(file => file.Hash, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(file => file.Hash, file => file.Path, StringComparer.OrdinalIgnoreCase));
         return new SnapshotCapture(look.Person, 0, look.WorldId, look.WorldName, string.Empty, false, false, false, null, data,
             new PenumbraPathState([], []), _ipcManager.PenumbraGetModDirectory(), true);
     }
