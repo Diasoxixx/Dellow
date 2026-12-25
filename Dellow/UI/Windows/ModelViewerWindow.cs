@@ -727,10 +727,18 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     private void UpdateParts()
     {
         _partsChanged = false;
-        if (!_showsCharacter || _reader is not { } reader)
+        if (_reader is not { } reader || (!_showsCharacter && _piece == null))
             return;
 
         _isUpdatingParts = true;
+        if (!_showsCharacter)
+        {
+            // A piece has no parts, but the gear can have another shape now.
+            var (piece, keepsView) = (_piece!, _bounds != null);
+            Read(reader, ++_version, () => reader.Read(piece), model => ShowModel(model, keepsView), piece.Name);
+            return;
+        }
+
         ReadCharacter(reader, ++_version, _bounds != null);
     }
 
