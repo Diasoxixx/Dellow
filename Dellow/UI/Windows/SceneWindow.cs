@@ -1,3 +1,4 @@
+using Dalamud.Interface.Colors;
 using Dalamud.Interface.Windowing;
 using Dellow.Services;
 using Dellow.Services.SnapshotManager;
@@ -208,9 +209,18 @@ public sealed partial class SceneWindow : DellowWindow
         Im.Text(_inGpose
             ? $"{presentCount} of {scene.Entries.Count} looks have an actor"
             : $"{scene.Entries.Count} look(s)");
-        Im.Tooltip.OnHover(string.Join('\n', scene.Entries.Select((entry, i) => !_inGpose
-            ? entry.SnapshotName
+        var missingCount = scene.Entries.Count(entry => FindSnapshot(entry.SnapshotName) == null);
+        Im.Tooltip.OnHover(string.Join('\n', scene.Entries.Select((entry, i) => FindSnapshot(entry.SnapshotName) == null
+            ? $"{entry.SnapshotName}: this look is not in your album anymore"
+            : !_inGpose ? entry.SnapshotName
             : $"{entry.SnapshotName}: {(matches[i] is { } index ? _actors[index].Label : SpawnsMissingActors ? "will be spawned" : "no actor left")}")));
+        if (missingCount > 0)
+        {
+            ImGui.SameLine();
+            using var color = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudYellow);
+            Im.Text($"({missingCount} missing)");
+            Im.Tooltip.OnHover("Restore the look from the recycle bin or a backup in the settings, or edit the scene and choose another one.");
+        }
 
         ImGui.TableNextColumn();
         var problem = !_inGpose ? "Enter GPose to load a scene."

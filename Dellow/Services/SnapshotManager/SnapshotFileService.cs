@@ -826,63 +826,47 @@ public partial class SnapshotFileService : ISnapshotFileService
         if (!deleteUniqueGlamourerFiles || !cleanupPlanned)
             return new HistoryEntryDeletionResult(true, CleanupSkippedReason: cleanupSkippedReason);
 
-        // Re-read the committed state and prove each candidate is still unreferenced before touching the file store.
-        var committedInfo = await JsonUtil.DeserializeStateAsync<SnapshotInfo>(paths.SnapshotFile);
-        var committedGlamourer = await JsonUtil.DeserializeStateAsync<GlamourerHistory>(paths.GlamourerHistoryFile)
-                                 ?? new GlamourerHistory();
-        var committedCustomize = await JsonUtil.DeserializeStateAsync<CustomizeHistory>(paths.CustomizeHistoryFile)
-                                 ?? new CustomizeHistory();
-        if (committedInfo != null)
-            NormalizeState(committedInfo, committedGlamourer, committedCustomize);
-        string? validationError = null;
-        if (committedInfo == null ||
-            !TryCollectReferencedBlobIds(committedInfo, committedGlamourer,
-                out var committedReferences, out validationError))
-        {
-            var reason = committedInfo == null ? "the committed snapshot state could not be reloaded" : validationError;
-            PluginLog.Warning($"Unique file cleanup skipped for '{snapshotPath}': {reason}.");
-            return new HistoryEntryDeletionResult(true, CleanupSkippedReason: reason);
-        }
+        // Read again, to be sure that no other version of the saved look needs them.
+        var result = await DeleteUnusedFilesCoreAsync(snapshotPath).ConfigureAwait(false);
+        return result with { CleanupSkippedReason = result.CleanupSkippedReason ?? cleanupSkippedReason };
+    }
 
-        IReadOnlyList<(string BlobId, string Path)> managedBlobPaths;
+    public async Task<HistoryEntryDeletionResult> DeleteUnusedFilesAsync(string snapshotPath)
+    {
+        await _snapshotMutationGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            managedBlobPaths = SnapshotBlobUtil.FindAllManagedBlobPaths(paths.FilesDirectory);
+            return await DeleteUnusedFilesCoreAsync(snapshotPath).ConfigureAwait(false);
+        }
+        finally
+        {
+            _snapshotMutationGate.Release();
+        }
+    }
+
+    private async Task<HistoryEntryDeletionResult> DeleteUnusedFilesCoreAsync(string snapshotPath)
+    {
+        IReadOnlyList<string> unusedFiles;
+        try
+        {
+            var (info, glamourerHistory, _) = await ReadStateAsync(snapshotPath).ConfigureAwait(false);
+            unusedFiles = FindUnusedFiles(SnapshotPaths.From(snapshotPath), info, glamourerHistory);
         }
         catch (Exception ex)
         {
-            var reason = $"managed snapshot files could not be enumerated ({ex.Message})";
-            PluginLog.Warning($"Unused file cleanup skipped for '{snapshotPath}': {reason}.");
-            return new HistoryEntryDeletionResult(true, CleanupSkippedReason: reason);
+            PluginLog.Warning($"Unused file cleanup skipped for '{snapshotPath}': {ex.Message}");
+            return new HistoryEntryDeletionResult(true, CleanupSkippedReason: ex.Message);
         }
 
-        IReadOnlyList<MaterialFix> fixes;
-        try
-        {
-            fixes = MaterialFixStore.ReadOrThrow(paths);
-        }
-        catch (Exception ex)
-        {
-            var reason = $"the replaced materials could not be read ({ex.Message})";
-            PluginLog.Warning($"Unused file cleanup skipped for '{snapshotPath}': {reason}.");
-            return new HistoryEntryDeletionResult(true, CleanupSkippedReason: reason);
-        }
-
-        foreach (var fix in fixes)
-            AddBlobIds(fix.Files, committedReferences);
-
-        // Characters that wear the deleted version would lose its files the next time they are drawn.
+        // Characters that wear a deleted version would lose its files the next time they are drawn.
         var filesInUse = _getFilesInUse().Where(Path.IsPathRooted).Select(Path.GetFullPath)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var deletedFileCount = 0;
         var failedFileCount = 0;
         var keptFileCount = 0;
-        foreach (var (blobId, blobPath) in managedBlobPaths)
+        foreach (var path in unusedFiles)
         {
-            if (committedReferences.Contains(blobId))
-                continue;
-
-            if (filesInUse.Contains(Path.GetFullPath(blobPath)))
+            if (filesInUse.Contains(path))
             {
                 keptFileCount++;
                 continue;
@@ -890,19 +874,31 @@ public partial class SnapshotFileService : ISnapshotFileService
 
             try
             {
-                AtomicFileUtil.MakeWritable(blobPath);
-                File.Delete(blobPath);
+                AtomicFileUtil.MakeWritable(path);
+                File.Delete(path);
                 deletedFileCount++;
             }
             catch (Exception ex)
             {
                 failedFileCount++;
-                PluginLog.Error($"Could not delete unused snapshot file '{blobPath}': {ex}");
+                PluginLog.Error($"Could not delete unused snapshot file '{path}': {ex}");
             }
         }
 
-        return new HistoryEntryDeletionResult(true, deletedFileCount, failedFileCount,
-            CleanupSkippedReason: cleanupSkippedReason, KeptFileCount: keptFileCount);
+        return new HistoryEntryDeletionResult(true, deletedFileCount, failedFileCount, KeptFileCount: keptFileCount);
+    }
+
+    /// <summary> The files of a look that no version and no replaced material needs. </summary>
+    /// <exception cref="Exception"> If that cannot be said for sure. </exception>
+    private static IReadOnlyList<string> FindUnusedFiles(SnapshotPaths paths, SnapshotInfo info, GlamourerHistory glamourerHistory)
+    {
+        if (!TryCollectReferencedBlobIds(info, glamourerHistory, out var used, out var error))
+            throw new InvalidDataException(error);
+
+        foreach (var fix in MaterialFixStore.ReadOrThrow(paths))
+            AddBlobIds(fix.Files, used);
+        return SnapshotBlobUtil.FindAllManagedBlobPaths(paths.FilesDirectory).Where(file => !used.Contains(file.BlobId))
+            .Select(file => Path.GetFullPath(file.Path)).ToArray();
     }
 
     private static void NormalizeState(SnapshotInfo snapshotInfo, GlamourerHistory glamourerHistory,
@@ -1035,10 +1031,21 @@ public partial class SnapshotFileService : ISnapshotFileService
                 AddBlobIds(files, newest);
         }
 
-        foreach (var fix in MaterialFixStore.Read(SnapshotPaths.From(snapshotPath)))
+        var paths = SnapshotPaths.From(snapshotPath);
+        foreach (var fix in MaterialFixStore.Read(paths))
             Add(fix.Files);
+        IReadOnlyList<string> unusedFiles = [];
+        try
+        {
+            unusedFiles = FindUnusedFiles(paths, info, glamourerHistory);
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"The unused files of '{snapshotPath}' could not be found: {ex.Message}");
+        }
+
         return new UsedLookFiles(gamePaths.ToDictionary(item => item.Key, IReadOnlyList<string> (item) => item.Value.ToArray(),
-            StringComparer.OrdinalIgnoreCase), newest);
+            StringComparer.OrdinalIgnoreCase), newest, unusedFiles);
 
         void Add(IReadOnlyDictionary<string, string> files)
         {

@@ -22,7 +22,11 @@ public sealed record LookCheckEntry(string SnapshotPath, IReadOnlyList<LookFileP
 }
 
 /// <param name="Entries"> Only the looks with problems. </param>
-public sealed record LookCheckResult(int LookCount, int FileCount, IReadOnlyList<LookCheckEntry> Entries);
+/// <param name="Unused"> The looks with files that no version needs anymore. </param>
+public sealed record LookCheckResult(int LookCount, int FileCount, IReadOnlyList<LookCheckEntry> Entries, IReadOnlyList<UnusedLookFiles> Unused);
+
+/// <param name="Size"> How many bytes the files have together. </param>
+public sealed record UnusedLookFiles(string SnapshotPath, int Count, long Size);
 
 /// <summary> The places that can have the files that a look has lost. </summary>
 /// <param name="ModDirectory"> The folder of Penumbra, or an empty text. </param>
@@ -48,21 +52,22 @@ public static class LookFileChecker
         var looks = Directory.EnumerateDirectories(workingDirectory).Where(path => File.Exists(SnapshotPaths.From(path).SnapshotFile))
             .Order(StringComparer.OrdinalIgnoreCase).ToArray();
         var entries = new List<LookCheckEntry>();
+        var unused = new List<UnusedLookFiles>();
         var fileCount = 0;
         for (var i = 0; i < looks.Length; ++i)
         {
             cancellation.ThrowIfCancellationRequested();
             var done = i;
-            if (CheckLook(looks[i], readUsedFiles, blockChanges, ref fileCount, part => progress?.Invoke((done + part) / looks.Length),
+            if (CheckLook(looks[i], readUsedFiles, blockChanges, ref fileCount, unused, part => progress?.Invoke((done + part) / looks.Length),
                     cancellation) is { } entry)
                 entries.Add(entry);
         }
 
-        return new LookCheckResult(looks.Length, fileCount, entries);
+        return new LookCheckResult(looks.Length, fileCount, entries, unused);
     }
 
     private static LookCheckEntry? CheckLook(string look, Func<string, UsedLookFiles> readUsedFiles, Func<IDisposable> blockChanges,
-        ref int fileCount, Action<float> progress, CancellationToken cancellation)
+        ref int fileCount, List<UnusedLookFiles> unused, Action<float> progress, CancellationToken cancellation)
     {
         // Saving only has to wait for one look at a time.
         using var block = blockChanges();
@@ -82,6 +87,8 @@ public static class LookFileChecker
         }
 
         fileCount += used.GamePaths.Count;
+        if (used.Unused.Count > 0)
+            unused.Add(new UnusedLookFiles(look, used.Unused.Count, used.Unused.Sum(path => new FileInfo(path) is { Exists: true } file ? file.Length : 0)));
         var paths = SnapshotPaths.From(look);
         var problems = new ConcurrentBag<LookFileProblem>();
         var count = 0;
@@ -272,4 +279,6 @@ public static class LookFileChecker
 
 /// <param name="GamePaths"> The paths in the game by the hash of the file, for all versions together. </param>
 /// <param name="Newest"> The hashes that the newest version needs. </param>
-public sealed record UsedLookFiles(IReadOnlyDictionary<string, IReadOnlyList<string>> GamePaths, IReadOnlySet<string> Newest);
+/// <param name="Unused"> The files in its folder that no version needs. </param>
+public sealed record UsedLookFiles(IReadOnlyDictionary<string, IReadOnlyList<string>> GamePaths, IReadOnlySet<string> Newest,
+    IReadOnlyList<string> Unused);

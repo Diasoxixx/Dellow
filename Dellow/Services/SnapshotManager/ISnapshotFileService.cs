@@ -31,6 +31,9 @@ public interface ISnapshotFileService
     Task<HistoryEntryDeletionResult> DeleteHistoryEntryAsync(string snapshotPath, HistoryEntryBase entry,
         bool deleteUniqueGlamourerFiles);
 
+    /// <summary> Deletes the files that no version of a look needs anymore. Those that someone is wearing stay. </summary>
+    Task<HistoryEntryDeletionResult> DeleteUnusedFilesAsync(string snapshotPath);
+
     /// <summary> Reads the newest state of a look, changes it and saves it again. </summary>
     Task ChangeSnapshotAsync(string snapshotPath, Action<SnapshotInfo, GlamourerHistory, CustomizeHistory> change);
 

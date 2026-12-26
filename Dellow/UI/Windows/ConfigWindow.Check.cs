@@ -16,7 +16,8 @@ public sealed partial class ConfigWindow
     {
         Im.Text("Check My Looks"u8);
         using (ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudGrey))
-            Im.TextWrapped("Finds looks with missing or damaged files, and gets the same files back from other places on this computer.");
+            Im.TextWrapped("Finds looks with missing or damaged files, and gets the same files back from other places on this computer. "
+                           + "Also finds files that no look needs anymore.");
         ImGui.Spacing();
 
         var check = _lookCheck;
@@ -37,8 +38,55 @@ public sealed partial class ConfigWindow
             RepairLooks(check!);
 
         if (check != null)
+        {
             DrawCheckResult(check);
+            DrawUnusedFiles(check);
+        }
     }
+
+    private void DrawUnusedFiles(LookCheckResult check)
+    {
+        if (check.Unused.Count == 0)
+            return;
+
+        ImGui.Spacing();
+        ImGui.AlignTextToFramePadding();
+        Im.Text($"{GetSizeText(check.Unused.Sum(look => look.Size))} of files that no version needs");
+        Im.Tooltip.OnHover("They are left over from versions that you deleted.\n"
+            + string.Join('\n', check.Unused.OrderByDescending(look => look.Size).Take(ShownFileCount)
+                .Select(look => $"{Path.GetFileName(look.SnapshotPath)}: {look.Count} file(s), {GetSizeText(look.Size)}"))
+            + (check.Unused.Count > ShownFileCount ? $"\nand {check.Unused.Count - ShownFileCount} more" : string.Empty));
+        ImGui.SameLine();
+        if (UiHelpers.ButtonEx("Delete Them", _storageTask != null
+                ? "Wait until Dellow is finished with the current backup, restore or check."
+                : "Frees the disk space. Your looks and all their versions stay as they are.\nThis cannot be undone. Hold Ctrl and click.",
+                default, _storageTask != null || !ImGui.GetIO().KeyCtrl))
+            DeleteUnusedFiles(check);
+    }
+
+    private void DeleteUnusedFiles(LookCheckResult check)
+        => RunStorageTask("Deleting unused files", "delete the unused files", task =>
+        {
+            var (deleted, kept) = (0, 0);
+            for (var i = 0; i < check.Unused.Count; ++i)
+            {
+                _storageCancellation.Token.ThrowIfCancellationRequested();
+                task.Report(i / (float)check.Unused.Count);
+                // It may have been deleted or renamed since the check.
+                if (!Directory.Exists(check.Unused[i].SnapshotPath))
+                    continue;
+
+                var result = _dellow.SnapshotFileService.DeleteUnusedFilesAsync(check.Unused[i].SnapshotPath).GetAwaiter().GetResult();
+                deleted += result.DeletedFileCount;
+                kept += result.KeptFileCount + result.FailedFileCount;
+            }
+
+            _dellow.QueueAction(() => _lookCheck = _lookCheck is { } current ? current with { Unused = [] } : null);
+            if (kept == 0)
+                Notify.Success($"Deleted {deleted} unused file(s).");
+            else
+                Notify.Warning($"Deleted {deleted} unused file(s). {kept} are still in use.");
+        });
 
     private void DrawCheckResult(LookCheckResult check)
     {
