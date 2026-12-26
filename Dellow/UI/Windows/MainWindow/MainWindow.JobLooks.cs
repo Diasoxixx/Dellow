@@ -7,17 +7,21 @@ using Lumina.Excel.Sheets;
 
 namespace Dellow.UI.Windows;
 
-/// <summary> Looks that the own character puts on by itself with a job. </summary>
+/// <summary> Looks that the own character puts on by itself with a job or at a place. </summary>
 public partial class MainWindow
 {
     private sealed record GameJob(uint Id, string Name, string ShortName);
 
     private const string JobPopupId = "LookJobs";
     private const int JobsPerRow = 6;
+    private const int TagsPerRow = 3;
 
     private readonly JobWatch _jobWatch = new();
     private IReadOnlyList<GameJob>? _gameJobs;
-    // Only a look that was put on for a job is taken off with it.
+    // The zone in which the character is, and what can have a look there.
+    private (uint Territory, IReadOnlyList<string> Ids) _place = (0, []);
+    private readonly Dictionary<uint, string> _zoneNames = [];
+    // Only a look that was put on for a job or a place is taken off with it.
     private string? _wornJobLook;
     private bool _openJobPopup;
     // Whether the jobs are chosen for all looks with a tag, and not for a single one.
@@ -42,19 +46,20 @@ public partial class MainWindow
         var own = Player.Object as IPlayerCharacter;
         var isReady = !_isSnapshotLoadInProgress && !PluginUtil.IsInGpose() && !Svc.Condition[ConditionFlag.InCombat]
                       && !Svc.Condition[ConditionFlag.OccupiedInCutSceneEvent] && !Svc.Condition[ConditionFlag.WatchingCutscene];
-        if (_jobWatch.Update(own == null || !own.IsValid() || own.ClassJob.RowId == 0 ? null : GetJobKey(own, own.ClassJob.RowId), isReady,
-                Environment.TickCount64) is not { } job || own == null)
+        // Another zone or job only matters if it has a look.
+        string[] keys = own == null || !own.IsValid() || own.ClassJob.RowId == 0 ? [] : [.. GetLookKeys(own).Where(looks.ContainsKey)];
+        var current = own == null || !own.IsValid() || own.ClassJob.RowId == 0 ? null : keys.FirstOrDefault() ?? GetJobKey(own, own.ClassJob.RowId);
+        if (_jobWatch.Update(current, isReady, Environment.TickCount64) == null || own == null)
             return;
 
         var worn = _activeSnapshotManager.GetSnapshotForCharacter(own)?.GlamourerSnapshotPath;
         // One of them can be in the recycle bin, and comes back with its job then.
-        var found = looks.TryGetValue(job, out var names)
-            ? Array.FindAll(_snapshotList, item => JobLookNames.IsOneOf(names, item.Value.Name, item.Value.Note))
-            : [];
-        if (found.Length == 0)
+        var found = keys.Select(key => Array.FindAll(_snapshotList, item => JobLookNames.IsOneOf(looks[key], item.Value.Name, item.Value.Note)))
+            .FirstOrDefault(items => items.Length > 0);
+        if (found == null)
         {
-            if (names != null)
-                PluginLog.Information($"The looks '{names}' for this job are not in the album.");
+            if (keys.Length > 0)
+                PluginLog.Information($"The looks '{string.Join(", ", keys.Select(key => looks[key]))}' for this job or place are not in the album.");
             if (_wornJobLook != null && string.Equals(worn, _wornJobLook, StringComparison.OrdinalIgnoreCase))
                 _activeSnapshotManager.RevertSnapshotForCharacter(own);
             _wornJobLook = null;
@@ -67,8 +72,39 @@ public partial class MainWindow
     }
 
     /// <summary> Every character has its own looks, as others would not fit to them. </summary>
+    private static string GetLookKey(IPlayerCharacter own, string id)
+        => string.Create(CultureInfo.InvariantCulture, $"{own.Name.TextValue}@{own.HomeWorld.RowId}/{id}");
+
     private static string GetJobKey(IPlayerCharacter own, uint job)
-        => string.Create(CultureInfo.InvariantCulture, $"{own.Name.TextValue}@{own.HomeWorld.RowId}/{job}");
+        => GetLookKey(own, job.ToString(CultureInfo.InvariantCulture));
+
+    /// <summary> What can have a look for the character right now. A place comes before the job, as it is chosen more on purpose. </summary>
+    private IEnumerable<string> GetLookKeys(IPlayerCharacter own)
+        => GetPlaceIds().Select(id => GetLookKey(own, id)).Append(GetJobKey(own, own.ClassJob.RowId));
+
+    private IReadOnlyList<string> GetPlaceIds()
+    {
+        uint territory = Svc.ClientState.TerritoryType;
+        if (_place.Territory != territory)
+            _place = (territory, LookPlaces.GetIds(territory, GetZone(territory)?.TerritoryIntendedUse.RowId));
+        return _place.Ids;
+    }
+
+    private static TerritoryType? GetZone(uint territory)
+    {
+        try
+        {
+            return Svc.Data.GetExcelSheet<TerritoryType>().GetRowOrDefault(territory);
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Error($"The zone {territory} could not be read: {ex}");
+            return null;
+        }
+    }
+
+    private string GetZoneName(uint territory)
+        => _zoneNames.TryGetValue(territory, out var known) ? known : _zoneNames[territory] = GetZone(territory)?.PlaceName.ValueNullable?.Name.ExtractText() is { Length: > 0 } name ? name : $"Zone {territory}";
 
     private void RenameJobLooks(string oldName, string newName)
     {
@@ -115,15 +151,16 @@ public partial class MainWindow
         if (!popup)
             return;
 
-        Im.Text($"Wear '{snapshot.Name}' with these jobs");
+        Im.Text($"Wear '{snapshot.Name}' with a job or at a place");
         var tags = LookTags.Read(snapshot.Note);
         if (tags.Count > 0)
         {
             if (ImGui.RadioButton("Only this look", _jobTag == null))
                 _jobTag = null;
-            foreach (var tag in tags.Take(3))
+            foreach (var (index, tag) in tags.Index())
             {
-                ImGui.SameLine();
+                if (index % TagsPerRow < TagsPerRow - 1 || index == 0)
+                    ImGui.SameLine();
                 if (ImGui.RadioButton($"Any with #{tag}", _jobTag == tag))
                     _jobTag = tag;
                 Im.Tooltip.OnHover("Each time, a random look with this tag is put on. Looks that get the tag later are among them, too.");
@@ -138,7 +175,7 @@ public partial class MainWindow
         }
 
         var configuration = _dellow.Configuration;
-        ImGui.TextDisabled($"When {own.Name.TextValue} changes to one of them, Dellow puts {(_jobTag == null ? "this look" : $"a random look with #{_jobTag}")} on.");
+        ImGui.TextDisabled($"When {own.Name.TextValue} changes to one of these jobs or comes to one of these places, Dellow puts {(_jobTag == null ? "this look" : $"a random look with #{_jobTag}")} on.");
         if (!CanWearOutsideGpose)
         {
             ImGui.TextDisabled("This needs looks to stay on outside of GPose, which is turned off in the settings.");
@@ -155,33 +192,69 @@ public partial class MainWindow
         {
             if (index % JobsPerRow > 0)
                 ImGui.SameLine();
-            var key = GetJobKey(own, job.Id);
-            var current = configuration.JobLooks.GetValueOrDefault(key);
-            var isThis = JobLookNames.Contains(current, name);
-            var others = JobLookNames.Read(JobLookNames.Remove(current, name));
-            var tooltip = others.Length == 0 ? job.Name
-                : isThis ? $"{job.Name}\nA random one of these: {string.Join(", ", others.Prepend(name))}."
-                : $"{job.Name}\nNow: {string.Join(", ", others)}. Click to wear {(_jobTag == null ? "this look" : name)} instead.\nHold Ctrl to keep both. Each time, a random one is put on.";
-            if (!AlbumUi.Button($"{job.ShortName}##Job{job.Id}", null,
-                    tooltip, size,
-                    isThis ? AlbumButton.Primary : AlbumButton.Normal))
-                continue;
-
-            if (isThis && JobLookNames.Remove(current, name) is { } left)
-                configuration.JobLooks[key] = left;
-            else if (isThis)
-                configuration.JobLooks.Remove(key);
-            else
-            {
-                configuration.JobLooks[key] = ImGui.GetIO().KeyCtrl ? JobLookNames.Add(current, name) : name;
-                if (job.Id == own.ClassJob.RowId)
-                    _jobWatch.Forget();
-            }
-
-            configuration.Save();
+            DrawLookKeyButton(GetJobKey(own, job.Id), job.ShortName, job.Name, name, size, job.Id == own.ClassJob.RowId);
         }
 
         ImGui.Spacing();
-        ImGui.TextDisabled("With a job that has no look, Dellow takes it off again.");
+        ImGui.TextDisabled("Places");
+        DrawPlaceButtons(own, name, size.Y);
+
+        ImGui.Spacing();
+        ImGui.TextDisabled("The look of a place is worn there with every job. Without a look for the place or job, Dellow takes it off again.");
+    }
+
+    private void DrawPlaceButtons(IPlayerCharacter own, string name, float height)
+    {
+        var here = GetPlaceIds();
+        foreach (var (index, kind) in LookPlaces.Kinds.Index())
+        {
+            if (index > 0)
+                ImGui.SameLine();
+            DrawLookKeyButton(GetLookKey(own, kind.Id), kind.Name, kind.Description, name,
+                new Vector2(AlbumUi.GetButtonWidth(kind.Name, null), height), here.Contains(kind.Id));
+        }
+
+        // The zone where the character is, and all others that have this look already.
+        var configuration = _dellow.Configuration;
+        var prefix = GetLookKey(own, string.Empty);
+        var current = here.Count > 0 ? LookPlaces.ReadZone(here[0]) : null;
+        var zones = configuration.JobLooks.Where(look => look.Key.StartsWith(prefix, StringComparison.Ordinal) && JobLookNames.Contains(look.Value, name))
+            .Select(look => LookPlaces.ReadZone(look.Key[prefix.Length..])).Where(zone => zone != null && zone != current).ToArray();
+        foreach (var zone in zones.Prepend(current).OfType<uint>())
+        {
+            var label = zone == current ? $"Here: {GetZoneName(zone)}" : GetZoneName(zone);
+            DrawLookKeyButton(GetLookKey(own, LookPlaces.GetZone(zone)), label,
+                zone == current ? "Only the zone where you are now" : "Only this zone", name,
+                new Vector2(AlbumUi.GetButtonWidth(label, null), height), zone == current);
+        }
+    }
+
+    /// <summary> Gives the look to a job or place, or takes it away again. </summary>
+    /// <param name="name"> The look, or the tag of several ones. </param>
+    /// <param name="isNow"> Whether the character has this job or is at this place right now. </param>
+    private void DrawLookKeyButton(string key, string label, string description, string name, Vector2 size, bool isNow)
+    {
+        var configuration = _dellow.Configuration;
+        var current = configuration.JobLooks.GetValueOrDefault(key);
+        var isThis = JobLookNames.Contains(current, name);
+        var others = JobLookNames.Read(JobLookNames.Remove(current, name));
+        var tooltip = others.Length == 0 ? description
+            : isThis ? $"{description}\nA random one of these: {string.Join(", ", others.Prepend(name))}."
+            : $"{description}\nNow: {string.Join(", ", others)}. Click to wear {(_jobTag == null ? "this look" : name)} instead.\nHold Ctrl to keep both. Each time, a random one is put on.";
+        if (!AlbumUi.Button($"{label}##{key}", null, tooltip, size, isThis ? AlbumButton.Primary : AlbumButton.Normal))
+            return;
+
+        if (isThis && JobLookNames.Remove(current, name) is { } left)
+            configuration.JobLooks[key] = left;
+        else if (isThis)
+            configuration.JobLooks.Remove(key);
+        else
+        {
+            configuration.JobLooks[key] = ImGui.GetIO().KeyCtrl ? JobLookNames.Add(current, name) : name;
+            if (isNow)
+                _jobWatch.Forget();
+        }
+
+        configuration.Save();
     }
 }

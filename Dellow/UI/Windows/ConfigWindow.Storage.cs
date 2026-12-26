@@ -85,7 +85,7 @@ public sealed partial class ConfigWindow
         Im.Tooltip.OnHover(
             "Saves all looks or only some of them, with their mod files and pictures, to one file.\n"
             + "Another computer with Dellow can restore it too. Hearts are included.\n"
-            + "With all looks, it also has your scenes, color sets, job looks, kept outfits and \"My pictures\". The recycle bin and other settings are not in it.");
+            + "With all looks, it also has your scenes, color sets, looks for jobs and places, kept outfits and \"My pictures\". The recycle bin and other settings are not in it.");
 
         ImGui.SameLine();
         if (Im.Button("Restore a Backup...", buttonSize))
@@ -297,7 +297,7 @@ public sealed partial class ConfigWindow
         if (!_missingChoices.IsEmpty)
         {
             ImGui.Checkbox($"Also bring back {_missingChoices}", ref _restoresChoices);
-            Im.Tooltip.OnHover("What you do not have now. Scenes and job looks also need the looks that they were made with.");
+            Im.Tooltip.OnHover("What you do not have now. Scenes and looks for jobs or places also need the looks that they were made with.");
         }
 
         ImGui.Separator();

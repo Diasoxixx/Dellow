@@ -404,9 +404,9 @@ public partial class MainWindow
             Util.OpenLink(snapshot.FullName);
         if (ImGui.Selectable(snapshot.Note.Length > 0 ? "Change the note..." : "Add a note..."))
             _openNotePopup = true;
-        if (ImGui.Selectable("Wear it with a job..."))
+        if (ImGui.Selectable("Wear it with a job or at a place..."))
             _openJobPopup = true;
-        Im.Tooltip.OnHover("Puts this look on by itself when you change to a job, also outside of GPose.");
+        Im.Tooltip.OnHover("Puts this look on by itself when you change to a job or come to a place such as a city or your house, also outside of GPose.");
         if (ImGui.Selectable("Change whose look it is...", false,
                 _selectedSnapshotInfo == null ? ImGuiSelectableFlags.Disabled : ImGuiSelectableFlags.None))
             _openRenameActorPopup = true;

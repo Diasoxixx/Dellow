@@ -57,7 +57,7 @@ public sealed class BackedUpChoices
         var parts = new List<string>();
         Add(ColorSets.Count, "color set");
         Add(Scenes.Count, "scene");
-        Add(JobLooks.Count, "job look");
+        Add(JobLooks.Count, "job or place look");
         Add(Outfits.Count, "kept outfit");
         return parts.Count > 1 ? $"{string.Join(", ", parts.SkipLast(1))} and {parts[^1]}" : string.Concat(parts);
 
