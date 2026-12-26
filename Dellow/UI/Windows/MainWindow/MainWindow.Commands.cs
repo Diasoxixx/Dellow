@@ -157,6 +157,22 @@ public partial class MainWindow
             LoadSnapshotOnto(actor, actor.ObjectIndex, look.Value.FullName, null, components, part);
     }
 
+    /// <summary> Who puts on an outfit that is not saved, for a button. Null if that is not possible now. </summary>
+    internal string? GetWearerName()
+    {
+        if (!PluginUtil.IsInGpose())
+            return CanWearOutsideGpose && Player.Object != null ? "your character" : null;
+
+        return TryGetSelectedActor(out var selected) && selected.ObjectIndex >= ObjectIndex.GPosePlayer.Index ? GetActorDisplayName(selected) : "your character";
+    }
+
+    /// <param name="path"> A look that is not in the album. </param>
+    internal void WearUnsavedLook(string path)
+    {
+        if (GetCommandActor() is { } actor)
+            LoadSnapshotOnto(actor, actor.ObjectIndex, path, null, SnapshotLoadComponents.All, SnapshotLookPart.All);
+    }
+
     /// <summary> The one that is chosen in the window in GPose, or the own character. Says what is wrong if it returns null. </summary>
     private ICharacter? GetCommandActor()
     {

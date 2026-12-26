@@ -442,7 +442,8 @@ public sealed partial class ModelViewerWindow
     /// Actors can only load snapshots, so this makes one that is not in the list. Its files have to stay while the actor is
     /// there, so they are only removed when the plugin closes, or after a day.
     /// </summary>
-    private void SpawnLab(OutfitLabLook look)
+    /// <param name="wears"> Whether the chosen character puts it on, instead of a new actor. </param>
+    private void SpawnLab(OutfitLabLook look, bool wears = false)
     {
         var workingDirectory = _dellow.Configuration.WorkingDirectory;
         _isSavingLab = true;
@@ -456,11 +457,17 @@ public sealed partial class ModelViewerWindow
                 _labSpawnFolder ??= SnapshotStagingUtil.Create(workingDirectory);
                 var name = $"Outfit lab {DateTime.Now:HH-mm-ss}";
                 var path = OutfitLabComposer.Save(look, _labSpawnFolder, name, task.Report).SnapshotPath;
-                _dellow.QueueAction(() => _mainWindow.SpawnSnapshot(path));
+                _dellow.QueueAction(() =>
+                {
+                    if (wears)
+                        _mainWindow.WearUnsavedLook(path);
+                    else
+                        _mainWindow.SpawnSnapshot(path);
+                });
             }
             catch (Exception ex)
             {
-                Notify.Error($"Could not spawn the outfit.\n{ex.Message}");
+                Notify.Error($"Could not {(wears ? "put on" : "spawn")} the outfit.\n{ex.Message}");
                 PluginLog.Error($"[Outfit lab] Could not prepare the outfit: {ex}");
             }
             finally

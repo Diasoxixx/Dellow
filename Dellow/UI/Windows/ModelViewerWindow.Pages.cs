@@ -443,8 +443,9 @@ public sealed partial class ModelViewerWindow
 
         var spacing = ImGui.GetStyle().ItemSpacing;
         var inGpose = PluginUtil.IsInGpose();
+        var wearer = _mainWindow.GetWearerName();
         var saveHeight = 42f * ImGuiHelpers.GlobalScale;
-        var footer = ImGui.GetFrameHeightWithSpacing() * (inGpose ? 3f : 2f) + saveHeight + spacing.Y;
+        var footer = ImGui.GetFrameHeightWithSpacing() * (inGpose || wearer != null ? 3f : 2f) + saveHeight + spacing.Y;
         using (var picture = ImRaii.Child("MixPicture", new Vector2(0f, -footer), false,
                    ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
         {
@@ -489,13 +490,26 @@ public sealed partial class ModelViewerWindow
                 new Vector2(saveWidth, saveHeight), AlbumButton.Primary, saveProblem != null))
             SaveLab(ShownLabLook!, _labName.Trim(), "Outfit lab");
 
+        var width = ImGui.GetContentRegionAvail().X;
+        if (inGpose && wearer != null)
+            width = (width - spacing.X) / 2f;
+        if (wearer != null)
+        {
+            var wearProblem = problem ?? (_mainWindow.IsLoadingSnapshot ? "Another look is being loaded..." : null);
+            if (AlbumUi.Button("Wear it", FontAwesomeIcon.Download, wearProblem ?? $"Put this on {wearer} without saving it. \"Go back\" below takes it off again.",
+                    new Vector2(width, 0f), disabled: wearProblem != null))
+                SpawnLab(ShownLabLook!, true);
+        }
+
         if (!inGpose)
             return;
 
+        if (wearer != null)
+            ImGui.SameLine();
         var spawnProblem = problem ?? GetSpawnProblem();
         if (AlbumUi.Button("Spawn in GPose", FontAwesomeIcon.UserPlus,
                 spawnProblem ?? "Spawn a new actor with Brio that wears this, without saving it.",
-                new Vector2(ImGui.GetContentRegionAvail().X, 0f), disabled: spawnProblem != null))
+                new Vector2(width, 0f), disabled: spawnProblem != null))
             SpawnLab(ShownLabLook!);
     }
 
