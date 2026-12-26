@@ -33,10 +33,13 @@ public sealed partial class ModelViewerWindow
 
     private void DrawColorSets(JObject design, EquipSlot[] slots, string? problem)
     {
-        if (AlbumUi.Button("Color sets...", FontAwesomeIcon.Palette, "Keep the dyes of this look, or use the ones that you kept."))
+        if (AlbumUi.Button("Color sets...", FontAwesomeIcon.Palette, "Keep the dyes of this look, or use the ones that you kept or the colors of a picture."))
             ImGui.OpenPopup(ColorSetsPopupId);
+        var below = ImGui.GetItemRectMin() with { Y = ImGui.GetItemRectMax().Y + 4f * ImGuiHelpers.GlobalScale };
+        ShowNewColors(design, slots, problem);
         _colorSetList ??= new ColorSetList(_dellow.Configuration);
         _colorSetList.Update();
+        ImGui.SetNextWindowPos(below, ImGuiCond.Appearing);
         using var popup = ImRaii.Popup(ColorSetsPopupId);
         if (!popup)
             return;
@@ -50,7 +53,13 @@ public sealed partial class ModelViewerWindow
             UseColorSet(chosen, design, slots);
 
         ImGui.Separator();
+        DrawPictureColors(design, slots, problem);
+        ImGui.Separator();
         var current = ColorSet.Create(_snapshotPath is { } path ? Path.GetFileName(path) : string.Empty, LookDyer.Apply(design, _adjustments.Dyes), slots);
+        // The name of the picture says more than the one of the look.
+        if (current != null && _pickedColors is { } picked
+                            && current.HasSameDyes(PictureColors.CreateSet(picked.Name, picked.Dyes, slots, picked.Turn)))
+            current.Name = picked.Name;
         var keepProblem = current == null ? "Nothing on this look has a dye of the game."
             : sets.FirstOrDefault(current.HasSameDyes) is { } same ? $"You keep these colors already: {same.ShownName}"
             : null;
