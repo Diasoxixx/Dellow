@@ -335,6 +335,7 @@ public partial class MainWindow
         }
 
         DrawNotePopup(snapshot);
+        DrawJobPopup(snapshot);
     }
 
     private void DrawNotePopup(Snapshot snapshot)
@@ -390,6 +391,9 @@ public partial class MainWindow
             Util.OpenLink(snapshot.FullName);
         if (ImGui.Selectable(snapshot.Note.Length > 0 ? "Change the note..." : "Add a note..."))
             _openNotePopup = true;
+        if (ImGui.Selectable("Wear it with a job..."))
+            _openJobPopup = true;
+        Im.Tooltip.OnHover("Puts this look on by itself when you change to a job, also outside of GPose.");
         if (ImGui.Selectable("Change whose look it is...", false,
                 _selectedSnapshotInfo == null ? ImGuiSelectableFlags.Disabled : ImGuiSelectableFlags.None))
             _openRenameActorPopup = true;

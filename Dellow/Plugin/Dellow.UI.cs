@@ -51,6 +51,7 @@ public sealed partial class Dellow
         }
 
         ConfigWindow.RunAutomaticBackupIfDue();
+        MainWindow.UpdateJobLook();
         WindowSystem.Draw();
         DellowTheme.Push();
         FileDialogManager.Draw();

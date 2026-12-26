@@ -45,6 +45,7 @@ public partial class MainWindow
                 {
                     _activeSnapshotManager.OnSnapshotMoved(oldPath, newPath);
                     RenameWornLooks(oldPath, newPath);
+                    RenameJobLooks(Path.GetFileName(oldPath), newName);
                     _dellow.GroupSceneService.OnSnapshotRenamed(Path.GetFileName(oldPath), newName);
                     _dellow.SceneWindow.OnSnapshotRenamed(Path.GetFileName(oldPath), newName);
                     if (IsFavorite(Path.GetFileName(oldPath)))

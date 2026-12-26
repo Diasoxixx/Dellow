@@ -142,7 +142,7 @@ public partial class MainWindow
         var isInGpose = PluginUtil.IsInGpose();
         if (_isSnapshotLoadInProgress)
             Notify.Warning("Another look is being loaded.");
-        else if (!isInGpose && !(_dellow.Configuration.DisableAutomaticRevert && _dellow.Configuration.AllowOutsideGpose))
+        else if (!isInGpose && !CanWearOutsideGpose)
             Notify.Error("Enter GPose to wear looks. Settings has an option to allow it on your character outside of GPose.");
         else if (isInGpose && TryGetSelectedActor(out var selected) && selected.ObjectIndex >= ObjectIndex.GPosePlayer.Index)
             return selected;
