@@ -86,6 +86,10 @@ public partial class MainWindow
             if (AlbumUi.Photo(snapshot.FullName, snapshot.Name, _previewCache.Get(snapshot.FullName), size, IsShownAsSelected(snapshot.FullName),
                     IsFavorite(snapshot.Name)))
                 ClickAlbumPhoto(looks, index);
+            // The first click has selected it already.
+            if (ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left) && !ImGui.GetIO().KeyCtrl && !ImGui.GetIO().KeyShift
+                && _selectedSnapshot?.FullName == snapshot.FullName)
+                WearSelectedLook();
 
             if (ImGui.IsItemClicked(ImGuiMouseButton.Right))
             {
@@ -113,7 +117,12 @@ public partial class MainWindow
     {
         DellowTheme.DrawTitle("My looks");
         var spacing = ImGui.GetStyle().ItemSpacing.X;
-        ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight() * 5f - spacing * 4f);
+        ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight() * 6f - spacing * 5f);
+        var problem = GetWearProblem();
+        if (AlbumUi.IconButton(FontAwesomeIcon.Dice, problem ?? $"Put a random look on {GetSelectedActorName()}, out of those that are shown below",
+                disabled: problem != null || _snapshotList.Length == 0))
+            WearRandomShownLook();
+        ImGui.SameLine();
         DrawTagFilter();
         ImGui.SameLine();
         if (AlbumUi.IconButton(FontAwesomeIcon.Heart, _showsOnlyFavorites ? "Show all looks" : "Show only your favorites",
@@ -246,9 +255,9 @@ public partial class MainWindow
 
         var problem = GetWearProblem();
         var newest = _glamourerHistory.Entries.LastOrDefault();
-        if (AlbumUi.Button("Wear this look", FontAwesomeIcon.Download, problem ?? $"Put the newest version of this look on {GetSelectedActorName()}.",
+        if (AlbumUi.Button("Wear this look", FontAwesomeIcon.Download, problem ?? $"Put the newest version of this look on {GetSelectedActorName()}.\nA double click on its photo in the album does the same.",
                 new Vector2(area.X, bigHeight), AlbumButton.Primary, problem != null))
-            LoadLookOntoSelectedActor(null, SnapshotLoadComponents.All, SnapshotLookPart.All);
+            WearSelectedLook();
 
         var half = new Vector2((area.X - spacing.X) / 2f, height);
         var partProblem = problem ?? (newest == null ? "This look has no saved version." : null);
@@ -517,6 +526,38 @@ public partial class MainWindow
             : !TryGetSelectedActor(out _) ? "Choose who wears it on the left first."
             : !_isActorModifiable ? "Enter GPose to wear looks. Settings has an option to allow it on your character outside of GPose."
             : null;
+
+    /// <summary> Says what is wrong if that is not possible. </summary>
+    private void WearSelectedLook()
+    {
+        if (GetWearProblem() is { } problem)
+            Notify.Info(problem);
+        else
+            LoadLookOntoSelectedActor(null, SnapshotLoadComponents.All, SnapshotLookPart.All);
+    }
+
+    private void WearRandomShownLook()
+    {
+        if (!TryGetSelectedActor(out var actor))
+            return;
+
+        // Not the one that is worn already, as nothing would seem to happen.
+        var worn = _activeSnapshotManager.GetSnapshotForCharacter(actor)?.GlamourerSnapshotPath;
+        var filter = _albumFilter.Trim();
+        var looks = Array.FindAll(_snapshotList, item => IsShownInAlbum(item, filter)
+                                                         && !string.Equals(item.Value.FullName, worn, StringComparison.OrdinalIgnoreCase));
+        if (looks.Length == 0)
+        {
+            Notify.Info("There is no other look to put on.");
+            return;
+        }
+
+        var chosen = LookWearTimes.PickRandom(Array.ConvertAll(looks, item => item.Value), Random.Shared);
+        SelectAlbumLook(looks.First(item => item.Value == chosen));
+        // The album turns to its page.
+        _albumShownPath = null;
+        WearSelectedLook();
+    }
 
     private void LoadLookOntoSelectedActor(HistoryEntryBase? entry, SnapshotLoadComponents components, SnapshotLookPart part)
     {
