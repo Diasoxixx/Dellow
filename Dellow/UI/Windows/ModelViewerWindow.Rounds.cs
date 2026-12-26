@@ -4,7 +4,7 @@ using Dellow.Services.SnapshotManager;
 
 namespace Dellow.UI.Windows;
 
-/// <summary> Shows one look after the other and takes the photo of each, for looks that were imported or saved without one. </summary>
+/// <summary> Shows one look after the other to do something with each of them, such as taking its photo. </summary>
 public sealed partial class ModelViewerWindow
 {
     // The game loads sharper textures a bit after the character is there, and a pose needs a moment to begin.
@@ -13,7 +13,7 @@ public sealed partial class ModelViewerWindow
     private const long LongestPhotoWait = 60_000;
 
     /// <param name="Version"> The version to take the photo of, or null for the photo of the look, which shows the newest one. </param>
-    private sealed record PhotoTarget(string Path, GlamourerHistoryEntry? Version)
+    private sealed record RoundTarget(string Path, GlamourerHistoryEntry? Version)
     {
         /// <summary> Where the photo belongs. </summary>
         public string Folder { get; } = Version == null ? Path : LookVersionPhotos.GetFolder(Path, Version);
@@ -21,9 +21,21 @@ public sealed partial class ModelViewerWindow
         public string Name { get; } = Version == null ? System.IO.Path.GetFileName(Path) : GetName(Version);
     }
 
-    private sealed class PhotoRound(IReadOnlyList<PhotoTarget> targets)
+    private enum RoundWork
     {
-        public IReadOnlyList<PhotoTarget> Targets { get; } = targets;
+        TakePhoto,
+
+        /// <summary> Also for looks that have a photo. </summary>
+        ReplacePhoto,
+
+        FixClipping
+    }
+
+    private sealed class LookRound(IReadOnlyList<RoundTarget> targets)
+    {
+        public IReadOnlyList<RoundTarget> Targets { get; } = targets;
+
+        public RoundWork Work { get; init; }
 
         /// <summary> The number of the current look, from 0. </summary>
         public int Index { get; set; } = -1;
@@ -36,38 +48,49 @@ public sealed partial class ModelViewerWindow
         /// <summary> Since when the look can be seen completely. </summary>
         public long? ReadySince { get; set; }
 
-        /// <summary> Whether its photo was taken and is being saved. </summary>
+        /// <summary> Whether the work on it has begun. </summary>
+        public bool IsBusy { get; set; }
+
+        /// <summary> Whether the photo or the new version is being saved. </summary>
         public bool IsSaving { get; set; }
 
         public int SavedCount { get; set; }
+
+        /// <summary> How many looks did not need anything. </summary>
+        public int UnchangedCount { get; set; }
+
         public List<string> Problems { get; } = [];
     }
 
-    private PhotoRound? _photoRound;
+    private LookRound? _round;
 
-    /// <summary> Shows the looks and takes their photos. Those that have a photo by then keep it. </summary>
-    internal void TakePhotosOf(IReadOnlyList<string> paths)
-        => TakePhotosOf(paths.Select(path => new PhotoTarget(path, null)).ToArray());
+    /// <summary> Shows the looks and takes their photos. </summary>
+    /// <param name="replaces"> Whether they get a new one if they have one by then. </param>
+    internal void TakePhotosOf(IReadOnlyList<string> paths, bool replaces = false)
+        => StartRound(new LookRound(paths.Select(path => new RoundTarget(path, null)).ToArray())
+        {
+            Work = replaces ? RoundWork.ReplacePhoto : RoundWork.TakePhoto
+        });
 
     /// <summary> The same for single versions of a look. </summary>
     internal void TakePhotosOf(string path, IReadOnlyList<GlamourerHistoryEntry> versions)
-        => TakePhotosOf(versions.Select(version => new PhotoTarget(path, version)).ToArray());
+        => StartRound(new LookRound(versions.Select(version => new RoundTarget(path, version)).ToArray()));
 
-    private void TakePhotosOf(PhotoTarget[] targets)
+    private void StartRound(LookRound round)
     {
-        if (targets.Length == 0)
+        if (round.Targets.Count == 0)
             return;
 
-        _photoRound = null;
+        StopRound();
         _showsCharacter = true;
-        var round = new PhotoRound(targets);
-        ShowNextForPhoto(round);
-        _photoRound = round;
+        ShowNextOfRound(round);
+        _round = round;
     }
 
-    private void ShowNextForPhoto(PhotoRound round)
+    private void ShowNextOfRound(LookRound round)
     {
         ++round.Index;
+        round.IsBusy = false;
         round.IsSaving = false;
         round.ReadySince = null;
         round.StartedAt = Environment.TickCount64;
@@ -79,50 +102,59 @@ public sealed partial class ModelViewerWindow
             return;
         }
 
-        StopPhotoRound();
+        StopRound();
         _opened = null;
         if (!IsOpen)
             _mainWindow.ShowAlbumPage();
     }
 
-    /// <summary> Says what was done so far. Photos that are saved already stay. </summary>
-    private void StopPhotoRound()
+    /// <summary> Says what was done so far. What is saved already stays. </summary>
+    private void StopRound()
     {
-        if (_photoRound is not { } round)
+        if (_round is not { } round)
             return;
 
-        _photoRound = null;
-        var text = round.SavedCount == 1 ? "1 new photo is in your album." : $"{round.SavedCount} new photos are in your album.";
+        _round = null;
+        var isClipping = round.Work == RoundWork.FixClipping;
+        if (isClipping)
+            StopClipping();
+        var text = isClipping ? DescribeClippingRound(round)
+            : round.SavedCount == 1 ? "1 new photo is in your album." : $"{round.SavedCount} new photos are in your album.";
         if (round.Problems.Count > 0)
             Notify.Warning($"{text}\nThese did not work:\n{string.Join('\n', round.Problems.Take(MaximumShownProblems))}"
                            + (round.Problems.Count > MaximumShownProblems ? $"\nand {round.Problems.Count - MaximumShownProblems} more" : string.Empty));
+        else if (round.SavedCount == 0)
+            Notify.Info(text);
         else
             Notify.Success(text);
     }
 
     /// <summary> Has to come before the picture, so that it can become the photo in the same frame. </summary>
     /// <returns> Whether to take the photo now. </returns>
-    private bool UpdatePhotoRound()
+    private bool UpdateRound()
     {
-        if (_photoRound is not { } round)
+        if (_round is not { } round)
             return false;
 
         ImGui.AlignTextToFramePadding();
+        var isClipping = round.Work == RoundWork.FixClipping;
         const string stopText = "Stop";
         var stopWidth = AlbumUi.GetButtonWidth(stopText, null) + ImGui.GetStyle().ItemSpacing.X;
         var target = round.Targets[round.Index];
         var path = target.Path;
-        ImGui.TextUnformatted(AlbumUi.Shorten($"Taking photo {round.Index + 1} of {round.Targets.Count}: {target.Name}",
+        ImGui.TextUnformatted(AlbumUi.Shorten($"{(isClipping ? "Fixing look" : "Taking photo")} {round.Index + 1} of {round.Targets.Count}: {target.Name}",
             ImGui.GetContentRegionAvail().X - stopWidth));
         ImGui.SameLine();
         // Another look was chosen in the album, so someone wants to do something else.
-        if (AlbumUi.Button(stopText, null, "The photos so far stay in your album.") || _opened?.Snapshot.FullName != path || _labCharacter != null)
+        if (AlbumUi.Button(stopText, null, isClipping ? "The looks that are fixed already stay fixed." : "The photos so far stay in your album.") || _opened?.Snapshot.FullName != path || _labCharacter != null)
         {
-            StopPhotoRound();
+            StopRound();
             return false;
         }
 
-        if (round.IsSaving)
+        if (round.IsBusy && isClipping)
+            UpdateClippingRound(round);
+        if (round.IsBusy || round.IsSaving)
             return false;
 
         var now = Environment.TickCount64;
@@ -133,13 +165,19 @@ public sealed partial class ModelViewerWindow
         if (hasFailed || now - round.StartedAt > LongestPhotoWait)
         {
             round.Problems.Add($"{target.Name}: {_error ?? "It took too long."}");
-            ShowNextForPhoto(round);
+            ShowNextOfRound(round);
             return false;
         }
 
         if (!IsShownCompletely(path) || (target.Version != null && (_chosenLook ?? _looks.LastOrDefault())?.Timestamp != target.Version.Timestamp))
         {
             round.ReadySince = null;
+            return false;
+        }
+
+        if (isClipping)
+        {
+            UpdateClippingRound(round);
             return false;
         }
 
@@ -154,7 +192,7 @@ public sealed partial class ModelViewerWindow
     /// <summary> Like the photo that someone takes, but without a question. </summary>
     private void TakePhotoOfRound()
     {
-        if (_photoRound is not { } round)
+        if (_round is not { } round)
             return;
 
         var target = round.Targets[round.Index];
@@ -173,7 +211,7 @@ public sealed partial class ModelViewerWindow
         _dellow.ExecuteBackgroundTask(async () =>
         {
             Exception? error = null;
-            var isNew = !File.Exists(SnapshotPaths.From(target.Folder).PreviewFile);
+            var isNew = round.Work == RoundWork.ReplacePhoto || !File.Exists(SnapshotPaths.From(target.Folder).PreviewFile);
             try
             {
                 // Someone can have added one while this look was loading.
@@ -207,8 +245,8 @@ public sealed partial class ModelViewerWindow
             }
 
             // It can be over by now.
-            if (_photoRound == round)
-                ShowNextForPhoto(round);
+            if (_round == round)
+                ShowNextOfRound(round);
         }
     }
 }

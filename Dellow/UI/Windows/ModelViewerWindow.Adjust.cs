@@ -119,7 +119,7 @@ public sealed partial class ModelViewerWindow
         if (AlbumUi.Button("Save", FontAwesomeIcon.Check,
                 problem ?? "Save it to this look as a new version. The old version stays in the list.",
                 kind: AlbumButton.Primary, disabled: problem != null))
-            SaveAdjusted(snapshot, ShownLabLook!);
+            SaveAsVersion(snapshot, ShownLabLook!, DescribeAdjustments());
         ImGui.SameLine();
         if (AlbumUi.Button("Save as new look...", null, problem ?? "Keep both looks in your album.", disabled: problem != null))
         {
@@ -191,9 +191,11 @@ public sealed partial class ModelViewerWindow
         });
     }
 
-    private string DescribeAdjustments()
+    private string DescribeAdjustments(bool hasFixedClipping = false)
     {
         var parts = new List<string>();
+        if (hasFixedClipping)
+            parts.Add(ClippingVersionName);
         if (_adjustments.Bodies.Count > 0)
             parts.Add(LookBodyFitter.Describe(_adjustments.Bodies));
         if (_adjustments.FitsHair)
@@ -208,9 +210,8 @@ public sealed partial class ModelViewerWindow
         return text.Length > 0 ? char.ToUpperInvariant(text[0]) + text[1..] : text;
     }
 
-    private void SaveAdjusted(Snapshot snapshot, OutfitLabLook look)
+    private void SaveAsVersion(Snapshot snapshot, OutfitLabLook look, string description)
     {
-        var description = DescribeAdjustments();
         var addStamps = PrepareStamps();
         _isSavingLab = true;
         _dellow.ExecuteBackgroundTask(async () =>

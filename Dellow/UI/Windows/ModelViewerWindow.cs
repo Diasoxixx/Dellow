@@ -498,7 +498,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         // Here, because the window and the pages of the album all show the picture with this.
         UpdateStamps();
         CheckClip();
-        DrawPicture(UpdatePhotoRound());
+        DrawPicture(UpdateRound());
         DrawPhotoPopup();
     }
 
@@ -578,7 +578,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         ImGui.GetWindowDrawList().AddImage(new ImTextureID(_shownPicture.View), topLeft, topLeft + area);
         FindHoveredStamp(topLeft, area, isHovered);
         // Photos are taken by themselves now.
-        if (_photoRound != null)
+        if (_round != null)
             return;
 
         if (_clip != null)
@@ -936,7 +936,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
 
     private void Reset()
     {
-        StopPhotoRound();
+        StopRound();
         StopClip(false);
         ++_version;
         StopPickingMaterial();

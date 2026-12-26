@@ -37,12 +37,11 @@ public partial class MainWindow
 
         if (hasPreview && ImGui.Selectable("Remove Picture"))
             RemoveSnapshotPreview(snapshotPath);
+        if (ImGui.Selectable(hasPreview ? "Take a New 3D Photo" : "Take a 3D Photo"))
+            _dellow.ModelViewerWindow.TakePhotosOf([snapshotPath], hasPreview);
+        Im.Tooltip.OnHover("Shows the look on the 3D page and takes its photo there. Nobody has to wear it.");
         if (hasPreview)
             return;
-
-        if (ImGui.Selectable("Take a 3D Photo"))
-            _dellow.ModelViewerWindow.TakePhotosOf([snapshotPath]);
-        Im.Tooltip.OnHover("Shows the look on the 3D page and takes its photo there. Nobody has to wear it.");
 
         ImGui.Separator();
         if (ImGui.Selectable("Take 3D Photos of All Looks Without One"))
