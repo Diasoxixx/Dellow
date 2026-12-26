@@ -315,16 +315,13 @@ public partial class MainWindow
 
     private void DrawLookPicture(Snapshot snapshot, Vector2 size)
     {
-        var texture = _previewCache.GetFor(snapshot.FullName, size, true);
-        var topLeft = ImGui.GetCursorScreenPos();
-        if (ImGui.InvisibleButton("##LookPicture", size) && !_previewSaveInProgress)
+        var hasPicture = _previewCache.Get(snapshot.FullName) != null;
+        if ((_lookPhotoView ??= new LookPhotoView(_previewCache)).Draw(snapshot.FullName, size,
+                _previewSaveInProgress ? "Saving the picture..." : "Click to add a picture",
+                _previewSaveInProgress ? "Saving the picture..." : hasPicture ? "Click to change or remove the picture." : "Click to add a picture.")
+            && !_previewSaveInProgress)
             ImGui.OpenPopup(PreviewPopupId);
-        if (ImGui.IsItemHovered())
-            Im.Tooltip.OnHover(_previewSaveInProgress ? "Saving the picture..."
-                : texture == null ? "Click to add a picture." : "Click to change or remove the picture.");
-        AlbumUi.DrawPicture(texture, topLeft, size, _previewSaveInProgress ? "Saving the picture..." : "Click to add a picture",
-            true);
-        DrawSnapshotPreviewPopup(snapshot, texture != null);
+        DrawSnapshotPreviewPopup(snapshot, hasPicture);
     }
 
     private void DrawLookTitle(Snapshot snapshot)

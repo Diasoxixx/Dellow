@@ -58,6 +58,7 @@ public partial class MainWindow
         _isMakingSheet = true;
         var style = _dellow.Configuration.LookCardStyle;
         var folder = PhotoFiles.GetFolder(_dellow.Configuration.Photo);
+        var isSmall = _dellow.Configuration.Photo.SavesSmallFiles;
         _dellow.ExecuteTrackedTask("Making the picture", async _ =>
         {
             try
@@ -72,7 +73,7 @@ public partial class MainWindow
                 var drawn = LookCardRenderer.Draw(new LookSheet(title, photos, style));
                 using var picture = await Svc.Texture.CreateFromRawAsync(RawImageSpecification.Bgra32(drawn.Width, drawn.Height), drawn.Pixels,
                     "Dellow.LookSheet").ConfigureAwait(false);
-                var file = await PhotoFiles.SaveAsync(folder, fileName, Task.FromResult(picture.CreateWrapSharingLowLevelResource()))
+                var file = await PhotoFiles.SaveAsync(folder, fileName, Task.FromResult(picture.CreateWrapSharingLowLevelResource()), isSmall)
                     .ConfigureAwait(false);
                 await Svc.TextureReadback.CopyToClipboardAsync(picture, fileName, true).ConfigureAwait(false);
                 Notify.Success($"The picture was copied, and saved.\n{file}");

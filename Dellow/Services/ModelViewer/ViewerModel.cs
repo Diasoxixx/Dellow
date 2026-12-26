@@ -161,6 +161,25 @@ public struct ViewerBoneWeights
         return result;
     }
 
+    /// <summary> How the bones move a point. The same as in the vertex shader. </summary>
+    /// <param name="bones"> The movement of each bone. The others stay where they are. </param>
+    public readonly Matrix4x4 GetMovement(ReadOnlySpan<Matrix4x4> bones)
+    {
+        var result = new Matrix4x4();
+        var total = 0f;
+        for (var i = 0; i < Count; ++i)
+        {
+            if (Amounts[i] == 0)
+                continue;
+
+            var amount = Amounts[i] / (float)byte.MaxValue;
+            total += amount;
+            result += (Bones[i] < bones.Length ? bones[Bones[i]] : Matrix4x4.Identity) * amount;
+        }
+
+        return total > 0f ? result : Matrix4x4.Identity;
+    }
+
     [InlineArray(Count)]
     public struct BoneNumbers
     {

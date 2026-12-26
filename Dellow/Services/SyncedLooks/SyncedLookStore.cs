@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using Dellow.Common;
+using Dellow.Services.SnapshotManager;
 
 namespace Dellow.Services.SyncedLooks;
 
@@ -135,7 +136,12 @@ public sealed class SyncedLookStore(string rootPath)
         var picture = entries.Select(entry => new FileInfo(SnapshotPaths.From(entry.Folder).PreviewFile))
             .Where(file => file.Exists).MaxBy(file => file.Length);
         if (picture != null && !string.Equals(picture.FullName, Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase))
+        {
             picture.CopyTo(target, true);
+            LookSidePhotos.TryDelete(folder);
+            LookSidePhotos.TryCopy(picture.DirectoryName!, folder);
+        }
+
         var file = Path.Combine(folder, LookFileName);
         Write(file, look);
         File.SetLastWriteTimeUtc(file, entries[^1].LastSeenUtc);
@@ -245,6 +251,7 @@ public sealed class SyncedLookStore(string rootPath)
         // Only what Dellow put there.
         File.Delete(Path.Combine(folder, LookFileName));
         File.Delete(SnapshotPaths.From(folder).PreviewFile);
+        LookSidePhotos.TryDelete(folder);
         foreach (var path in new[] { folder, Path.GetDirectoryName(folder)! })
             if (Directory.Exists(path) && !Directory.EnumerateFileSystemEntries(path).Any())
                 Directory.Delete(path);

@@ -17,6 +17,10 @@ public static class LookVersionPhotos
     public static bool Any(string snapshotPath)
         => Directory.Exists(Path.Combine(snapshotPath, FolderName));
 
+    /// <summary> The folders of all of them. </summary>
+    public static string[] GetFolders(string snapshotPath)
+        => Any(snapshotPath) ? Directory.GetDirectories(Path.Combine(snapshotPath, FolderName)) : [];
+
     /// <summary> Where the photo of a version belongs. No two versions are from the same time. </summary>
     public static string GetFolder(string snapshotPath, GlamourerHistoryEntry version)
     {

@@ -163,6 +163,15 @@ public sealed class PhotoPreferences
 {
     public PhotoSettings Settings { get; set; } = PhotoSettings.Default;
 
+    /// <summary> Where the camera is for photos that are taken by themselves. </summary>
+    public PhotoView View { get; set; } = PhotoView.Default;
+
+    /// <summary> The views that the player saved, by name. </summary>
+    public Dictionary<string, PhotoView> OwnViews { get; set; } = [];
+
+    /// <summary> Whether photos that are saved as files are compressed. The ones in the album always are. </summary>
+    public bool SavesSmallFiles { get; set; }
+
     /// <summary> Where photos are saved. Empty for the pictures folder of the player. </summary>
     public string Folder { get; set; } = string.Empty;
 

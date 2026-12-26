@@ -172,6 +172,7 @@ public partial class MainWindow : DellowWindow, IDisposable
         CancelModSearch();
         _pmpCategoryIcons.Dispose();
         _previewCache.Dispose();
+        _photoViewPreview?.Dispose();
         _cardPicture?.Dispose();
         _dellow.GPoseService.GPoseExited -= ClearActorSelection;
         _dellow.SnapshotsUpdated -= OnSnapshotsChanged;
@@ -198,6 +199,7 @@ public partial class MainWindow : DellowWindow, IDisposable
 
     private void OnFrameworkUpdate(IFramework framework)
     {
+        _photoViewPreview?.Update();
         if (!IsOpen)
             return;
 
@@ -246,6 +248,7 @@ public partial class MainWindow : DellowWindow, IDisposable
                 break;
         }
 
+        DrawLargePhoto();
         MainWindowBottomBar.Draw(_dellow, _activeSnapshotManager, GetWearingText(), GetWayToShowWorn(), GetWayBack(), GetWayToKeep());
     }
 }

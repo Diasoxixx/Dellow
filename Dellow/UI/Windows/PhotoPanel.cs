@@ -86,6 +86,15 @@ internal sealed class PhotoPanel(FileDialogManager fileDialogs, PhotoPreferences
             Size = DrawChoice("Size", "How many pixels the longer side of the saved photo has.\nLarge photos take a moment.", Sizes,
                 settings.Size, ref hasEnded)
         };
+        var savesSmallFiles = preferences.SavesSmallFiles;
+        if (Im.Checkbox("Small files", ref savesSmallFiles))
+        {
+            preferences.SavesSmallFiles = savesSmallFiles;
+            savePreferences();
+        }
+
+        Im.Tooltip.OnHover("Saves pictures as .jpg, which need about a tenth of the space. The difference is hard to see.\n"
+                           + "Photos in your album and of friends are always small.");
         DrawFolder();
 
         if (hasEnded)

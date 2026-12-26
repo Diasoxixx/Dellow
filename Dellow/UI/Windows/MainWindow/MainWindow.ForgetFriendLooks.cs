@@ -95,7 +95,7 @@ public partial class MainWindow
     {
         foreach (var entry in entries)
         {
-            _previewCache.Invalidate(entry.Folder);
+            ForgetPhotos(entry.Folder);
             _friendFiles.Remove(entry.Folder);
         }
 

@@ -18,6 +18,8 @@ public partial class MainWindow
             return;
 
         var snapshotPath = snapshot.FullName;
+        if (hasPreview && ImGui.Selectable("Show Large"))
+            ShowLargePhoto(snapshotPath, snapshot.Name);
         if (ImGui.Selectable("Take Picture"))
             SaveSnapshotPreview(snapshotPath, SnapshotPreviewService.SaveFromGameScreenAsync(snapshotPath));
         Im.Tooltip.OnHover(
@@ -39,7 +41,14 @@ public partial class MainWindow
             RemoveSnapshotPreview(snapshotPath);
         if (ImGui.Selectable(hasPreview ? "Take a New 3D Photo" : "Take a 3D Photo"))
             _dellow.ModelViewerWindow.TakePhotosOf([snapshotPath], hasPreview);
-        Im.Tooltip.OnHover("Shows the look on the 3D page and takes its photo there. Nobody has to wear it.");
+        Im.Tooltip.OnHover("Shows the look on the 3D page and takes its photos there, from all sides. Nobody has to wear it.\n"
+                           + "The settings of the Friends page and the photo tools of the 3D page say where the camera is and how many there are.");
+        if (LookSidePhotos.Find(snapshotPath).Length > 0 && ImGui.Selectable("Remove the Pictures of the Other Sides"))
+        {
+            LookSidePhotos.TryDelete(snapshotPath);
+            _dellow.QueueAction(() => ForgetPhotos(snapshotPath));
+        }
+
         if (hasPreview)
             return;
 
@@ -55,7 +64,7 @@ public partial class MainWindow
 
     internal void ShowNewPicture(string snapshotPath)
     {
-        _previewCache.Invalidate(snapshotPath);
+        ForgetPhotos(snapshotPath);
         _previewCache.AnyPreviews = true;
     }
 
@@ -84,7 +93,7 @@ public partial class MainWindow
                     return;
                 }
 
-                _previewCache.Invalidate(snapshotPath);
+                ForgetPhotos(snapshotPath);
                 _previewCache.AnyPreviews = true;
                 Notify.Success("Preview picture saved.");
             });
@@ -133,6 +142,8 @@ public partial class MainWindow
         try
         {
             await SnapshotPreviewService.SaveAsync(snapshotPath, picture).ConfigureAwait(false);
+            // They show what the character had on before.
+            LookSidePhotos.TryDelete(snapshotPath);
         }
         catch (Exception ex)
         {

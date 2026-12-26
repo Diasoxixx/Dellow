@@ -184,21 +184,6 @@ public sealed class SkinPicker(ViewerModel model)
         return _posed[number] = result;
     }
 
-    /// <summary> The same as in the vertex shader. </summary>
     private Matrix4x4 GetMovement(in ViewerBoneWeights weights)
-    {
-        var result = new Matrix4x4();
-        var total = 0f;
-        for (var i = 0; i < ViewerBoneWeights.Count; ++i)
-        {
-            if (weights.Amounts[i] == 0)
-                continue;
-
-            var amount = weights.Amounts[i] / (float)byte.MaxValue;
-            total += amount;
-            result += (weights.Bones[i] < _bones.Length ? _bones[weights.Bones[i]] : Matrix4x4.Identity) * amount;
-        }
-
-        return total > 0f ? result : Matrix4x4.Identity;
-    }
+        => weights.GetMovement(_bones);
 }

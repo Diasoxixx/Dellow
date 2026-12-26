@@ -23,8 +23,9 @@ public static class PhotoFiles
 
     /// <summary> Saves a photo in its full size and lets go of it. Files that are there already stay as they are. </summary>
     /// <param name="name"> What is on the photo. The time is added to it. </param>
+    /// <param name="isSmall"> Whether it is compressed. </param>
     /// <returns> The path of the new file. </returns>
-    public static async Task<string> SaveAsync(string folder, string name, Task<IDalamudTextureWrap> photo)
+    public static async Task<string> SaveAsync(string folder, string name, Task<IDalamudTextureWrap> photo, bool isSmall = false)
     {
         var baseName = GetBaseName(name, DateTime.Now);
         string temporaryPath;
@@ -41,14 +42,17 @@ public static class PhotoFiles
 
         try
         {
-            await SnapshotPreviewService.SaveToFileAsync(temporaryPath, photo).ConfigureAwait(false);
-            return MoveToFreeName(temporaryPath, folder, baseName);
+            await SnapshotPreviewService.SaveToFileAsync(temporaryPath, photo, isSmall).ConfigureAwait(false);
+            return MoveToFreeName(temporaryPath, folder, baseName, GetExtension(isSmall));
         }
         finally
         {
             AtomicFileUtil.TryDelete(temporaryPath);
         }
     }
+
+    internal static string GetExtension(bool isSmall)
+        => isSmall ? ".jpg" : ".png";
 
     internal static string GetBaseName(string name, DateTime time)
     {

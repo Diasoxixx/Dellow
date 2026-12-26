@@ -1,5 +1,6 @@
 using Dellow.Common;
 using Dellow.Services.LookCards;
+using Dellow.Services.SnapshotManager;
 using Dellow.Services.SyncedLooks;
 
 namespace Dellow.UI.Windows;
@@ -42,7 +43,7 @@ public partial class MainWindow
         }
 
         ImGui.SameLine();
-        if (AlbumUi.IconButton(FontAwesomeIcon.Cog, "Sync folders and who is remembered",
+        if (AlbumUi.IconButton(FontAwesomeIcon.Cog, "Sync folders, automatic photos and who is remembered",
                 _showsFriendSettings ? AlbumButton.Primary : AlbumButton.Normal))
             _showsFriendSettings ^= true;
 
@@ -228,8 +229,7 @@ public partial class MainWindow
         ImGui.TextDisabled($"Last worn {look.LastSeenUtc.ToLocalTime():g}, first seen {look.FirstSeenUtc.ToLocalTime():g}");
         var width = ImGui.GetContentRegionAvail().X;
         var size = new Vector2(width, Math.Min(width, 260f * ImGuiHelpers.GlobalScale));
-        AlbumUi.DrawPicture(_previewCache.GetFor(look.Folder, size, true), ImGui.GetCursorScreenPos(), size, "No picture yet", true);
-        ImGui.Dummy(size);
+        DrawFriendPhoto(look, size);
         ImGui.Spacing();
 
         var files = GetFriendFiles(look);
@@ -305,7 +305,7 @@ public partial class MainWindow
         var ownName = GetOwnName(look);
         var title = ownName ?? look.FullName;
         var spacing = 4f * ImGuiHelpers.GlobalScale;
-        var buttonsWidth = (ImGui.GetFrameHeight() + spacing) * 3f;
+        var buttonsWidth = (ImGui.GetFrameHeight() + spacing) * 4f;
         var width = ImGui.GetContentRegionAvail().X - buttonsWidth;
         var titleWidth = DellowTheme.GetTitleSize(title).X;
         // The large letters need more room than the width of the normal ones says.
@@ -333,10 +333,14 @@ public partial class MainWindow
         ImGui.SameLine(0f, spacing);
         var isWaiting = _dellow.SyncedLookPhotographer.IsWaiting(look.Folder);
         using (ImRaii.Disabled(isWaiting))
-            if (AlbumUi.IconButton(FontAwesomeIcon.Camera, "Take a new photo of this look in 3D. The friend does not have to be near.", AlbumButton.Plain))
+            if (AlbumUi.IconButton(FontAwesomeIcon.Camera, "Take new photos of this look in 3D, from all sides. The friend does not have to be near.", AlbumButton.Plain))
                 _dellow.SyncedLookPhotographer.Replace(look.Folder);
         if (isWaiting)
             Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled, "The photo is being taken...");
+
+        ImGui.SameLine(0f, spacing);
+        if (AlbumUi.IconButton(FontAwesomeIcon.SlidersH, "Choose where the camera is for these photos, and how many there are.", AlbumButton.Plain))
+            _showsFriendSettings = true;
         if (ownName != null)
             ImGui.TextDisabled(look.FullName);
     }
@@ -363,6 +367,14 @@ public partial class MainWindow
 
     private void DrawFriendSettings()
     {
+        // Without looks, the folders are what someone needs first.
+        if (_dellow.SyncedLooks.Entries.Count > 0)
+        {
+            DrawPhotoViewSettings();
+            ImGui.Spacing();
+            ImGui.Spacing();
+        }
+
         DellowTheme.DrawTitle("Sync folders");
         AlbumUi.DrawMessage("Dellow asks the sync plugins that are running where their files are. Add the folders here too, one for each sync plugin, "
                             + "so that looks are also found when one of them is turned off. Dellow only reads these folders.");
@@ -512,7 +524,7 @@ public partial class MainWindow
         {
             _dellow.SyncedLooks.Delete(look.Folder);
             // This frame may still draw the picture.
-            _dellow.QueueAction(() => _previewCache.Invalidate(look.Folder));
+            _dellow.QueueAction(() => ForgetPhotos(look.Folder));
             _friendFiles.Remove(look.Folder);
             if (_dellow.Configuration.FavoriteSyncedLooks.Remove(GetFriendLookKey(look))
                 | _dellow.Configuration.SyncedLookNames.Remove(GetFriendLookKey(look)))
@@ -551,6 +563,7 @@ public partial class MainWindow
                     var target = SnapshotPaths.From(path).PreviewFile;
                     if (File.Exists(picture) && !File.Exists(target))
                         File.Copy(picture, target);
+                    LookSidePhotos.TryCopy(entry.Folder, path);
                 }
                 catch (Exception ex)
                 {

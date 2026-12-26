@@ -66,6 +66,43 @@ public sealed partial class ModelViewerWindow
         if (_photoPanel.Draw(ref settings, CanBlur, !_showsGamePicture))
             _photoSettingsChanged = true;
         _photoSettings = settings;
+        DrawAutomaticView();
+    }
+
+    /// <summary> Where the camera is for photos that are taken by themselves, on this page and on the Friends page. </summary>
+    private void DrawAutomaticView()
+    {
+        ImGui.Spacing();
+        ImGui.TextDisabled("Automatic photos");
+        ImGui.Separator();
+        var half = new Vector2((ImGui.GetContentRegionAvail().X - ImGui.GetStyle().ItemSpacing.X) / 2f, 0f);
+        var isDisabled = !_showsCharacter || _shownModel == null || _shownArea.X < 1f || _shownArea.Y < 1f;
+        if (AlbumUi.Button("Use this view", null,
+                "Automatic photos of friends' looks and of looks in your album are then taken from where the camera is now.\nIt fits to the size of each character.",
+                half, disabled: isDisabled) && _shownModel is { } model)
+        {
+            var preferences = _dellow.Configuration.Photo;
+            preferences.View = new PhotoFraming(model, _shownBones).GetView(_target, GetDistance(_shownArea), _yaw, _pitch, _shownArea.X / _shownArea.Y,
+                preferences.View.GetValid().SideCount);
+            _dellow.Configuration.Save();
+            Notify.Success("Automatic photos now use this view.");
+        }
+
+        ImGui.SameLine();
+        if (AlbumUi.Button("Show theirs", null, "Moves the camera to where automatic photos are taken from.", half, disabled: isDisabled))
+            ShowAutomaticView();
+    }
+
+    private void ShowAutomaticView()
+    {
+        if (_shownModel is not { } model || _bounds is not { } bounds || _shownArea.X < 1f || _shownArea.Y < 1f)
+            return;
+
+        var view = _dellow.Configuration.Photo.View.GetValid();
+        var camera = new PhotoFraming(model, _shownBones).GetCamera(view, _shownArea.X / _shownArea.Y);
+        Focus(bounds);
+        (_target, _yaw, _pitch) = (camera.Target, view.Turn, view.Tilt);
+        SetDistance(bounds, _shownArea, Vector3.Distance(camera.Position, camera.Target));
     }
 
     private void PickFocus(Vector2 topLeft, Vector2 area)

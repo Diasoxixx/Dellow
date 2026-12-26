@@ -115,8 +115,9 @@ public partial class MainWindow
         if (AlbumUi.Button("Save", FontAwesomeIcon.Save, isSearching ? searching : $"Save it as a picture in {folder}", half, disabled: !isReady))
         {
             var name = title.Length > 0 ? $"{title} card" : "Look card";
+            var isSmall = _dellow.Configuration.Photo.SavesSmallFiles;
             FinishCard("save", picture!, async card =>
-                $"The card was saved.\n{await PhotoFiles.SaveAsync(folder, name, Task.FromResult(card.CreateWrapSharingLowLevelResource())).ConfigureAwait(false)}");
+                $"The card was saved.\n{await PhotoFiles.SaveAsync(folder, name, Task.FromResult(card.CreateWrapSharingLowLevelResource()), isSmall).ConfigureAwait(false)}");
         }
 
         if (AlbumUi.Button("Copy as text", FontAwesomeIcon.AlignLeft,

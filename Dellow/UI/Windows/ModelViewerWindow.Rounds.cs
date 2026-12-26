@@ -184,7 +184,12 @@ public sealed partial class ModelViewerWindow
             return false;
         }
 
-        round.ReadySince ??= now;
+        if (round.ReadySince == null)
+        {
+            round.ReadySince = now;
+            ShowAutomaticView();
+        }
+
         return now - round.ReadySince >= PhotoDelay;
     }
 
@@ -248,7 +253,13 @@ public sealed partial class ModelViewerWindow
             }
 
             // It can be over by now.
-            if (_round == round)
+            if (_round != round)
+                return;
+
+            var sideCount = _dellow.Configuration.Photo.View.GetValid().SideCount;
+            if (error == null && isNew && target.Version == null && sideCount > 1 && _snapshotPath == target.Path)
+                StartSides(SidesUse.ForLook, sideCount, null, target.Name, target.Folder, round);
+            else
                 ShowNextOfRound(round);
         }
     }

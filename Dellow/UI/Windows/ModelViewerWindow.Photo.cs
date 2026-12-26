@@ -189,7 +189,8 @@ public sealed partial class ModelViewerWindow
         // There is only one file dialog at a time. One that was replaced never answers, so its photo is let go here.
         DiscardPhotoForDialog();
         _photoForDialog = photo;
-        _dellow.FileDialogManager.SaveFileDialog("Save photo", ".png", $"{photo.Name}.png", ".png", (isChosen, path) =>
+        var extension = PhotoFiles.GetExtension(_dellow.Configuration.Photo.SavesSmallFiles);
+        _dellow.FileDialogManager.SaveFileDialog("Save photo", "Large and exact{.png},Small{.jpg}", photo.Name + extension, extension, (isChosen, path) =>
         {
             if (_photoForDialog != photo)
                 return;
@@ -205,7 +206,8 @@ public sealed partial class ModelViewerWindow
             {
                 try
                 {
-                    await SnapshotPreviewService.SaveToFileAsync(path, photo.Picture).ConfigureAwait(false);
+                    await SnapshotPreviewService.SaveToFileAsync(path, photo.Picture,
+                        path.EndsWith(PhotoFiles.GetExtension(true), StringComparison.OrdinalIgnoreCase)).ConfigureAwait(false);
                     Notify.Success("Photo saved.");
                 }
                 catch (Exception ex)
@@ -240,11 +242,12 @@ public sealed partial class ModelViewerWindow
     {
         _photo = null;
         var folder = PhotoFiles.GetFolder(_dellow.Configuration.Photo);
+        var isSmall = _dellow.Configuration.Photo.SavesSmallFiles;
         _dellow.ExecuteTrackedTask("Saving photo", async _ =>
         {
             try
             {
-                var path = await PhotoFiles.SaveAsync(folder, photo.Name, photo.Picture).ConfigureAwait(false);
+                var path = await PhotoFiles.SaveAsync(folder, photo.Name, photo.Picture, isSmall).ConfigureAwait(false);
                 Notify.Success($"Photo saved as {Path.GetFileName(path)}.");
             }
             catch (Exception ex)

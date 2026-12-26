@@ -65,6 +65,12 @@ public sealed partial class ConfigWindow
         ImGui.Separator();
         ImGui.Spacing();
 
+        DrawPhotoSection();
+
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
+
         DrawRecycleBinSection();
     }
 
