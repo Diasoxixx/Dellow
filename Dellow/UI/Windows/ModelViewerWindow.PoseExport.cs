@@ -34,12 +34,12 @@ public sealed partial class ModelViewerWindow
 
         ImGui.Spacing();
         ImGui.TextDisabled("Animations");
-        if (DrawExportItem($"{animationName} as a mod (.pmp)", "A mod for Penumbra with this animation, its music and its effects. Works for characters of every race.",
+        if (DrawExportItem($"{animationName} as a mod (.pmp)", "A mod for Penumbra with this animation. Its music and effects have switches. Works for characters of every race.",
                 animation == null ? "Pick an animation first." : !animation.IsModded ? "This one is from the game, so there is nothing to make a mod of." : null))
             ExportMod(animator, animation!.Name, [animation]);
 
         var modded = _animations.Where(entry => entry.IsModded).ToArray();
-        if (DrawExportItem("All modded animations as a mod (.pmp)", "One mod for Penumbra with a switch for each emote and pose that this character has from mods.",
+        if (DrawExportItem("All modded animations as a mod (.pmp)", "One mod for Penumbra with switches for each emote and pose that this character has from mods, and for their music and effects.",
                 modded.Length == 0 ? "This character has no modded animations." : null))
             ExportMod(animator, "animations", modded);
 

@@ -15,6 +15,7 @@ internal sealed partial class AnimationModWriter(LookFiles files, GenderRace rac
 {
     // Penumbra has 32 switches in a group.
     private const int MaximumOptionCount = 32;
+    private const int MaximumNameCount = 3;
 
     private static readonly string[] Phases = ["", "_start", "_loop", "_end"];
 
@@ -22,9 +23,23 @@ internal sealed partial class AnimationModWriter(LookFiles files, GenderRace rac
         .ToArray();
 
     /// <summary> What one emote or pose changes, as game path and full path or other game path. </summary>
-    private sealed record Option(string Name, Dictionary<string, string> Files, Dictionary<string, string> Swaps);
+    private sealed record Option(string Name, Dictionary<string, string> Files, Dictionary<string, string> Swaps)
+    {
+        public bool IsEmpty
+            => Files.Count + Swaps.Count == 0;
 
-    /// <summary> Writes a mod. With more than one emote, each has a switch. </summary>
+        /// <summary> Only some of the files. </summary>
+        public Option Take(Func<string, bool> isWanted)
+            => new(Name, Select(Files, isWanted), Select(Swaps, isWanted));
+
+        public bool Overlaps(Option other)
+            => Files.Keys.Any(other.Files.ContainsKey) || Swaps.Keys.Any(other.Swaps.ContainsKey);
+
+        private static Dictionary<string, string> Select(Dictionary<string, string> paths, Func<string, bool> isWanted)
+            => paths.Where(path => isWanted(path.Key)).ToDictionary(path => path.Key, path => path.Value, StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary> Writes a mod. Music and effects have a switch, and with more than one emote, each of them does. </summary>
     /// <returns> How many emotes and poses are in it. </returns>
     /// <exception cref="FileNotFoundException"> None of the files is there anymore. </exception>
     public int Write(string outputPath, IEnumerable<AnimationEntry> animations)
@@ -37,25 +52,28 @@ internal sealed partial class AnimationModWriter(LookFiles files, GenderRace rac
             .GroupBy(item => (item.Place!.Folder.ToLowerInvariant(), item.Place.Stance.ToLowerInvariant(), item.Place.Stem.ToLowerInvariant()))
             .Select(group => CreateOption(group.OrderBy(item => order.IndexOf(item.Animation.Race) is >= 0 and var index ? index : int.MaxValue)
                 .Select(item => (item.Animation, item.Place!)).ToArray()))
-            .Where(option => option.Files.Count + option.Swaps.Count > 0)
+            .Where(option => !option.IsEmpty)
             .ToArray();
         if (options.Length == 0)
             throw new FileNotFoundException("The files of this animation are missing.");
 
         var plan = new PmpExportPlan(new Dictionary<string, string>(), new Dictionary<string, string>(), new MetaDictionary(),
             files.Look.Paths.FilesDirectory);
-        if (options.Length == 1)
+        var movements = options.Select(option => option.Take(path => !IsSound(path) && !IsEffect(path))).Where(option => !option.IsEmpty).ToArray();
+        if (movements.Length == 1)
         {
-            foreach (var (gamePath, filePath) in options[0].Files)
+            foreach (var (gamePath, filePath) in movements[0].Files)
                 plan.OtherFiles[gamePath] = filePath;
-            foreach (var (gamePath, otherPath) in options[0].Swaps)
+            foreach (var (gamePath, otherPath) in movements[0].Swaps)
                 plan.Swaps[gamePath] = otherPath;
         }
         else
         {
-            foreach (var chunk in options.OrderBy(option => option.Name, StringComparer.OrdinalIgnoreCase).Chunk(MaximumOptionCount))
-                plan.Groups.Add(CreateGroup(chunk));
+            AddGroups(plan, "Animations", "Turns each emote or pose on and off.", movements);
         }
+
+        AddGroups(plan, "Music", "Turns the music and sounds of each emote on and off.", JoinShared(options.Select(option => option.Take(IsSound))));
+        AddGroups(plan, "Effects", "Turns the effects of each emote on and off.", JoinShared(options.Select(option => option.Take(IsEffect))));
 
         var temporaryPath = AtomicFileUtil.CreateTemporaryOutputPath(outputPath);
         try
@@ -77,14 +95,49 @@ internal sealed partial class AnimationModWriter(LookFiles files, GenderRace rac
         return options.Length;
     }
 
-    private static JObject CreateGroup(Option[] options)
+    private static bool IsSound(string path)
+        => path.EndsWith(".scd", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsEffect(string path)
+        => path.EndsWith(".avfx", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".atex", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary> A file that two emotes use would stay on until both are off, so they get one switch together. </summary>
+    private static List<Option> JoinShared(IEnumerable<Option> options)
+    {
+        var result = new List<Option>();
+        foreach (var option in options.Where(option => !option.IsEmpty))
+        {
+            var joined = option;
+            foreach (var other in result.Where(option.Overlaps).ToArray())
+            {
+                result.Remove(other);
+                joined = new Option($"{other.Name}, {joined.Name}", Join(other.Files, joined.Files), Join(other.Swaps, joined.Swaps));
+            }
+
+            result.Add(joined);
+        }
+
+        return result;
+
+        static Dictionary<string, string> Join(Dictionary<string, string> first, Dictionary<string, string> second)
+            => first.Concat(second).DistinctBy(path => path.Key, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(path => path.Key, path => path.Value, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static void AddGroups(PmpExportPlan plan, string name, string description, IEnumerable<Option> options)
+    {
+        foreach (var chunk in options.OrderBy(option => option.Name, StringComparer.OrdinalIgnoreCase).Chunk(MaximumOptionCount))
+            plan.Groups.Add(CreateGroup(name, description, chunk));
+    }
+
+    private static JObject CreateGroup(string title, string description, Option[] options)
     {
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         return new JObject
         {
             ["Version"] = 0,
-            ["Name"] = "Animations",
-            ["Description"] = "Turns each emote or pose on and off.",
+            ["Name"] = title,
+            ["Description"] = description,
             ["Priority"] = 0,
             ["Type"] = "Multi",
             ["DefaultSettings"] = (1ul << options.Length) - 1,
@@ -101,6 +154,8 @@ internal sealed partial class AnimationModWriter(LookFiles files, GenderRace rac
 
         string GetFreeName(string name)
         {
+            if (name.Split(", ") is { Length: > MaximumNameCount } all)
+                name = $"{string.Join(", ", all.Take(MaximumNameCount))} and {all.Length - MaximumNameCount} more";
             var result = name;
             for (var number = 2; !names.Add(result); ++number)
                 result = $"{name} ({number})";
