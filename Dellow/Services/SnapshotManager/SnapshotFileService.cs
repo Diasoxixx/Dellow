@@ -345,11 +345,12 @@ public partial class SnapshotFileService : ISnapshotFileService
         if (!SaveSnapshotToDiskCore(capture.SnapshotPath, snapshotInfo, glamourerHistory, customizeHistory))
             throw new IOException($"Failed to save all snapshot state files in '{capture.SnapshotPath}'.");
 
-        if (isNewSnapshot)
+        // Wearing it says that it worked.
+        if (isNewSnapshot && !capture.IsUnlisted)
             Notify.Success($"New look for '{capture.CharacterName}' created successfully.");
-        else if (addedGlamourerEntry)
+        else if (addedGlamourerEntry && !capture.IsUnlisted)
             Notify.Success($"Look for '{capture.CharacterName}' updated: {versionName}.");
-        else
+        else if (!capture.IsUnlisted)
             Notify.Info($"The look of '{capture.CharacterName}' is saved already. Nothing is new since then.");
 
         if (foundSounds > 0)
@@ -366,7 +367,7 @@ public partial class SnapshotFileService : ISnapshotFileService
         {
             var parts = string.Join(", ", LookVersionComparer.GetKinds(skippedMissingFiles).Select(kind => $"{kind.Name} ({kind.Paths.Count})"));
             Notify.Warning(capture.IsRemembered
-                ? $"{skippedMissingFiles.Count} file(s) of this look are not in the folders of your sync plugins anymore: {parts}. The rest was added."
+                ? $"{skippedMissingFiles.Count} file(s) of this look are not in the folders of your sync plugins anymore: {parts}. The rest is there."
                 : $"The look of '{capture.CharacterName}' was saved, but {skippedMissingFiles.Count} file(s) are not downloaded yet: {parts}. "
                   + "Wait until the sync plugin has loaded everything, then save again. Sounds and animations can also be paused there.");
         }
@@ -1148,6 +1149,10 @@ public partial class SnapshotFileService : ISnapshotFileService
         PenumbraPathState PenumbraPaths,
         string ModDirectory,
         // Worn some time ago, so what was saved last can be something else.
-        bool IsRemembered = false);
+        bool IsRemembered = false)
+    {
+        /// <summary> Whether it is only made to be worn, and does not get into the album. </summary>
+        public bool IsUnlisted { get; init; }
+    }
 
 }

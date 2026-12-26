@@ -503,16 +503,20 @@ public sealed partial class ModelViewerWindow
     /// <returns> The folder of the look. </returns>
     private string SaveUnlistedLook(OutfitLabLook look, string workingDirectory, Action<float> report)
     {
-        string folder, name;
-        // A scene can make one at the same time.
+        var path = GetUnlistedPath(workingDirectory);
+        return OutfitLabComposer.Save(look, Path.GetDirectoryName(path)!, Path.GetFileName(path), report).SnapshotPath;
+    }
+
+    /// <summary> Where a look can be saved that is only worn and does not get into the album. Can be called from any thread. </summary>
+    internal string GetUnlistedPath(string workingDirectory)
+    {
+        // Several can be made at the same time.
         lock (_labSpawnLock)
         {
-            folder = _labSpawnFolder ??= SnapshotStagingUtil.Create(workingDirectory);
+            _labSpawnFolder ??= SnapshotStagingUtil.Create(workingDirectory);
             // The time is not enough, as two of them can be made in the same second.
-            name = $"Outfit lab {DateTime.Now:HH-mm-ss} {++_labSpawnCount}";
+            return Path.Combine(_labSpawnFolder, $"Outfit lab {DateTime.Now:HH-mm-ss} {++_labSpawnCount}");
         }
-
-        return OutfitLabComposer.Save(look, folder, name, report).SnapshotPath;
     }
 
     private void DeleteLabSpawnFolder()

@@ -14,8 +14,9 @@ public interface ISnapshotFileService
 
     /// <summary> Saves a look that a synced player wore before, with copies of the files that are still there. </summary>
     /// <param name="files"> The files that are there, by the hash that the look has for them. </param>
+    /// <param name="unlistedPath"> A folder outside of the album for a look that is only worn, or null to add it to the album. </param>
     Task<string?> SaveSyncedLookAsync(SyncedLook look, IReadOnlyDictionary<string, SyncedFile> files, Action<float>? progress = null,
-        string? ownName = null);
+        string? ownName = null, string? unlistedPath = null);
 
     /// <summary> Like <see cref="ReadUnsavedLookAsync"/>, for a look that a synced player wore before. </summary>
     string ReadUnsavedSyncedLook(SyncedLook look, IReadOnlyDictionary<string, SyncedFile> files, string parentFolder);

@@ -5,12 +5,16 @@ namespace Dellow.Services.SnapshotManager;
 public partial class SnapshotFileService
 {
     public async Task<string?> SaveSyncedLookAsync(SyncedLook look, IReadOnlyDictionary<string, SyncedFile> files,
-        Action<float>? progress = null, string? ownName = null)
+        Action<float>? progress = null, string? ownName = null, string? unlistedPath = null)
     {
         var capture = CreateCapture(look, files);
         await _snapshotMutationGate.WaitAsync().ConfigureAwait(false);
         try
         {
+            if (unlistedPath != null)
+                return await UpdateSnapshotFromCaptureAsync(capture with { SnapshotPath = unlistedPath, IsUnlisted = true }, progress)
+                    .ConfigureAwait(false);
+
             // Every look gets its own place in the album, so that two of the same person are never mixed.
             var name = PathSanitizer.SanitizeFileSystemName(ownName
                 ?? string.Create(CultureInfo.InvariantCulture, $"{look.FullName} {look.FirstSeenUtc.ToLocalTime():yyyy-MM-dd HH.mm.ss}"), "Look");

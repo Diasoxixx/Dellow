@@ -90,6 +90,16 @@ public partial class MainWindow
                 ClickFriendPhoto(looks, index);
                 _showsFriendSettings = false;
             }
+
+            // Like in the album. The first click has selected it already.
+            if (ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left) && !ImGui.GetIO().KeyCtrl && !ImGui.GetIO().KeyShift
+                && _friendLookFolder == look.Folder)
+            {
+                if ((GetFriendLookProblem(look) ?? GetTryOnProblem()) is { } problem)
+                    Notify.Info(problem);
+                else
+                    TryOnFriendLook(look);
+            }
         });
     }
 
@@ -145,25 +155,69 @@ public partial class MainWindow
                 DrawFriendLookDetails(look);
         }
 
-        var files = GetFriendFiles(look);
-        var problem = _isUsingFriendLook ? "The look is being read..."
-            : files == null ? "Dellow is looking for the files..."
-            : files.FileCount > 0 && files.MissingCount == files.FileCount ? "None of the files are there anymore."
-            : null;
+        var problem = GetFriendLookProblem(look);
         if (AlbumUi.Button("Add to my album", FontAwesomeIcon.Download,
                 problem ?? "Copies the files of this look, so that you can wear, mix and export it. It becomes a look of its own in your album, next to the others of this friend.",
                 new Vector2(area.X, bigHeight), AlbumButton.Primary, problem != null || !_dellow.Configuration.IsValid()))
             AddFriendLooks([look]);
 
-        var half = new Vector2((area.X - spacing.X) / 2f, height);
-        if (AlbumUi.Button("See in 3D##Friend", FontAwesomeIcon.Cube, problem ?? "Shows this look without copying anything. A photo that you take there can become its photo here.", half,
+        var third = new Vector2((area.X - spacing.X * 2f) / 3f, height);
+        var tryOnProblem = problem ?? GetTryOnProblem();
+        if (AlbumUi.Button("Try it on", FontAwesomeIcon.Tshirt,
+                tryOnProblem ?? $"Puts it on {GetWearerName()} without adding it to your album. Its files are copied for that, and removed when the plugin closes.\n"
+                                + "A double click on its photo does the same.", third, disabled: tryOnProblem != null))
+            TryOnFriendLook(look);
+        ImGui.SameLine();
+        if (AlbumUi.Button("See in 3D##Friend", FontAwesomeIcon.Cube, problem ?? "Shows this look without copying anything. A photo that you take there can become its photo here.", third,
                 disabled: problem != null))
             ViewFriendLook(look);
         ImGui.SameLine();
         if (AlbumUi.Button("Forget", FontAwesomeIcon.Trash,
-                "Hold Ctrl to remove this look from the list. The files in the sync folder and your album stay as they are.", half,
+                "Hold Ctrl to remove this look from the list. The files in the sync folder and your album stay as they are.", third,
                 disabled: _isUsingFriendLook || !ImGui.GetIO().KeyCtrl))
             ForgetFriendLook(look);
+    }
+
+    /// <summary> Why nothing can be done with the files of a look now, or null. </summary>
+    private string? GetFriendLookProblem(SyncedLookEntry look)
+        => _isUsingFriendLook ? "The look is being read..."
+            : GetFriendFiles(look) is not { } files ? "Dellow is looking for the files..."
+            : files.FileCount > 0 && files.MissingCount == files.FileCount ? "None of the files are there anymore."
+            : null;
+
+    private string? GetTryOnProblem()
+        => !_dellow.Configuration.IsValid() ? "Choose a folder for your looks in the settings first."
+            : _isSnapshotLoadInProgress ? "Another look is being loaded..."
+            : GetWearerName() == null ? "Enter GPose to wear looks. Settings has an option to allow it on your character outside of GPose."
+            : null;
+
+    /// <summary> Puts a look on without adding it to the album. </summary>
+    private void TryOnFriendLook(SyncedLookEntry entry)
+    {
+        var workingDirectory = _dellow.Configuration.WorkingDirectory;
+        _isUsingFriendLook = true;
+        _dellow.ExecuteTrackedTask("Reading look", async task =>
+        {
+            string? path = null;
+            try
+            {
+                var (look, files) = ReadFriendLook(entry);
+                path = await _snapshotFileService.SaveSyncedLookAsync(look, files, task.Report,
+                    unlistedPath: _dellow.ModelViewerWindow.GetUnlistedPath(workingDirectory)).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Error($"Could not try on the look in '{entry.Folder}': {ex}");
+                Notify.Error($"Could not put on the look of {entry.FullName}.\n{ex.Message}");
+            }
+
+            _dellow.QueueAction(() =>
+            {
+                _isUsingFriendLook = false;
+                if (path != null)
+                    WearUnsavedLook(path);
+            });
+        });
     }
 
     private void DrawFriendLookDetails(SyncedLookEntry look)
