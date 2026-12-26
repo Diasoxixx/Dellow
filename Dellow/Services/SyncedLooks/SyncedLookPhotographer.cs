@@ -128,6 +128,17 @@ internal sealed partial class SyncedLookPhotographer(Dellow dellow, SyncedLookSt
         }
     }
 
+    /// <summary> Leaves out the photos that nobody asked for, because there should be none anymore. </summary>
+    /// <param name="isAlbum"> Whether those of the album are meant, or those of friends. </param>
+    public void StopAutomatic(bool isAlbum)
+    {
+        lock (_lock)
+        {
+            var current = _isWorking ? _requests.FirstOrDefault() : null;
+            _requests.RemoveAll(request => request is { Replaces: false, IsOneOfMany: false } && request.IsInAlbum == isAlbum && !ReferenceEquals(request, current));
+        }
+    }
+
     /// <summary> Leaves out the new photos that have not begun yet. </summary>
     public void Stop()
     {

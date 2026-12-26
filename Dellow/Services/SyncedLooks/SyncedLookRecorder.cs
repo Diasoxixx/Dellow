@@ -83,7 +83,7 @@ internal sealed class SyncedLookRecorder : IDisposable
             {
                 _finder.Prepare();
                 // Those who left quickly, or were seen by an older version.
-                if (_dellow.Configuration.TakePictureWhenSaving)
+                if (_dellow.Configuration.TakesPicturesOfFriends())
                     foreach (var entry in _store.Entries)
                         _photographer.Add(entry.Folder, true);
                 return Task.CompletedTask;
@@ -220,7 +220,7 @@ internal sealed class SyncedLookRecorder : IDisposable
             finally
             {
                 _searches.Release();
-                if (watch.FinishSearch(search, result, Environment.TickCount64) && _dellow.Configuration.TakePictureWhenSaving)
+                if (watch.FinishSearch(search, result, Environment.TickCount64) && _dellow.Configuration.TakesPicturesOfFriends())
                     _photographer.Add(search.Folder);
             }
         });

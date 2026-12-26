@@ -166,7 +166,7 @@ public partial class MainWindow
             : null;
         var selectedSnapshotPath = _selectedSnapshot == null ? null : Path.GetFullPath(_selectedSnapshot.FullName);
         var photoPath = typeof(T) == typeof(GlamourerHistoryEntry) && _selectedSnapshot is { } look
-                                                                          && (_dellow.Configuration.Photo.AddsSidesToAlbum || LookVersionPhotos.Any(look.FullName))
+                                                                          && (_dellow.Configuration.TakesSidesOfAlbum() || LookVersionPhotos.Any(look.FullName))
             ? look.FullName
             : null;
         using var clipper = new Im.ListClipper(order.Count, rowHeight);
