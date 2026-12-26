@@ -1,4 +1,5 @@
 using Dalamud.Interface.Colors;
+using Dellow.Services.SnapshotManager;
 using ECommons.ExcelServices;
 
 namespace Dellow.UI.Windows;
@@ -73,6 +74,7 @@ public partial class MainWindow
                 DrawCopyEntryButton("Copy Glamourer design", string.IsNullOrEmpty(design?.GlamourerString) ? null : design,
                     "Copies the design. In Glamourer, make a new design from the clipboard to use it.\nMods are not part of a design.",
                     "This look has no Glamourer design.");
+                DrawApplyDesignButtons(string.IsNullOrEmpty(design?.GlamourerString) ? null : design);
 
                 ImGui.TableNextColumn();
                 ImGui.AlignTextToFramePadding();
@@ -85,11 +87,16 @@ public partial class MainWindow
                 Im.Tooltip.OnHover(GetExportTooltip(_pcpCustomizeCombo.PreviewLabel,
                     "Pick a specific Customize+ profile/template to include in the export. If not selected, the one that belongs to the design will be used."));
 
-                DrawCopyEntryButton("Copy Customize+", PcpSelectedCustomizeEntry
-                                                       ?? HistoryEntryUtil.FindCustomizeEntry(_customizeHistory.Entries,
-                                                           PcpSelectedGlamourerEntry ?? _glamourerHistory.Entries.LastOrDefault()),
+                var profile = PcpSelectedCustomizeEntry
+                              ?? HistoryEntryUtil.FindCustomizeEntry(_customizeHistory.Entries,
+                                  PcpSelectedGlamourerEntry ?? _glamourerHistory.Entries.LastOrDefault());
+                DrawCopyEntryButton("Copy Customize+", profile,
                     "Copies the profile as a template. In Customize+, open Templates and add one from the clipboard to use it.",
                     "No Customize+ profile was saved with this look.");
+                DrawApplyEntryButton("Apply Customize+", FontAwesomeIcon.Child,
+                    string.IsNullOrEmpty(profile?.CustomizeData) ? null : profile,
+                    $"Puts only the Customize+ profile on {GetSelectedActorName()}.\nKeeps the current gear, appearance and mods.",
+                    "No Customize+ profile was saved with this look.", SnapshotLoadComponents.CustomizePlus, SnapshotLookPart.All);
             }
         }
 
@@ -145,6 +152,26 @@ public partial class MainWindow
         if (AlbumUi.Button(label, FontAwesomeIcon.Copy, entry == null ? missingTooltip : tooltip,
                 new Vector2(ImGui.GetContentRegionAvail().X, 0f), disabled: entry == null) && entry != null)
             CopyHistoryEntry(entry);
+    }
+
+    private void DrawApplyDesignButtons(GlamourerHistoryEntry? design)
+    {
+        const string missingTooltip = "This look has no Glamourer design.";
+        DrawApplyEntryButton("Apply gear only", FontAwesomeIcon.Tshirt, design,
+            $"Puts only the gear, accessories, weapons and dyes of the design on {GetSelectedActorName()}.\nKeeps the current appearance, Customize+ and mods.",
+            missingTooltip, SnapshotLoadComponents.Glamourer, SnapshotLookPart.Outfit);
+        DrawApplyEntryButton("Apply customizations only", FontAwesomeIcon.User, design,
+            $"Puts only the face, hair, body and colors of the design on {GetSelectedActorName()}.\nKeeps the current gear, Customize+ and mods.",
+            missingTooltip, SnapshotLoadComponents.Glamourer, SnapshotLookPart.Character);
+    }
+
+    private void DrawApplyEntryButton(string label, FontAwesomeIcon icon, HistoryEntryBase? entry, string tooltip,
+        string missingTooltip, SnapshotLoadComponents components, SnapshotLookPart part)
+    {
+        var problem = entry == null ? missingTooltip : GetWearProblem();
+        if (AlbumUi.Button(label, icon, problem ?? tooltip, new Vector2(ImGui.GetContentRegionAvail().X, 0f),
+                disabled: problem != null))
+            LoadLookOntoSelectedActor(entry, components, part);
     }
 
     private void DrawCharacterExportButtons()
