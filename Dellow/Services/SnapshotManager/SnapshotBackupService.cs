@@ -1,6 +1,8 @@
 using System.IO.Compression;
 using System.Threading;
 using Dellow.Common;
+using Dellow.Services.BodySwap;
+using Dellow.Services.LookTools;
 
 namespace Dellow.Services.SnapshotManager;
 
@@ -15,6 +17,7 @@ public static class SnapshotBackupService
     public const string AutomaticPrefix = "Dellow Auto Backup ";
     // Next to the folders of the looks. Older backups do not have it.
     private const string FavoritesFileName = "favorites.json";
+    private const string ReshapedGearFileName = "reshaped-gear.json";
     private const string TimestampFormat = "yyyy-MM-dd HHmmss'Z'";
     private static readonly TimeSpan AutomaticInterval = TimeSpan.FromDays(7);
 
@@ -24,9 +27,10 @@ public static class SnapshotBackupService
     /// </summary>
     /// <param name="names"> The ones to back up, or null for all. </param>
     /// <param name="favorites"> The names of the looks with a heart. </param>
+    /// <param name="pictures"> The pictures for the skin that belong into the backup, if any. </param>
     public static int Create(string workingDirectory, string outputPath, Func<IDisposable> blockChanges,
         Action<float>? progress = null, CancellationToken cancellation = default, IReadOnlySet<string>? names = null,
-        IReadOnlyCollection<string>? favorites = null)
+        IReadOnlyCollection<string>? favorites = null, KeptPictures? pictures = null)
     {
         var fullOutputPath = Path.GetFullPath(outputPath);
         var temporaryPath = AtomicFileUtil.CreateTemporaryOutputPath(fullOutputPath);
@@ -38,6 +42,7 @@ public static class SnapshotBackupService
         var writtenBytes = 0L;
         var count = 0;
         var savedFavorites = new List<string>();
+        var reshaped = new Dictionary<string, IReadOnlyList<BodyTarget>>(StringComparer.OrdinalIgnoreCase);
         try
         {
             using (var archive = new ZipWriter(temporaryPath))
@@ -60,6 +65,9 @@ public static class SnapshotBackupService
                         cancellation.ThrowIfCancellationRequested();
                         var entryName = Path.GetRelativePath(workingDirectory, file.FullName).Replace('\\', '/');
                         archive.AddFile(file.FullName, entryName, CompressionLevel.Fastest);
+                        // The files of a look are named after their hash.
+                        if (Path.GetFileNameWithoutExtension(file.Name) is var hash && ReshapedGear.Find(hash) is { } bodies)
+                            reshaped[hash] = bodies;
                         writtenBytes += file.Length;
                         progress?.Invoke(Math.Min(1f, writtenBytes / (float)totalBytes));
                     }
@@ -72,6 +80,9 @@ public static class SnapshotBackupService
 
                 if (savedFavorites.Count > 0)
                     archive.AddText(FavoritesFileName, JsonConvert.SerializeObject(savedFavorites));
+                if (reshaped.Count > 0)
+                    archive.AddText(ReshapedGearFileName, JsonConvert.SerializeObject(reshaped));
+                pictures?.WriteTo(archive);
 
                 archive.Complete();
             }
@@ -185,6 +196,8 @@ public static class SnapshotBackupService
             Directory.Delete(stagingPath, true);
         }
 
+        if (restoredNames.Count > 0 && ReadExtra<Dictionary<string, BodyTarget[]>>(archive, ReshapedGearFileName) is { } reshaped)
+            ReshapedGear.Remember(reshaped.Select(item => KeyValuePair.Create(item.Key, (IReadOnlyList<BodyTarget>)item.Value)));
         return new SnapshotRestoreResult(restoredNames.Count, skippedNames, ReadFavorites(archive).Intersect(restoredNames, StringComparer.OrdinalIgnoreCase).ToArray());
 
         bool Exists(string name)
@@ -193,9 +206,10 @@ public static class SnapshotBackupService
 
     /// <summary> The looks are what counts, so a damaged list is only left out. </summary>
     private static string[] ReadFavorites(ZipArchive archive)
-        => ArchiveUtil.FindEntry(archive, FavoritesFileName) == null
-            ? []
-            : ArchiveUtil.ReadJsonEntry<string[]>(archive, FavoritesFileName, PluginLog.Warning) ?? [];
+        => ReadExtra<string[]>(archive, FavoritesFileName) ?? [];
+
+    private static T? ReadExtra<T>(ZipArchive archive, string name) where T : class
+        => ArchiveUtil.FindEntry(archive, name) == null ? null : ArchiveUtil.ReadJsonEntry<T>(archive, name, PluginLog.Warning);
 
     public static bool IsAutomaticBackupDue(string workingDirectory, string backupDirectory, DateTime nowUtc)
         => EnumerateSnapshots(workingDirectory).Any()

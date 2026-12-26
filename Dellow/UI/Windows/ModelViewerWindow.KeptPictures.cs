@@ -11,6 +11,11 @@ public partial class ModelViewerWindow
     // Most tattoos are dark, and could not be seen on the window.
     private static readonly Vector4 PaperColor = new(0.78f, 0.76f, 0.74f, 1f);
 
+    private string _keptPictureName = string.Empty;
+    // Its name was changed, but not stored yet.
+    private KeptPicture? _renamedPicture;
+    private bool _isPictureMenuOpen;
+
     private void OpenKeptPictures()
     {
         StopPlacingStamp();
@@ -26,6 +31,10 @@ public partial class ModelViewerWindow
     /// <param name="problem"> Why no picture can be added now. </param>
     private void DrawKeptPictures(string? problem)
     {
+        // A click somewhere else closes the menu before its text field can say that it is done.
+        if (!_isPictureMenuOpen)
+            StoreKeptPictureName();
+        _isPictureMenuOpen = false;
         using var popup = ImRaii.Popup(KeptPicturesPopupId);
         if (!popup)
             return;
@@ -102,6 +111,15 @@ public partial class ModelViewerWindow
         if (!menu)
             return;
 
+        if (ImGui.IsWindowAppearing())
+            _keptPictureName = entry.Name;
+        ImGui.SetNextItemWidth(200f * ImGuiHelpers.GlobalScale);
+        ImGui.InputTextWithHint("##Name", "Name", ref _keptPictureName, 100);
+        _isPictureMenuOpen = true;
+        if (ImGui.IsItemEdited())
+            _renamedPicture = entry;
+        if (ImGui.IsItemDeactivated())
+            StoreKeptPictureName();
         if (ImGui.MenuItem("Put it where it was", string.Empty, false, problem == null))
             UseKeptPicture(entry, true);
         if (ImGui.MenuItem("Put it somewhere else...", string.Empty, false, problem == null))
@@ -110,6 +128,29 @@ public partial class ModelViewerWindow
         // The looks that have it already keep it.
         if (ImGui.MenuItem("Do not keep it anymore"))
             DeleteKeptPicture(entry);
+    }
+
+    private void StoreKeptPictureName()
+    {
+        if (_renamedPicture is not { } entry)
+            return;
+
+        _renamedPicture = null;
+        var name = _keptPictureName;
+        _dellow.ExecuteBackgroundTask(() =>
+        {
+            try
+            {
+                _dellow.KeptPictures.Rename(entry, name);
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Error($"[Stamp] The kept picture could not be renamed: {ex}");
+                Notify.Error($"The picture could not be renamed: {ex.Message}");
+            }
+
+            return Task.CompletedTask;
+        });
     }
 
     private void DeleteKeptPicture(KeptPicture entry)

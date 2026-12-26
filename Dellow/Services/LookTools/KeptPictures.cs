@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -41,6 +42,9 @@ public sealed class KeptPictures(string rootPath)
     private const string UnfinishedEnding = ".new";
     private const int FolderNameLength = 20;
     private const float SmallestSize = 0.001f;
+    // Next to the folders of the looks in a backup. No look can be there without its snapshot file.
+    private const string BackupFolder = ".dellow-pictures";
+    private static readonly string[] FileNames = [ShownFileName, OriginalFileName, PlaceFileName];
 
     private readonly object _lock = new();
     private volatile KeptPicture[]? _entries;
@@ -121,6 +125,97 @@ public sealed class KeptPictures(string rootPath)
             _entries = _entries?.Where(known => known.Folder != entry.Folder).ToArray();
         }
     }
+
+    /// <summary> Gives it another name. Its place and the looks that have it stay the same. </summary>
+    public void Rename(KeptPicture entry, string name)
+    {
+        name = name.Trim();
+        if (name.Length == 0 || name == entry.Name)
+            return;
+
+        lock (_lock)
+        {
+            // It can be deleted meanwhile.
+            var file = Path.Combine(entry.Folder, PlaceFileName);
+            if (_entries == null || !File.Exists(file))
+                return;
+
+            var renamed = entry with { Name = name };
+            var temporary = AtomicFileUtil.CreateTemporaryOutputPath(file);
+            try
+            {
+                File.WriteAllText(temporary, JsonConvert.SerializeObject(renamed, Formatting.Indented));
+                AtomicFileUtil.Complete(temporary, file);
+            }
+            finally
+            {
+                AtomicFileUtil.TryDelete(temporary);
+            }
+
+            _entries = Array.ConvertAll(_entries, known => known.Folder == entry.Folder ? renamed : known);
+        }
+    }
+
+    /// <summary> Adds all pictures to a backup of the looks. </summary>
+    public void WriteTo(ZipWriter archive)
+    {
+        lock (_lock)
+        {
+            if (!Directory.Exists(rootPath))
+                return;
+
+            foreach (var folder in Directory.EnumerateDirectories(rootPath).Where(folder => IsFolderName(Path.GetFileName(folder))))
+            foreach (var name in FileNames)
+                if (Path.Combine(folder, name) is var file && File.Exists(file))
+                    archive.AddFile(file, $"{BackupFolder}/{Path.GetFileName(folder)}/{name}", CompressionLevel.Fastest);
+            // They are read later otherwise, when they can be gone.
+            archive.Flush();
+        }
+    }
+
+    /// <summary> How many pictures of a backup are not here. </summary>
+    public int CountMissing(string backupPath)
+    {
+        using var archive = ZipFile.OpenRead(backupPath);
+        return FindMissing(archive).Length;
+    }
+
+    /// <summary> Adds the pictures of a backup that are not here. </summary>
+    /// <returns> How many there were. </returns>
+    public int Restore(string backupPath)
+    {
+        using var archive = ZipFile.OpenRead(backupPath);
+        lock (_lock)
+        {
+            var missing = FindMissing(archive);
+            foreach (var group in missing)
+            {
+                var folder = Path.Combine(rootPath, group.Key);
+                var unfinished = folder + UnfinishedEnding;
+                if (Directory.Exists(unfinished))
+                    Directory.Delete(unfinished, true);
+                Directory.CreateDirectory(unfinished);
+                foreach (var entry in group)
+                    entry.ExtractToFile(Path.Combine(unfinished, entry.Name));
+                Directory.Move(unfinished, folder);
+            }
+
+            if (missing.Length > 0)
+                Load();
+            return missing.Length;
+        }
+    }
+
+    private IGrouping<string, ZipArchiveEntry>[] FindMissing(ZipArchive archive)
+        => archive.Entries.Select(entry => (Entry: entry, Parts: entry.FullName.Split('/')))
+            // Nothing else can be written with the names in the file.
+            .Where(item => item.Parts is [BackupFolder, var folder, var name] && IsFolderName(folder) && FileNames.Contains(name))
+            .GroupBy(item => item.Parts[1], item => item.Entry)
+            .Where(group => group.Any(entry => entry.Name == PlaceFileName) && group.Any(entry => entry.Name == ShownFileName)
+                && !Directory.Exists(Path.Combine(rootPath, group.Key))).ToArray();
+
+    private static bool IsFolderName(string name)
+        => name.Length == FolderNameLength && name.All(char.IsAsciiHexDigitUpper);
 
     /// <summary> Reads the picture, with the place that it had. </summary>
     public static async Task<SkinStamp> ReadAsync(KeptPicture entry, CancellationToken token = default)

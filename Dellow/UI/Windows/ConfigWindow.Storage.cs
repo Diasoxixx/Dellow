@@ -21,6 +21,9 @@ public sealed partial class ConfigWindow
     private string? _openBackup;
     private string _backupFilter = string.Empty;
     private bool _opensBackupPopup;
+    // Pictures for the skin that are in the open backup, but not here.
+    private int _missingPictures;
+    private bool _restoresPictures;
 
     /// <param name="IsThere"> Whether there is a look with this name already, which stays as it is. </param>
     private sealed record BackedUpLook(string Name, long Size, bool IsThere);
@@ -171,7 +174,7 @@ public sealed partial class ConfigWindow
             _nextAutomaticBackupCheckUtc = now + TimeSpan.FromDays(1);
             var count = SnapshotBackupService.Create(workingDirectory,
                 SnapshotBackupService.GetAutomaticBackupPath(backupDirectory, now),
-                _dellow.SnapshotFileService.BlockChanges, task.Report, _storageCancellation.Token, favorites: favorites);
+                _dellow.SnapshotFileService.BlockChanges, task.Report, _storageCancellation.Token, favorites: favorites, pictures: _dellow.KeptPictures);
             SnapshotBackupService.DeleteOldAutomaticBackups(backupDirectory, copies, now);
             Notify.Success($"Weekly backup finished. Backed up {count} look(s).");
         });
@@ -187,8 +190,9 @@ public sealed partial class ConfigWindow
         });
     }
 
-    private void OpenBackupPopup(string? backup, BackedUpLook[] looks)
+    private void OpenBackupPopup(string? backup, BackedUpLook[] looks, int missingPictures = 0)
     {
+        (_missingPictures, _restoresPictures) = (missingPictures, missingPictures > 0);
         (_openBackup, _openBackupLooks, _backupFilter, _opensBackupPopup) = (backup, looks, string.Empty, true);
         _chosenLooks.Clear();
         _chosenLooks.UnionWith(looks.Where(look => !look.IsThere).Select(look => look.Name));
@@ -213,7 +217,9 @@ public sealed partial class ConfigWindow
         RunStorageTask("Backing up", "create the backup", task =>
         {
             var count = SnapshotBackupService.Create(workingDirectory, path, _dellow.SnapshotFileService.BlockChanges,
-                task.Report, _storageCancellation.Token, names, favorites);
+                task.Report, _storageCancellation.Token, names, favorites,
+                // A few looks can be for somebody else, who has no use for these pictures.
+                names == null ? _dellow.KeptPictures : null);
             Notify.Success($"Backed up {count} look(s).");
         });
     }
@@ -226,7 +232,8 @@ public sealed partial class ConfigWindow
             var looks = SnapshotBackupService.Read(path)
                 .Select(look => new BackedUpLook(look.Name, look.Size, Directory.Exists(Path.Combine(workingDirectory, look.Name))))
                 .OrderBy(look => look.IsThere).ToArray();
-            _dellow.QueueAction(() => OpenBackupPopup(path, looks));
+            var pictures = _dellow.KeptPictures.CountMissing(path);
+            _dellow.QueueAction(() => OpenBackupPopup(path, looks, pictures));
         });
     }
 
@@ -275,10 +282,12 @@ public sealed partial class ConfigWindow
         ImGui.SameLine();
         ImGui.AlignTextToFramePadding();
         ImGui.TextDisabled($"{_chosenLooks.Count} chosen, {GetSizeText(_openBackupLooks.Where(look => _chosenLooks.Contains(look.Name)).Sum(look => look.Size))}");
+        if (_missingPictures > 0)
+            ImGui.Checkbox($"Also bring back {_missingPictures} picture(s) of \"My pictures\"", ref _restoresPictures);
         ImGui.Separator();
 
         var buttonSize = new Vector2(120f * scale, 0f);
-        var problem = _chosenLooks.Count == 0 ? "Choose at least one look first."
+        var problem = _chosenLooks.Count == 0 && !_restoresPictures ? "Choose at least one look first."
             : _storageTask != null ? "Wait until Dellow is finished with the current backup, restore or check."
             : null;
         if (_openBackup == null)
@@ -292,7 +301,7 @@ public sealed partial class ConfigWindow
         }
         else if (UiHelpers.ButtonEx("Restore", problem ?? "Adds the chosen looks. Nothing that you have now is changed.", buttonSize, problem != null))
         {
-            RestoreBackup(_openBackup, _chosenLooks.ToHashSet(StringComparer.OrdinalIgnoreCase));
+            RestoreBackup(_openBackup, _chosenLooks.ToHashSet(StringComparer.OrdinalIgnoreCase), _restoresPictures);
             ImGui.CloseCurrentPopup();
         }
 
@@ -304,7 +313,7 @@ public sealed partial class ConfigWindow
     private static string GetSizeText(long bytes)
         => bytes < 1L << 30 ? $"{bytes / (1024f * 1024f):0.#} MB" : $"{bytes / (1024f * 1024f * 1024f):0.##} GB";
 
-    private void RestoreBackup(string path, IReadOnlySet<string> names)
+    private void RestoreBackup(string path, IReadOnlySet<string> names, bool restoresPictures)
     {
         var workingDirectory = _configuration.WorkingDirectory;
         RunStorageTask("Restoring", "restore the backup", task =>
@@ -321,9 +330,9 @@ public sealed partial class ConfigWindow
                 PluginLog.Information(
                     $"Skipped looks that already exist: {string.Join(", ", result.SkippedNames)}");
 
-            Notify.Success(result.SkippedNames.Count == 0
-                ? $"Restored {result.RestoredCount} look(s)."
-                : $"Restored {result.RestoredCount} look(s). Skipped {result.SkippedNames.Count} that you already have.");
+            var pictures = restoresPictures ? _dellow.KeptPictures.Restore(path) : 0;
+            Notify.Success($"Restored {result.RestoredCount} look(s){(pictures > 0 ? $" and {pictures} picture(s)" : string.Empty)}."
+                           + (result.SkippedNames.Count > 0 ? $" Skipped {result.SkippedNames.Count} that you already have." : string.Empty));
             _dellow.InvokeSnapshotsUpdated();
         });
     }
