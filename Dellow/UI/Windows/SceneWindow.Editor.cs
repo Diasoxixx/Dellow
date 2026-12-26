@@ -1,4 +1,5 @@
 using Dellow.Common;
+using Dellow.Services;
 using Dellow.Services.SnapshotManager;
 using Luna;
 
@@ -138,10 +139,7 @@ public sealed partial class SceneWindow
         // The list is rebuilt after every change, so the selection is looked up by name.
         var node = FindSnapshot(row.SnapshotName);
         row.SnapshotCombo.SetSelection(node);
-        var isMissing = node == null && row.SnapshotName.Length > 0;
-        var preview = isMissing ? $"{row.SnapshotName} (missing)"
-            : node == null ? "Select a Look..."
-            : row.SnapshotName;
+        var preview = row.SnapshotName.Length == 0 ? "Select a Look..." : GetNameWithState(row.SnapshotName);
         if (!row.SnapshotCombo.Draw("##Snapshot", preview, ImGui.GetContentRegionAvail().X)
             || row.SnapshotCombo.Selection is not { } selection || selection.Value.Name == row.SnapshotName)
             return;
@@ -167,7 +165,7 @@ public sealed partial class SceneWindow
             using var indent = ImRaii.PushIndent();
             var node = FindSnapshot(row.OutfitName);
             row.OutfitCombo.SetSelection(node);
-            var preview = row.OutfitName.Length == 0 ? "Select a Look..." : node == null ? $"{row.OutfitName} (missing)" : row.OutfitName;
+            var preview = row.OutfitName.Length == 0 ? "Select a Look..." : GetNameWithState(row.OutfitName);
             if (row.OutfitCombo.Draw("##Outfit", preview, 260f * ImGuiHelpers.GlobalScale)
                 && row.OutfitCombo.Selection is { } selection && selection.Value.Name != row.OutfitName)
                 (row.OutfitName, row.OutfitTimestamp) = (selection.Value.Name, null);
@@ -184,6 +182,7 @@ public sealed partial class SceneWindow
 
         DrawChoice("Only the outfit", SnapshotLookPart.Outfit, false, "Clothes, accessories and weapons. The character stays as it is.");
         DrawChoice("Only the character", SnapshotLookPart.Character, false, "Face, hair, body and Customize+. The clothes stay as they are.");
+        DrawKeptOutfitChoice(row);
         return;
 
         void DrawChoice(string text, SnapshotLookPart part, bool hasOtherOutfit, string tooltip)
@@ -195,6 +194,34 @@ public sealed partial class SceneWindow
         }
     }
 
+    private void DrawKeptOutfitChoice(SceneRow row)
+    {
+        var outfits = _dellow.Configuration.KeptOutfits;
+        if (outfits.Count == 0)
+            return;
+
+        ImGui.Separator();
+        ImGui.SetNextItemWidth(260f * ImGuiHelpers.GlobalScale);
+        using var combo = ImRaii.Combo("##KeptOutfit", JobLookNames.IsOutfit(row.SnapshotName) ? GetNameWithState(row.SnapshotName) : "Use an outfit from the Mix page...");
+        Im.Tooltip.OnHover("Outfits that you keep there with the button with the bookmark. The look that wears it comes with it.");
+        if (!combo)
+            return;
+
+        foreach (var (index, outfit) in outfits.Index())
+        {
+            using var id = ImRaii.PushId(index);
+            var name = JobLookNames.FromOutfit(outfit.Name);
+            if (ImGui.Selectable(outfit.Name, string.Equals(name, row.SnapshotName, StringComparison.OrdinalIgnoreCase)))
+            {
+                (row.SnapshotName, row.LookTimestamp) = (name, null);
+                LoadLooks(row);
+            }
+        }
+    }
+
+    private string GetNameWithState(string name)
+        => (JobLookNames.IsOutfit(name) ? name[1..] : name) + (FindPhotoOwner(name) == null ? " (missing)" : string.Empty);
+
     private void DrawPartNote(SceneRow row)
     {
         var note = row.Part switch
@@ -203,7 +230,7 @@ public sealed partial class SceneWindow
             SnapshotLookPart.Character => "Only the character",
             _ when row.OutfitName is not { } outfit => null,
             _ when row.OutfitName.Length == 0 => "Choose the other outfit",
-            _ => $"Outfit: {row.OutfitName}{(FindSnapshot(row.OutfitName) == null ? " (missing)" : string.Empty)}"
+            _ => $"Outfit: {GetNameWithState(row.OutfitName)}"
         };
         if (note == null)
             return;
@@ -217,7 +244,8 @@ public sealed partial class SceneWindow
     {
         var look = row.Looks.Find(entry => entry.Timestamp == row.LookTimestamp);
         row.LookCombo.SetSelection(look);
-        var preview = row.LookTimestamp != null && look == null
+        var preview = JobLookNames.IsOutfit(row.SnapshotName) ? "Outfit you kept"
+            : row.LookTimestamp != null && look == null
             ? row.AreLooksLoaded ? "Deleted version" : "Loading..."
             : row.LookCombo.PreviewLabel;
         using var disabled = ImRaii.Disabled(!row.AreLooksLoaded);
@@ -242,7 +270,8 @@ public sealed partial class SceneWindow
         var snapshotName = row.SnapshotName;
         row.Looks = [];
         row.AreLooksLoaded = false;
-        if (snapshotName.Length == 0)
+        // Outfits have no versions.
+        if (snapshotName.Length == 0 || JobLookNames.IsOutfit(snapshotName))
             return;
 
         var historyFile = SnapshotPaths

@@ -105,11 +105,14 @@ public sealed partial class SceneWindow : DellowWindow
                 _actorService.IsPerson(character), isSelf));
 
             var active = _activeSnapshotManager.GetSnapshotForCharacter(character);
-            if (active?.GlamourerSnapshotPath is { } path && IsInWorkingDirectory(path))
+            if (active?.GlamourerSnapshotPath is { } path && GetSceneName(path) is { } lookName)
             {
                 // Two looks can be mixed on one character. Dellow does not know that anymore after a restart.
                 var entry = _mainWindow.GetWornAsSceneEntry(character, character.ObjectIndex)
-                            ?? new GroupSceneEntry { SnapshotName = Path.GetFileName(path), LookTimestamp = active.GlamourerHistoryTimestamp };
+                            ?? new GroupSceneEntry
+                            {
+                                SnapshotName = lookName, LookTimestamp = JobLookNames.IsOutfit(lookName) ? null : active.GlamourerHistoryTimestamp
+                            };
                 _currentLooks.Add((character.ObjectIndex, entry with { CharacterName = name }));
             }
             else if (active?.GlamourerSnapshotPath != null)
@@ -119,7 +122,11 @@ public sealed partial class SceneWindow : DellowWindow
         }
     }
 
-    internal bool IsInWorkingDirectory(string snapshotPath)
+    /// <summary> How a scene writes what is in this folder, or null if a scene cannot remember it. </summary>
+    internal string? GetSceneName(string path)
+        => IsInWorkingDirectory(path) ? Path.GetFileName(path) : _dellow.ModelViewerWindow.GetOutfitOfFolder(path);
+
+    private bool IsInWorkingDirectory(string snapshotPath)
         => _dellow.Configuration.IsValid()
            && string.Equals(Path.GetDirectoryName(snapshotPath),
                Path.TrimEndingDirectorySeparator(Path.GetFullPath(_dellow.Configuration.WorkingDirectory)),
@@ -141,7 +148,7 @@ public sealed partial class SceneWindow : DellowWindow
                     ? "Load a look onto at least one character first."
                     : $"Make a scene from the looks that are loaded right now ({_currentLooks.Count} character(s)).")
                 + (_unsavedWearers.Count == 0 ? string.Empty
-                    : $"\nLeft out: {string.Join(", ", _unsavedWearers)}. A scene can only remember looks of your album, so save the outfit as a new look first."),
+                    : $"\nLeft out: {string.Join(", ", _unsavedWearers)}. A scene can only remember looks of your album and outfits that you keep on the Mix page, so do one of these first."),
                 default, _currentLooks.Count == 0))
         {
             RefreshCharacters();
@@ -253,8 +260,8 @@ public sealed partial class SceneWindow : DellowWindow
             if (i > 0)
                 ImGui.SameLine(0f, gap);
             var entry = scene.Entries[i];
-            var look = FindSnapshot(entry.SnapshotName)?.Value;
-            AlbumUi.DrawPicture(look == null ? null : _mainWindow.PreviewCache.Get(look.FullName), ImGui.GetCursorScreenPos(), size);
+            var look = FindPhotoOwner(entry.SnapshotName);
+            AlbumUi.DrawPicture(look == null ? null : _mainWindow.PreviewCache.Get(look), ImGui.GetCursorScreenPos(), size);
             ImGui.Dummy(size);
             Im.Tooltip.OnHover(entry.CharacterName.Length > 0 ? $"{entry.CharacterName}: {DescribeEntry(entry)}" : DescribeEntry(entry));
         }
@@ -290,7 +297,7 @@ public sealed partial class SceneWindow : DellowWindow
             : $"{scene.Entries.Count} look(s)");
         var missingCount = scene.Entries.Count(entry => GetMissingLook(entry) != null);
         Im.Tooltip.OnHover(string.Join('\n', scene.Entries.Select((entry, i) => GetMissingLook(entry) is { } missing
-            ? $"{missing}: this look is not in your album anymore"
+            ? $"{JobLookNames.DescribeLook(missing)}: {(JobLookNames.IsOutfit(missing) ? "you do not keep this outfit anymore, or the look that wears it is gone" : "this look is not in your album anymore")}"
             : !_inGpose ? DescribeEntry(entry)
             : $"{DescribeEntry(entry)}: {(matches[i] is { } index ? _actors[index].Label : SpawnsMissingActors ? "will be spawned" : "no actor left")}")));
         if (missingCount > 0)
@@ -373,15 +380,32 @@ public sealed partial class SceneWindow : DellowWindow
     }
 
     private string? GetMissingLook(GroupSceneEntry entry)
-        => entry.LookNames.FirstOrDefault(name => FindSnapshot(name) == null);
+        => entry.LookNames.FirstOrDefault(name => FindPhotoOwner(name) == null);
+
+    /// <summary> The folder of a look, or of the one that wears an outfit. Null if it is gone. </summary>
+    private string? FindPhotoOwner(string name)
+        => JobLookNames.IsOutfit(name)
+            ? _dellow.ModelViewerWindow.FindKeptOutfit(name) is { } outfit ? _dellow.ModelViewerWindow.GetWearer(outfit) : null
+            : FindSnapshot(name)?.Value.FullName;
+
+    /// <summary> Keeps the scenes working when an outfit of the Mix page gets a new name. </summary>
+    internal void RenameOutfit(string oldName, string newName)
+    {
+        var (from, to) = (JobLookNames.FromOutfit(oldName), JobLookNames.FromOutfit(newName));
+        _sceneService.OnSnapshotRenamed(from, to);
+        OnSnapshotRenamed(from, to);
+    }
 
     private static string DescribeEntry(GroupSceneEntry entry)
-        => entry.Part switch
+    {
+        var name = JobLookNames.DescribeLook(entry.SnapshotName);
+        return entry.Part switch
         {
-            SnapshotLookPart.Outfit => $"{entry.SnapshotName} (only the outfit)",
-            SnapshotLookPart.Character => $"{entry.SnapshotName} (only the character)",
-            _ => string.IsNullOrEmpty(entry.OutfitName) ? entry.SnapshotName : $"{entry.SnapshotName} in the outfit of {entry.OutfitName}"
+            SnapshotLookPart.Outfit => $"{name} (only the outfit)",
+            SnapshotLookPart.Character => $"{name} (only the character)",
+            _ => string.IsNullOrEmpty(entry.OutfitName) ? name : $"{name} in the outfit of {JobLookNames.DescribeLook(entry.OutfitName)}"
         };
+    }
 
     private Dictionary<int, ScenePlace> GetPlaces()
         => _inGpose ? _actorSpreader.GetPlaces(_actors.Select(actor => actor.Character)) : [];
@@ -485,7 +509,7 @@ public sealed partial class SceneWindow : DellowWindow
             else if (SpawnsMissingActors)
                 targets.Add(new GroupSceneTarget(entry, null));
             else
-                unusedSnapshots.Add(entry.SnapshotName);
+                unusedSnapshots.Add(JobLookNames.DescribeLook(entry.SnapshotName));
         }
 
         Load(scene.Name, targets, unusedSnapshots);
@@ -514,7 +538,7 @@ public sealed partial class SceneWindow : DellowWindow
         {
             try
             {
-                await _sceneService.LoadAsync(sceneName, targets, unusedSnapshots, task.Report, (actor, parts) =>
+                await _sceneService.LoadAsync(sceneName, targets, unusedSnapshots, task.Report, _dellow.ModelViewerWindow.CreateOutfitLookAsync, (actor, parts) =>
                     _dellow.QueueAction(() => _mainWindow.RememberSceneLook(actor.Character, actor.ObjectIndex, parts))).ConfigureAwait(false);
             }
             finally

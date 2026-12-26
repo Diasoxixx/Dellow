@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using Dellow.Common;
+using Dellow.Services;
 using Dellow.Services.OutfitLab;
 using Dellow.Services.RaceConversion;
 using Dellow.Services.SnapshotManager;
@@ -15,6 +17,8 @@ public sealed partial class ModelViewerWindow
     private string _outfitName = string.Empty;
     private string _outfitSearch = string.Empty;
     private string? _lastPutOnOutfit;
+    // The folders that were made of kept outfits since the plugin started.
+    private readonly ConcurrentDictionary<string, KeptOutfit> _outfitFolders = new(StringComparer.OrdinalIgnoreCase);
 
     private void DrawKeptOutfits()
     {
@@ -61,6 +65,7 @@ public sealed partial class ModelViewerWindow
             if (same != null)
             {
                 _mainWindow.RenameOutfitJobs(same.Name, name);
+                _dellow.SceneWindow.RenameOutfit(same.Name, name);
                 same.Name = name;
             }
             else if (sameName >= 0)
@@ -247,7 +252,48 @@ public sealed partial class ModelViewerWindow
         var skeletons = _dellow.CreateSkeletonLibrary();
         _lastPutOnOutfit = outfit.Name;
         // Not the composer of the page, which keeps the steps of the outfit that is shown there.
-        SpawnLab(() => new OutfitLabComposer(GameRaceData.FromGame, _changedItemService).ComposeAsync(character.FullName, null, choices, skeletons), wear ?? _mainWindow.WearUnsavedLook);
+        SpawnLab(() => new OutfitLabComposer(GameRaceData.FromGame, _changedItemService).ComposeAsync(character.FullName, null, choices, skeletons), path =>
+        {
+            _outfitFolders[path] = outfit;
+            (wear ?? _mainWindow.WearUnsavedLook)(path);
+        });
+    }
+
+    /// <param name="name"> In the way that scenes and jobs write it. </param>
+    internal KeptOutfit? FindKeptOutfit(string name)
+        => _dellow.Configuration.KeptOutfits.Find(outfit =>
+            string.Equals(JobLookNames.FromOutfit(outfit.Name), name, StringComparison.OrdinalIgnoreCase));
+
+    /// <returns> The outfit that a folder was made of, in the way that scenes write it. Null for others, or if it is not kept anymore. </returns>
+    internal string? GetOutfitOfFolder(string path)
+        => _outfitFolders.TryGetValue(path, out var outfit) && _dellow.Configuration.KeptOutfits.Contains(outfit)
+            ? JobLookNames.FromOutfit(outfit.Name)
+            : null;
+
+    /// <summary> The look that wears an outfit, for its photo. </summary>
+    internal string? GetWearer(KeptOutfit outfit)
+        => FindCharacter(outfit)?.FullName;
+
+    /// <summary> Makes a look of an outfit for a scene. Can be called from any thread, and throws if that does not work. </summary>
+    /// <param name="name"> In the way that scenes write it. </param>
+    /// <returns> The folder of the look, which is not in the album. </returns>
+    internal async Task<string> CreateOutfitLookAsync(string name)
+    {
+        var workingDirectory = _dellow.Configuration.WorkingDirectory;
+        var (outfit, character, choices, missing, skeletons) = await Svc.Framework.RunOnFrameworkThread(() =>
+        {
+            var found = FindKeptOutfit(name) ?? throw new InvalidOperationException("You do not keep this outfit anymore.");
+            var wearer = GetWearer(found) ?? throw new InvalidOperationException($"The look '{found.Character}' is not in your album anymore.");
+            return (found, wearer, found.GetChoices(workingDirectory, wearer, out var gone), gone, _dellow.CreateSkeletonLibrary());
+        }).ConfigureAwait(false);
+        if (missing.Count > 0)
+            WarnOfMissingLooks(missing);
+
+        var look = await new OutfitLabComposer(GameRaceData.FromGame, _changedItemService).ComposeAsync(character, null, choices, skeletons)
+            .ConfigureAwait(false);
+        var path = SaveUnlistedLook(look, workingDirectory, _ => { });
+        _outfitFolders[path] = outfit;
+        return path;
     }
 
     /// <summary> The look that wears it, or null if that is not in the album anymore. </summary>

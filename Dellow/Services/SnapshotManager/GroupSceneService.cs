@@ -75,15 +75,19 @@ public sealed class GroupSceneService(
         configuration.Save();
     }
 
+    /// <param name="createOutfit"> Makes a look of an outfit that is kept for later, and returns its folder. </param>
     /// <param name="onLoaded"> Called for every actor that got its look, from any thread. </param>
     public async Task LoadAsync(string sceneName, IReadOnlyList<GroupSceneTarget> targets,
-        IReadOnlyList<string> unusedSnapshots, Action<float> progress, Action<GroupSceneActor, IReadOnlyList<LoadedPart>>? onLoaded = null)
+        IReadOnlyList<string> unusedSnapshots, Action<float> progress,
+        Func<string, Task<string>> createOutfit, Action<GroupSceneActor, IReadOnlyList<LoadedPart>>? onLoaded = null)
     {
         var workingDirectory = configuration.WorkingDirectory;
         var problems = new List<string>();
         if (unusedSnapshots.Count > 0)
             problems.Add($"Not enough actors for: {string.Join(", ", unusedSnapshots)}.");
 
+        // Several can wear the same outfit.
+        var outfits = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var loaded = 0;
         // A new actor can take the place of one that was deleted meanwhile.
         var spawnedPlaces = new HashSet<int>();
@@ -105,7 +109,7 @@ public sealed class GroupSceneService(
                     target = target with { Actor = await SpawnActorAsync().ConfigureAwait(false) };
                 if (target.Actor == null)
                 {
-                    problems.Add($"{target.Entry.SnapshotName}: Brio could not spawn an actor.");
+                    problems.Add($"{JobLookNames.DescribeLook(target.Entry.SnapshotName)}: Brio could not spawn an actor.");
                     continue;
                 }
 
@@ -114,7 +118,7 @@ public sealed class GroupSceneService(
                 var parts = new List<LoadedPart>();
                 var problem = !isSpawned && spawnedPlaces.Contains(target.Actor.ObjectIndex)
                     ? ActorGone
-                    : await LoadTargetAsync(workingDirectory, target.Entry, target.Actor, parts).ConfigureAwait(false);
+                    : await LoadTargetAsync(workingDirectory, await CreateOutfitsAsync(target.Entry).ConfigureAwait(false), target.Actor, parts).ConfigureAwait(false);
                 if (problem == null)
                 {
                     loaded++;
@@ -127,7 +131,7 @@ public sealed class GroupSceneService(
             }
             catch (Exception ex)
             {
-                problems.Add($"{target.Entry.SnapshotName}: {ex.Message}");
+                problems.Add($"{JobLookNames.DescribeLook(target.Entry.SnapshotName)}: {ex.Message}");
                 PluginLog.Error($"Failed to load '{target.Entry.SnapshotName}' for scene '{sceneName}': {ex}");
             }
         }
@@ -157,6 +161,26 @@ public sealed class GroupSceneService(
         else
             Notify.Warning(
                 $"Loaded scene '{sceneName}' onto {loaded} of {total} character(s).\n{string.Join('\n', problems)}");
+        return;
+
+        // The folders are used like the names of looks, because a whole path stays as it is when it is combined.
+        async Task<GroupSceneEntry> CreateOutfitsAsync(GroupSceneEntry entry)
+            => entry with
+            {
+                SnapshotName = await CreateOutfitAsync(entry.SnapshotName).ConfigureAwait(false),
+                OutfitName = entry.Part == SnapshotLookPart.All && entry.OutfitName is { } outfit
+                    ? await CreateOutfitAsync(outfit).ConfigureAwait(false)
+                    : null
+            };
+
+        async Task<string> CreateOutfitAsync(string name)
+        {
+            if (!JobLookNames.IsOutfit(name))
+                return name;
+            if (!outfits.TryGetValue(name, out var path))
+                outfits[name] = path = await createOutfit(name).ConfigureAwait(false);
+            return path;
+        }
     }
 
     /// <summary> Spawns an actor and loads the newest state of a snapshot onto it. Can be called from any thread. </summary>

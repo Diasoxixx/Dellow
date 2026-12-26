@@ -2,7 +2,10 @@ using Dellow.Services.SnapshotManager;
 
 namespace Dellow.Services;
 
-/// <summary> The looks for a job, in one text for the settings. With several of them, a random one is put on. </summary>
+/// <summary>
+/// The looks for a job, in one text for the settings. With several of them, a random one is put on. Scenes write their outfits
+/// in the same way.
+/// </summary>
 public static class JobLookNames
 {
     // Not allowed in the names of folders, and so not in the names of looks.
@@ -22,6 +25,13 @@ public static class JobLookNames
     /// <summary> Stands for an outfit that is kept on the Mix page. </summary>
     public static string FromOutfit(string outfit)
         => $"{OutfitMark}{outfit.Replace(Separator, '/')}";
+
+    public static bool IsOutfit(string name)
+        => name.StartsWith(OutfitMark);
+
+    /// <summary> Looks can start with the mark of a tag, so this only changes outfits. </summary>
+    public static string DescribeLook(string name)
+        => IsOutfit(name) ? Describe(name) : name;
 
     /// <summary> How it is shown to the person. </summary>
     /// <param name="isMissing"> Whether there is no such look or outfit anymore. </param>

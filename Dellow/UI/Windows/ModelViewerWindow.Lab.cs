@@ -1,3 +1,4 @@
+using System.Threading;
 using Dalamud.Interface.Textures.TextureWraps;
 using Dellow.Services.Bodies;
 using Dellow.Services.ModelViewer;
@@ -55,6 +56,7 @@ public sealed partial class ModelViewerWindow
     private bool _isPreparingSpawn;
     private string? _labSpawnFolder;
     private int _labSpawnCount;
+    private readonly Lock _labSpawnLock = new();
 
     /// <param name="paused"> Set if the outfit was left for another page, to go on where it was. </param>
     private void OpenLab(Snapshot character, List<OutfitLabChoice>? choices = null, PausedLab? paused = null)
@@ -476,10 +478,7 @@ public sealed partial class ModelViewerWindow
             try
             {
                 var look = await create().ConfigureAwait(false);
-                _labSpawnFolder ??= SnapshotStagingUtil.Create(workingDirectory);
-                // The time is not enough, as two of them can be made in the same second.
-                var name = $"Outfit lab {DateTime.Now:HH-mm-ss} {++_labSpawnCount}";
-                var path = OutfitLabComposer.Save(look, _labSpawnFolder, name, task.Report).SnapshotPath;
+                var path = SaveUnlistedLook(look, workingDirectory, task.Report);
                 _dellow.QueueAction(() =>
                 {
                     if (wear != null)
@@ -498,6 +497,22 @@ public sealed partial class ModelViewerWindow
                 _dellow.QueueAction(() => _isSavingLab = _isPreparingSpawn = false);
             }
         });
+    }
+
+    /// <summary> Can be called from any thread. </summary>
+    /// <returns> The folder of the look. </returns>
+    private string SaveUnlistedLook(OutfitLabLook look, string workingDirectory, Action<float> report)
+    {
+        string folder, name;
+        // A scene can make one at the same time.
+        lock (_labSpawnLock)
+        {
+            folder = _labSpawnFolder ??= SnapshotStagingUtil.Create(workingDirectory);
+            // The time is not enough, as two of them can be made in the same second.
+            name = $"Outfit lab {DateTime.Now:HH-mm-ss} {++_labSpawnCount}";
+        }
+
+        return OutfitLabComposer.Save(look, folder, name, report).SnapshotPath;
     }
 
     private void DeleteLabSpawnFolder()

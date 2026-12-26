@@ -1,3 +1,4 @@
+using Dellow.Services;
 using Dellow.Services.SnapshotManager;
 
 namespace Dellow.UI.Windows;
@@ -58,10 +59,11 @@ public partial class MainWindow
     {
         var worn = GetWornLooks(actor, index);
         // Something from the Mix page that was put on without saving it is gone after the game was closed.
-        return WornParts.Combine(worn.Looks.Index().Where(item => _dellow.SceneWindow.IsInWorkingDirectory(item.Item.Path))
-            .Select(item => new WornPart(Path.GetFileName(item.Item.Path),
-                // A version that is saved later would be another look.
-                item.Item.Entry?.Timestamp ?? (item.Index == worn.Looks.Count - 1 ? worn.Active.Item2 : null), item.Item.Components, item.Item.Part)));
+        return WornParts.Combine(worn.Looks.Index()
+            .Select(item => (item.Item, item.Index, Name: _dellow.SceneWindow.GetSceneName(item.Item.Path))).Where(item => item.Name != null)
+            .Select(item => new WornPart(item.Name!,
+                // A version that is saved later would be another look. An outfit has no versions.
+                JobLookNames.IsOutfit(item.Name!) ? null : item.Item.Entry?.Timestamp ?? (item.Index == worn.Looks.Count - 1 ? worn.Active.Item2 : null), item.Item.Components, item.Item.Part)));
     }
 
     /// <summary> Scenes put looks on by themselves. Only for the main thread. </summary>

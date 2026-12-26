@@ -14,7 +14,7 @@ public sealed record GroupSceneEntry
     /// <summary> The preferred character. If it is empty or not there, anyone without a look gets this one. </summary>
     public string CharacterName { get; set; } = string.Empty;
 
-    /// <summary> The folder name of the snapshot in the working directory. </summary>
+    /// <summary> The folder name of the snapshot in the working directory, or an outfit in the way that jobs have it. </summary>
     public string SnapshotName { get; set; } = string.Empty;
 
     /// <summary> The timestamp of the chosen Glamourer entry, or null for the newest one. </summary>
