@@ -35,9 +35,13 @@ public partial class MainWindow
         if (_openMixPopup)
         {
             _openMixPopup = false;
-            _mixOutfitCombo.SetSelection(null);
-            _mixCharacterCombo.SetSelection(
-                Array.Find(_snapshotList, item => item.Value.FullName == _selectedSnapshot?.FullName));
+            // Two looks that are chosen in the album are the ones to mix.
+            var chosen = GetChosenLooks();
+            var characterPath = chosen.Length == 2 ? chosen[0].FullName : _selectedSnapshot?.FullName;
+            _mixOutfitCombo.SetSelection(chosen.Length == 2
+                ? Array.Find(_snapshotList, item => item.Value.FullName == chosen[1].FullName)
+                : null);
+            _mixCharacterCombo.SetSelection(Array.Find(_snapshotList, item => item.Value.FullName == characterPath));
             _mixParts = RaceConversionParts.Outfit;
             _mixName = string.Empty;
             ImGui.OpenPopup(MixPopupId);

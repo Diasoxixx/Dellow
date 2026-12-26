@@ -10,6 +10,10 @@ public sealed class JobWatch
     private string? _pending;
     private long _pendingSince;
 
+    /// <summary> Handles the current job again, as if it had just been changed. </summary>
+    public void Forget()
+        => _handled = null;
+
     /// <summary> Has to be called often. Returns the job once after every change, also after logging in. </summary>
     /// <param name="job"> A character and its job, or null if there is none. </param>
     /// <param name="isReady"> Whether a look can be put on right now. The change is kept until then. </param>

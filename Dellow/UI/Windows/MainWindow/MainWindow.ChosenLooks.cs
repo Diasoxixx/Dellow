@@ -8,6 +8,7 @@ public partial class MainWindow
 {
     private const string DeleteChosenPopupId = "DeleteChosenLooks";
     private const int ChosenPhotosPerRow = 3;
+    private const float ChosenPhotoHeight = 1.3f;
 
     // Empty as long as there is only the selected look.
     private readonly HashSet<string> _chosenLookPaths = new(StringComparer.OrdinalIgnoreCase);
@@ -89,6 +90,17 @@ public partial class MainWindow
         var scale = ImGuiHelpers.GlobalScale;
         var spacing = ImGui.GetStyle().ItemSpacing;
         DellowTheme.DrawTitle($"{looks.Length} looks");
+        if (looks.Length == 2)
+        {
+            const string mixText = "Mix them...";
+            ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight() - spacing.X
+                           - AlbumUi.GetButtonWidth(mixText, FontAwesomeIcon.Random));
+            if (AlbumUi.Button(mixText, FontAwesomeIcon.Random,
+                    _mixInProgress ? "Creating the new look..." : "Makes a new look from the outfit of one and the character of the other.",
+                    disabled: _mixInProgress))
+                _openMixPopup = true;
+        }
+
         ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight());
         if (AlbumUi.IconButton(FontAwesomeIcon.Times, "Choose only one look again"))
         {
@@ -101,7 +113,11 @@ public partial class MainWindow
         using (var child = ImRaii.Child("ChosenLooks", new Vector2(area.X, area.Y - (height + spacing.Y) * 3f - spacing.Y), false))
         {
             if (child)
+            {
                 DrawChosenPhotos(looks);
+                if (looks.Length == 2)
+                    DrawLookComparison(looks[0], looks[1]);
+            }
         }
 
         ImGui.Spacing();
@@ -143,12 +159,15 @@ public partial class MainWindow
     private void DrawChosenPhotos(Snapshot[] looks)
     {
         var spacing = ImGui.GetStyle().ItemSpacing.X;
-        var width = MathF.Floor((ImGui.GetContentRegionAvail().X - spacing * (ChosenPhotosPerRow - 1)) / ChosenPhotosPerRow);
+        var perRow = Math.Min(looks.Length, ChosenPhotosPerRow);
+        var width = MathF.Floor((ImGui.GetContentRegionAvail().X - spacing * (perRow - 1)) / perRow);
+        // The comparison below should be seen without scrolling.
+        var height = looks.Length == 2 ? MathF.Min(width * ChosenPhotoHeight, ImGui.GetContentRegionAvail().Y * 0.55f) : width * ChosenPhotoHeight;
         foreach (var (index, look) in looks.Index())
         {
-            if (index % ChosenPhotosPerRow > 0)
+            if (index % perRow > 0)
                 ImGui.SameLine();
-            if (AlbumUi.Photo($"##Chosen{index}", look.Name, _previewCache.Get(look.FullName), new Vector2(width, width * 1.3f), false,
+            if (AlbumUi.Photo($"##Chosen{index}", look.Name, _previewCache.Get(look.FullName), new Vector2(width, height), false,
                     IsFavorite(look.Name)))
                 ToggleChosenLook(look.FullName);
             Im.Tooltip.OnHover("Click to take it out.");

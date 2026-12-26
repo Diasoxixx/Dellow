@@ -73,16 +73,22 @@ public static partial class LookVersionComparer
 
     private static void AddCustomizations(List<string> result, LookVersion before, LookVersion after)
     {
+        if (GetChangedTraits(before, after) is { Count: > 0 } names)
+            result.Add($"Character: {string.Join(", ", names)}.");
+    }
+
+    /// <summary> What is different about the character itself, such as "hairstyle". </summary>
+    internal static IReadOnlyList<string> GetChangedTraits(LookVersion before, LookVersion after)
+    {
         if (before.Design?["Customize"] is not JObject old || after.Design?["Customize"] is not JObject current)
-            return;
+            return [];
 
         var names = old.Properties().Concat(current.Properties()).Select(property => property.Name).Distinct()
             .Where(name => name != "Wetness" && (old[name] ?? current[name]) is JObject && !JToken.DeepEquals(GetValue(old, name), GetValue(current, name)))
             .Select(GetReadableName).ToList();
         if (HasChanged(before, after, "Parameters"))
             names.Add("advanced colors");
-        if (names.Count > 0)
-            result.Add($"Character: {string.Join(", ", names.Distinct())}.");
+        return names.Distinct().ToArray();
 
         static JToken? GetValue(JObject customize, string name)
             => (customize[name] as JObject)?["Value"];
@@ -99,7 +105,7 @@ public static partial class LookVersionComparer
 
     private static void AddMods(List<string> result, LookVersion before, LookVersion after)
     {
-        var (old, current) = (GetAll(before), GetAll(after));
+        var (old, current) = (GetAllFiles(before), GetAllFiles(after));
         var changed = old.Keys.Union(current.Keys, StringComparer.OrdinalIgnoreCase)
             .Where(path => !string.Equals(old.GetValueOrDefault(path), current.GetValueOrDefault(path), StringComparison.OrdinalIgnoreCase))
             .ToArray();
@@ -111,13 +117,14 @@ public static partial class LookVersionComparer
 
         string GetKindOfChange(IReadOnlyList<string> paths)
             => paths.All(path => !old.ContainsKey(path)) ? "new" : paths.All(path => !current.ContainsKey(path)) ? "gone" : "changed";
-
-        static Dictionary<string, string> GetAll(LookVersion version)
-            => version.Swaps.Concat(version.Files).DistinctBy(item => item.Key, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(item => item.Key, item => item.Value, StringComparer.OrdinalIgnoreCase);
     }
 
-    private static bool HasChanged(LookVersion before, LookVersion after, string part)
+    /// <summary> What every changed path in the game leads to. </summary>
+    internal static Dictionary<string, string> GetAllFiles(LookVersion version)
+        => version.Swaps.Concat(version.Files).DistinctBy(item => item.Key, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(item => item.Key, item => item.Value, StringComparer.OrdinalIgnoreCase);
+
+    internal static bool HasChanged(LookVersion before, LookVersion after, string part)
         => before.Design != null && after.Design != null && !JToken.DeepEquals(before.Design[part] ?? new JObject(), after.Design[part] ?? new JObject());
 
     private static Regex GearRegex(string slot)

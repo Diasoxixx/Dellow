@@ -70,6 +70,10 @@ public partial class MainWindow
 
     private void RenameJobLooks(string oldName, string newName)
     {
+        // Otherwise it would stay on with a job that has no look.
+        if (_wornJobLook != null && string.Equals(Path.GetFileName(_wornJobLook), oldName, StringComparison.OrdinalIgnoreCase))
+            _wornJobLook = Path.Combine(Path.GetDirectoryName(_wornJobLook)!, newName);
+
         var looks = _dellow.Configuration.JobLooks;
         var jobs = looks.Where(look => string.Equals(look.Value, oldName, StringComparison.OrdinalIgnoreCase)).Select(look => look.Key).ToArray();
         if (jobs.Length == 0)
@@ -144,7 +148,12 @@ public partial class MainWindow
             if (isThis)
                 configuration.JobLooks.Remove(key);
             else
+            {
                 configuration.JobLooks[key] = snapshot.Name;
+                if (job.Id == own.ClassJob.RowId)
+                    _jobWatch.Forget();
+            }
+
             configuration.Save();
         }
 

@@ -334,7 +334,21 @@ internal sealed unsafe class LookCardRenderer : IDisposable
         return result;
     }
 
+    /// <summary> Empty without a photo, also if its file is damaged. </summary>
     private ComPtr<IWICBitmapSource> OpenPhoto()
+    {
+        try
+        {
+            return ReadPhoto();
+        }
+        catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException)
+        {
+            PluginLog.Warning($"The photo '{_card.PhotoFile}' cannot be read, so the card is made without it: {ex.Message}");
+            return default;
+        }
+    }
+
+    private ComPtr<IWICBitmapSource> ReadPhoto()
     {
         var result = new ComPtr<IWICBitmapSource>();
         if (_card.PhotoFile is not { } file || !File.Exists(file))

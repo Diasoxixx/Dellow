@@ -29,6 +29,10 @@ internal static class LookCardReader
         (EquipSlot.OffHand, "Off hand", "Weapon")
     ];
 
+    /// <summary> Where a slot is on the character, from top to bottom. </summary>
+    public static int GetOrder(string slotName)
+        => Array.FindIndex(Slots, slot => slot.Name == slotName);
+
     /// <summary> What can be seen of the gear, from top to bottom. </summary>
     /// <param name="design"> The look as Glamourer has it. </param>
     /// <param name="findDye"> Gets a dye by its number, or null for one that does not exist. </param>
