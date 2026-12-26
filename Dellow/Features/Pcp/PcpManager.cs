@@ -31,4 +31,7 @@ public class PcpManager : IPcpManager
         return _exportService.ExportPcp(snapshotPath, outputPath, selectedGlamourer, selectedCustomize,
             playerNameOverride, homeWorldIdOverride, progress);
     }
+
+    public Task<string?> WritePcpAsync(string snapshotPath, string outputPath, Action<float>? progress = null)
+        => _exportService.WritePcpAsync(snapshotPath, outputPath, null, null, null, null, progress);
 }

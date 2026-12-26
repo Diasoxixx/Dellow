@@ -110,8 +110,10 @@ public partial class MainWindow
         if (AlbumUi.Button("Change race...", FontAwesomeIcon.PeopleArrows, "Makes a new look of each for another race.", half))
             _page = AlbumPage.Race;
         ImGui.SameLine();
-        if (AlbumUi.Button("Back up...", FontAwesomeIcon.Save, "Puts them into one zip file, for example to move them to another computer.", half))
-            _dellow.ConfigWindow.AskWhereToBackUp(names.ToHashSet(StringComparer.OrdinalIgnoreCase));
+        if (AlbumUi.Button("Save as files...", FontAwesomeIcon.FileExport, _isExportingLooks ? "Looks are being exported..."
+                : "One backup of all of them, or a file for each to share.", half, disabled: _isExportingLooks))
+            ImGui.OpenPopup(ExportChosenPopupId);
+        DrawExportChosenPopup(looks);
     }
 
     private void DrawChosenPhotos(Snapshot[] looks)

@@ -90,16 +90,32 @@ public class McdfManager : IMcdfManager
     public async Task ExportMcdf(string snapshotPath, string outputPath, GlamourerHistoryEntry? selectedGlamourer,
         CustomizeHistoryEntry? selectedCustomize, Action<float>? progress = null)
     {
+        var mcdfOutputPath = Path.ChangeExtension(outputPath, ".mcdf");
+        try
+        {
+            var missingFiles = await WriteMcdfAsync(snapshotPath, mcdfOutputPath, selectedGlamourer, selectedCustomize, progress);
+            if (missingFiles == null)
+                Notify.Success($"Successfully exported MCDF: {mcdfOutputPath}");
+            else
+                Notify.Warning($"Exported MCDF: {mcdfOutputPath}\n{missingFiles}");
+        }
+        catch (Exception ex)
+        {
+            Notify.Error($"Failed during MCDF export: {ex.Message}");
+            PluginLog.Error($"Failed during MCDF export for '{snapshotPath}': {ex}");
+        }
+    }
+
+    public async Task<string?> WriteMcdfAsync(string snapshotPath, string outputPath, GlamourerHistoryEntry? selectedGlamourer,
+        CustomizeHistoryEntry? selectedCustomize, Action<float>? progress = null)
+    {
         string? temporaryOutput = null;
         try
         {
             var paths = SnapshotPaths.From(snapshotPath);
             var snapshotInfo = await JsonUtil.DeserializeStateAsync<SnapshotInfo>(paths.SnapshotFile);
             if (snapshotInfo == null)
-            {
-                Notify.Error("Failed to load look info for MCDF export.");
-                return;
-            }
+                throw new InvalidDataException("The look cannot be read.");
 
             var glamourerHistory = await JsonUtil.DeserializeStateAsync<GlamourerHistory>(paths.GlamourerHistoryFile) ??
                                    new GlamourerHistory();
@@ -129,8 +145,7 @@ public class McdfManager : IMcdfManager
                 FileSwaps = BuildMcdfFileSwaps(resolvedFileSwaps)
             });
 
-            var mcdfOutputPath = Path.ChangeExtension(outputPath, ".mcdf");
-            temporaryOutput = AtomicFileUtil.CreateTemporaryOutputPath(mcdfOutputPath);
+            temporaryOutput = AtomicFileUtil.CreateTemporaryOutputPath(outputPath);
             using (var fileStream = new FileStream(temporaryOutput, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             using (var lz4Stream = new LZ4Stream(fileStream, LZ4StreamMode.Compress, LZ4StreamFlags.HighCompression))
             using (var writer = new BinaryWriter(lz4Stream, Encoding.UTF8, true))
@@ -141,17 +156,9 @@ public class McdfManager : IMcdfManager
                     CopyFileExactly(file.Path, file.Data.Length, lz4Stream);
             }
 
-            AtomicFileUtil.Complete(temporaryOutput, mcdfOutputPath);
+            AtomicFileUtil.Complete(temporaryOutput, outputPath);
             temporaryOutput = null;
-            if (missingFiles == null)
-                Notify.Success($"Successfully exported MCDF: {mcdfOutputPath}");
-            else
-                Notify.Warning($"Exported MCDF: {mcdfOutputPath}\n{missingFiles}");
-        }
-        catch (Exception ex)
-        {
-            Notify.Error($"Failed during MCDF export: {ex.Message}");
-            PluginLog.Error($"Failed during MCDF export for '{snapshotPath}': {ex}");
+            return missingFiles;
         }
         finally
         {
