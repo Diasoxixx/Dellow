@@ -275,7 +275,7 @@ public partial class MainWindow
 
         if (entry is GlamourerHistoryEntry)
         {
-            if (UiHelpers.IconButton(FontAwesomeIcon.CaretDown, "Load only a part of this entry, make it a look of its own, or take its photo", default))
+            if (UiHelpers.IconButton(FontAwesomeIcon.CaretDown, "Load only a part of this entry, see it in 3D, make a card or a look of it, or take its photo", default))
                 ImGui.OpenPopup(LoadPartPopupId);
             DrawLoadPartPopup(entry, loadDisabled);
             ImGui.SameLine();
@@ -388,6 +388,12 @@ public partial class MainWindow
             return;
 
         ImGui.Separator();
+        if (ImGui.Selectable("See it in 3D"))
+            _dellow.ModelViewerWindow.ShowVersion(look.FullName, version);
+        if (ImGui.Selectable("See its mods"))
+            ShowPageOfVersion(version, LookPage.Mods);
+        if (ImGui.Selectable("Make a card of it"))
+            ShowPageOfVersion(version, LookPage.Card);
         using (ImRaii.Disabled(_isCopyingLook))
         {
             if (ImGui.Selectable("Make it a look of its own"))
@@ -396,6 +402,13 @@ public partial class MainWindow
 
         Im.Tooltip.OnHover("Adds this version to your album as a new look, with only the files it needs.");
         DrawVersionPhotoMenu(look, version);
+    }
+
+    /// <param name="page"> One where a version can be chosen. </param>
+    private void ShowPageOfVersion(GlamourerHistoryEntry version, LookPage page)
+    {
+        _pmpHistoryCombo.SetSelection(version);
+        _lookPage = page;
     }
 
     // Glamourer entries have an additional button to load only a part of them, or to make a look of them.

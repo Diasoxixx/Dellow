@@ -128,6 +128,12 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
             _mainWindow.ShowViewerPage();
     }
 
+    internal void ShowVersion(string snapshotPath, GlamourerHistoryEntry version)
+    {
+        Show(snapshotPath);
+        _wantedLook = version;
+    }
+
     private static string? GetUnsavedProblem(Snapshot snapshot)
         => UnsavedLookFiles.Contains(snapshot.FullName) ? "This look is not in your album. Save it under \"People nearby\" first, or add it on the Friends page." : null;
 

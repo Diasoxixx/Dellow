@@ -97,8 +97,11 @@ public sealed partial class ModelViewerWindow
         round.LastFrame = ImGui.GetFrameCount();
         if (round.Index < round.Targets.Count)
         {
-            Show(round.Targets[round.Index].Path);
-            _wantedLook = round.Targets[round.Index].Version;
+            var target = round.Targets[round.Index];
+            if (target.Version != null)
+                ShowVersion(target.Path, target.Version);
+            else
+                Show(target.Path);
             return;
         }
 
