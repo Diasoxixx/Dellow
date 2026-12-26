@@ -265,6 +265,14 @@ public partial class MainWindow
                 if (!IsCurrentHistoryLoad(snapshotPath, loadVersion))
                     return;
 
+                // It was deleted or got another name in the meantime, so nothing is damaged.
+                if (!Directory.Exists(snapshotPath))
+                {
+                    _selectedSnapshotError = "This look is not in your album anymore.";
+                    PluginLog.Debug($"'{snapshotPath}' was gone before it was read: {e.Message}");
+                    return;
+                }
+
                 var snapshotName = _selectedSnapshot?.Name ?? Path.GetFileName(snapshotPath);
                 _selectedSnapshotError = $"This look could not be read. Its files may be damaged.\n{e.Message}";
                 Notify.Error($"Could not read the look '{snapshotName}'.\n{e.Message}");

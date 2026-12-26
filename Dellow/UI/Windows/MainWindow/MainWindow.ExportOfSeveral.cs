@@ -41,8 +41,21 @@ public partial class MainWindow
 
     private void MakeSheet(Snapshot[] looks)
     {
-        _isMakingSheet = true;
         var title = _albumTag != null && looks.All(HasAlbumTag) ? $"#{_albumTag}" : string.Empty;
+        MakeSheet(title, "My looks", Array.ConvertAll(looks, look => (look.FullName, look.Name)), async (path, name) =>
+        {
+            var info = await JsonUtil.DeserializeAsync<SnapshotInfo>(SnapshotPaths.From(path).SnapshotFile).ConfigureAwait(false);
+            return NamesPlayer(name, info?.SourceActor) ? string.Empty : name;
+        });
+    }
+
+    /// <param name="fileName"> What the picture is called in the folder for photos. </param>
+    /// <param name="looks"> The folders of the looks with their names. </param>
+    /// <param name="getShownName"> Finds out what to write below the photo of a look, or nothing. </param>
+    private void MakeSheet(string title, string fileName, IReadOnlyList<(string Folder, string Name)> looks,
+        Func<string, string, Task<string>> getShownName)
+    {
+        _isMakingSheet = true;
         var style = _dellow.Configuration.LookCardStyle;
         var folder = PhotoFiles.GetFolder(_dellow.Configuration.Photo);
         _dellow.ExecuteTrackedTask("Making the picture", async _ =>
@@ -50,25 +63,23 @@ public partial class MainWindow
             try
             {
                 var photos = new List<LookSheetPhoto>();
-                foreach (var look in looks)
+                foreach (var (lookFolder, name) in looks)
                 {
-                    var paths = SnapshotPaths.From(look.FullName);
-                    var info = await JsonUtil.DeserializeAsync<SnapshotInfo>(paths.SnapshotFile).ConfigureAwait(false);
-                    photos.Add(new LookSheetPhoto(NamesPlayer(look.Name, info?.SourceActor) ? string.Empty : look.Name,
-                        File.Exists(paths.PreviewFile) ? paths.PreviewFile : null));
+                    var preview = SnapshotPaths.From(lookFolder).PreviewFile;
+                    photos.Add(new LookSheetPhoto(await getShownName(lookFolder, name).ConfigureAwait(false), File.Exists(preview) ? preview : null));
                 }
 
                 var drawn = LookCardRenderer.Draw(new LookSheet(title, photos, style));
                 using var picture = await Svc.Texture.CreateFromRawAsync(RawImageSpecification.Bgra32(drawn.Width, drawn.Height), drawn.Pixels,
                     "Dellow.LookSheet").ConfigureAwait(false);
-                var file = await PhotoFiles.SaveAsync(folder, "My looks", Task.FromResult(picture.CreateWrapSharingLowLevelResource()))
+                var file = await PhotoFiles.SaveAsync(folder, fileName, Task.FromResult(picture.CreateWrapSharingLowLevelResource()))
                     .ConfigureAwait(false);
-                await Svc.TextureReadback.CopyToClipboardAsync(picture, "My looks", true).ConfigureAwait(false);
+                await Svc.TextureReadback.CopyToClipboardAsync(picture, fileName, true).ConfigureAwait(false);
                 Notify.Success($"The picture was copied, and saved.\n{file}");
             }
             catch (Exception ex)
             {
-                PluginLog.Error($"Could not make a picture of {looks.Length} looks: {ex}");
+                PluginLog.Error($"Could not make a picture of {looks.Count} looks: {ex}");
                 Notify.Error($"Could not make the picture.\n{ex.Message}");
             }
             finally

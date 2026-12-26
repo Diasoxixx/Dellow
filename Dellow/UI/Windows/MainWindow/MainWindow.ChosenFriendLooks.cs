@@ -1,3 +1,4 @@
+using Dellow.Services.LookCards;
 using Dellow.Services.SyncedLooks;
 
 namespace Dellow.UI.Windows;
@@ -60,10 +61,10 @@ public partial class MainWindow
                 new Vector2(area.X, bigHeight), AlbumButton.Primary, problem != null))
             AddFriendLooks(usable);
 
-        var half = new Vector2((area.X - spacing.X) / 2f, height);
+        var third = new Vector2((area.X - spacing.X * 2f) / 3f, height);
         var allHaveHearts = looks.All(IsFavorite);
         if (AlbumUi.Button(allHaveHearts ? "Remove hearts" : "Give hearts", FontAwesomeIcon.Heart,
-                allHaveHearts ? "Removes the hearts of all of them." : "Gives all of them a heart.", half))
+                allHaveHearts ? "Removes the hearts of all of them." : "Gives all of them a heart.", third))
         {
             foreach (var look in looks)
                 if (allHaveHearts)
@@ -74,8 +75,17 @@ public partial class MainWindow
         }
 
         ImGui.SameLine();
+        var hasTooMany = looks.Length > LookSheet.MaximumPhotos;
+        if (AlbumUi.Button("Picture", FontAwesomeIcon.Image, hasTooMany ? $"Choose up to {LookSheet.MaximumPhotos} looks for this."
+                    : "Puts their photos next to each other, copies the picture, and saves it with your other photos.\n"
+                      + "The names of your friends are left out. Only names that you gave the looks are there.",
+                third, disabled: hasTooMany || _isMakingSheet))
+            MakeSheet(string.Empty, "Looks of friends", Array.ConvertAll(looks, look => (look.Folder,
+                GetOwnName(look) is { } name && !NamesPlayer(name, look.FullName) ? name : string.Empty)), (_, name) => Task.FromResult(name));
+
+        ImGui.SameLine();
         if (AlbumUi.Button("Forget all", FontAwesomeIcon.Trash,
-                "Hold Ctrl to remove these looks from the list. The files in the sync folder and your album stay as they are.", half,
+                "Hold Ctrl to remove these looks from the list. The files in the sync folder and your album stay as they are.", third,
                 disabled: _isUsingFriendLook || !ImGui.GetIO().KeyCtrl))
         {
             foreach (var look in looks)

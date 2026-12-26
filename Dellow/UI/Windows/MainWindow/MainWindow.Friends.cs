@@ -169,6 +169,7 @@ public partial class MainWindow
     private void DrawFriendLookDetails(SyncedLookEntry look)
     {
         DrawFriendLookTitle(look);
+        DrawOtherLooksOfFriend(look);
         ImGui.TextDisabled($"Last worn {look.LastSeenUtc.ToLocalTime():g}, first seen {look.FirstSeenUtc.ToLocalTime():g}");
         var width = ImGui.GetContentRegionAvail().X;
         var size = new Vector2(width, Math.Min(width, 260f * ImGuiHelpers.GlobalScale));
@@ -210,6 +211,22 @@ public partial class MainWindow
         }
 
         AlbumUi.DrawMessage("These are the items of the game. Mods can make them look different.");
+    }
+
+    /// <summary> Shows only the looks of the same friend on the left page. </summary>
+    private void DrawOtherLooksOfFriend(SyncedLookEntry look)
+    {
+        var count = _dellow.SyncedLooks.Entries.Count(entry => string.Equals(entry.FullName, look.FullName, StringComparison.OrdinalIgnoreCase));
+        if (count < 2)
+            return;
+
+        var showsOnlyThem = string.Equals(_friendFilter.Trim(), look.FullName, StringComparison.OrdinalIgnoreCase);
+        if (!AlbumUi.Button(showsOnlyThem ? "Show all friends again" : $"Show all {count} looks of this friend", FontAwesomeIcon.User))
+            return;
+
+        _friendFilter = showsOnlyThem ? string.Empty : look.FullName;
+        _friendPhotoPage = 0;
+        _showsOnlyFriendFavorites = false;
     }
 
     private void DrawFriendLookTitle(SyncedLookEntry look)

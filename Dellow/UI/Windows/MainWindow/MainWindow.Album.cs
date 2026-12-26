@@ -54,9 +54,11 @@ public partial class MainWindow
         var looks = _snapshotList.Where(item => IsShownInAlbum(item, filter)).ToArray();
         if (looks.Length == 0)
         {
-            AlbumUi.DrawMessage(filter.Length > 0
-                ? AlbumSearch.IsReading ? ReadingMessage
-                : _albumTag != null
+            AlbumUi.DrawMessage(filter.Length > 0 && AlbumSearch.IsReading ? ReadingMessage
+                : _albumWear != WearFilter.Any
+                    ? $"No look fits to \"{GetWearText(_albumWear)}\" and your other choices. Press the tag above to change that."
+                : filter.Length > 0
+                ? _albumTag != null
                     ? $"No look with #{_albumTag} fits. Press the tag above to search all looks."
                 : _showsOnlyFavorites
                     ? "None of your favorites fits. Press the heart above to search all looks."
@@ -133,7 +135,7 @@ public partial class MainWindow
     }
 
     private bool IsShownInAlbum(IFileSystemData<Snapshot> item, string filter)
-        => (!_showsOnlyFavorites || IsFavorite(item.Value.Name)) && HasAlbumTag(item.Value)
+        => (!_showsOnlyFavorites || IsFavorite(item.Value.Name)) && HasAlbumTag(item.Value) && HasAlbumWear(item.Value)
            && (filter.Length == 0 || AlbumSearch.IsMatch(filter, item.Value.FullName, $"{item.Value.Name} {item.Value.Note}"));
 
     internal bool IsFavorite(string name)

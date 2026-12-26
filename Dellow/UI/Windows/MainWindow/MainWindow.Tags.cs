@@ -9,6 +9,16 @@ public partial class MainWindow
     private const string ChosenTagsPopupId = "ChosenTags";
     private const int MaximumTagRows = 12;
 
+    private const int LongAgoDays = 30;
+
+    private enum WearFilter
+    {
+        Any,
+        Never,
+        LongAgo
+    }
+
+    private WearFilter _albumWear;
     private string? _albumTag;
     private string _newTag = string.Empty;
     // Counting them reads all notes, which is too much for each frame of a large album.
@@ -29,6 +39,22 @@ public partial class MainWindow
     private bool HasAlbumTag(Snapshot look)
         => _albumTag == null || LookTags.Has(look.Note, _albumTag);
 
+    private bool HasAlbumWear(Snapshot look)
+        => _albumWear switch
+        {
+            WearFilter.Never => LookWearTimes.Get(look) == DateTime.MinValue,
+            WearFilter.LongAgo => LookWearTimes.Get(look) < DateTime.UtcNow.AddDays(-LongAgoDays),
+            _ => true
+        };
+
+    private static string GetWearText(WearFilter filter)
+        => filter switch
+        {
+            WearFilter.Never => "Never worn",
+            WearFilter.LongAgo => $"Not worn for {LongAgoDays} days",
+            _ => "Worn at any time"
+        };
+
     private void DrawTagFilter()
     {
         var tags = GetTags();
@@ -36,14 +62,24 @@ public partial class MainWindow
         if (_albumTag != null && !tags.Any(item => string.Equals(item.Tag, _albumTag, StringComparison.OrdinalIgnoreCase)))
             _albumTag = null;
 
-        if (AlbumUi.IconButton(FontAwesomeIcon.Tag, _albumTag == null ? "Show only looks with a tag" : $"Showing looks with #{_albumTag}\nClick to change that.",
-                _albumTag == null ? AlbumButton.Normal : AlbumButton.Primary))
+        var chosen = string.Join(", ", new[] { _albumTag == null ? null : $"#{_albumTag}", _albumWear == WearFilter.Any ? null : GetWearText(_albumWear) }.OfType<string>());
+        if (AlbumUi.IconButton(FontAwesomeIcon.Tag, chosen.Length == 0 ? "Show only looks with a tag, or those that you have not worn" : $"Showing only: {chosen}\nClick to change that.",
+                chosen.Length == 0 ? AlbumButton.Normal : AlbumButton.Primary))
             ImGui.OpenPopup(TagFilterPopupId);
         using var popup = ImRaii.Popup(TagFilterPopupId);
         if (!popup)
             return;
 
         var width = 260f * ImGuiHelpers.GlobalScale;
+        foreach (var filter in Enum.GetValues<WearFilter>())
+        {
+            if (ImGui.Selectable(GetWearText(filter), _albumWear == filter, ImGuiSelectableFlags.None, new Vector2(width, 0f)))
+                (_albumWear, _albumPhotoPage) = (filter, 0);
+            if (filter != WearFilter.Any)
+                Im.Tooltip.OnHover("Counts from when Dellow began to remember this, in version 0.53.45.0.");
+        }
+
+        ImGui.Separator();
         if (tags.Count == 0)
         {
             using var wrap = ImRaii.TextWrapPos(ImGui.GetCursorPosX() + width);
@@ -52,7 +88,7 @@ public partial class MainWindow
             return;
         }
 
-        if (ImGui.Selectable("All looks", _albumTag == null))
+        if (ImGui.Selectable("With any tag or none", _albumTag == null))
             SetAlbumTag(null);
         DrawTagRows(tags, new Vector2(width, ImGui.GetTextLineHeightWithSpacing()), item =>
         {
