@@ -5,6 +5,8 @@ namespace Dellow.UI.Windows;
 
 public partial class MainWindow
 {
+    private const int MaximumListedUses = 6;
+
     private void HandlePopups()
     {
         DrawMixPopup();
@@ -84,6 +86,14 @@ public partial class MainWindow
                     }
                 }
 
+                if (isGlamourerEntry && _selectedSnapshot != null && LookUses.FindScenesWithVersion(_dellow.Configuration, _selectedSnapshot.Name,
+                        _historyEntryToDelete!.Timestamp) is { Count: > 0 } scenes)
+                {
+                    ImGui.Spacing();
+                    using var usedColor = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudYellow);
+                    Im.TextWrapped($"These scenes use this version and cannot load it afterwards: {string.Join(", ", scenes)}");
+                }
+
                 ImGui.Spacing();
                 using (var warningColor = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudRed))
                 {
@@ -138,6 +148,8 @@ public partial class MainWindow
                 Im.Text(
                     $"Move the look '{_selectedSnapshot?.Name}' to the recycle bin?\nYou can restore it for {SnapshotRecycleBin.RetentionDays} days in Settings > Storage.\nIt keeps using disk space until then."
                 );
+                if (_selectedSnapshot != null)
+                    DrawUsesOfDeleted([_selectedSnapshot]);
                 ImGui.Separator();
                 if (Im.Button("Move to Recycle Bin", buttonSize with { X = 180f * ImGuiHelpers.GlobalScale }))
                 {
@@ -204,6 +216,26 @@ public partial class MainWindow
                 if (Im.Button("Cancel", buttonSize)) ImGui.CloseCurrentPopup();
             }
         }
+    }
+
+    /// <summary> Says what would miss the looks. Nothing is changed there, so that all of it works again once they are restored. </summary>
+    private void DrawUsesOfDeleted(IReadOnlyList<Snapshot> looks)
+    {
+        var configuration = _dellow.Configuration;
+        var uses = looks.Select(look => (look.Name, Uses: LookUses.Find(configuration, look.Name, DescribeLookPlace)))
+            .Where(look => look.Uses.Count > 0).ToArray();
+        if (uses.Length == 0)
+            return;
+
+        ImGui.Spacing();
+        using var wrap = ImRaii.TextWrapPos(ImGui.GetCursorPosX() + 420f * ImGuiHelpers.GlobalScale);
+        using (ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudYellow))
+            ImGui.TextUnformatted(looks.Count == 1 ? "This look is still used here:" : $"{uses.Length} of them are still used:");
+        foreach (var (name, lines) in uses.Take(MaximumListedUses))
+            ImGui.TextUnformatted(looks.Count == 1 ? string.Join('\n', lines) : $"{name} ({string.Join("; ", lines)})");
+        if (uses.Length > MaximumListedUses)
+            ImGui.TextDisabled($"and {uses.Length - MaximumListedUses} more");
+        ImGui.Spacing();
     }
 
     private void MoveToRecycleBin(IReadOnlyList<Snapshot> looks)

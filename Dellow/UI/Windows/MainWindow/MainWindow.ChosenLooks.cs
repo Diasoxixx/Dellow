@@ -170,6 +170,7 @@ public partial class MainWindow
 
         Im.Text($"Move these {looks.Length} looks to the recycle bin?\n"
                 + $"You can restore them for {SnapshotRecycleBin.RetentionDays} days in Settings > Storage.");
+        DrawUsesOfDeleted(looks);
         if (Im.Button("Move to Recycle Bin"))
         {
             MoveToRecycleBin(looks);

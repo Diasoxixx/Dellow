@@ -1,4 +1,3 @@
-using Dellow.Services;
 using Dellow.Services.SnapshotManager;
 
 namespace Dellow.UI.Windows;
@@ -70,12 +69,7 @@ public partial class MainWindow
 
     /// <summary> Whether something would miss this look. </summary>
     private bool IsUsedElsewhere(Snapshot look)
-    {
-        var configuration = _dellow.Configuration;
-        return configuration.JobLooks.Values.Any(names => JobLookNames.Contains(names, look.Name))
-               || configuration.GroupScenes.Exists(scene => scene.Entries.Exists(entry => entry.LookNames.Contains(look.Name, StringComparer.OrdinalIgnoreCase)))
-               || configuration.KeptOutfits.Exists(outfit => outfit.Uses(look.Name));
-    }
+        => LookUses.Find(_dellow.Configuration, look.Name, place => place).Count > 0;
 
     private void DrawDoublesFilter(float width)
     {
