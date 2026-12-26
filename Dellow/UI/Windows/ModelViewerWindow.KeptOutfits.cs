@@ -9,6 +9,7 @@ namespace Dellow.UI.Windows;
 public sealed partial class ModelViewerWindow
 {
     private const string KeptOutfitsPopupId = "KeptOutfits";
+    private const string OutfitJobsPopupId = "OutfitJobs";
     private const int MaximumOutfitRows = 10;
 
     private string _outfitName = string.Empty;
@@ -84,6 +85,12 @@ public sealed partial class ModelViewerWindow
                 if (AlbumUi.IconButton(FontAwesomeIcon.Times, "Do not keep it anymore. Your looks stay as they are."))
                     removed = outfit;
                 ImGui.SameLine();
+                if (AlbumUi.IconButton(FontAwesomeIcon.Briefcase, "Wear it with a job or at a place...", _mainWindow.HasJob(outfit.Name) ? AlbumButton.Primary : AlbumButton.Normal))
+                    ImGui.OpenPopup(OutfitJobsPopupId);
+                using (var jobs = ImRaii.Popup(OutfitJobsPopupId))
+                    if (jobs)
+                        _mainWindow.DrawOutfitJobs(outfit.Name);
+                ImGui.SameLine();
                 if (wearer != null)
                 {
                     var problem = _isSavingLab ? "Another outfit is being prepared..." : _mainWindow.IsLoadingSnapshot ? "Another look is being loaded..." : null;
@@ -103,6 +110,7 @@ public sealed partial class ModelViewerWindow
         if (removed != null)
         {
             outfits.Remove(removed);
+            _mainWindow.ForgetJobs(removed.Name);
             _dellow.Configuration.Save();
         }
 
@@ -183,7 +191,12 @@ public sealed partial class ModelViewerWindow
                 : $"Several outfits fit to '{name}':\n{string.Join('\n', found.Take(MaximumOutfitRows))}");
     }
 
-    private void PutOnKeptOutfit(KeptOutfit outfit)
+    /// <summary> Whether the look that wears it is still there. </summary>
+    internal bool CanPutOn(KeptOutfit outfit)
+        => FindCharacter(outfit) != null;
+
+    /// <param name="wear"> What to do with the look that was made of it, or null to put it on the chosen character. </param>
+    internal void PutOnKeptOutfit(KeptOutfit outfit, Action<string>? wear = null)
     {
         if (_isSavingLab)
         {
@@ -207,7 +220,7 @@ public sealed partial class ModelViewerWindow
         var skeletons = _dellow.CreateSkeletonLibrary();
         _lastPutOnOutfit = outfit.Name;
         // Not the composer of the page, which keeps the steps of the outfit that is shown there.
-        SpawnLab(() => new OutfitLabComposer(GameRaceData.FromGame, _changedItemService).ComposeAsync(character.FullName, null, choices, skeletons), true);
+        SpawnLab(() => new OutfitLabComposer(GameRaceData.FromGame, _changedItemService).ComposeAsync(character.FullName, null, choices, skeletons), wear ?? _mainWindow.WearUnsavedLook);
     }
 
     /// <summary> The look that wears it, or null if that is not in the album anymore. </summary>

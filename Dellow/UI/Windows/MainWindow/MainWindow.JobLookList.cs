@@ -66,9 +66,9 @@ public partial class MainWindow
             ImGui.AlignTextToFramePadding();
             Im.Text(AlbumUi.Shorten(DescribeLookPlace(key.Id), width * 0.35f));
             ImGui.SameLine(width * 0.45f);
-            var looks = JobLookNames.Read(names).Select(name => name.StartsWith('#') ? $"any with {name}"
-                : Array.Exists(_snapshotList, item => string.Equals(item.Value.Name, name, StringComparison.OrdinalIgnoreCase)) ? name
-                : $"{name} (missing)").ToArray();
+            var looks = JobLookNames.Read(names).Select(name => JobLookNames.Describe(name, !name.StartsWith('#')
+                && !configuration.KeptOutfits.Exists(outfit => string.Equals(JobLookNames.FromOutfit(outfit.Name), name, StringComparison.OrdinalIgnoreCase))
+                && !Array.Exists(_snapshotList, item => string.Equals(item.Value.Name, name, StringComparison.OrdinalIgnoreCase)))).ToArray();
             Im.Text(AlbumUi.Shorten(string.Join(", ", looks), ImGui.GetContentRegionAvail().X));
             Im.Tooltip.OnHover(string.Join('\n', looks.Length > 1 ? looks.Prepend("A random one of these:") : looks));
         }

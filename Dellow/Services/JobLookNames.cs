@@ -7,6 +7,7 @@ public static class JobLookNames
 {
     // Not allowed in the names of folders, and so not in the names of looks.
     private const char Separator = '|';
+    private const char OutfitMark = ':';
 
     public static string[] Read(string? text)
         => (text ?? string.Empty).Split(Separator, StringSplitOptions.RemoveEmptyEntries);
@@ -17,6 +18,16 @@ public static class JobLookNames
     /// <summary> Stands for all looks with this tag, also for those that get it later. </summary>
     public static string FromTag(string tag)
         => $"#{tag}";
+
+    /// <summary> Stands for an outfit that is kept on the Mix page. </summary>
+    public static string FromOutfit(string outfit)
+        => $"{OutfitMark}{outfit.Replace(Separator, '/')}";
+
+    /// <summary> How it is shown to the person. </summary>
+    /// <param name="isMissing"> Whether there is no such look or outfit anymore. </param>
+    public static string Describe(string name, bool isMissing = false)
+        => (name.StartsWith('#') ? $"any with {name}" : name.StartsWith(OutfitMark) ? $"outfit '{name[1..]}'" : name)
+           + (isMissing ? " (missing)" : string.Empty);
 
     /// <param name="note"> The note of the look, which has its tags. </param>
     public static bool IsOneOf(string? text, string name, string note)

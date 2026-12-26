@@ -462,10 +462,11 @@ public sealed partial class ModelViewerWindow
     private void SpawnLab(OutfitLabLook look, bool wears = false)
     {
         var addStamps = PrepareStamps();
-        SpawnLab(() => addStamps(look), wears);
+        SpawnLab(() => addStamps(look), wears ? _mainWindow.WearUnsavedLook : null);
     }
 
-    private void SpawnLab(Func<Task<OutfitLabLook>> create, bool wears)
+    /// <param name="wear"> Puts on the look in this folder, or null to spawn a new actor. </param>
+    private void SpawnLab(Func<Task<OutfitLabLook>> create, Action<string>? wear)
     {
         var workingDirectory = _dellow.Configuration.WorkingDirectory;
         _isSavingLab = true;
@@ -481,15 +482,15 @@ public sealed partial class ModelViewerWindow
                 var path = OutfitLabComposer.Save(look, _labSpawnFolder, name, task.Report).SnapshotPath;
                 _dellow.QueueAction(() =>
                 {
-                    if (wears)
-                        _mainWindow.WearUnsavedLook(path);
+                    if (wear != null)
+                        wear(path);
                     else
                         _mainWindow.SpawnSnapshot(path);
                 });
             }
             catch (Exception ex)
             {
-                Notify.Error($"Could not {(wears ? "put on" : "spawn")} the outfit.\n{ex.Message}");
+                Notify.Error($"Could not {(wear != null ? "put on" : "spawn")} the outfit.\n{ex.Message}");
                 PluginLog.Error($"[Outfit lab] Could not prepare the outfit: {ex}");
             }
             finally

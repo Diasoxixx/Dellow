@@ -141,6 +141,9 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     internal bool HasUnsavedChanges
         => _adjustments != LookAdjustments.None || ShownClippingFix != null;
 
+    internal bool IsSavingLook
+        => _isSavingLab;
+
     /// <summary> Something works on the look, or takes photos of one after the other. </summary>
     internal bool IsBusy
         => _isSavingLab || _round != null;

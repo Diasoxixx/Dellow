@@ -23,6 +23,8 @@ public partial class MainWindow
     private readonly Dictionary<uint, string> _zoneNames = [];
     // Only a look that was put on for a job or a place is taken off with it.
     private string? _wornJobLook;
+    // The kept outfit that it was made from, if it is one.
+    private string? _wornJobOutfit;
     private bool _openJobPopup;
     // Whether the jobs are chosen for all looks with a tag, and not for a single one.
     private string? _jobTag;
@@ -44,8 +46,7 @@ public partial class MainWindow
             return;
 
         var own = Player.Object as IPlayerCharacter;
-        var isReady = !_isSnapshotLoadInProgress && !PluginUtil.IsInGpose() && !Svc.Condition[ConditionFlag.InCombat]
-                      && !Svc.Condition[ConditionFlag.OccupiedInCutSceneEvent] && !Svc.Condition[ConditionFlag.WatchingCutscene];
+        var isReady = CanChangeJobLook() && !_dellow.ModelViewerWindow.IsSavingLook;
         // Another zone or job only matters if it has a look.
         string[] keys = own == null || !own.IsValid() || own.ClassJob.RowId == 0 ? [] : [.. GetLookKeys(own).Where(looks.ContainsKey)];
         var current = own == null || !own.IsValid() || own.ClassJob.RowId == 0 ? null : keys.FirstOrDefault() ?? GetJobKey(own, own.ClassJob.RowId);
@@ -54,21 +55,52 @@ public partial class MainWindow
 
         var worn = _activeSnapshotManager.GetSnapshotForCharacter(own)?.GlamourerSnapshotPath;
         // One of them can be in the recycle bin, and comes back with its job then.
-        var found = keys.Select(key => Array.FindAll(_snapshotList, item => JobLookNames.IsOneOf(looks[key], item.Value.Name, item.Value.Note)))
-            .FirstOrDefault(items => items.Length > 0);
-        if (found == null)
+        var found = keys.Select(key => (Looks: Array.FindAll(_snapshotList, item => JobLookNames.IsOneOf(looks[key], item.Value.Name, item.Value.Note)),
+                Outfits: _dellow.Configuration.KeptOutfits.FindAll(outfit => JobLookNames.Contains(looks[key], JobLookNames.FromOutfit(outfit.Name))
+                                                                             && _dellow.ModelViewerWindow.CanPutOn(outfit))))
+            .FirstOrDefault(items => items.Looks.Length + items.Outfits.Count > 0);
+        var wearsJobLook = _wornJobLook != null && string.Equals(worn, _wornJobLook, StringComparison.OrdinalIgnoreCase);
+        if (found.Looks == null)
         {
             if (keys.Length > 0)
                 PluginLog.Information($"The looks '{string.Join(", ", keys.Select(key => looks[key]))}' for this job or place are not in the album.");
-            if (_wornJobLook != null && string.Equals(worn, _wornJobLook, StringComparison.OrdinalIgnoreCase))
+            if (wearsJobLook)
                 _activeSnapshotManager.RevertSnapshotForCharacter(own);
-            _wornJobLook = null;
+            _wornJobLook = _wornJobOutfit = null;
             return;
         }
 
-        _wornJobLook = LookWearTimes.PickRandom(Array.ConvertAll(found, item => item.Value), Random.Shared).FullName;
+        var index = Random.Shared.Next(found.Looks.Length + found.Outfits.Count);
+        if (index < found.Outfits.Count)
+        {
+            var outfit = found.Outfits[index];
+            if (!wearsJobLook || _wornJobOutfit != outfit.Name)
+                _dellow.ModelViewerWindow.PutOnKeptOutfit(outfit, path => WearJobOutfit(outfit.Name, path));
+            return;
+        }
+
+        _wornJobOutfit = null;
+        _wornJobLook = LookWearTimes.PickRandom(Array.ConvertAll(found.Looks, item => item.Value), Random.Shared).FullName;
         if (!string.Equals(worn, _wornJobLook, StringComparison.OrdinalIgnoreCase))
             LoadSnapshotOnto(own, own.ObjectIndex, _wornJobLook, null, SnapshotLoadComponents.All, SnapshotLookPart.All);
+    }
+
+    private bool CanChangeJobLook()
+        => !_isSnapshotLoadInProgress && !PluginUtil.IsInGpose() && !Svc.Condition[ConditionFlag.InCombat]
+           && !Svc.Condition[ConditionFlag.OccupiedInCutSceneEvent] && !Svc.Condition[ConditionFlag.WatchingCutscene];
+
+    /// <param name="path"> The look that was made of the outfit, which is not in the album. </param>
+    private void WearJobOutfit(string outfit, string path)
+    {
+        // It took a moment to make it. It is put on later if something else began since then.
+        if (!CanChangeJobLook() || !CanWearOutsideGpose || Player.Object is not { } own || !own.IsValid())
+        {
+            _jobWatch.Forget();
+            return;
+        }
+
+        (_wornJobLook, _wornJobOutfit) = (path, outfit);
+        LoadSnapshotOnto(own, own.ObjectIndex, path, null, SnapshotLoadComponents.All, SnapshotLookPart.All);
     }
 
     /// <summary> Every character has its own looks, as others would not fit to them. </summary>
@@ -179,7 +211,36 @@ public partial class MainWindow
             }
         }
 
-        var name = _jobTag == null ? snapshot.Name : JobLookNames.FromTag(_jobTag);
+        DrawJobChoices(_jobTag == null ? snapshot.Name : JobLookNames.FromTag(_jobTag), _jobTag == null ? "this look" : $"a random look with #{_jobTag}");
+    }
+
+    /// <summary> The jobs and places for an outfit that is kept on the Mix page. </summary>
+    internal void DrawOutfitJobs(string outfit)
+    {
+        Im.Text(AlbumUi.Shorten($"Wear '{outfit}' with a job or at a place", 440f * ImGuiHelpers.GlobalScale));
+        DrawJobChoices(JobLookNames.FromOutfit(outfit), "this outfit");
+    }
+
+    /// <summary> Whether an outfit that is kept on the Mix page belongs to a job or place. </summary>
+    internal bool HasJob(string outfit)
+        => _dellow.Configuration.JobLooks.Values.Any(names => JobLookNames.Contains(names, JobLookNames.FromOutfit(outfit)));
+
+    /// <summary> Takes an outfit that is not kept anymore from its jobs and places. The settings have to be saved after this. </summary>
+    internal void ForgetJobs(string outfit)
+    {
+        var looks = _dellow.Configuration.JobLooks;
+        var name = JobLookNames.FromOutfit(outfit);
+        foreach (var key in looks.Where(look => JobLookNames.Contains(look.Value, name)).Select(look => look.Key).ToArray())
+            if (JobLookNames.Remove(looks[key], name) is { } left)
+                looks[key] = left;
+            else
+                looks.Remove(key);
+    }
+
+    /// <param name="name"> What is written into the settings. </param>
+    /// <param name="description"> What is put on, for the text. </param>
+    private void DrawJobChoices(string name, string description)
+    {
         if (Player.Object is not IPlayerCharacter own || !own.IsValid())
         {
             ImGui.TextDisabled("Log in with the character that should wear it.");
@@ -187,7 +248,7 @@ public partial class MainWindow
         }
 
         var configuration = _dellow.Configuration;
-        ImGui.TextDisabled($"When {own.Name.TextValue} changes to one of these jobs or comes to one of these places, Dellow puts {(_jobTag == null ? "this look" : $"a random look with #{_jobTag}")} on.");
+        ImGui.TextDisabled($"When {own.Name.TextValue} changes to one of these jobs or comes to one of these places, Dellow puts {description} on.");
         if (!CanWearOutsideGpose)
         {
             ImGui.TextDisabled("This needs looks to stay on outside of GPose, which is turned off in the settings.");
@@ -213,25 +274,25 @@ public partial class MainWindow
         {
             if (index % JobsPerRow > 0)
                 ImGui.SameLine();
-            DrawLookKeyButton(GetJobKey(own, job.Id), job.ShortName, job.Name, name, size, job.Id == own.ClassJob.RowId);
+            DrawLookKeyButton(GetJobKey(own, job.Id), job.ShortName, job.Name, name, description, size, job.Id == own.ClassJob.RowId);
         }
 
         ImGui.Spacing();
         ImGui.TextDisabled("Places");
-        DrawPlaceButtons(own, name, size.Y);
+        DrawPlaceButtons(own, name, description, size.Y);
 
         ImGui.Spacing();
         ImGui.TextDisabled("The look of a place is worn there with every job. Without a look for the place or job, Dellow takes it off again.");
     }
 
-    private void DrawPlaceButtons(IPlayerCharacter own, string name, float height)
+    private void DrawPlaceButtons(IPlayerCharacter own, string name, string wornText, float height)
     {
         var here = GetPlaceIds();
         foreach (var (index, kind) in LookPlaces.Kinds.Index())
         {
             if (index > 0)
                 ImGui.SameLine();
-            DrawLookKeyButton(GetLookKey(own, kind.Id), kind.Name, kind.Description, name,
+            DrawLookKeyButton(GetLookKey(own, kind.Id), kind.Name, kind.Description, name, wornText,
                 new Vector2(AlbumUi.GetButtonWidth(kind.Name, null), height), here.Contains(kind.Id));
         }
 
@@ -245,23 +306,24 @@ public partial class MainWindow
         {
             var label = zone == current ? $"Here: {GetZoneName(zone)}" : GetZoneName(zone);
             DrawLookKeyButton(GetLookKey(own, LookPlaces.GetZone(zone)), label,
-                zone == current ? "Only the zone where you are now" : "Only this zone", name,
+                zone == current ? "Only the zone where you are now" : "Only this zone", name, wornText,
                 new Vector2(AlbumUi.GetButtonWidth(label, null), height), zone == current);
         }
     }
 
     /// <summary> Gives the look to a job or place, or takes it away again. </summary>
     /// <param name="name"> The look, or the tag of several ones. </param>
+    /// <param name="wornText"> What is put on, for the tooltip. </param>
     /// <param name="isNow"> Whether the character has this job or is at this place right now. </param>
-    private void DrawLookKeyButton(string key, string label, string description, string name, Vector2 size, bool isNow)
+    private void DrawLookKeyButton(string key, string label, string description, string name, string wornText, Vector2 size, bool isNow)
     {
         var configuration = _dellow.Configuration;
         var current = configuration.JobLooks.GetValueOrDefault(key);
         var isThis = JobLookNames.Contains(current, name);
         var others = JobLookNames.Read(JobLookNames.Remove(current, name));
         var tooltip = others.Length == 0 ? description
-            : isThis ? $"{description}\nA random one of these: {string.Join(", ", others.Prepend(name))}."
-            : $"{description}\nNow: {string.Join(", ", others)}. Click to wear {(_jobTag == null ? "this look" : name)} instead.\nHold Ctrl to keep both. Each time, a random one is put on.";
+            : isThis ? $"{description}\nA random one of these: {string.Join(", ", others.Prepend(name).Select(other => JobLookNames.Describe(other)))}."
+            : $"{description}\nNow: {string.Join(", ", others.Select(other => JobLookNames.Describe(other)))}. Click to wear {wornText} instead.\nHold Ctrl to keep both. Each time, a random one is put on.";
         if (!AlbumUi.Button($"{label}##{key}", null, tooltip, size, isThis ? AlbumButton.Primary : AlbumButton.Normal))
             return;
 
