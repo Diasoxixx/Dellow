@@ -3,7 +3,7 @@
     "Author": "Diasoxixx, Eqbot, ViviAshe, astrodoobs, BeSlightly",
     "Name": "Dellow",
     "InternalName": "Dellow",
-    "AssemblyVersion": "0.53.1.0",
+    "AssemblyVersion": "0.53.82.0",
     "Description": "Want to export your character and mods exactly as-is in a single collection *without* Mare? This plugin saves and loads your character's current appearance, and allows you to share modded characters without relying on MCDF.",
     "RepoUrl": "https://github.com/Diasoxixx/Dellow",
     "ApplicableVersion": "any",
@@ -22,12 +22,12 @@
     "Punchline": "Plugin to save current appearance and applied mods of a character",
     "AcceptsFeedback": false,
     "IsTestingExclusive": "False",
-    "DownloadLinkInstall": "https://github.com/Diasoxixx/Dellow/releases/download/v0.53.1.0/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/Diasoxixx/Dellow/releases/download/v0.53.1.0/latest.zip",
+    "DownloadLinkInstall": "https://github.com/Diasoxixx/Dellow/releases/download/v0.53.82.0/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/Diasoxixx/Dellow/releases/download/v0.53.82.0/latest.zip",
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
-    "LastUpdate": 1798228861,
+    "LastUpdate": 1798292491,
     "Changelog": "Friends page: looks are remembered as soon as your friends show up. Each look gets photos from all sides, made from its files, and you can choose how close the camera is. Looks whose files never come can be forgotten by themselves: open the gear button on the Friends page and look for Incomplete looks. 3D page: record clips, take photos from all sides, undo every change, try other dyes, and export poses and animations. Album: choose several looks at once with Ctrl or Shift, sort them with tags, compare two looks, find looks that you have twice, and check looks for missing files. Looks can be put on by themselves for a job or a place, and there are chat commands such as /dellow wear and /dellow random. The Export page can put just the gear, the customizations or the Customize+ profile on you. Exports, backups, pictures and the clipping fixer are faster, and photos of looks need less space.",
-    "DownloadCount": 126
+    "DownloadCount": 130
   }
 ]
