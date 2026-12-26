@@ -15,7 +15,7 @@ public partial class MainWindow
                                       + "mix <name of an outfit that you keep on the Mix page>, mix (a random one of them)\n"
                                       + "scene <name of a scene>\n"
                                       + "auto, auto on, auto off (looks for jobs and places)\n"
-                                      + "back (what was worn before)\noff (everyone's own look)\nsave (your look)";
+                                      + "back (what was worn before)\nkeep (adds what you only tried on to your album)\noff (everyone's own look)\nsave (your look)";
 
     private const int ListedLookCount = 5;
 
@@ -59,6 +59,16 @@ public partial class MainWindow
                         wayBack.Run();
                     else
                         Notify.Info($"There is no look that {GetActorDisplayName(actor)} can go back to.");
+                }
+
+                return true;
+            case "keep":
+                if (GetCommandActor() is { } wearer)
+                {
+                    if (GetWayToKeep(wearer) is { } wayToKeep)
+                        wayToKeep.Run();
+                    else
+                        Notify.Info($"{GetActorDisplayName(wearer)} wears nothing that is missing in your album.");
                 }
 
                 return true;

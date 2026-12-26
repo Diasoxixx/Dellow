@@ -165,6 +165,18 @@ public partial class MainWindow
         _albumPhotoPage = 0;
     }
 
+    /// <summary> Opens a look, no matter which page and which looks are shown now. </summary>
+    private void ShowInAlbum(IFileSystemData<Snapshot> look)
+    {
+        if (!IsShownInAlbum(look, _albumFilter.Trim()))
+            SearchWholeAlbum(string.Empty);
+        SelectAlbumLook(look);
+        // The album turns to its page.
+        _albumShownPath = null;
+        _isRenamingSnapshot = false;
+        (_page, _lookPage) = (AlbumPage.Album, LookPage.Overview);
+    }
+
     private bool IsShownInAlbum(IFileSystemData<Snapshot> item, string filter)
         => (!_showsOnlyFavorites || IsFavorite(item.Value.Name)) && HasAlbumTag(item.Value) && HasAlbumWear(item.Value) && IsShownAsDouble(item.Value)
            && (filter.Length == 0 || AlbumSearch.IsMatch(filter, item.Value.FullName, $"{item.Value.Name} {item.Value.Note}"));

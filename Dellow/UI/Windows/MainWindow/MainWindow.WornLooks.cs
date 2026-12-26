@@ -104,7 +104,8 @@ public partial class MainWindow
     private (string Tooltip, Action Run)? GetWayBack(ICharacter actor, int index)
     {
         var worn = GetWornLooks(actor, index);
-        if (GetPreviousLooks(worn) is not { } looks)
+        // A look that was deleted cannot be put on again.
+        if (GetPreviousLooks(worn) is not { } looks || looks.Any(look => !Directory.Exists(look.Path)))
             return null;
 
         var name = GetActorDisplayName(actor);
@@ -119,8 +120,11 @@ public partial class MainWindow
 
     /// <summary> Adds what somebody only tried on to the album. Null if it is there already. </summary>
     private (string Tooltip, Action Run)? GetWayToKeep()
+        => TryGetSelectedActor(out var actor) ? GetWayToKeep(actor) : null;
+
+    private (string Tooltip, Action Run)? GetWayToKeep(ICharacter actor)
     {
-        if (_isCopyingLook || !_dellow.Configuration.IsValid() || !TryGetSelectedActor(out var actor)
+        if (_isCopyingLook || !_dellow.Configuration.IsValid()
             || _activeSnapshotManager.GetSnapshotForCharacter(actor)?.GlamourerSnapshotPath is not { } path
             || !_dellow.ModelViewerWindow.IsUnlisted(path) || GetKeptLook(path) != null)
             return null;
@@ -136,6 +140,19 @@ public partial class MainWindow
     /// <summary> The look of the album that was made of something that is only worn, or null. </summary>
     internal string? GetKeptLook(string path)
         => _keptLooks.TryGetValue(path, out var kept) && Directory.Exists(kept) ? kept : null;
+
+    /// <summary> Opens what the chosen character wears in the album. Null if it is not in there. </summary>
+    private Action? GetWayToShowWorn()
+    {
+        if (!TryGetSelectedActor(out var actor) || _activeSnapshotManager.GetSnapshotForCharacter(actor) is not { } active
+            || (active.GlamourerSnapshotPath ?? active.CustomizeSnapshotPath) is not { } worn)
+            return null;
+
+        var path = GetKeptLook(worn) ?? worn;
+        return Array.Find(_snapshotList, item => string.Equals(item.Value.FullName, path, StringComparison.OrdinalIgnoreCase)) is { } look
+            ? () => ShowInAlbum(look)
+            : null;
+    }
 
     private void GoBack(ICharacter actor, int index, WornLooks worn, WornLook[] looks)
     {

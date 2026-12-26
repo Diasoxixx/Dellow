@@ -4,7 +4,7 @@ namespace Dellow.UI.Windows;
 
 internal static class MainWindowBottomBar
 {
-    public static void Draw(Dellow dellow, IActiveSnapshotManager activeSnapshotManager, string wearingText,
+    public static void Draw(Dellow dellow, IActiveSnapshotManager activeSnapshotManager, string wearingText, Action? showWorn,
         (string Tooltip, Action Run)? wayBack, (string Tooltip, Action Run)? keep)
     {
         if (AlbumUi.IconButton(FontAwesomeIcon.FolderOpen,
@@ -41,8 +41,19 @@ internal static class MainWindowBottomBar
             ImGui.SetCursorPosX(textX);
             ImGui.AlignTextToFramePadding();
             ImGui.TextDisabled(shownText);
-            if (shownText != wearingText)
-                Im.Tooltip.OnHover(wearingText);
+            if (showWorn != null && ImGui.IsItemHovered())
+            {
+                // A line below the text shows that it can be clicked.
+                var (left, right) = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
+                ImGui.GetWindowDrawList().AddLine(left with { Y = right.Y }, right, ImGui.GetColorU32(ImGuiCol.TextDisabled));
+                ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
+                if (ImGui.IsItemClicked())
+                    showWorn();
+            }
+
+            var tooltip = string.Join('\n', new[] { shownText != wearingText ? wearingText : null, showWorn != null ? "Click to see this look in your album." : null }.OfType<string>());
+            if (tooltip.Length > 0)
+                Im.Tooltip.OnHover(tooltip);
             ImGui.SameLine();
         }
 
