@@ -185,13 +185,22 @@ public partial class MainWindow
                 var y = initialY + (rowHeight - lineHeight * (hasTime ? 2f : 1f)) / 2f - ImGui.GetStyle().CellPadding.Y;
                 ImGui.SetCursorPosY(y);
                 var isCutOff = ImGui.CalcTextSize(description).X > ImGui.GetContentRegionAvail().X;
-                Im.Text(description);
-                if (isCutOff)
-                    Im.Tooltip.OnHover(description);
-                if (hasTime)
+                using (ImRaii.Group())
                 {
-                    ImGui.SetCursorPos(new Vector2(x, y + lineHeight));
-                    ImGui.TextDisabled($"{time.ToLocalTime():g}");
+                    Im.Text(description);
+                    if (hasTime)
+                    {
+                        ImGui.SetCursorPos(new Vector2(x, y + lineHeight));
+                        ImGui.TextDisabled($"{time.ToLocalTime():g}");
+                    }
+                }
+
+                if (ImGui.IsItemHovered())
+                {
+                    var changes = entry is GlamourerHistoryEntry version ? GetVersionChanges(version) : string.Empty;
+                    var tooltip = string.Join("\n\n", new[] { isCutOff ? description : string.Empty, changes }.Where(part => part.Length > 0));
+                    if (tooltip.Length > 0)
+                        ImGui.SetTooltip(tooltip);
                 }
             }
 

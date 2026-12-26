@@ -1015,6 +1015,43 @@ public partial class SnapshotFileService : ISnapshotFileService
         return true;
     }
 
+    /// <summary> Everything that any version of a look needs. </summary>
+    /// <exception cref="InvalidDataException"> If the look is damaged. </exception>
+    public static UsedLookFiles ReadUsedFiles(string snapshotPath)
+    {
+        var (info, glamourerHistory, _) = ReadStateAsync(snapshotPath).GetAwaiter().GetResult();
+        var gamePaths = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        var newest = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var mapIds = glamourerHistory.Entries.Select(entry => entry.FileMapId ?? info.CurrentFileMapId)
+            .DefaultIfEmpty(info.CurrentFileMapId).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var newestMapId = glamourerHistory.Entries.LastOrDefault()?.FileMapId ?? info.CurrentFileMapId;
+        foreach (var mapId in mapIds)
+        {
+            if (!TryResolveFileMapStrict(info, mapId, out var files, out var error))
+                throw new InvalidDataException(error);
+
+            Add(files);
+            if (string.Equals(mapId, newestMapId, StringComparison.OrdinalIgnoreCase))
+                AddBlobIds(files, newest);
+        }
+
+        foreach (var fix in MaterialFixStore.Read(SnapshotPaths.From(snapshotPath)))
+            Add(fix.Files);
+        return new UsedLookFiles(gamePaths.ToDictionary(item => item.Key, IReadOnlyList<string> (item) => item.Value.ToArray(),
+            StringComparer.OrdinalIgnoreCase), newest);
+
+        void Add(IReadOnlyDictionary<string, string> files)
+        {
+            foreach (var (gamePath, hash) in files)
+                if (SnapshotBlobUtil.TryNormalizeBlobId(hash, out var blobId))
+                {
+                    if (!gamePaths.TryGetValue(blobId, out var known))
+                        gamePaths[blobId] = known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    known.Add(gamePath);
+                }
+        }
+    }
+
     private static bool TryResolveHistoryFileMap(SnapshotInfo snapshotInfo, HistoryEntryBase entry,
         out Dictionary<string, string> fileMap, out string? error)
         => TryResolveFileMapStrict(snapshotInfo, entry.FileMapId ?? snapshotInfo.CurrentFileMapId, out fileMap,

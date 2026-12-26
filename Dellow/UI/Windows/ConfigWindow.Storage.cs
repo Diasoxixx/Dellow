@@ -45,6 +45,12 @@ public sealed partial class ConfigWindow
         ImGui.Separator();
         ImGui.Spacing();
 
+        DrawCheckSection();
+
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
+
         DrawRecycleBinSection();
     }
 
@@ -251,7 +257,7 @@ public sealed partial class ConfigWindow
 
         var buttonSize = new Vector2(120f * scale, 0f);
         var problem = _looksToRestore.Count == 0 ? "Choose at least one look first."
-            : _storageTask != null ? "Wait until the current backup or restore is finished."
+            : _storageTask != null ? "Wait until Dellow is finished with the current backup, restore or check."
             : null;
         if (UiHelpers.ButtonEx("Restore", problem ?? "Adds the chosen looks. Nothing that you have now is changed.", buttonSize, problem != null))
         {
@@ -290,7 +296,7 @@ public sealed partial class ConfigWindow
         // The file dialog stays usable while another task runs.
         if (_storageTask != null)
         {
-            Notify.Warning("Wait until the current backup or restore is finished.");
+            Notify.Warning("Wait until Dellow is finished with the current backup, restore or check.");
             return;
         }
 
