@@ -114,7 +114,7 @@ public partial class MainWindow
 
         ImGui.SameLine();
         if (AlbumUi.IconButton(FontAwesomeIcon.FileImport,
-                "Import a Mare Chara File (.mcdf) or a Penumbra Character Package (.pcp) as a new look"))
+                "Import Mare Chara Files (.mcdf) or Penumbra Character Packages (.pcp), each as a new look"))
             OpenImportDialog();
 
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);

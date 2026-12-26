@@ -78,7 +78,7 @@ public sealed partial class ConfigWindow
             ChooseLooksToBackUp();
         Im.Tooltip.OnHover(
             "Saves all looks or only some of them, with their mod files and pictures, to one file.\n"
-            + "Another computer with Dellow can restore it too. The recycle bin and Dellow's settings are not included.");
+            + "Another computer with Dellow can restore it too. Hearts are included, but not the recycle bin and Dellow's settings.");
 
         ImGui.SameLine();
         if (Im.Button("Restore a Backup...", buttonSize))
@@ -161,6 +161,7 @@ public sealed partial class ConfigWindow
         var workingDirectory = _configuration.WorkingDirectory;
         var backupDirectory = GetAutomaticBackupDirectory();
         var copies = _configuration.AutomaticBackupCopies;
+        var favorites = _configuration.FavoriteSnapshots.ToArray();
         RunStorageTask("Backing up", "make the weekly backup", task =>
         {
             if (!SnapshotBackupService.IsAutomaticBackupDue(workingDirectory, backupDirectory, now))
@@ -170,7 +171,7 @@ public sealed partial class ConfigWindow
             _nextAutomaticBackupCheckUtc = now + TimeSpan.FromDays(1);
             var count = SnapshotBackupService.Create(workingDirectory,
                 SnapshotBackupService.GetAutomaticBackupPath(backupDirectory, now),
-                _dellow.SnapshotFileService.BlockChanges, task.Report, _storageCancellation.Token);
+                _dellow.SnapshotFileService.BlockChanges, task.Report, _storageCancellation.Token, favorites: favorites);
             SnapshotBackupService.DeleteOldAutomaticBackups(backupDirectory, copies, now);
             Notify.Success($"Weekly backup finished. Backed up {count} look(s).");
         });
@@ -208,10 +209,11 @@ public sealed partial class ConfigWindow
     private void CreateBackup(string path, IReadOnlySet<string>? names)
     {
         var workingDirectory = _configuration.WorkingDirectory;
+        var favorites = _configuration.FavoriteSnapshots.ToArray();
         RunStorageTask("Backing up", "create the backup", task =>
         {
             var count = SnapshotBackupService.Create(workingDirectory, path, _dellow.SnapshotFileService.BlockChanges,
-                task.Report, _storageCancellation.Token, names);
+                task.Report, _storageCancellation.Token, names, favorites);
             Notify.Success($"Backed up {count} look(s).");
         });
     }
@@ -309,6 +311,12 @@ public sealed partial class ConfigWindow
         {
             var result = SnapshotBackupService.Restore(workingDirectory, path, names,
                 _dellow.SnapshotFileService.BlockChanges, task.Report, _storageCancellation.Token);
+            if (result.Favorites.Count > 0)
+                _dellow.QueueAction(() =>
+                {
+                    _configuration.FavoriteSnapshots.UnionWith(result.Favorites);
+                    _configuration.Save();
+                });
             if (result.SkippedNames.Count > 0)
                 PluginLog.Information(
                     $"Skipped looks that already exist: {string.Join(", ", result.SkippedNames)}");

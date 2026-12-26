@@ -67,31 +67,44 @@ public partial class MainWindow
         => _dellow.FileDialogManager.OpenFileDialog(
         "Import MCDF/PCP",
         "Character Packages{.mcdf,.pcp},MCDF{.mcdf},PCP{.pcp}",
-        (status, path) =>
+        (status, paths) =>
         {
-            if (!status || !path.Any())
-                return;
-            var selected = path[0];
-            if (!File.Exists(selected))
-                return;
-
-            var ext = Path.GetExtension(selected).ToLowerInvariant();
-            if (ext == ".pcp")
-                _dellow.ExecuteTrackedTask("Importing PCP", task =>
-                {
-                    _pcpManager.ImportPcp(selected, task.Report);
-                    return Task.CompletedTask;
-                });
-            else if (ext == ".mcdf")
-                _dellow.ExecuteTrackedTask("Importing MCDF", task =>
-                {
-                    _mcdfManager.ImportMcdf(selected, task.Report);
-                    return Task.CompletedTask;
-                });
-            else
-                Notify.Error("Unsupported file type. Please select a .mcdf or .pcp file.");
+            if (status)
+                ImportCharacters(paths.Where(File.Exists).ToArray());
         },
-        1,
+        // As many as wanted.
+        0,
         _dellow.Configuration.WorkingDirectory
     );
+
+    /// <summary> One after the other. Each says itself how it went. </summary>
+    private void ImportCharacters(string[] files)
+    {
+        if (files.Length == 0)
+            return;
+
+        _dellow.ExecuteTrackedTask(files.Length == 1 ? "Importing look" : $"Importing {files.Length} looks", task =>
+        {
+            foreach (var (index, file) in files.Index())
+            {
+                switch (Path.GetExtension(file).ToLowerInvariant())
+                {
+                    case ".pcp":
+                        _pcpManager.ImportPcp(file, Report);
+                        break;
+                    case ".mcdf":
+                        _mcdfManager.ImportMcdf(file, Report);
+                        break;
+                    default:
+                        Notify.Error($"'{Path.GetFileName(file)}' is not a .mcdf or .pcp file.");
+                        break;
+                }
+
+                void Report(float progress)
+                    => task.Report((index + progress) / files.Length);
+            }
+
+            return Task.CompletedTask;
+        });
+    }
 }
