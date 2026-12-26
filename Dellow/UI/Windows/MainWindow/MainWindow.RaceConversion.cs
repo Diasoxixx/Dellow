@@ -548,6 +548,20 @@ public partial class MainWindow
             Notify.Success(summary);
     }
 
+    /// <summary> Tags and notes of the last result belong to the new one, too. </summary>
+    private static void KeepNote(string oldPath, string newPath)
+    {
+        try
+        {
+            if (LookNotes.Read(oldPath) is { Length: > 0 } note)
+                LookNotes.Write(newPath, note);
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"Could not keep the note of '{oldPath}': {ex.Message}");
+        }
+    }
+
     private void RememberRaceChoices()
     {
         var settings = _dellow.Configuration.RaceConversion;
@@ -601,6 +615,9 @@ public partial class MainWindow
                             _activeSnapshotManager.OnSnapshotMoved(replaced.SnapshotPath, restoredPath));
                         throw;
                     }
+
+                    if (replaced != null)
+                        KeepNote(replaced.SnapshotPath, Path.Combine(workingDirectory, name));
                 }
 
                 var resultPath = Path.Combine(workingDirectory, name);

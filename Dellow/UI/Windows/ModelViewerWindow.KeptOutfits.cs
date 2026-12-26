@@ -1,0 +1,140 @@
+using Dellow.Services.OutfitLab;
+using Dellow.Services.SnapshotManager;
+
+namespace Dellow.UI.Windows;
+
+/// <summary> The part of the Mix page that keeps outfits for later, without making a look of them. </summary>
+public sealed partial class ModelViewerWindow
+{
+    private const string KeptOutfitsPopupId = "KeptOutfits";
+    private const int MaximumOutfitRows = 10;
+
+    private string _outfitName = string.Empty;
+
+    private void DrawKeptOutfits()
+    {
+        if (AlbumUi.IconButton(FontAwesomeIcon.Bookmark, "Keep this outfit for later, or go on with one that you kept"))
+        {
+            _outfitName = _labName;
+            ImGui.OpenPopup(KeptOutfitsPopupId);
+        }
+
+        using var popup = ImRaii.Popup(KeptOutfitsPopupId);
+        if (!popup)
+            return;
+
+        var outfits = _dellow.Configuration.KeptOutfits;
+        var width = 320f * ImGuiHelpers.GlobalScale;
+        DellowTheme.DrawTitle("Outfits for later");
+        using var wrap = ImRaii.TextWrapPos(ImGui.GetCursorPosX() + width);
+        if (outfits.Count == 0)
+            ImGui.TextDisabled("You do not keep any outfits yet.");
+        else if (DrawOutfitList(outfits, width) is { } chosen)
+        {
+            WearKeptOutfit(chosen);
+            ImGui.CloseCurrentPopup();
+            return;
+        }
+
+        ImGui.Separator();
+        var name = _outfitName.Trim();
+        var sameName = outfits.FindIndex(outfit => string.Equals(outfit.Name, name, StringComparison.OrdinalIgnoreCase));
+        var current = _labCharacter == null || _labChoices.Count == 0 ? null : KeptOutfit.Create(name, _labCharacter.FullName, _labChoices);
+        var problem = current == null ? "Pick at least one piece first."
+            : outfits.Find(current.HasSamePieces) is { } same ? $"You keep this outfit already: {same.Name}"
+            : name.Length == 0 ? "Type a name first."
+            : null;
+        var text = sameName >= 0 ? "Replace" : "Keep";
+        ImGui.SetNextItemWidth(width - AlbumUi.GetButtonWidth(text, null) - ImGui.GetStyle().ItemSpacing.X);
+        ImGui.InputTextWithHint("##OutfitName", "Name of the outfit", ref _outfitName, 100);
+        ImGui.SameLine();
+        if (AlbumUi.Button(text, null, problem ?? "Remembers which piece is from which look. This needs no space for files.",
+                kind: AlbumButton.Primary, disabled: problem != null))
+        {
+            if (sameName >= 0)
+                outfits[sameName] = current!;
+            else
+                outfits.Add(current!);
+            outfits.Sort((first, second) => string.Compare(first.Name, second.Name, StringComparison.CurrentCultureIgnoreCase));
+            _dellow.Configuration.Save();
+        }
+
+        ImGui.TextDisabled("Dyes, body changes and pictures are only kept if you save it as a new look.");
+    }
+
+    /// <returns> The one that was clicked, or null. </returns>
+    private KeptOutfit? DrawOutfitList(List<KeptOutfit> outfits, float width)
+    {
+        var rowHeight = ImGui.GetFrameHeight();
+        KeptOutfit? clicked = null;
+        KeptOutfit? removed = null;
+        using (var list = ImRaii.Child("##Outfits", new Vector2(width,
+                   (rowHeight + ImGui.GetStyle().ItemSpacing.Y) * Math.Min(outfits.Count, MaximumOutfitRows)), false))
+        {
+            if (!list)
+                return null;
+
+            foreach (var (index, outfit) in outfits.Index())
+            {
+                using var id = ImRaii.PushId(index);
+                if (AlbumUi.IconButton(FontAwesomeIcon.Times, "Do not keep it anymore. Your looks stay as they are."))
+                    removed = outfit;
+                ImGui.SameLine();
+                ImGui.AlignTextToFramePadding();
+                if (ImGui.Selectable(AlbumUi.Shorten(outfit.Name, ImGui.GetContentRegionAvail().X), false, ImGuiSelectableFlags.DontClosePopups))
+                    clicked = outfit;
+                Im.Tooltip.OnHover(DescribeOutfit(outfit));
+            }
+        }
+
+        if (removed != null)
+        {
+            outfits.Remove(removed);
+            _dellow.Configuration.Save();
+        }
+
+        return clicked;
+    }
+
+    private static string DescribeOutfit(KeptOutfit outfit)
+        => $"{outfit.Name}\nWorn by {outfit.Character}\n" + string.Join('\n', MixParts.SelectMany(part => outfit.Pieces
+            .Where(piece => piece.Key == part.Part).Select(piece => $"{part.Name}: {piece.Value ?? "nothing"}")));
+
+    /// <summary> Someone else can wear it if its character is not in the album anymore. </summary>
+    private void WearKeptOutfit(KeptOutfit outfit)
+    {
+        var workingDirectory = _dellow.Configuration.WorkingDirectory;
+        var character = _mainWindow.Snapshots.Select(item => item.Value)
+            .FirstOrDefault(look => string.Equals(look.Name, outfit.Character, StringComparison.OrdinalIgnoreCase)) ?? _labCharacter;
+        if (character == null)
+        {
+            Notify.Error($"The look '{outfit.Character}' is not in your album anymore. Choose who wears the outfit first.");
+            return;
+        }
+
+        var choices = outfit.GetChoices(workingDirectory, character.FullName, out var missing);
+        if (missing.Count > 0)
+            Notify.Warning($"The pieces of these looks are left out, because they are not in your album anymore: {string.Join(", ", missing)}");
+
+        if (_labCharacter?.FullName == character.FullName)
+        {
+            if (!choices.SequenceEqual(_labChoices))
+                ChangeLab(choices);
+        }
+        else
+        {
+            ForgetLab();
+            OpenLab(character, choices);
+            _labWidthChange = 0f;
+        }
+
+        _labName = GetFreeLabName(outfit.Name);
+    }
+
+    internal void RenameKeptOutfits(string oldName, string newName)
+    {
+        // All of them have to be looked at.
+        if (_dellow.Configuration.KeptOutfits.Count(outfit => outfit.RenameLook(oldName, newName)) > 0)
+            _dellow.Configuration.Save();
+    }
+}

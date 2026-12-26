@@ -58,6 +58,8 @@ public class Configuration
     public Dictionary<string, string> JobLooks { get; set; } = [];
     /// <summary> The dyes that the user keeps for other looks. </summary>
     public List<Services.LookTools.ColorSet> ColorSets { get; set => field = value ?? []; } = [];
+    /// <summary> Outfits of the Mix page that the user did not save as looks. </summary>
+    public List<Services.OutfitLab.KeptOutfit> KeptOutfits { get; set => field = value ?? []; } = [];
     /// <summary> The colors of the last look card. </summary>
     public Services.LookCards.LookCardStyle LookCardStyle { get; set; }
     public bool SpawnMissingSceneActors { get; set; } = true;

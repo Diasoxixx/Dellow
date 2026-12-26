@@ -202,8 +202,10 @@ public sealed partial class ModelViewerWindow
         UpdateLabSources();
         DellowTheme.DrawTitle("Mix an outfit");
         var buttonWidth = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X;
-        ImGui.SameLine(ImGui.GetContentRegionMax().X - buttonWidth * 5f + ImGui.GetStyle().ItemSpacing.X);
+        ImGui.SameLine(ImGui.GetContentRegionMax().X - buttonWidth * 6f + ImGui.GetStyle().ItemSpacing.X);
         DrawLabHistory(_mixPart, true);
+        ImGui.SameLine();
+        DrawKeptOutfits();
         ImGui.SameLine();
         drawExtraButton();
         ImGui.SameLine();
