@@ -17,11 +17,16 @@ public partial class MainWindow
     }
 
     private const string LookMenuPopupId = "LookMenu";
+    private const string NotePopupId = "LookNote";
 
     private LookPage _lookPage = LookPage.Overview;
     private string _albumFilter = string.Empty;
     private bool _showsOnlyFavorites;
     private int _albumPhotoPage;
+    private bool _isCopyingLook;
+    private bool _openLookMenu;
+    private bool _openNotePopup;
+    private string _tempNote = string.Empty;
     // The page of the album turns to a look that was just selected, or made.
     private string? _albumShownPath;
 
@@ -29,6 +34,7 @@ public partial class MainWindow
     private void DrawAlbumPage()
     {
         DrawAlbumHeader();
+        DrawRestoreButton();
         // A drive that is not there, or a moved folder. The looks are not lost, so the album must not look new.
         if (_snapshotList.Length == 0 && !_dellow.Configuration.IsValid())
         {
@@ -44,26 +50,53 @@ public partial class MainWindow
         }
 
         var filter = _albumFilter.Trim();
+        if (filter.Length > 0)
+            ReadAlbumForSearch();
+        UpdateDoubles();
+        UpdateLookSizes();
         var looks = _snapshotList.Where(item => IsShownInAlbum(item, filter)).ToArray();
+        // The same ones are next to each other, in the order of the album.
+        if (_showsOnlyDoubles)
+            looks = [.. looks.OrderBy(item => _doubles[item.Value.FullName])];
         if (looks.Length == 0)
         {
-            AlbumUi.DrawMessage(filter.Length > 0
-                ? _showsOnlyFavorites
-                    ? "None of your favorites has this name. Press the heart above to search all looks."
-                    : "No look has this name."
+            AlbumUi.DrawMessage((filter.Length > 0 && AlbumSearch.IsReading) || (_showsOnlyDoubles && _isReadingDoubles) ? ReadingMessage
+                : _showsOnlyDoubles
+                    ? _doubles.Count == 0
+                        ? "No look is in your album twice. Press the tag above to show all looks again."
+                        : "None of the looks that you have twice fits to your other choices. Press the tag above to change that."
+                : _albumWear != WearFilter.Any
+                    ? $"No look fits to \"{GetWearText(_albumWear)}\" and your other choices. Press the tag above to change that."
+                : filter.Length > 0
+                ? _albumTag != null
+                    ? $"No look with #{_albumTag} fits. Press the tag above to search all looks."
+                : _showsOnlyFavorites
+                    ? "None of your favorites fits. Press the heart above to search all looks."
+                    : "No look fits to these words."
+                : _albumTag != null ? $"None of your favorites has #{_albumTag}."
                 : "You have no favorites yet. Press the heart of a look to add it here.");
             return;
         }
 
+        if (_showsOnlyDoubles)
+            DrawExtraLooksButton(Array.ConvertAll(looks, item => item.Value));
         AlbumUi.DrawPhotoPages("Looks", looks.Length, ref _albumPhotoPage, 0f, (index, size) =>
         {
             var snapshot = looks[index].Value;
-            var isSelected = snapshot.FullName == _selectedSnapshot?.FullName;
-            if (AlbumUi.Photo(snapshot.FullName, snapshot.Name, _previewCache.Get(snapshot.FullName), size, isSelected,
+            if (AlbumUi.Photo(snapshot.FullName, snapshot.Name, _previewCache.Get(snapshot.FullName), size, IsShownAsSelected(snapshot.FullName),
                     IsFavorite(snapshot.Name)))
+                ClickAlbumPhoto(looks, index);
+            // The first click has selected it already.
+            if (ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left) && !ImGui.GetIO().KeyCtrl && !ImGui.GetIO().KeyShift
+                && _selectedSnapshot?.FullName == snapshot.FullName)
+                WearSelectedLook();
+
+            if (ImGui.IsItemClicked(ImGuiMouseButton.Right))
             {
-                _albumShownPath = snapshot.FullName;
-                _snapshotCombo.SetSelection(looks[index]);
+                SelectAlbumLook(looks[index]);
+                _lookPage = LookPage.Overview;
+                _isRenamingSnapshot = false;
+                _openLookMenu = true;
             }
         }, GetAlbumJump(looks));
     }
@@ -76,6 +109,7 @@ public partial class MainWindow
             return -1;
 
         _albumShownPath = path;
+        _chosenLooks.Clear();
         return Array.FindIndex(looks, item => item.Value.FullName == path);
     }
 
@@ -83,10 +117,20 @@ public partial class MainWindow
     {
         DellowTheme.DrawTitle("My looks");
         var spacing = ImGui.GetStyle().ItemSpacing.X;
-        ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight() * 4f - spacing * 3f);
+        ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight() * 6f - spacing * 5f);
+        var problem = GetWearProblem();
+        if (AlbumUi.IconButton(FontAwesomeIcon.Dice, problem ?? $"Put a random look on {GetSelectedActorName()}, out of those that are shown below",
+                disabled: problem != null || _snapshotList.Length == 0))
+            WearRandomShownLook();
+        ImGui.SameLine();
+        DrawTagFilter();
+        ImGui.SameLine();
         if (AlbumUi.IconButton(FontAwesomeIcon.Heart, _showsOnlyFavorites ? "Show all looks" : "Show only your favorites",
                 _showsOnlyFavorites ? AlbumButton.Primary : AlbumButton.Normal))
+        {
             _showsOnlyFavorites ^= true;
+            _albumPhotoPage = 0;
+        }
 
         ImGui.SameLine();
         var sortMode = UiHelpers.GetActiveSortMode(SnapshotSortModes, _dellow.Configuration.SnapshotSortMode);
@@ -101,20 +145,43 @@ public partial class MainWindow
 
         ImGui.SameLine();
         if (AlbumUi.IconButton(FontAwesomeIcon.FileImport,
-                "Import a Mare Chara File (.mcdf) or a Penumbra Character Package (.pcp) as a new look"))
+                "Import Mare Chara Files (.mcdf) or Penumbra Character Packages (.pcp), each as a new look"))
             OpenImportDialog();
 
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
-        if (Im.Input.Text("##AlbumFilter", ref _albumFilter, $"Search {_snapshotList.Length} looks..."))
+        if (Im.Input.Text("##AlbumFilter", ref _albumFilter, $"Search {_snapshotList.Length} looks by name, clothes or mod..."))
             _albumPhotoPage = 0;
+        Im.Tooltip.OnHover(AlbumSearchTooltip);
         ImGui.Spacing();
     }
 
-    private bool IsShownInAlbum(IFileSystemData<Snapshot> item, string filter)
-        => (!_showsOnlyFavorites || IsFavorite(item.Value.Name))
-           && item.Value.Name.Contains(filter, StringComparison.OrdinalIgnoreCase);
+    /// <summary> Shows what fits to these words, no matter what was chosen above the album before. </summary>
+    private void SearchWholeAlbum(string words)
+    {
+        _albumFilter = words;
+        _showsOnlyFavorites = _showsOnlyDoubles = false;
+        _albumTag = null;
+        _albumWear = WearFilter.Any;
+        _albumPhotoPage = 0;
+    }
 
-    private bool IsFavorite(string name)
+    /// <summary> Opens a look, no matter which page and which looks are shown now. </summary>
+    private void ShowInAlbum(IFileSystemData<Snapshot> look)
+    {
+        if (!IsShownInAlbum(look, _albumFilter.Trim()))
+            SearchWholeAlbum(string.Empty);
+        SelectAlbumLook(look);
+        // The album turns to its page.
+        _albumShownPath = null;
+        _isRenamingSnapshot = false;
+        (_page, _lookPage) = (AlbumPage.Album, LookPage.Overview);
+    }
+
+    private bool IsShownInAlbum(IFileSystemData<Snapshot> item, string filter)
+        => (!_showsOnlyFavorites || IsFavorite(item.Value.Name)) && HasAlbumTag(item.Value) && HasAlbumWear(item.Value) && IsShownAsDouble(item.Value)
+           && (filter.Length == 0 || AlbumSearch.IsMatch(filter, item.Value.FullName, $"{item.Value.Name} {item.Value.Note}"));
+
+    internal bool IsFavorite(string name)
         => _dellow.Configuration.FavoriteSnapshots.Contains(name);
 
     private void SetFavorite(string name, bool isFavorite)
@@ -129,10 +196,16 @@ public partial class MainWindow
     /// <summary> The right page: everything about the selected look. </summary>
     private void DrawLookPage()
     {
+        if (GetChosenLooks() is { Length: > 1 } chosen)
+        {
+            DrawChosenLooksPage(chosen);
+            return;
+        }
+
         if (_selectedSnapshot is not { } snapshot)
         {
             if (_snapshotList.Length > 0)
-                AlbumUi.DrawMessage("Click a photo to see what you can do with this look.");
+                AlbumUi.DrawMessage("Click a photo to see what you can do with this look. Hold Ctrl or Shift to choose several.");
             return;
         }
 
@@ -194,9 +267,9 @@ public partial class MainWindow
 
         var problem = GetWearProblem();
         var newest = _glamourerHistory.Entries.LastOrDefault();
-        if (AlbumUi.Button("Wear this look", FontAwesomeIcon.Download, problem ?? $"Put the newest version of this look on {GetSelectedActorName()}.",
+        if (AlbumUi.Button("Wear this look", FontAwesomeIcon.Download, problem ?? $"Put the newest version of this look on {GetSelectedActorName()}.\nA double click on its photo in the album does the same.",
                 new Vector2(area.X, bigHeight), AlbumButton.Primary, problem != null))
-            LoadLookOntoSelectedActor(null, SnapshotLoadComponents.All, SnapshotLookPart.All);
+            WearSelectedLook();
 
         var half = new Vector2((area.X - spacing.X) / 2f, height);
         var partProblem = problem ?? (newest == null ? "This look has no saved version." : null);
@@ -242,16 +315,13 @@ public partial class MainWindow
 
     private void DrawLookPicture(Snapshot snapshot, Vector2 size)
     {
-        var texture = _previewCache.GetFor(snapshot.FullName, size, true);
-        var topLeft = ImGui.GetCursorScreenPos();
-        if (ImGui.InvisibleButton("##LookPicture", size) && !_previewSaveInProgress)
+        var hasPicture = _previewCache.Get(snapshot.FullName) != null;
+        if ((_lookPhotoView ??= new LookPhotoView(_previewCache)).Draw(snapshot.FullName, size,
+                _previewSaveInProgress ? "Saving the picture..." : "Click to add a picture",
+                _previewSaveInProgress ? "Saving the picture..." : hasPicture ? "Click to change or remove the picture." : "Click to add a picture.")
+            && !_previewSaveInProgress)
             ImGui.OpenPopup(PreviewPopupId);
-        if (ImGui.IsItemHovered())
-            Im.Tooltip.OnHover(_previewSaveInProgress ? "Saving the picture..."
-                : texture == null ? "Click to add a picture." : "Click to change or remove the picture.");
-        AlbumUi.DrawPicture(texture, topLeft, size, _previewSaveInProgress ? "Saving the picture..." : "Click to add a picture",
-            true);
-        DrawSnapshotPreviewPopup(snapshot, texture != null);
+        DrawSnapshotPreviewPopup(snapshot, hasPicture);
     }
 
     private void DrawLookTitle(Snapshot snapshot)
@@ -294,14 +364,74 @@ public partial class MainWindow
                 _openDeleteSnapshotPopup = true;
 
             ImGui.SameLine(0f, spacing);
-            if (AlbumUi.IconButton(FontAwesomeIcon.EllipsisH, "More", AlbumButton.Plain))
+            if (AlbumUi.IconButton(FontAwesomeIcon.EllipsisH, "More\nYou can also click on a photo of the album with the right mouse button.", AlbumButton.Plain)
+                || _openLookMenu)
                 ImGui.OpenPopup(LookMenuPopupId);
+            _openLookMenu = false;
             DrawLookMenu(snapshot);
         }
 
         var versions = _glamourerHistory.Entries.Count;
+        var worn = LookWearTimes.Describe(LookWearTimes.Get(snapshot), DateTime.UtcNow);
+        var size = GetSizeText(snapshot);
         ImGui.TextDisabled($"Saved {snapshot.ModifiedUtc.ToLocalTime():d}"
-                           + (versions > 0 ? $", {versions} {(versions == 1 ? "version" : "versions")}" : string.Empty));
+                           + (versions > 0 ? $", {versions} {(versions == 1 ? "version" : "versions")}" : string.Empty)
+                           + (worn.Length > 0 ? $", {worn}" : string.Empty)
+                           + (size.Length > 0 ? $", {size}" : string.Empty));
+        Im.Tooltip.OnHover("The size is what this look needs on your disk, with all of its versions and photos.");
+        if (snapshot.Note.Length > 0)
+        {
+            ImGui.SameLine();
+            var note = AlbumUi.Shorten(snapshot.Note, ImGui.GetContentRegionAvail().X);
+            Im.Text(note);
+            if (ImGui.IsItemClicked())
+                _openNotePopup = true;
+            Im.Tooltip.OnHover(note == snapshot.Note ? "Click to change this note." : $"{snapshot.Note}\nClick to change this note.");
+        }
+
+        DrawNotePopup(snapshot);
+        DrawJobPopup(snapshot);
+    }
+
+    private void DrawNotePopup(Snapshot snapshot)
+    {
+        if (_openNotePopup)
+        {
+            _openNotePopup = false;
+            _tempNote = snapshot.Note;
+            ImGui.OpenPopup(NotePopupId);
+        }
+
+        using var popup = ImRaii.Popup(NotePopupId);
+        if (!popup)
+            return;
+
+        Im.Text($"Note for '{snapshot.Name}'");
+        ImGui.SetNextItemWidth(360f * ImGuiHelpers.GlobalScale);
+        if (ImGui.IsWindowAppearing())
+            ImGui.SetKeyboardFocusHere();
+        var isSaved = ImGui.InputTextWithHint("##LookNote", "Such as: #raid #summer, needs another hat", ref _tempNote, LookNotes.MaximumLength,
+            ImGuiInputTextFlags.EnterReturnsTrue);
+        ImGui.TextDisabled("The search of the album finds the words in it.\nWords with # are tags. The button with the tag above the album shows their looks.");
+        DrawNoteTags(360f * ImGuiHelpers.GlobalScale);
+        isSaved |= Im.Button("Save");
+        ImGui.SameLine();
+        if (Im.Button("Cancel"))
+            ImGui.CloseCurrentPopup();
+        if (!isSaved)
+            return;
+
+        ImGui.CloseCurrentPopup();
+        try
+        {
+            LookNotes.Write(snapshot.FullName, _tempNote);
+            _dellow.InvokeSnapshotsUpdated();
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Error($"Could not save the note of '{snapshot.FullName}': {ex}");
+            Notify.Error($"Could not save the note.\n{ex.Message}");
+        }
     }
 
     private void DrawLookMenu(Snapshot snapshot)
@@ -310,8 +440,16 @@ public partial class MainWindow
         if (!popup)
             return;
 
+        var isFavorite = IsFavorite(snapshot.Name);
+        if (ImGui.Selectable(isFavorite ? "Remove from your favorites" : "Add to your favorites"))
+            SetFavorite(snapshot.Name, !isFavorite);
         if (ImGui.Selectable("Open its folder"))
             Util.OpenLink(snapshot.FullName);
+        if (ImGui.Selectable(snapshot.Note.Length > 0 ? "Change the note..." : "Add a note..."))
+            _openNotePopup = true;
+        if (ImGui.Selectable("Wear it with a job or at a place..."))
+            _openJobPopup = true;
+        Im.Tooltip.OnHover("Puts this look on by itself when you change to a job or come to a place such as a city or your house, also outside of GPose.");
         if (ImGui.Selectable("Change whose look it is...", false,
                 _selectedSnapshotInfo == null ? ImGuiSelectableFlags.Disabled : ImGuiSelectableFlags.None))
             _openRenameActorPopup = true;
@@ -319,6 +457,74 @@ public partial class MainWindow
             $"Saving this character again adds a version to this look.\nNow: {_selectedSnapshotInfo?.SourceActor ?? "Unknown"}");
         if (ImGui.Selectable("Export..."))
             _page = AlbumPage.Export;
+        if (ImGui.Selectable("Make a copy", false, _isCopyingLook ? ImGuiSelectableFlags.Disabled : ImGuiSelectableFlags.None))
+            CopyLook(snapshot);
+        Im.Tooltip.OnHover("Try something out without changing this look. The copy has all versions and its own files, so it needs as much space again.\n"
+                           + "Saving this character again does not change the copy.");
+    }
+
+    private void CopyLook(Snapshot snapshot)
+    {
+        var (path, name) = (snapshot.FullName, GetFreeLookName($"{snapshot.Name} (copy)"));
+        MakeCopy(path, name, progress => _snapshotFileService.CopySnapshotAsync(path, name, progress));
+    }
+
+    /// <summary> Only the files of this version are copied, so the new look can be a lot smaller. </summary>
+    private void SplitOffVersion(Snapshot snapshot, GlamourerHistoryEntry version)
+    {
+        var label = DateTime.TryParse(version.Timestamp, CultureInfo.InvariantCulture, DateTimeStyles.None, out var time)
+            ? time.ToLocalTime().ToString("yyyy-MM-dd HH.mm", CultureInfo.InvariantCulture)
+            : "version";
+        var (path, name) = (snapshot.FullName, GetFreeLookName($"{snapshot.Name} {label}"));
+        var workingDirectory = _dellow.Configuration.WorkingDirectory;
+        MakeCopy(path, name, async progress =>
+        {
+            using (_snapshotFileService.BlockChanges())
+            {
+                var result = await SnapshotMixer.SplitOffAsync(workingDirectory, path, version, name, progress).ConfigureAwait(false);
+                if (result.MissingFileCount > 0)
+                    Notify.Warning($"{result.MissingFileCount} mod file(s) of this version were already missing.");
+                LookVersionPhotos.TryCopy(path, version, result.SnapshotPath);
+                return result.SnapshotPath;
+            }
+        });
+    }
+
+    private void MakeCopy(string path, string name, Func<Action<float>, Task<string>> copyLook)
+    {
+        _isCopyingLook = true;
+        _dellow.ExecuteTrackedTask("Copying look", async task =>
+        {
+            try
+            {
+                var copy = await copyLook(task.Report).ConfigureAwait(false);
+                Notify.Success($"Made '{name}'.");
+                _dellow.QueueAction(() =>
+                {
+                    ClearSnapshotSelection();
+                    _pathToSelect = copy;
+                    _dellow.InvokeSnapshotsUpdated();
+                });
+            }
+            catch (Exception ex)
+            {
+                Notify.Error($"Could not copy the look.\n{ex.Message}");
+                PluginLog.Error($"Could not copy '{path}': {ex}");
+            }
+            finally
+            {
+                _dellow.QueueAction(() => _isCopyingLook = false);
+            }
+        });
+    }
+
+    internal string GetFreeLookName(string name)
+    {
+        name = ShortenLookName(name);
+        var free = name;
+        for (var number = 2; IsSnapshotNameTaken(free); ++number)
+            free = $"{name} {number}";
+        return free;
     }
 
     private string GetSelectedActorName()
@@ -329,6 +535,38 @@ public partial class MainWindow
             : !TryGetSelectedActor(out _) ? "Choose who wears it on the left first."
             : !_isActorModifiable ? "Enter GPose to wear looks. Settings has an option to allow it on your character outside of GPose."
             : null;
+
+    /// <summary> Says what is wrong if that is not possible. </summary>
+    private void WearSelectedLook()
+    {
+        if (GetWearProblem() is { } problem)
+            Notify.Info(problem);
+        else
+            LoadLookOntoSelectedActor(null, SnapshotLoadComponents.All, SnapshotLookPart.All);
+    }
+
+    private void WearRandomShownLook()
+    {
+        if (!TryGetSelectedActor(out var actor))
+            return;
+
+        // Not the one that is worn already, as nothing would seem to happen.
+        var worn = _activeSnapshotManager.GetSnapshotForCharacter(actor)?.GlamourerSnapshotPath;
+        var filter = _albumFilter.Trim();
+        var looks = Array.FindAll(_snapshotList, item => IsShownInAlbum(item, filter)
+                                                         && !string.Equals(item.Value.FullName, worn, StringComparison.OrdinalIgnoreCase));
+        if (looks.Length == 0)
+        {
+            Notify.Info("There is no other look to put on.");
+            return;
+        }
+
+        var chosen = LookWearTimes.PickRandom(Array.ConvertAll(looks, item => item.Value), Random.Shared);
+        SelectAlbumLook(looks.First(item => item.Value == chosen));
+        // The album turns to its page.
+        _albumShownPath = null;
+        WearSelectedLook();
+    }
 
     private void LoadLookOntoSelectedActor(HistoryEntryBase? entry, SnapshotLoadComponents components, SnapshotLookPart part)
     {

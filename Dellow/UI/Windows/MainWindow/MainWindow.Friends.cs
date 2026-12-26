@@ -1,5 +1,6 @@
 using Dellow.Common;
 using Dellow.Services.LookCards;
+using Dellow.Services.SnapshotManager;
 using Dellow.Services.SyncedLooks;
 
 namespace Dellow.UI.Windows;
@@ -8,7 +9,8 @@ public partial class MainWindow
 {
     /// <param name="MissingCount"> How many files are not there anymore. </param>
     /// <param name="ReducedCount"> How many files are only there in a smaller version that the sync plugin made. </param>
-    private sealed record FriendLookFiles(int FileCount, int MissingCount, int ReducedCount = 0);
+    /// <param name="MissingWornCount"> How many of the missing ones can be seen, unlike sounds, animations and effects. </param>
+    private sealed record FriendLookFiles(int FileCount, int MissingCount, int MissingWornCount, int ReducedCount = 0);
 
     // Files can be deleted or downloaded at any time.
     private const long FriendFilesLifetimeMs = 60_000;
@@ -18,6 +20,9 @@ public partial class MainWindow
     private string? _friendLookFolder;
     private bool _showsFriendSettings;
     private bool _isUsingFriendLook;
+    private bool _showsOnlyFriendFavorites;
+    private string? _friendLookToRename;
+    private string _friendLookName = string.Empty;
 
     private readonly Dictionary<string, (long Time, DateTime Changed, FriendLookFiles Files)> _friendFiles = new(StringComparer.OrdinalIgnoreCase);
     private string? _checkedFriendFolder;
@@ -29,8 +34,16 @@ public partial class MainWindow
     private void DrawFriendsPage()
     {
         DellowTheme.DrawTitle("Friends");
-        ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight());
-        if (AlbumUi.IconButton(FontAwesomeIcon.Cog, "Sync folders and who is remembered",
+        ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight() * 2f - ImGui.GetStyle().ItemSpacing.X);
+        if (AlbumUi.IconButton(FontAwesomeIcon.Heart, _showsOnlyFriendFavorites ? "Show all looks" : "Show only the looks with a heart",
+                _showsOnlyFriendFavorites ? AlbumButton.Primary : AlbumButton.Normal))
+        {
+            _showsOnlyFriendFavorites ^= true;
+            _friendPhotoPage = 0;
+        }
+
+        ImGui.SameLine();
+        if (AlbumUi.IconButton(FontAwesomeIcon.Cog, "Sync folders, automatic photos and who is remembered",
                 _showsFriendSettings ? AlbumButton.Primary : AlbumButton.Normal))
             _showsFriendSettings ^= true;
 
@@ -39,34 +52,54 @@ public partial class MainWindow
         if (entries.Count == 0)
         {
             AlbumUi.DrawMessage(_dellow.Configuration.RememberSyncedLooks
-                ? "Nothing here yet. Stay near a synced friend for about 10 seconds, and their look is added."
+                ? "Nothing here yet. Their look is added as soon as you see a synced friend."
                 : "Turn this on, and Dellow writes down which files your synced friends wear. "
                   + "The files stay in the folder of your sync plugin. Nothing is copied until you add a look to your album.");
             return;
         }
 
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
-        if (Im.Input.Text("##FriendFilter", ref _friendFilter, $"Search {entries.Count} looks by friend or world..."))
+        if (Im.Input.Text("##FriendFilter", ref _friendFilter, $"Search {entries.Count} looks by friend or clothes..."))
             _friendPhotoPage = 0;
+        Im.Tooltip.OnHover(SearchTooltip);
         ImGui.Spacing();
 
         var filter = _friendFilter.Trim();
-        var looks = entries.Where(entry => entry.FullName.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (filter.Length > 0)
+            FriendSearch.Read(entries, entry => (entry.Folder, entry.LastSeenUtc), entry => Task.FromResult<string?>(entry.Glamourer));
+        var looks = entries.Where(entry => (!_showsOnlyFriendFavorites || IsFavorite(entry))
+                                           && (filter.Length == 0 || FriendSearch.IsMatch(filter, entry.Folder, $"{entry.FullName} {GetOwnName(entry)}"))).ToArray();
         if (looks.Length == 0)
         {
-            AlbumUi.DrawMessage("No friend has this name.");
+            AlbumUi.DrawMessage(filter.Length > 0 && FriendSearch.IsReading ? ReadingMessage
+                : _showsOnlyFriendFavorites ? filter.Length > 0
+                    ? "None of the looks with a heart fits. Press the heart above to search all looks."
+                    : "No look has a heart yet. Open a look and press its heart to add it here."
+                : "No friend has this name or wore this.");
             return;
         }
 
         AlbumUi.DrawPhotoPages("FriendLooks", looks.Length, ref _friendPhotoPage, ImGui.GetTextLineHeight(), (index, size) =>
         {
             var look = looks[index];
-            var name = look.FullName.Split('@')[0];
-            if (AlbumUi.Photo(look.Folder, name, _previewCache.Get(look.Folder), size, look.Folder == _friendLookFolder,
-                    note: GetFilesNote(GetFriendFiles(look)) ?? GetFriendLookName(look)))
+            var person = look.FullName.Split('@')[0];
+            var ownName = GetOwnName(look);
+            if (AlbumUi.Photo(look.Folder, ownName ?? person, _previewCache.Get(look.Folder), size,
+                    _chosenFriendLooks.Count > 0 ? _chosenFriendLooks.Contains(look.Folder) : look.Folder == _friendLookFolder,
+                    IsFavorite(look), GetFilesNote(GetFriendFiles(look), look) ?? (ownName == null ? GetFriendLookName(look) : person)))
             {
-                _friendLookFolder = look.Folder;
+                ClickFriendPhoto(looks, index);
                 _showsFriendSettings = false;
+            }
+
+            // Like in the album. The first click has selected it already.
+            if (ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left) && !ImGui.GetIO().KeyCtrl && !ImGui.GetIO().KeyShift
+                && _friendLookFolder == look.Folder)
+            {
+                if ((GetFriendLookProblem(look) ?? GetTryOnProblem()) is { } problem)
+                    Notify.Info(problem);
+                else
+                    TryOnFriendLook(look);
             }
         });
     }
@@ -96,11 +129,17 @@ public partial class MainWindow
             return;
         }
 
+        if (GetChosenFriendLooks() is { Length: > 1 } chosen)
+        {
+            DrawChosenFriendLooksPage(chosen);
+            return;
+        }
+
         var look = _dellow.SyncedLooks.Entries.FirstOrDefault(entry => entry.Folder == _friendLookFolder);
         if (look == null)
         {
             if (_dellow.SyncedLooks.Entries.Count > 0)
-                AlbumUi.DrawMessage("Click a photo to see the clothes of a look and to get it back.");
+                AlbumUi.DrawMessage("Click a photo to see the clothes of a look and to get it back. Hold Ctrl or Shift to choose several looks.");
             return;
         }
 
@@ -117,39 +156,90 @@ public partial class MainWindow
                 DrawFriendLookDetails(look);
         }
 
-        var files = GetFriendFiles(look);
-        var problem = _isUsingFriendLook ? "The look is being read..."
-            : files == null ? "Dellow is looking for the files..."
-            : files.FileCount > 0 && files.MissingCount == files.FileCount ? "None of the files are there anymore."
-            : null;
+        var problem = GetFriendLookProblem(look);
         if (AlbumUi.Button("Add to my album", FontAwesomeIcon.Download,
                 problem ?? "Copies the files of this look, so that you can wear, mix and export it. It becomes a look of its own in your album, next to the others of this friend.",
                 new Vector2(area.X, bigHeight), AlbumButton.Primary, problem != null || !_dellow.Configuration.IsValid()))
-            AddFriendLook(look);
+            AddFriendLooks([look]);
 
-        var half = new Vector2((area.X - spacing.X) / 2f, height);
-        if (AlbumUi.Button("See in 3D##Friend", FontAwesomeIcon.Cube, problem ?? "Shows this look without copying anything. A photo that you take there can become its photo here.", half,
+        var third = new Vector2((area.X - spacing.X * 2f) / 3f, height);
+        var tryOnProblem = problem ?? GetTryOnProblem();
+        if (AlbumUi.Button("Try it on", FontAwesomeIcon.Tshirt,
+                tryOnProblem ?? $"Puts it on {GetWearerName()} without adding it to your album. Its files are copied for that, and removed when the plugin closes.\n"
+                                + "A double click on its photo does the same.", third, disabled: tryOnProblem != null))
+            TryOnFriendLook(look);
+        ImGui.SameLine();
+        if (AlbumUi.Button("See in 3D##Friend", FontAwesomeIcon.Cube, problem ?? "Shows this look without copying anything. A photo that you take there can become its photo here.", third,
                 disabled: problem != null))
             ViewFriendLook(look);
         ImGui.SameLine();
         if (AlbumUi.Button("Forget", FontAwesomeIcon.Trash,
-                "Hold Ctrl to remove this look from the list. The files in the sync folder and your album stay as they are.", half,
+                "Hold Ctrl to remove this look from the list. The files in the sync folder and your album stay as they are.", third,
                 disabled: _isUsingFriendLook || !ImGui.GetIO().KeyCtrl))
             ForgetFriendLook(look);
     }
 
+    /// <summary> Why nothing can be done with the files of a look now, or null. </summary>
+    private string? GetFriendLookProblem(SyncedLookEntry look)
+        => _isUsingFriendLook ? "The look is being read..."
+            : GetFriendFiles(look) is not { } files ? "Dellow is looking for the files..."
+            : files.FileCount > 0 && files.MissingCount == files.FileCount ? "None of the files are there anymore."
+            : null;
+
+    private string? GetTryOnProblem()
+        => !_dellow.Configuration.IsValid() ? "Choose a folder for your looks in the settings first."
+            : _isSnapshotLoadInProgress ? "Another look is being loaded..."
+            : GetWearerName() == null ? "Enter GPose to wear looks. Settings has an option to allow it on your character outside of GPose."
+            : null;
+
+    /// <summary> Puts a look on without adding it to the album. </summary>
+    private void TryOnFriendLook(SyncedLookEntry entry)
+    {
+        var workingDirectory = _dellow.Configuration.WorkingDirectory;
+        var name = GetOwnName(entry) ?? $"Look of {entry.FullName}";
+        _isUsingFriendLook = true;
+        _dellow.ExecuteTrackedTask("Reading look", async task =>
+        {
+            string? path = null;
+            try
+            {
+                var (look, files) = ReadFriendLook(entry);
+                path = await _snapshotFileService.SaveSyncedLookAsync(look, files, task.Report,
+                    unlistedPath: _dellow.ModelViewerWindow.GetUnlistedPath(workingDirectory, name)).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Error($"Could not try on the look in '{entry.Folder}': {ex}");
+                Notify.Error($"Could not put on the look of {entry.FullName}.\n{ex.Message}");
+            }
+
+            _dellow.QueueAction(() =>
+            {
+                _isUsingFriendLook = false;
+                if (path != null)
+                    WearUnsavedLook(path);
+            });
+        });
+    }
+
     private void DrawFriendLookDetails(SyncedLookEntry look)
     {
-        DellowTheme.DrawTitle(look.FullName);
-        ImGui.TextDisabled($"Last worn {GetFriendLookName(look)}, first seen {look.FirstSeenUtc.ToLocalTime():g}");
+        DrawFriendLookTitle(look);
+        DrawOtherLooksOfFriend(look);
+        ImGui.TextDisabled($"Last worn {look.LastSeenUtc.ToLocalTime():g}, first seen {look.FirstSeenUtc.ToLocalTime():g}");
         var width = ImGui.GetContentRegionAvail().X;
         var size = new Vector2(width, Math.Min(width, 260f * ImGuiHelpers.GlobalScale));
-        AlbumUi.DrawPicture(_previewCache.GetFor(look.Folder, size, true), ImGui.GetCursorScreenPos(), size, "No picture yet", true);
-        ImGui.Dummy(size);
+        DrawFriendPhoto(look, size);
         ImGui.Spacing();
 
         var files = GetFriendFiles(look);
-        if (files is { MissingCount: > 0 })
+        if (files is { MissingCount: > 0, MissingWornCount: 0 })
+        {
+            ImGui.TextWrapped("Everything that you can see is there.");
+            AlbumUi.DrawMessage($"{files.MissingCount} of {files.FileCount} files are missing, but only for sounds, animations or effects. "
+                                + "Sync plugins often load those later. Dellow looks for them again while this friend is near.");
+        }
+        else if (files is { MissingCount: > 0 })
         {
             ImGui.TextWrapped($"{files.MissingCount} of {files.FileCount} files are not in your sync folders.");
             AlbumUi.DrawMessage("The sync plugin may have deleted them to save space, or never downloaded them, like paused sounds and animations. "
@@ -160,6 +250,8 @@ public partial class MainWindow
             ImGui.TextWrapped(files.FileCount == 0 ? "This look has no mods." : $"All {files.FileCount} files are there.");
         }
 
+        if (GetForgetTime(look) is { } time)
+            AlbumUi.DrawMessage(time);
         if (files is { ReducedCount: > 0 })
             AlbumUi.DrawMessage($"{files.ReducedCount} of them are only there in a smaller version that the sync plugin made, so they can look simpler.");
 
@@ -178,8 +270,111 @@ public partial class MainWindow
         AlbumUi.DrawMessage("These are the items of the game. Mods can make them look different.");
     }
 
+    /// <summary> Shows only the looks of the same friend on the left page. </summary>
+    private void DrawOtherLooksOfFriend(SyncedLookEntry look)
+    {
+        var count = _dellow.SyncedLooks.Entries.Count(entry => string.Equals(entry.FullName, look.FullName, StringComparison.OrdinalIgnoreCase));
+        if (count < 2)
+            return;
+
+        var showsOnlyThem = string.Equals(_friendFilter.Trim(), look.FullName, StringComparison.OrdinalIgnoreCase);
+        if (!AlbumUi.Button(showsOnlyThem ? "Show all friends again" : $"Show all {count} looks of this friend", FontAwesomeIcon.User))
+            return;
+
+        ShowLooksOfFriend(showsOnlyThem ? string.Empty : look.FullName);
+    }
+
+    /// <param name="fullName"> Who that is, or nothing for everyone. </param>
+    private void ShowLooksOfFriend(string fullName)
+    {
+        _page = AlbumPage.Friends;
+        _friendFilter = fullName;
+        _friendPhotoPage = 0;
+        _showsOnlyFriendFavorites = false;
+    }
+
+    private void DrawFriendLookTitle(SyncedLookEntry look)
+    {
+        if (_friendLookToRename == look.Folder)
+        {
+            UiHelpers.DrawInlineRename("FriendLookName", ref _friendLookName, () => SetOwnName(look, _friendLookName), () => _friendLookToRename = null);
+            ImGui.TextDisabled(look.FullName);
+            return;
+        }
+
+        var ownName = GetOwnName(look);
+        var title = ownName ?? look.FullName;
+        var spacing = 4f * ImGuiHelpers.GlobalScale;
+        var buttonsWidth = (ImGui.GetFrameHeight() + spacing) * 4f;
+        var width = ImGui.GetContentRegionAvail().X - buttonsWidth;
+        var titleWidth = DellowTheme.GetTitleSize(title).X;
+        // The large letters need more room than the width of the normal ones says.
+        var shown = titleWidth > width ? AlbumUi.Shorten(title, width * ImGui.CalcTextSize(title).X / titleWidth) : title;
+        DellowTheme.DrawTitle(shown);
+        if (shown != title)
+            Im.Tooltip.OnHover(title);
+
+        ImGui.SameLine(ImGui.GetContentRegionMax().X - buttonsWidth + spacing);
+        var isFavorite = IsFavorite(look);
+        using (ImRaii.PushColor(ImGuiCol.Text, DellowTheme.Accent, isFavorite))
+            if (AlbumUi.IconButton(FontAwesomeIcon.Heart, isFavorite ? "Remove the heart" : "Give this look a heart", AlbumButton.Plain))
+            {
+                if (isFavorite)
+                    _dellow.Configuration.FavoriteSyncedLooks.Remove(GetFriendLookKey(look));
+                else
+                    _dellow.Configuration.FavoriteSyncedLooks.Add(GetFriendLookKey(look));
+                _dellow.Configuration.Save();
+            }
+
+        ImGui.SameLine(0f, spacing);
+        if (AlbumUi.IconButton(FontAwesomeIcon.Pen, "Give this look a name of your own. Leave it empty to show the friend again.", AlbumButton.Plain))
+            (_friendLookToRename, _friendLookName) = (look.Folder, ownName ?? string.Empty);
+
+        ImGui.SameLine(0f, spacing);
+        var isWaiting = _dellow.SyncedLookPhotographer.IsWaiting(look.Folder);
+        using (ImRaii.Disabled(isWaiting))
+            if (AlbumUi.IconButton(FontAwesomeIcon.Camera, "Take new photos of this look in 3D, from all sides. The friend does not have to be near.", AlbumButton.Plain))
+                _dellow.SyncedLookPhotographer.Replace(look.Folder);
+        if (isWaiting)
+            Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled, "The photo is being taken...");
+
+        ImGui.SameLine(0f, spacing);
+        if (AlbumUi.IconButton(FontAwesomeIcon.SlidersH, "Choose where the camera is for these photos, and how many there are.", AlbumButton.Plain))
+            _showsFriendSettings = true;
+        if (ownName != null)
+            ImGui.TextDisabled(look.FullName);
+    }
+
+    private void SetOwnName(SyncedLookEntry look, string name)
+    {
+        _friendLookToRename = null;
+        name = name.Trim();
+        if (name.Length > 0)
+            _dellow.Configuration.SyncedLookNames[GetFriendLookKey(look)] = name;
+        else
+            _dellow.Configuration.SyncedLookNames.Remove(GetFriendLookKey(look));
+        _dellow.Configuration.Save();
+    }
+
+    private bool IsFavorite(SyncedLookEntry look)
+        => _dellow.Configuration.FavoriteSyncedLooks.Contains(GetFriendLookKey(look));
+
+    private string? GetOwnName(SyncedLookEntry look)
+        => _dellow.Configuration.SyncedLookNames.GetValueOrDefault(GetFriendLookKey(look));
+
+    private static string GetFriendLookKey(SyncedLookEntry look)
+        => look.Key;
+
     private void DrawFriendSettings()
     {
+        // Without looks, the folders are what someone needs first.
+        if (_dellow.SyncedLooks.Entries.Count > 0)
+        {
+            DrawPhotoViewSettings();
+            ImGui.Spacing();
+            ImGui.Spacing();
+        }
+
         DellowTheme.DrawTitle("Sync folders");
         AlbumUi.DrawMessage("Dellow asks the sync plugins that are running where their files are. Add the folders here too, one for each sync plugin, "
                             + "so that looks are also found when one of them is turned off. Dellow only reads these folders.");
@@ -212,6 +407,9 @@ public partial class MainWindow
 
         ImGui.Spacing();
         ImGui.Spacing();
+        DrawForgetSettings();
+        ImGui.Spacing();
+        ImGui.Spacing();
         DellowTheme.DrawTitle("Who is remembered");
         var skipped = _dellow.Configuration.SyncedPeopleToSkip;
         var people = _dellow.SyncedLooks.Entries.Select(entry => entry.FullName)
@@ -242,13 +440,22 @@ public partial class MainWindow
     }
 
     private static string GetFriendLookName(SyncedLookEntry look)
-        => look.LastSeenUtc.ToLocalTime().ToString("g");
+    {
+        var time = look.LastSeenUtc.ToLocalTime();
+        return (DateTime.Today - time.Date).Days switch
+        {
+            0 => $"Today {time:t}",
+            1 => $"Yesterday {time:t}",
+            _ => time.ToString("d")
+        };
+    }
 
     /// <summary> What is wrong with the files of a look, or null. </summary>
-    private static string? GetFilesNote(FriendLookFiles? files)
-        => files is null or { MissingCount: 0 } ? null
+    private string? GetFilesNote(FriendLookFiles? files, SyncedLookEntry look)
+        => files is null or { MissingWornCount: 0 } ? null
+            : GetForgetEnd(look) is { } end ? $"{files.MissingWornCount} missing, {FormatTimeLeft(end)} left"
             : files.MissingCount == files.FileCount ? "Files are gone"
-            : $"{files.MissingCount} files missing";
+            : $"{files.MissingWornCount} files missing";
 
     /// <summary> What is still there of a look. Null until that was found out. Only one look is checked at a time. </summary>
     private FriendLookFiles? GetFriendFiles(SyncedLookEntry look)
@@ -261,16 +468,18 @@ public partial class MainWindow
         _checkedFriendFolder = look.Folder;
         _dellow.ExecuteBackgroundTask(() =>
         {
-            var files = new FriendLookFiles(look.FileCount, look.FileCount);
+            var files = new FriendLookFiles(look.FileCount, look.FileCount, look.FileCount);
             try
             {
                 var list = _dellow.SyncedLooks.Read(look.Folder);
                 var found = _dellow.SyncedFiles.Find(list, false);
                 files = files with
                 {
-                    MissingCount = look.FileCount - found.Count, ReducedCount = found.Values.Count(file => file.IsReduced)
+                    MissingCount = look.FileCount - found.Count,
+                    MissingWornCount = list.GetMissingWornFiles(found).Count,
+                    ReducedCount = found.Values.Count(file => file.IsReduced)
                 };
-                _dellow.SyncedLooks.SaveCopies(look.Folder, found);
+                _dellow.SyncedLooks.SaveFiles(look.Folder, found);
             }
             catch (Exception ex)
             {
@@ -315,8 +524,11 @@ public partial class MainWindow
         {
             _dellow.SyncedLooks.Delete(look.Folder);
             // This frame may still draw the picture.
-            _dellow.QueueAction(() => _previewCache.Invalidate(look.Folder));
+            _dellow.QueueAction(() => ForgetPhotos(look.Folder));
             _friendFiles.Remove(look.Folder);
+            if (_dellow.Configuration.FavoriteSyncedLooks.Remove(GetFriendLookKey(look))
+                | _dellow.Configuration.SyncedLookNames.Remove(GetFriendLookKey(look)))
+                _dellow.Configuration.Save();
         }
         catch (Exception ex)
         {
@@ -328,42 +540,51 @@ public partial class MainWindow
     private (SyncedLook Look, Dictionary<string, SyncedFile> Files) ReadFriendLook(SyncedLookEntry entry)
     {
         var look = _dellow.SyncedLooks.Read(entry.Folder);
-        _dellow.SyncedFiles.Refresh();
-        return (look, _dellow.SyncedFiles.Find(look, true));
+        return (look, _dellow.SyncedFiles.Find(look, true, true));
     }
 
-    private void AddFriendLook(SyncedLookEntry entry)
+    private void AddFriendLooks(IReadOnlyList<SyncedLookEntry> entries)
     {
+        // The settings can change while the looks are copied.
+        var looks = entries.Select(entry => (Entry: entry, OwnName: GetOwnName(entry))).ToArray();
         _isUsingFriendLook = true;
-        _dellow.ExecuteTrackedTask("Adding look", async task =>
+        _dellow.ExecuteTrackedTask(looks.Length == 1 ? "Adding look" : $"Adding {looks.Length} looks", async task =>
         {
-            try
+            string? added = null;
+            var failed = new List<string>();
+            foreach (var (index, (entry, ownName)) in looks.Index())
+                try
+                {
+                    var (look, files) = ReadFriendLook(entry);
+                    var path = await _snapshotFileService.SaveSyncedLookAsync(look, files, progress => task.Report((index + progress) / looks.Length),
+                        ownName).ConfigureAwait(false) ?? throw new InvalidOperationException("The look was not saved.");
+                    added = path;
+                    var picture = SnapshotPaths.From(entry.Folder).PreviewFile;
+                    var target = SnapshotPaths.From(path).PreviewFile;
+                    if (File.Exists(picture) && !File.Exists(target))
+                        File.Copy(picture, target);
+                    LookSidePhotos.TryCopy(entry.Folder, path);
+                }
+                catch (Exception ex)
+                {
+                    PluginLog.Error($"Could not add the look in '{entry.Folder}': {ex}");
+                    failed.Add($"{ownName ?? entry.FullName}: {ex.Message}");
+                }
+
+            if (failed.Count > 0)
+                Notify.Error($"Could not add {(failed.Count == 1 ? "this look" : $"{failed.Count} looks")} to your album.\n{string.Join('\n', failed.Take(MaximumListedFriendLooks))}");
+            _dellow.QueueAction(() =>
             {
-                var (look, files) = ReadFriendLook(entry);
-                if (await _snapshotFileService.SaveSyncedLookAsync(look, files, task.Report).ConfigureAwait(false) is not { } path)
+                _isUsingFriendLook = false;
+                if (added == null)
                     return;
 
-                var picture = SnapshotPaths.From(entry.Folder).PreviewFile;
-                var target = SnapshotPaths.From(path).PreviewFile;
-                if (File.Exists(picture) && !File.Exists(target))
-                    File.Copy(picture, target);
-                _dellow.QueueAction(() =>
-                {
-                    ClearSnapshotSelection();
-                    _pathToSelect = path;
-                    _page = AlbumPage.Album;
-                    _dellow.InvokeSnapshotsUpdated();
-                });
-            }
-            catch (Exception ex)
-            {
-                PluginLog.Error($"Could not add the look in '{entry.Folder}': {ex}");
-                Notify.Error($"Could not add the look of {entry.FullName}.\n{ex.Message}");
-            }
-            finally
-            {
-                _dellow.QueueAction(() => _isUsingFriendLook = false);
-            }
+                _chosenFriendLooks.Clear();
+                ClearSnapshotSelection();
+                _pathToSelect = added;
+                _page = AlbumPage.Album;
+                _dellow.InvokeSnapshotsUpdated();
+            });
         });
     }
 

@@ -1,3 +1,7 @@
+using System.Runtime.InteropServices;
+using Dellow.Services.ModelViewer;
+using TerraFX.Interop.DirectX;
+
 namespace Dellow.Services.LookTools;
 
 /// <summary> A picture of the user, for the skin. </summary>
@@ -5,6 +9,18 @@ namespace Dellow.Services.LookTools;
 public sealed class StampPicture(string name, int width, int height, byte[] pixels)
 {
     private readonly Lazy<Level[]> _levels = new(() => CreateLevels(width, height, pixels));
+    private ViewerTexture? _texture;
+
+    /// <summary> The same picture for the 3D viewer. The first time takes a moment. </summary>
+    public ViewerTexture Texture
+        => _texture ??= new ViewerTexture(width, height, DXGI_FORMAT.DXGI_FORMAT_R16G16B16A16_UNORM, _levels.Value.Select(level =>
+        {
+            const int channels = 4;
+            var data = new ushort[level.Pixels.Length * channels];
+            for (var i = 0; i < data.Length; ++i)
+                data[i] = (ushort)MathF.Round(Math.Clamp(level.Pixels[i / channels][i % channels], 0f, 1f) * ushort.MaxValue);
+            return new ViewerTexture.Level(MemoryMarshal.AsBytes(data.AsSpan()).ToArray(), level.Width * channels * sizeof(ushort));
+        }).ToArray());
 
     public string Name
         => name;
@@ -17,6 +33,11 @@ public sealed class StampPicture(string name, int width, int height, byte[] pixe
 
     public byte[] Pixels
         => pixels;
+
+    /// <summary> The picture as it was in the file, or null if this is that one. </summary>
+    public StampPicture? Original { get; init; }
+
+    public StampPictureEdit Edit { get; init; } = StampPictureEdit.None;
 
     /// <summary> Colors that are multiplied with the opacity already, so that they can be mixed. </summary>
     private sealed record Level(int Width, int Height, Vector4[] Pixels);
@@ -78,15 +99,41 @@ public sealed class StampPicture(string name, int width, int height, byte[] pixe
     }
 }
 
-/// <summary> Where a picture is on the skin, before any pose. </summary>
+/// <summary> Where a picture is on the skin or on gear, before any pose. </summary>
 /// <param name="Normal"> Away from the skin. </param>
-/// <param name="Up"> Where the top of the picture is, along the skin. </param>
+/// <param name="Up"> Where the top of the picture is, along the surface. </param>
 /// <param name="Size"> The longer side, in meters. </param>
 /// <param name="Turn"> Clockwise, in radians. </param>
 /// <param name="Strength"> From zero to one. </param>
 public sealed record SkinStamp(StampPicture Picture, Vector3 Position, Vector3 Normal, Vector3 Up, float Size, float Turn = 0f,
     float Strength = 1f, bool IsMirrored = false)
 {
+    // How far the surface can curve away from the middle of the picture, in meters.
+    private const float SmallestDepth = 0.04f;
+    private const float LargestDepth = 0.2f;
+    private const float DepthShare = 0.6f;
+
+    /// <summary> The path of the model of the gear that it is on, or null for the skin. </summary>
+    public string? GearPath { get; init; }
+
+    /// <summary> The same picture on the other side of the body, as in a mirror. The middle of the body is where X is zero. </summary>
+    public SkinStamp GetOtherSide()
+    {
+        return this with { Position = Flip(Position), Normal = Flip(Normal), Up = Flip(Up), Turn = 0f - Turn, IsMirrored = !IsMirrored };
+
+        static Vector3 Flip(Vector3 vector)
+            => vector with { X = -vector.X };
+    }
+
+    public StampProjection GetProjection()
+    {
+        var (right, up) = GetSides();
+        var normal = Vector3.Normalize(Normal);
+        return new StampProjection(new Vector4(Position, 0f), new Vector4(right / Math.Max(right.LengthSquared(), 1e-12f), Math.Clamp(Strength, 0f, 1f)),
+            new Vector4(up / Math.Max(up.LengthSquared(), 1e-12f), 0f), new Vector4(normal / Math.Clamp(Size * DepthShare, SmallestDepth, LargestDepth), 0f),
+            new Vector4(normal, 0f));
+    }
+
     /// <summary> Half of the picture to the right and to the top. </summary>
     public (Vector3 Right, Vector3 Up) GetSides()
         => GetSides(Normal, Up);

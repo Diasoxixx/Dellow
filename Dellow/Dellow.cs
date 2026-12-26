@@ -15,6 +15,9 @@ using Dellow.Features.Pmp;
 using Dellow.Features.Pmp.ChangedItems;
 using Dellow.Services;
 using Dellow.Services.Bodies;
+using Dellow.Services.BodySwap;
+using Dellow.Services.LookTools;
+using Dellow.Services.ModelViewer;
 using Dellow.Services.RaceConversion;
 using Dellow.Services.SnapshotManager;
 using Dellow.Services.SyncedLooks;
@@ -92,6 +95,7 @@ public sealed partial class Dellow : IDalamudPlugin
         GroupSceneService = new GroupSceneService(Configuration, SnapshotApplicationService, actorSpreader,
             IpcManager, ActorService);
         SyncedLooks = new SyncedLookStore(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "SyncedLooks"));
+        KeptPictures = new KeptPictures(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "Pictures"));
         SyncedFiles = new SyncedFileFinder(() => Configuration.SyncFolders.ToArray(), IpcManager.GetMareFileCachePath,
             IpcManager.GetMareCompressedCopy);
         ExecuteBackgroundTask(() =>
@@ -99,7 +103,20 @@ public sealed partial class Dellow : IDalamudPlugin
             SyncedLooks.Load();
             return Task.CompletedTask;
         });
-        SyncedLookRecorder = new SyncedLookRecorder(this, SyncedLooks, SyncedFiles);
+        ReshapedGear.Load(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "ReshapedGear.json"));
+        ShaderCache.Folder = Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "Shaders");
+        ExecuteBackgroundTask(() =>
+        {
+            ShaderCache.Clean();
+            return Task.CompletedTask;
+        });
+        SyncedLookPhotographer = new SyncedLookPhotographer(this, SyncedLooks, SyncedFiles);
+        SyncedLookRecorder = new SyncedLookRecorder(this, SyncedLooks, SyncedFiles, SyncedLookPhotographer);
+        SyncedLookForgetter = new SyncedLookForgetter(SyncedLooks, SyncedFiles,
+            () => Svc.Framework.RunOnFrameworkThread(() => MainWindow.CanCheckFriendLooks() ? MainWindow.GetForgetSettings() : null),
+            entries => Svc.Framework.RunOnFrameworkThread(() => MainWindow.GetForgettableFriendLooks(entries)),
+            entries => QueueAction(() => MainWindow.OnFriendLooksForgotten(entries)));
+        ExecuteBackgroundTask(SyncedLookForgetter.RunAsync);
         SceneWindow = new SceneWindow(this, MainWindow, ActorService, ActiveSnapshotManager, GroupSceneService,
             actorSpreader, SnapshotIndexService, IpcManager);
         WindowSystem.AddWindow(MainWindow);
@@ -112,7 +129,11 @@ public sealed partial class Dellow : IDalamudPlugin
 
         Svc.Commands.AddHandler(
             CommandName,
-            new CommandInfo(OnCommand) { HelpMessage = $"Opens the Dellow window. \"{CommandName} config\" opens the settings." }
+            new CommandInfo(OnCommand)
+            {
+                HelpMessage = $"Opens the Dellow window. \"{CommandName} config\" opens the settings. "
+                              + $"These can be used in macros:\n{MainWindow.CommandHelp}"
+            }
         );
         Svc.Commands.AddHandler(
             ShortCommandName,
@@ -180,8 +201,11 @@ public sealed partial class Dellow : IDalamudPlugin
         Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "Unknown";
 
     internal SyncedLookStore SyncedLooks { get; }
+    internal KeptPictures KeptPictures { get; }
     internal SyncedFileFinder SyncedFiles { get; }
     internal SyncedLookRecorder SyncedLookRecorder { get; }
+    internal SyncedLookPhotographer SyncedLookPhotographer { get; }
+    internal SyncedLookForgetter SyncedLookForgetter { get; }
     internal LookBodies LookBodies { get; }
     internal ConfigWindow ConfigWindow { get; }
     internal MainWindow MainWindow { get; }
@@ -197,6 +221,7 @@ public sealed partial class Dellow : IDalamudPlugin
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
 
+        ActiveSnapshotManager.IsClosing = true;
         // Revert while Penumbra/Glamourer/C+ IPC is still available. Otherwise
         // temp collections and locks would stick around after disable/update.
         try
@@ -214,6 +239,8 @@ public sealed partial class Dellow : IDalamudPlugin
 
         StopSelfTest();
         SyncedLookRecorder.Dispose();
+        SyncedLookPhotographer.Dispose();
+        SyncedLookForgetter.Dispose();
         WindowSystem.RemoveAllWindows();
         Svc.Commands.RemoveHandler(CommandName);
         Svc.Commands.RemoveHandler(ShortCommandName);
@@ -227,6 +254,7 @@ public sealed partial class Dellow : IDalamudPlugin
         IpcManager.Dispose(); // Dispose IpcManager to clean up plugin tracking
         Svc.ClientState.Logout -= OnLogout;
         Svc.PluginInterface.UiBuilder.Draw -= DrawUI;
+        // A picture that is still shown stays in memory, because this can be in the middle of a frame.
         Svc.PluginInterface.UiBuilder.OpenConfigUi -= DrawConfigUI;
         Svc.PluginInterface.UiBuilder.OpenMainUi -= ToggleMainUI;
         Svc.PluginInterface.UiBuilder.DisableGposeUiHide = false;

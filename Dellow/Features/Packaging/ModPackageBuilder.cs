@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using Newtonsoft.Json.Linq;
 
 namespace Dellow.Features.Packaging;
@@ -9,7 +8,7 @@ public static class ModPackageBuilder
         => PenumbraMetaCodec.ConvertToJObjects(base64Manipulations);
 
     public static void AddSnapshotFiles(
-        ZipArchive archive,
+        ZipWriter archive,
         SnapshotInfo snapshotInfo,
         string sourceFilesDirectory,
         Dictionary<string, string> filesDictionary,

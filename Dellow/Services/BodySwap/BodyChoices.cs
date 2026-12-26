@@ -77,13 +77,21 @@ internal sealed record BodyChoices(LookBody Body, IReadOnlyList<BodyPartChoices>
         if (look.Kind != wearer.Kind)
             return "The two bodies use different skin textures, so the skin would look wrong.";
 
-        var parts = Slots.Select(slot => (Current: look.FindPart(slot), Own: wearer.FindPart(slot)))
-            .Where(part => part is { Current.IsKnown: true, Own.IsKnown: true }).ToArray();
+        var parts = GetKnownParts(look, wearer);
         return parts.Length == 0 ? "Dellow does not know the body that it would have to fit."
             : parts.All(part => Fits(part.Current, part.Own)) ? "It is made for this body already."
             : parts.All(part => part.Current!.Shapes[0].Race != part.Own!.Shapes[0].Race) ? "The two bodies are for different races or genders."
             : null;
     }
+
+    /// <summary> Whether all parts that are known on both are for the same body. </summary>
+    public static bool FitsAlready(LookBody look, LookBody wearer)
+        => GetChangeProblem(look) == null && look.Kind == wearer.Kind && GetKnownParts(look, wearer) is { Length: > 0 } parts
+           && parts.All(part => Fits(part.Current, part.Own));
+
+    private static (BodyPart? Current, BodyPart? Own)[] GetKnownParts(LookBody look, LookBody wearer)
+        => Slots.Select(slot => (Current: look.FindPart(slot), Own: wearer.FindPart(slot)))
+            .Where(part => part is { Current.IsKnown: true, Own.IsKnown: true }).ToArray();
 
     /// <summary> Why nothing about the body of a look can be changed, or null if it can. </summary>
     public static string? GetChangeProblem(LookBody look)

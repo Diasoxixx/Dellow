@@ -1,7 +1,15 @@
+using Dellow.Integrations;
+
 namespace Dellow.Services;
 
 public interface IIpcManager : IDisposable
 {
+    /// <summary> Returns true once after Penumbra was loaded again, which loses all temporary mods. </summary>
+    bool TakePenumbraReload();
+
+    /// <summary> Returns true once after Glamourer was loaded again, which loses the looks of all characters. </summary>
+    bool TakeGlamourerReload();
+
     bool PenumbraRemoveTemporaryCollection(Guid collectionId);
     void PenumbraRedraw(int objIdx);
     string PenumbraGetModDirectory();
@@ -32,6 +40,10 @@ public interface IIpcManager : IDisposable
     /// <summary> Returns whether Glamourer accepted the state. </summary>
     bool ApplyGlamourerState(string? base64, ICharacter c);
 
+    /// <summary> Changes the look like the user does it in Glamourer, without locking it. </summary>
+    /// <param name="key"> The key if the look is locked already, or 0. </param>
+    bool ChangeGlamourerState(string base64, ICharacter c, uint key);
+
     /// <summary>
     /// Applies a state to a character that only exists for a while. Returns what makes Glamourer forget it, which also works
     /// after the character is gone, or null if it was not applied.
@@ -49,13 +61,25 @@ public interface IIpcManager : IDisposable
     Guid? SetCustomizePlusScale(IntPtr address, string scale);
     void RevertCustomizePlusScale(Guid profileId);
     void ClearCustomizePlusTemporaryProfile(int objIdx);
+
+    /// <summary> Adds a profile to the ones of the user, in front of the others. Returns false if it was there already. </summary>
+    bool AddCustomizePlusProfileToPlayer(string profileJson, string name);
     string? GetBrioActorName(IGameObject actor);
     bool CanSpawnBrioActors();
     IGameObject? SpawnBrioActor();
-    bool MoveBrioActor(IGameObject actor, Vector3 offset);
+    bool MoveBrioActor(IGameObject actor, Vector3 offset, Quaternion? turn = null);
     void SetUiOpen(bool isOpen);
     List<ICharacter> GetMarePairedPlayers();
     object? GetCharacterDataFromMare(ICharacter character);
+
+    /// <summary> Quick enough for several times a second. </summary>
+    /// <param name="look"> Null if no sync plugin has something for them yet. </param>
+    /// <returns> False if <see cref="GetCharacterDataFromMare"/> has to be used to find that out. </returns>
+    bool TryGetShownLook(ICharacter character, out ShownLook? look);
+
+    /// <summary> Everyone who is synced now. Quicker than asking for each person. </summary>
+    IReadOnlySet<nint> GetMarePairedAddresses();
+
     string? GetMareFileCachePath(string hash);
     string? GetMareCompressedCopy(string hash);
     Dictionary<string, bool> GetPluginStatus();

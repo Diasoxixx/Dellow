@@ -9,6 +9,9 @@ public partial class MainWindow
 {
     private const string MixPopupId = "Mix and Match";
 
+    // The files of a look have about 50 more letters behind its folder.
+    private const int MaximumLookNameLength = 100;
+
     private readonly SnapshotCombo _mixOutfitCombo;
     private readonly SnapshotCombo _mixCharacterCombo;
     private (SubRace Clan, bool Female)? _mixOutfitRace;
@@ -35,9 +38,13 @@ public partial class MainWindow
         if (_openMixPopup)
         {
             _openMixPopup = false;
-            _mixOutfitCombo.SetSelection(null);
-            _mixCharacterCombo.SetSelection(
-                Array.Find(_snapshotList, item => item.Value.FullName == _selectedSnapshot?.FullName));
+            // Two looks that are chosen in the album are the ones to mix.
+            var chosen = GetChosenLooks();
+            var characterPath = chosen.Length == 2 ? chosen[0].FullName : _selectedSnapshot?.FullName;
+            _mixOutfitCombo.SetSelection(chosen.Length == 2
+                ? Array.Find(_snapshotList, item => item.Value.FullName == chosen[1].FullName)
+                : null);
+            _mixCharacterCombo.SetSelection(Array.Find(_snapshotList, item => item.Value.FullName == characterPath));
             _mixParts = RaceConversionParts.Outfit;
             _mixName = string.Empty;
             ImGui.OpenPopup(MixPopupId);
@@ -56,6 +63,15 @@ public partial class MainWindow
         DrawMixParts();
 
         ImGui.Spacing();
+        if (AlbumUi.Button("Swap", FontAwesomeIcon.ExchangeAlt, "Take the outfit from the other look instead."))
+        {
+            var outfitSelection = _mixOutfitCombo.Selection;
+            _mixOutfitCombo.SetSelection(_mixCharacterCombo.Selection);
+            _mixCharacterCombo.SetSelection(outfitSelection);
+            (outfit, character) = (character, outfit);
+        }
+
+        ImGui.Spacing();
         Im.Text("Face, hair, body and Customize+ from"u8);
         _mixCharacterCombo.Draw("##MixCharacter", character?.Name ?? "Select a Look...", width);
 
@@ -63,6 +79,13 @@ public partial class MainWindow
         Im.Text("Name of the new look"u8);
         ImGui.SetNextItemWidth(width);
         Im.Input.Text("##MixName", ref _mixName);
+        if (_mixName.Length == 0 && outfit != null && character != null)
+        {
+            var suggestion = GetFreeLookName($"{character.Name} in {outfit.Name}");
+            if (ImGui.Selectable(AlbumUi.Shorten($"Use \"{suggestion}\"", width), false, ImGuiSelectableFlags.DontClosePopups,
+                    new Vector2(width, 0f)))
+                _mixName = suggestion;
+        }
 
         if (UseDifferentMixRaces())
         {
@@ -142,11 +165,21 @@ public partial class MainWindow
             return "Enter a name first.";
         if (name != PathSanitizer.SanitizeFileSystemName(name, string.Empty))
             return "The name contains characters that are not allowed in file names.";
+        if (name.Length > MaximumLookNameLength)
+            return $"The name is too long. It can have up to {MaximumLookNameLength} letters.";
         return IsSnapshotNameTaken(name) ? "A look with this name already exists." : null;
     }
 
+    /// <summary> Names that are made from others get longer each time, and Windows refuses folders with very long ones. </summary>
+    private static string ShortenLookName(string name)
+        // Leaves room for a number.
+        => name.Length <= MaximumLookNameLength - 5 ? name
+            : name[..(MaximumLookNameLength - (char.IsHighSurrogate(name[MaximumLookNameLength - 6]) ? 6 : 5))].TrimEnd(' ', '.');
+
     private bool IsSnapshotNameTaken(string name)
-        => Array.Exists(_snapshotList, item => string.Equals(item.Value.Name, name, StringComparison.OrdinalIgnoreCase));
+        => Array.Exists(_snapshotList, item => string.Equals(item.Value.Name, name, StringComparison.OrdinalIgnoreCase))
+           // One that was saved just now is not in the list yet.
+           || Directory.Exists(Path.Combine(_dellow.Configuration.WorkingDirectory, name));
 
     private void CreateMix(Snapshot outfit, Snapshot character, string name)
     {

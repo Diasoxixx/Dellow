@@ -557,9 +557,8 @@ public sealed unsafe partial class ModelRenderer
         CreatePixelShader(source, "PlaceMain", ref own.PlaceShader);
         CreateVertexShader(source, "PlaceShadowVertexMain", ref own.PlaceShadowVertexShader);
         CreatePixelShader(source, "PlaceShadowMain", ref own.PlaceShadowShader);
-        using var vertexCode = Compile(source, "PlaceVertexMain", "vs_5_0");
-        var vertex = vertexCode.Get();
-        Check(device->CreateVertexShader(vertex->GetBufferPointer(), vertex->GetBufferSize(), null,
+        var vertex = ShaderCache.Get(source, "PlaceVertexMain", "vs_5_0");
+        Check(device->CreateVertexShader(vertex.Pointer, vertex.Size, null,
             own.PlaceVertexShader.GetAddressOf()));
         fixed (byte* position = "POSITION\0"u8, normal = "NORMAL\0"u8, uv = "TEXCOORD\0"u8, color = "COLOR\0"u8,
                place = "PLACE\0"u8)
@@ -583,7 +582,7 @@ public sealed unsafe partial class ModelRenderer
                 elements[i].InstanceDataStepRate = 1;
             }
 
-            Check(device->CreateInputLayout(elements, 9, vertex->GetBufferPointer(), vertex->GetBufferSize(),
+            Check(device->CreateInputLayout(elements, 9, vertex.Pointer, vertex.Size,
                 own.PlaceLayout.GetAddressOf()));
         }
     }

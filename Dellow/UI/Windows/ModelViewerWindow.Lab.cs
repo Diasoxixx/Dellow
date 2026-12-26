@@ -1,3 +1,4 @@
+using System.Threading;
 using Dalamud.Interface.Textures.TextureWraps;
 using Dellow.Services.Bodies;
 using Dellow.Services.ModelViewer;
@@ -33,6 +34,7 @@ public sealed partial class ModelViewerWindow
     private Snapshot? _labCharacter;
     // From the first to the last one that was picked.
     private List<OutfitLabChoice> _labChoices = [];
+    private readonly StepHistory<List<OutfitLabChoice>> _labHistory = new((first, second) => first.SequenceEqual(second));
     private IReadOnlyList<OutfitLabSource> _labSources = [];
     // The list of the main window that the sources were read for. It is replaced after every change to a snapshot.
     private IReadOnlyList<Luna.IFileSystemData<Snapshot>> _labSnapshots = [];
@@ -53,12 +55,18 @@ public sealed partial class ModelViewerWindow
     // Uses the same lock, but nothing is saved to the album.
     private bool _isPreparingSpawn;
     private string? _labSpawnFolder;
+    // The files are deeper in the folders than those of the album.
+    private const int LongestUnlistedName = 60;
+    private int _labSpawnCount;
+    private readonly Lock _labSpawnLock = new();
 
     /// <param name="paused"> Set if the outfit was left for another page, to go on where it was. </param>
     private void OpenLab(Snapshot character, List<OutfitLabChoice>? choices = null, PausedLab? paused = null)
     {
         _labCharacter = character;
         _labChoices = choices ?? [];
+        if (paused == null)
+            _labHistory.Clear();
         _labWidthChange += LabPanelWidth;
         _labName = string.Empty;
         ReadLabSources();
@@ -130,8 +138,10 @@ public sealed partial class ModelViewerWindow
         using var id = ImRaii.PushId("Lab");
         Im.Text("Outfit lab"u8);
         var iconWidth = ImGui.GetFrameHeight();
-        ImGui.SameLine(ImGui.GetContentRegionMax().X - iconWidth);
-        if (UiHelpers.IconButton(FontAwesomeIcon.Undo, "Give the character back everything of their own",
+        ImGui.SameLine(ImGui.GetContentRegionMax().X - iconWidth * 4f - ImGui.GetStyle().ItemSpacing.X * 3f);
+        DrawLabHistory(RaceConversionParts.Outfit);
+        ImGui.SameLine();
+        if (UiHelpers.IconButton(FontAwesomeIcon.Eraser, "Give the character back everything of their own",
                 disabled: _labChoices.Count == 0))
             ChangeLab([]);
         ImGui.Separator();
@@ -228,7 +238,7 @@ public sealed partial class ModelViewerWindow
 
         var scale = ImGuiHelpers.GlobalScale;
         ImGui.SetNextItemWidth(360f * scale);
-        ImGui.InputTextWithHint("##Filter", "Search for a piece or a look...", ref _labFilter, 64);
+        ImGui.InputTextWithHint("##Filter", "Search for a piece, a look or a #tag...", ref _labFilter, 64);
         using var list = ImRaii.Child("##Offers", new Vector2(360f, 320f) * scale, false);
         if (!list)
             return;
@@ -245,8 +255,7 @@ public sealed partial class ModelViewerWindow
         foreach (var (index, offer) in offers.Index())
         {
             var piece = part == RaceConversionParts.Outfit ? null : offer.Pieces.GetValueOrDefault(part);
-            if (!offer.Name.Contains(_labFilter, StringComparison.OrdinalIgnoreCase)
-                && piece?.Contains(_labFilter, StringComparison.OrdinalIgnoreCase) != true)
+            if (_labFilter.Length > 0 && !IsInMixSearch(offer, part, _labFilter))
                 continue;
 
             using var id = ImRaii.PushId(index);
@@ -313,12 +322,13 @@ public sealed partial class ModelViewerWindow
         if (UiHelpers.ButtonEx("Save as new look...", problem ?? "Keep this look in your list.", width, problem != null))
         {
             if (_labName.Length == 0)
-                _labName = $"{_labCharacter!.Name} outfit";
+                _labName = GetFreeLabName($"{_labCharacter!.Name} outfit");
             ImGui.OpenPopup(LabSavePopupId);
         }
 
         DrawSavePopup(LabSavePopupId, problem, ShownLabLook, "Outfit lab");
 
+        DrawWearButton(problem, () => ShownLabLook!, width);
         var spawnProblem = problem ?? GetSpawnProblem();
         if (UiHelpers.ButtonEx("Spawn in GPose", spawnProblem ?? "Spawn a new actor with Brio that wears this, without saving it.",
                 width, spawnProblem != null))
@@ -340,6 +350,20 @@ public sealed partial class ModelViewerWindow
             : !_dellow.IpcManager.CanSpawnBrioActors() ? "Brio is not loaded, or it is too old to spawn actors for Dellow."
             : _mainWindow.IsLoadingSnapshot ? "Another look is being loaded..."
             : null;
+
+    /// <summary> Puts something on that is not saved. Draws nothing if nobody can wear looks right now. </summary>
+    /// <returns> Whether the button is there. </returns>
+    private bool DrawWearButton(string? problem, Func<OutfitLabLook> getLook, Vector2 size = default)
+    {
+        if (_mainWindow.GetWearerName() is not { } wearer)
+            return false;
+
+        problem ??= _mainWindow.IsLoadingSnapshot ? "Another look is being loaded..." : null;
+        if (AlbumUi.Button("Wear it", FontAwesomeIcon.Download, problem ?? $"Put this on {wearer} without saving it. \"Go back\" at the bottom of the album takes it off again.",
+                size, disabled: problem != null))
+            SpawnLab(getLook(), true);
+        return true;
+    }
 
     /// <param name="source"> What made the look, for the description of the snapshot. </param>
     private void DrawSavePopup(string popupId, string? problem, OutfitLabLook? look, string source)
@@ -367,10 +391,12 @@ public sealed partial class ModelViewerWindow
         _labPhoto = null;
         var character = _labCharacter?.FullName;
         var choices = _labChoices;
+        var addStamps = PrepareStamps();
         _dellow.ExecuteTrackedTask("Saving the outfit", async task =>
         {
             try
             {
+                look = await addStamps(look).ConfigureAwait(false);
                 SnapshotMixResult result;
                 using (_dellow.SnapshotFileService.BlockChanges())
                     result = OutfitLabComposer.Save(look, workingDirectory, name, task.Report, source);
@@ -436,33 +462,73 @@ public sealed partial class ModelViewerWindow
     /// Actors can only load snapshots, so this makes one that is not in the list. Its files have to stay while the actor is
     /// there, so they are only removed when the plugin closes, or after a day.
     /// </summary>
-    private void SpawnLab(OutfitLabLook look)
+    /// <param name="wears"> Whether the chosen character puts it on, instead of a new actor. </param>
+    private void SpawnLab(OutfitLabLook look, bool wears = false)
+    {
+        var addStamps = PrepareStamps();
+        // It is shown to the player, such as in the bar at the bottom.
+        var name = _labCharacter != null && _labName.Trim() is { Length: > 0 } own ? own : $"{Path.GetFileName(look.Look.Paths.RootPath)} (changed)";
+        SpawnLab(name, () => addStamps(look), wears ? _mainWindow.WearUnsavedLook : null);
+    }
+
+    /// <param name="wear"> Puts on the look in this folder, or null to spawn a new actor. </param>
+    private void SpawnLab(string name, Func<Task<OutfitLabLook>> create, Action<string>? wear)
     {
         var workingDirectory = _dellow.Configuration.WorkingDirectory;
         _isSavingLab = true;
         _isPreparingSpawn = true;
-        _dellow.ExecuteTrackedTask("Preparing the outfit", task =>
+        _dellow.ExecuteTrackedTask("Preparing the outfit", async task =>
         {
             try
             {
-                _labSpawnFolder ??= SnapshotStagingUtil.Create(workingDirectory);
-                var name = $"Outfit lab {DateTime.Now:HH-mm-ss}";
-                var path = OutfitLabComposer.Save(look, _labSpawnFolder, name, task.Report).SnapshotPath;
-                _dellow.QueueAction(() => _mainWindow.SpawnSnapshot(path));
+                var look = await create().ConfigureAwait(false);
+                var path = SaveUnlistedLook(look, workingDirectory, name, task.Report);
+                _dellow.QueueAction(() =>
+                {
+                    if (wear != null)
+                        wear(path);
+                    else
+                        _mainWindow.SpawnSnapshot(path);
+                });
             }
             catch (Exception ex)
             {
-                Notify.Error($"Could not spawn the outfit.\n{ex.Message}");
+                Notify.Error($"Could not {(wear != null ? "put on" : "spawn")} the outfit.\n{ex.Message}");
                 PluginLog.Error($"[Outfit lab] Could not prepare the outfit: {ex}");
             }
             finally
             {
                 _dellow.QueueAction(() => _isSavingLab = _isPreparingSpawn = false);
             }
-
-            return Task.CompletedTask;
         });
     }
+
+    /// <summary> Can be called from any thread. </summary>
+    /// <returns> The folder of the look. </returns>
+    private string SaveUnlistedLook(OutfitLabLook look, string workingDirectory, string name, Action<float> report)
+    {
+        var path = GetUnlistedPath(workingDirectory, name);
+        return OutfitLabComposer.Save(look, Path.GetDirectoryName(path)!, Path.GetFileName(path), report).SnapshotPath;
+    }
+
+    /// <summary> Where a look can be saved that is only worn and does not get into the album. Can be called from any thread. </summary>
+    /// <param name="name"> What the player sees while somebody wears it. </param>
+    internal string GetUnlistedPath(string workingDirectory, string name)
+    {
+        // Several can be made at the same time.
+        lock (_labSpawnLock)
+        {
+            _labSpawnFolder ??= SnapshotStagingUtil.Create(workingDirectory);
+            // Several can have the same name.
+            var folder = Path.Combine(_labSpawnFolder, (++_labSpawnCount).ToString(CultureInfo.InvariantCulture));
+            Directory.CreateDirectory(folder);
+            return Path.Combine(folder, PathSanitizer.SanitizeFileSystemName(name.Length > LongestUnlistedName ? name[..LongestUnlistedName] : name, "Outfit"));
+        }
+    }
+
+    /// <summary> Whether a look is only worn and gets removed when the plugin closes. </summary>
+    internal bool IsUnlisted(string path)
+        => _labSpawnFolder is { } folder && path.StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
     private void DeleteLabSpawnFolder()
     {
@@ -524,6 +590,7 @@ public sealed partial class ModelViewerWindow
 
         var path = FindLabLook(character.FullName);
         var choices = FindLabChoices(_labChoices);
+        _labHistory.Update(choices, FindLabChoices);
         _labComposer.Forget();
         ReadLabSources();
         if (path != character.FullName)
@@ -534,8 +601,9 @@ public sealed partial class ModelViewerWindow
             _labChanged = true;
         }
 
+        // Not a step of its own, as the pieces before it are gone.
         if (!choices.SequenceEqual(_labChoices))
-            ChangeLab(choices);
+            ShowLabChoices(choices);
     }
 
     /// <summary> The same pieces, without the ones of looks that are gone. </summary>
@@ -614,11 +682,71 @@ public sealed partial class ModelViewerWindow
 
     private void ChangeLab(List<OutfitLabChoice> choices)
     {
+        _labHistory.Add(_labChoices);
+        ShowLabChoices(choices);
+    }
+
+    /// <summary> The buttons to go back and forth between the changes, and to pick something by chance. </summary>
+    /// <param name="randomParts"> One of the parts, or the outfit for all pieces of it. </param>
+    /// <param name="followsSearch"> Whether the dice only picks what the search of the Mix page finds. </param>
+    private void DrawLabHistory(RaceConversionParts randomParts, bool followsSearch = false)
+    {
+        if (AlbumUi.IconButton(FontAwesomeIcon.Undo, "Undo the last change of the outfit", disabled: _labCharacter == null || !_labHistory.CanUndo)
+            && _labHistory.TryUndo(_labChoices, out var before))
+            ShowLabChoices(before);
+        ImGui.SameLine();
+        if (AlbumUi.IconButton(FontAwesomeIcon.Redo, "Do it again", disabled: _labCharacter == null || !_labHistory.CanRedo)
+            && _labHistory.TryRedo(_labChoices, out var after))
+            ShowLabChoices(after);
+        ImGui.SameLine();
+        if (AlbumUi.IconButton(FontAwesomeIcon.Dice, randomParts == RaceConversionParts.Outfit
+                    ? "Surprise me: pick every piece of the outfit from a random look.\nWeapons, hair and face stay as they are."
+                    : "Surprise me: pick a random one for this place.",
+                disabled: !GetOffers(randomParts).Any()))
+            PickRandomPieces(randomParts, GetOffers);
+        return;
+
+        IEnumerable<OutfitLabSource> GetOffers(RaceConversionParts part)
+            => followsSearch ? GetLabOffers(part).Where(IsFoundInMix) : GetLabOffers(part);
+    }
+
+    /// <summary> Leaves out what is known not to fit the body, as long as there is something else. </summary>
+    private void PickRandomPieces(RaceConversionParts parts, Func<RaceConversionParts, IEnumerable<OutfitLabSource>> getOffers)
+    {
+        var changed = GetLabParts(parts)
+            .Where(part => parts != RaceConversionParts.Outfit || part != RaceConversionParts.Weapons).ToArray();
+        var choices = _labChoices.Where(choice => !changed.Contains(choice.Part)).ToList();
+        foreach (var part in changed)
+        {
+            var current = GetLabChoice(part);
+            var offers = getOffers(part).Where(offer => offer.Path != current?.SnapshotPath).ToList();
+            var fitting = offers.Where(offer => GetBodyMatch(offer.Path, part)?.Fitness != BodyFitness.WontFit).ToList();
+            if (fitting.Count > 0)
+                offers = fitting;
+            if (offers.Count > 0)
+                choices.Add(new OutfitLabChoice(part, offers[Random.Shared.Next(offers.Count)].Path));
+            else if (current != null)
+                choices.Add(current);
+        }
+
+        if (!choices.SequenceEqual(_labChoices))
+            ChangeLab(choices);
+    }
+
+    private void ShowLabChoices(List<OutfitLabChoice> choices)
+    {
         // It shows the outfit before the change.
         DiscardLabPhoto();
         // The height was measured for the shoes before.
-        if (choices.Find(IsShoes) != _labChoices.Find(IsShoes))
-            _adjustments = _adjustments with { HeelHeight = null };
+        var hasOtherShoes = choices.Find(IsShoes) != _labChoices.Find(IsShoes);
+        var before = _labChoices;
+        ConvertAdjustments(adjustments => adjustments with
+        {
+            HeelHeight = hasOtherShoes ? null : adjustments.HeelHeight,
+            // The dyes were tried on the pieces before.
+            Dyes = [.. adjustments.Dyes.Where(dye => SnapshotMixer.GetPart(dye.Slot) is var part
+                && choices.Find(choice => choice.Part == part) == before.Find(choice => choice.Part == part))]
+        });
         _labChoices = choices;
         _labChanged = true;
         return;
@@ -661,7 +789,8 @@ public sealed partial class ModelViewerWindow
         var version = ++_version;
         var entry = _chosenLook;
         IReadOnlyList<OutfitLabChoice>? choices = _labCharacter == null ? null : [.. _labChoices];
-        var adjustments = _adjustments;
+        var adjustments = GetReadAdjustments();
+        _readStamps = adjustments.Stamps;
         var bodies = CreateBodyLibrary(character.FullName);
         var skeletons = _dellow.CreateSkeletonLibrary();
         var shapes = _dellow.LookBodies.GetShapes();

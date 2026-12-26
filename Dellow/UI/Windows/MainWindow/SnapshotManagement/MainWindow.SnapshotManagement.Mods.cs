@@ -58,6 +58,15 @@ public partial class MainWindow
 
         Im.Tooltip.OnHover("Look through your installed mods again, for example after you installed another one.");
         ImGui.SameLine();
+        if (UiHelpers.ButtonEx("Copy List", "Copy the names, creators and links of all mods of this look as text, to send them to someone.", default,
+                _modSearchResult.Pieces.Count == 0))
+        {
+            // The name of the look can have the name of a player in it.
+            ImGui.SetClipboardText(ModListText.Create(GetCardTitle(_selectedSnapshot!), _modSearchResult));
+            Notify.Success("The list of mods was copied.");
+        }
+
+        ImGui.SameLine();
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
         Im.Input.Text("##ModFilter", ref _modFilter, "Filter by piece, mod or creator...");
 
@@ -69,7 +78,10 @@ public partial class MainWindow
         }
 
         DrawModSearchSummary();
-        DrawLookPieces();
+        if (_modSearchResult.Pieces.Count > 0 && !_modSearchResult.Pieces.Any(MatchesModFilter))
+            Im.TextWrapped("No piece of this look fits to these words.");
+        else
+            DrawLookPieces();
     }
 
     private void DrawModSearchSummary()
@@ -105,7 +117,7 @@ public partial class MainWindow
         ImGui.TableSetupColumn("Mod", ImGuiTableColumnFlags.WidthStretch, 1.4f);
         ImGui.TableSetupColumn("Creator", ImGuiTableColumnFlags.WidthStretch, 0.8f);
         ImGui.TableSetupColumn("##Buttons", ImGuiTableColumnFlags.WidthFixed | ImGuiTableColumnFlags.NoResize,
-            ImGui.GetFrameHeight() * 2 + ImGui.GetStyle().ItemSpacing.X);
+            ImGui.GetFrameHeight() * 3 + ImGui.GetStyle().ItemSpacing.X * 2);
         ImGui.TableSetupScrollFreeze(0, 1);
         ImGui.TableHeadersRow();
 
@@ -136,16 +148,14 @@ public partial class MainWindow
 
     private bool MatchesModFilter(LookPiece piece)
     {
-        var filter = _modFilter.Trim();
-        return filter.Length == 0 || Contains(piece.Name) || Contains(piece.Details)
-               || (piece.Probably != null && ContainsMod(piece.Probably))
-               || piece.Mods.Any(mod => ContainsMod(mod.Mod) || mod.Others.Any(ContainsMod));
+        if (string.IsNullOrWhiteSpace(_modFilter))
+            return true;
 
-        bool ContainsMod(ModInfo mod)
-            => Contains(mod.Name) || Contains(mod.Author);
-
-        bool Contains(string text)
-            => text.Contains(filter, StringComparison.OrdinalIgnoreCase);
+        var mods = piece.Mods.SelectMany(mod => mod.Others.Prepend(mod.Mod));
+        if (piece.Probably != null)
+            mods = mods.Prepend(piece.Probably);
+        return LookSearch.HasAllWords(string.Join('\n', mods.Select(mod => $"{mod.Name}\n{mod.Author}").Prepend($"{piece.Name}\n{piece.Details}")),
+            _modFilter);
     }
 
     private static void DrawPieceName(LookPiece piece)
@@ -216,6 +226,11 @@ public partial class MainWindow
                 link == null ? "The creator did not add a link to this mod." : $"Open the page of this mod:\n{link}",
                 default, link == null))
             Util.OpenLink(link!);
+
+        ImGui.SameLine();
+        if (UiHelpers.IconButton(FontAwesomeIcon.Images,
+                "Find your other looks with this mod in the album.\nOnly looks of your own character that were saved with the names of their mods."))
+            SearchWholeAlbum(mod.Name);
     }
 
     private static string GetPieceModTooltip(LookPiece piece, PieceMod mod)

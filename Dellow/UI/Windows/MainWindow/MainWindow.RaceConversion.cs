@@ -48,6 +48,7 @@ public partial class MainWindow
     /// <summary> Another look starts over, but reading the same one again keeps the choices. </summary>
     private void PrepareRacePages()
     {
+        _raceLooks = GetChosenLooks();
         var path = _selectedSnapshot?.FullName;
         if (path != _racePath)
         {
@@ -83,12 +84,20 @@ public partial class MainWindow
     /// <summary> The left page: what to convert, and to what. </summary>
     private void DrawRacePage()
     {
-        DrawLookCombo("Change race", "##RaceLook");
-        if (_selectedSnapshot == null)
-            return;
+        if (ConvertsSeveral)
+        {
+            DrawSeveralRaceLooks();
+        }
+        else
+        {
+            DrawLookCombo("Change race", "##RaceLook");
+            if (_selectedSnapshot == null)
+                return;
 
-        if (_raceSource is { } race)
-            ImGui.TextDisabled($"Made for {GetRaceName(race.Clan, race.Female)}");
+            if (_raceSource is { } race)
+                ImGui.TextDisabled($"Made for {GetRaceName(race.Clan, race.Female)}");
+        }
+
         ImGui.Separator();
 
         using var child = ImRaii.Child("RaceOptions", Vector2.Zero, false);
@@ -122,6 +131,12 @@ public partial class MainWindow
     /// <summary> The right page: the look, and what happens with the new one. </summary>
     private void DrawRaceResultPage()
     {
+        if (ConvertsSeveral)
+        {
+            DrawSeveralRaceResults();
+            return;
+        }
+
         if (_selectedSnapshot is not { } source)
         {
             AlbumUi.DrawMessage("Choose the look to convert first.");
@@ -431,7 +446,8 @@ public partial class MainWindow
 
     private string? GetTailProblem()
     {
-        if (_raceSource is { } source && !SnapshotRaceConverter.HasTail(source.Clan))
+        // With several looks, those without a tail only leave it out.
+        if (!ConvertsSeveral && _raceSource is { } source && !SnapshotRaceConverter.HasTail(source.Clan))
             return "The character of this look has no tail.";
         return (_raceUseWearer ? _raceWearer?.Clan : _raceClan) is { } clan && !SnapshotRaceConverter.HasTail(clan)
             ? "Only Miqo'te, Au Ra and Hrothgar can have a tail."
@@ -452,16 +468,10 @@ public partial class MainWindow
         => $"{GetClanName(clan)}, {(female ? "Female" : "Male")}";
 
     private string GetFreeRaceName()
-    {
-        var name = $"{_selectedSnapshot?.Name} converted";
-        for (var i = 2; IsTaken(name); ++i)
-            name = $"{_selectedSnapshot?.Name} converted {i}";
-        return name;
+        => GetFreeRaceName(_selectedSnapshot?.Name ?? string.Empty);
 
-        // A look that was just made is not in the list yet.
-        bool IsTaken(string value)
-            => IsSnapshotNameTaken(value) || Directory.Exists(Path.Combine(_dellow.Configuration.WorkingDirectory, value));
-    }
+    private string GetFreeRaceName(string source)
+        => GetFreeLookName($"{source} converted");
 
     private string? GetRaceProblem(Snapshot? source)
     {
@@ -538,22 +548,45 @@ public partial class MainWindow
             Notify.Success(summary);
     }
 
-    private void ConvertRace(Snapshot source, string name)
+    /// <summary> Tags and notes of the last result belong to the new one, too. </summary>
+    private static void KeepNote(string oldPath, string newPath)
+    {
+        try
+        {
+            if (LookNotes.Read(oldPath) is { Length: > 0 } note)
+                LookNotes.Write(newPath, note);
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"Could not keep the note of '{oldPath}': {ex.Message}");
+        }
+    }
+
+    private void RememberRaceChoices()
     {
         var settings = _dellow.Configuration.RaceConversion;
         settings.Clan = _raceClan;
         settings.Refine = _raceRefine;
         _dellow.Configuration.Save();
+    }
 
+    private RaceConversionOptions GetRaceOptions()
+    {
+        var slots = GetRaceSlots();
+        return new RaceConversionOptions(_raceClan, _raceFemale,
+            _raceUseWearer ? _raceWearerCombo.Selection!.Value.FullName : null, GetRaceParts(),
+            GetSelectedSlot(_raceHairSlot, slots?.Hairstyles), GetSelectedSlot(_raceTailSlot, slots?.Tails), _raceRefine,
+            _raceHairAdjustment, _raceTailAdjustment);
+    }
+
+    private void ConvertRace(Snapshot source, string name)
+    {
+        RememberRaceChoices();
         var replacedPath = _canReplaceRaceResult && _replaceRaceResult ? _lastRaceConversion!.ResultPath : null;
         if (replacedPath != null)
             name = Path.GetFileName(replacedPath);
         var workingDirectory = _dellow.Configuration.WorkingDirectory;
-        var slots = GetRaceSlots();
-        var options = new RaceConversionOptions(_raceClan, _raceFemale,
-            _raceUseWearer ? _raceWearerCombo.Selection!.Value.FullName : null, GetRaceParts(),
-            GetSelectedSlot(_raceHairSlot, slots?.Hairstyles), GetSelectedSlot(_raceTailSlot, slots?.Tails), _raceRefine,
-            _raceHairAdjustment, _raceTailAdjustment);
+        var options = GetRaceOptions();
         var skeletons = _dellow.CreateSkeletonLibrary();
         var useResult = PrepareResult();
         _raceConversionInProgress = true;
@@ -582,6 +615,9 @@ public partial class MainWindow
                             _activeSnapshotManager.OnSnapshotMoved(replaced.SnapshotPath, restoredPath));
                         throw;
                     }
+
+                    if (replaced != null)
+                        KeepNote(replaced.SnapshotPath, Path.Combine(workingDirectory, name));
                 }
 
                 var resultPath = Path.Combine(workingDirectory, name);

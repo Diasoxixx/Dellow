@@ -54,8 +54,11 @@ public partial class MainWindow
     private void ApplySelectableSelection(ICharacter selectablePlayer, string label, int objIdx, bool isSelected)
     {
         var isClicked = Im.Selectable(label, isSelected);
-        if (ImGui.IsItemHovered() && ImGui.CalcTextSize(label).X > ImGui.GetContentRegionAvail().X)
-            Im.Tooltip.OnHover(label);
+        if (ImGui.IsItemHovered())
+            Im.Tooltip.OnHover((ImGui.CalcTextSize(label).X > ImGui.GetContentRegionAvail().X ? $"{label}\n" : string.Empty)
+                               + "Click with the right mouse button to see what you can do with them.");
+        if (ImGui.IsItemClicked(ImGuiMouseButton.Right))
+            OpenPersonMenu(selectablePlayer, objIdx);
         if (!isClicked)
             return;
 
@@ -102,6 +105,7 @@ public partial class MainWindow
             }
         }
 
+        DrawPersonMenu();
         DrawSaveButton(new Vector2(ImGui.GetContentRegionAvail().X, saveHeight));
         DrawViewPersonButton();
         DrawLockButton();
@@ -146,45 +150,7 @@ public partial class MainWindow
             }
             else
             {
-                var charToSnap = selectedActor;
-                var isLocalPlayer = Player.Object != null && charToSnap.Address == Player.Object.Address;
-                var actorDisplayName = GetActorDisplayName(charToSnap);
-                var picture = StartAutomaticPicture(charToSnap);
-                Notify.Info($"Saving the look of {actorDisplayName} in the background...");
-                _snapshotSaveTask = _dellow.ExecuteTrackedTask("Saving look", async task =>
-                {
-                    try
-                    {
-                        var updatedSnapshotPath = await _snapshotFileService.UpdateSnapshotAsync(charToSnap, isLocalPlayer,
-                            task.Report);
-                        if (picture != null && updatedSnapshotPath != null)
-                        {
-                            await SaveAutomaticPictureAsync(updatedSnapshotPath, picture).ConfigureAwait(false);
-                            picture = null;
-                        }
-
-                        _dellow.QueueAction(() =>
-                        {
-                            _snapshotSaveTask = null;
-                            if (updatedSnapshotPath != null)
-                                _dellow.InvokeSnapshotsUpdated();
-                        });
-                    }
-                    catch (Exception ex)
-                    {
-                        PluginLog.Error($"Failed to capture snapshot for {actorDisplayName}: {ex}");
-                        _dellow.QueueAction(() =>
-                        {
-                            _snapshotSaveTask = null;
-                            Notify.Error($"Could not save the look of {actorDisplayName}.\n{ex.Message}");
-                        });
-                    }
-                    finally
-                    {
-                        if (picture != null)
-                            SnapshotPreviewService.Discard(picture);
-                    }
-                });
+                SaveLookOf(selectedActor);
             }
         }
 
@@ -192,5 +158,49 @@ public partial class MainWindow
             UiHelpers.DrawLoadingCircle(
                 topLeft + new Vector2(size.Y - ImGui.GetTextLineHeight()) / 2f,
                 ImGui.GetTextLineHeight(), _snapshotSaveTask.Progress);
+    }
+
+    /// <param name="isAutomatic"> Whether nobody asked for it right now. </param>
+    private void SaveLookOf(ICharacter charToSnap, bool isAutomatic = false)
+    {
+        var isLocalPlayer = Player.Object != null && charToSnap.Address == Player.Object.Address;
+        var actorDisplayName = GetActorDisplayName(charToSnap);
+        var picture = StartAutomaticPicture(charToSnap);
+        if (!isAutomatic)
+            Notify.Info($"Saving the look of {actorDisplayName} in the background...");
+        _snapshotSaveTask = _dellow.ExecuteTrackedTask("Saving look", async task =>
+        {
+            try
+            {
+                var updatedSnapshotPath = await _snapshotFileService.UpdateSnapshotAsync(charToSnap, isLocalPlayer,
+                    task.Report);
+                if (picture != null && updatedSnapshotPath != null)
+                {
+                    await SaveAutomaticPictureAsync(updatedSnapshotPath, picture).ConfigureAwait(false);
+                    picture = null;
+                }
+
+                _dellow.QueueAction(() =>
+                {
+                    _snapshotSaveTask = null;
+                    if (updatedSnapshotPath != null)
+                        _dellow.InvokeSnapshotsUpdated();
+                });
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Error($"Failed to capture snapshot for {actorDisplayName}: {ex}");
+                _dellow.QueueAction(() =>
+                {
+                    _snapshotSaveTask = null;
+                    Notify.Error($"Could not save the look of {actorDisplayName}.\n{ex.Message}");
+                });
+            }
+            finally
+            {
+                if (picture != null)
+                    SnapshotPreviewService.Discard(picture);
+            }
+        });
     }
 }

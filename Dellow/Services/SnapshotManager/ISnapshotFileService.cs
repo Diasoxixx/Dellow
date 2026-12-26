@@ -14,7 +14,9 @@ public interface ISnapshotFileService
 
     /// <summary> Saves a look that a synced player wore before, with copies of the files that are still there. </summary>
     /// <param name="files"> The files that are there, by the hash that the look has for them. </param>
-    Task<string?> SaveSyncedLookAsync(SyncedLook look, IReadOnlyDictionary<string, SyncedFile> files, Action<float>? progress = null);
+    /// <param name="unlistedPath"> A folder outside of the album for a look that is only worn, or null to add it to the album. </param>
+    Task<string?> SaveSyncedLookAsync(SyncedLook look, IReadOnlyDictionary<string, SyncedFile> files, Action<float>? progress = null,
+        string? ownName = null, string? unlistedPath = null);
 
     /// <summary> Like <see cref="ReadUnsavedLookAsync"/>, for a look that a synced player wore before. </summary>
     string ReadUnsavedSyncedLook(SyncedLook look, IReadOnlyDictionary<string, SyncedFile> files, string parentFolder);
@@ -25,8 +27,14 @@ public interface ISnapshotFileService
     /// <summary> Shows its own errors. Returns whether the look has the new name now. </summary>
     bool RenameSnapshot(string oldPath, string newName);
 
+    /// <summary> Makes a copy with all versions and files next to a look, and returns its path. </summary>
+    Task<string> CopySnapshotAsync(string snapshotPath, string newName, Action<float>? progress = null);
+
     Task<HistoryEntryDeletionResult> DeleteHistoryEntryAsync(string snapshotPath, HistoryEntryBase entry,
         bool deleteUniqueGlamourerFiles);
+
+    /// <summary> Deletes the files that no version of a look needs anymore. Those that someone is wearing stay. </summary>
+    Task<HistoryEntryDeletionResult> DeleteUnusedFilesAsync(string snapshotPath);
 
     /// <summary> Reads the newest state of a look, changes it and saves it again. </summary>
     Task ChangeSnapshotAsync(string snapshotPath, Action<SnapshotInfo, GlamourerHistory, CustomizeHistory> change);

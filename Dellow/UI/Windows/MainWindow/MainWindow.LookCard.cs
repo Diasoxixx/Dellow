@@ -18,8 +18,8 @@ public partial class MainWindow
     private const int MaximumCardTitle = 80;
 
     /// <summary> Everything that changes what is on the card. </summary>
-    private sealed record CardContent(string SnapshotPath, string? Glamourer, ModSearchResult Mods, DateTime PhotoTime, string Title,
-        bool HasRace, bool HasGear, bool HasMods);
+    private sealed record CardContent(string SnapshotPath, string? Glamourer, ModSearchResult Mods, string PhotoFile, DateTime PhotoTime, string Title,
+        bool HasRace, bool HasGear, bool HasMods, string Note, LookCardStyle Style);
 
     private CardContent? _cardContent;
     private IDalamudTextureWrap? _cardPicture;
@@ -27,6 +27,8 @@ public partial class MainWindow
     private bool _isDrawingCard;
     private string _cardTitlePath = string.Empty;
     private string _cardTitle = string.Empty;
+    // Stays for the next cards, since it is often the same.
+    private string _cardNote = string.Empty;
     private bool _cardHasRace = true;
     private bool _cardHasGear = true;
     private bool _cardHasMods = true;
@@ -48,6 +50,11 @@ public partial class MainWindow
 
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
         ImGui.InputTextWithHint("##CardTitle", "Title of the card", ref _cardTitle, MaximumCardTitle);
+        var styleWidth = 110f * ImGuiHelpers.GlobalScale;
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - styleWidth - ImGui.GetStyle().ItemSpacing.X);
+        ImGui.InputTextWithHint("##CardNote", "Your own line of text", ref _cardNote, MaximumCardTitle);
+        ImGui.SameLine();
+        DrawCardStyle(styleWidth);
         ImGui.Checkbox("Race", ref _cardHasRace);
         ImGui.SameLine();
         ImGui.Checkbox("Gear and dyes", ref _cardHasGear);
@@ -62,8 +69,10 @@ public partial class MainWindow
         }
 
         var title = _cardTitle.Trim();
+        var photo = GetCardPhoto(snapshot.FullName);
         var content = new CardContent(snapshot.FullName, PmpSelectedGlamourerBase64, mods,
-            File.GetLastWriteTimeUtc(SnapshotPaths.From(snapshot.FullName).PreviewFile), title, _cardHasRace, _cardHasGear, _cardHasMods);
+            photo, File.GetLastWriteTimeUtc(photo), title, _cardHasRace, _cardHasGear, _cardHasMods,
+            _cardNote.Trim(), _dellow.Configuration.LookCardStyle);
         // Not for every letter, only when the last one is finished.
         if (!_isDrawingCard && !IsSame(content, _cardContent))
             MakeCard(content);
@@ -106,22 +115,79 @@ public partial class MainWindow
         if (AlbumUi.Button("Save", FontAwesomeIcon.Save, isSearching ? searching : $"Save it as a picture in {folder}", half, disabled: !isReady))
         {
             var name = title.Length > 0 ? $"{title} card" : "Look card";
+            var isSmall = _dellow.Configuration.Photo.SavesSmallFiles;
             FinishCard("save", picture!, async card =>
-                $"The card was saved.\n{await PhotoFiles.SaveAsync(folder, name, Task.FromResult(card.CreateWrapSharingLowLevelResource())).ConfigureAwait(false)}");
+                $"The card was saved.\n{await PhotoFiles.SaveAsync(folder, name, Task.FromResult(card.CreateWrapSharingLowLevelResource()), isSmall).ConfigureAwait(false)}");
         }
 
-        if (AlbumUi.Button("Open the folder", FontAwesomeIcon.FolderOpen, folder, new Vector2(area.X, height), disabled: !Directory.Exists(folder)))
+        if (AlbumUi.Button("Copy as text", FontAwesomeIcon.AlignLeft,
+                isSearching ? searching : "Copy what is on the card as text, with links to the pages of the mods.", half, disabled: isSearching))
+            CopyCardText(content);
+        ImGui.SameLine();
+        if (AlbumUi.Button("Open the folder", FontAwesomeIcon.FolderOpen, folder, half, disabled: !Directory.Exists(folder)))
             Util.OpenLink(folder);
+    }
+
+    /// <summary> An older version has its own photo, if there is one. The photo of the look shows the newest version. </summary>
+    private string GetCardPhoto(string snapshotPath)
+    {
+        var photo = SnapshotPaths.From(snapshotPath).PreviewFile;
+        return _pmpHistoryCombo.Selection is { } version && (version != _glamourerHistory.Entries.LastOrDefault() || !File.Exists(photo))
+                                                         && LookVersionPhotos.Exists(snapshotPath, version)
+            ? SnapshotPaths.From(LookVersionPhotos.GetFolder(snapshotPath, version)).PreviewFile
+            : photo;
+    }
+
+    private void CopyCardText(CardContent content)
+        => _dellow.ExecuteBackgroundTask(async () =>
+        {
+            try
+            {
+                var text = LookCardText.Create(await ReadCardAsync(content).ConfigureAwait(false), content.Mods);
+                _dellow.QueueAction(() =>
+                {
+                    ImGui.SetClipboardText(text);
+                    Notify.Success("The text was copied. You can paste it now.");
+                });
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Error($"Could not write the card of '{content.SnapshotPath}' as text: {ex}");
+                Notify.Error($"Could not copy the text.\n{ex.Message}");
+            }
+        });
+
+    private void DrawCardStyle(float width)
+    {
+        ImGui.SetNextItemWidth(width);
+        var current = _dellow.Configuration.LookCardStyle;
+        using var combo = ImRaii.Combo("##CardStyle", current.ToString());
+        if (!combo)
+        {
+            Im.Tooltip.OnHover("The colors of the card.");
+            return;
+        }
+
+        foreach (var style in Enum.GetValues<LookCardStyle>())
+        {
+            if (!ImGui.Selectable(style.ToString(), style == current) || style == current)
+                continue;
+
+            _dellow.Configuration.LookCardStyle = style;
+            _dellow.Configuration.Save();
+        }
     }
 
     /// <summary> The names of players do not belong on something that is made to be posted, unless somebody writes them there. </summary>
     private string GetCardTitle(Snapshot snapshot)
+        => NamesPlayer(snapshot.Name, _selectedSnapshotInfo?.SourceActor) ? "My look" : snapshot.Name;
+
+    /// <param name="actor"> Who the look was saved from. </param>
+    private static bool NamesPlayer(string lookName, string? actor)
     {
-        var actor = _selectedSnapshotInfo?.SourceActor.Split('@')[0].Trim() ?? string.Empty;
-        return snapshot.Name.Contains('@') || (actor.Length > 0 && snapshot.Name.Contains(actor, StringComparison.OrdinalIgnoreCase))
-               || HasNamePart(snapshot.Name, actor)
-            ? "My look"
-            : snapshot.Name;
+        actor = actor?.Split('@')[0].Trim() ?? string.Empty;
+        return lookName.Contains('@') || (actor.Length > 0 && lookName.Contains(actor, StringComparison.OrdinalIgnoreCase))
+               || HasNamePart(lookName, actor);
     }
 
     /// <summary> Whether the first or the last name is in there as a word of its own. </summary>
@@ -169,7 +235,6 @@ public partial class MainWindow
 
     private async Task<LookCard> ReadCardAsync(CardContent content)
     {
-        var photo = SnapshotPaths.From(content.SnapshotPath).PreviewFile;
         var pieces = Array.Empty<LookCardPiece>() as IReadOnlyList<LookCardPiece>;
         if (content.HasGear && GlamourerDesignUtil.TryDecodeDesignJson(content.Glamourer, out var design) && design != null)
         {
@@ -181,8 +246,8 @@ public partial class MainWindow
                    && SnapshotRaceConverter.TryGetRace(content.Glamourer, out var clan, out var female)
             ? GetRaceName(clan, female)
             : string.Empty;
-        return new LookCard(content.Title, race, File.Exists(photo) ? photo : null, pieces,
-            content.HasMods ? LookCardReader.GetMods(content.Mods) : []);
+        return new LookCard(content.Title, race, File.Exists(content.PhotoFile) ? content.PhotoFile : null, pieces,
+            content.HasMods ? LookCardReader.GetMods(content.Mods) : []) { Note = content.Note, Style = content.Style };
     }
 
     private static LookCardDye? FindDye(uint id)

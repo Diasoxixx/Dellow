@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Threading;
 using Dellow.Common;
 using Dellow.Features.Pmp.Models;
@@ -96,8 +95,7 @@ public class PmpExportManager : IPmpExportManager
             if (missingFiles != null)
                 plan.Notes.Add(missingFiles);
 
-            using (var fileStream = new FileStream(temporaryOutput, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            using (var archive = new ZipArchive(fileStream, ZipArchiveMode.Create))
+            using (var archive = new ZipWriter(temporaryOutput))
             {
                 var modData = new PmpDefaultMod
                 {
@@ -108,6 +106,7 @@ public class PmpExportManager : IPmpExportManager
                     plan.Files, useReadableArchivePaths, progress);
 
                 plan.Write(archive, ModMetadataBuilder.BuildSnapshotMetadata(Path.GetFileNameWithoutExtension(pmpOutputPath)), modData);
+                archive.Complete();
             }
 
             AtomicFileUtil.Complete(temporaryOutput, pmpOutputPath);

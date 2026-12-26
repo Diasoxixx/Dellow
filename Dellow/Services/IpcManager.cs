@@ -28,6 +28,12 @@ public class IpcManager : IIpcManager, IDisposable
         PluginLog.Information("[IpcManager] Subscribed to plugin list change events");
     }
 
+    public bool TakePenumbraReload()
+        => _penumbra.TakeReload();
+
+    public bool TakeGlamourerReload()
+        => _glamourer.TakeReload();
+
     // Penumbra passthroughs
     public bool PenumbraRemoveTemporaryCollection(Guid collectionId)
     {
@@ -107,6 +113,11 @@ public class IpcManager : IIpcManager, IDisposable
         return !_isDisposed && _glamourer.ApplyState(base64, c);
     }
 
+    public bool ChangeGlamourerState(string base64, ICharacter c, uint key)
+    {
+        return !_isDisposed && _glamourer.ChangeState(base64, c, key);
+    }
+
     public Action? ApplyTemporaryGlamourerState(string base64, ICharacter c)
     {
         return _glamourer.ApplyTemporaryState(base64, c);
@@ -143,6 +154,11 @@ public class IpcManager : IIpcManager, IDisposable
         return _isDisposed ? null : _customize.SetScale(address, scale);
     }
 
+    public bool AddCustomizePlusProfileToPlayer(string profileJson, string name)
+    {
+        return _customize.AddProfileToPlayer(profileJson, name);
+    }
+
     public void RevertCustomizePlusScale(Guid profileId)
     {
         _customize.Revert(profileId);
@@ -172,9 +188,9 @@ public class IpcManager : IIpcManager, IDisposable
         return _isDisposed ? null : _brio.SpawnActor();
     }
 
-    public bool MoveBrioActor(IGameObject actor, Vector3 offset)
+    public bool MoveBrioActor(IGameObject actor, Vector3 offset, Quaternion? turn = null)
     {
-        return _brio.MoveActor(actor, offset);
+        return _brio.MoveActor(actor, offset, turn);
     }
 
     // Mare passthroughs
@@ -192,6 +208,12 @@ public class IpcManager : IIpcManager, IDisposable
     {
         return _mare.GetCharacterData(character);
     }
+
+    public bool TryGetShownLook(ICharacter character, out ShownLook? look)
+        => _mare.TryGetShownLook(character, out look);
+
+    public IReadOnlySet<nint> GetMarePairedAddresses()
+        => _mare.GetCurrentPairedAddresses();
 
     public string? GetMareFileCachePath(string hash)
     {

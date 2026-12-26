@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using Dellow.Common;
 using Dellow.Features.Mods;
@@ -215,16 +216,21 @@ public sealed partial class AnimationSounds(Dictionary<string, string> files, IR
                 Encoding.ASCII.GetBytes(SoundFolder).CopyTo(bytes, match.Index);
     }
 
+    // Files are named after their content, so what is in one never changes. Dances are often large, and every save needs all of them.
+    private static readonly ConcurrentDictionary<string, HashSet<string>> KnownSounds = new(StringComparer.OrdinalIgnoreCase);
+
     private static List<Animation> ReadAnimations(IReadOnlyDictionary<string, string> files, SnapshotPaths paths)
     {
         var result = new List<Animation>();
-        foreach (var hash in files.Where(file => IsAnimation(file.Key)).Select(file => file.Value).Distinct(StringComparer.OrdinalIgnoreCase))
+        foreach (var (gamePath, hash) in files.Where(file => IsAnimation(file.Key)).DistinctBy(file => file.Value, StringComparer.OrdinalIgnoreCase))
         {
-            if (SnapshotBlobUtil.FindAnyExistingBlobPath(paths.FilesDirectory, hash) is not { } file)
+            var file = paths.ResolveHashedFilePath(hash, gamePath);
+            // Empty files were not copied completely.
+            if (new FileInfo(file) is not { Exists: true, Length: > 0 })
                 continue;
 
-            var sounds = SoundRegex().Matches(Encoding.Latin1.GetString(File.ReadAllBytes(file)))
-                .Select(match => match.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var sounds = KnownSounds.GetOrAdd(hash, _ => SoundRegex().Matches(Encoding.Latin1.GetString(File.ReadAllBytes(file)))
+                .Select(match => match.Value).ToHashSet(StringComparer.OrdinalIgnoreCase));
             if (sounds.Count > 0)
                 result.Add(new Animation(file, hash, sounds));
         }

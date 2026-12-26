@@ -9,11 +9,11 @@ public sealed class LiveSnapshotDataBuilder
         var newFileReplacements = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var newFileSwaps = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var resolvedPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var hashCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var hashes = FileHashes.Get(resourcePaths.Keys, progress);
 
-        foreach (var (resolvedPath, gamePaths) in resourcePaths.WithProgress(progress))
+        foreach (var (resolvedPath, gamePaths) in resourcePaths)
         {
-            if (!File.Exists(resolvedPath))
+            if (!hashes.TryGetValue(resolvedPath, out var hash))
             {
                 if (!Path.IsPathRooted(resolvedPath))
                     foreach (var gamePath in gamePaths)
@@ -22,13 +22,7 @@ public sealed class LiveSnapshotDataBuilder
                 continue;
             }
 
-            if (!hashCache.TryGetValue(resolvedPath, out var hash))
-            {
-                hash = PluginUtil.GetFileHash(resolvedPath);
-                hashCache[resolvedPath] = hash;
-                resolvedPaths[hash] = resolvedPath;
-            }
-
+            resolvedPaths[hash] = resolvedPath;
             foreach (var gamePath in gamePaths) newFileReplacements[gamePath] = hash;
         }
 

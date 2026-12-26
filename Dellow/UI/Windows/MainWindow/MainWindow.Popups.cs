@@ -5,6 +5,8 @@ namespace Dellow.UI.Windows;
 
 public partial class MainWindow
 {
+    private const int MaximumListedUses = 6;
+
     private void HandlePopups()
     {
         DrawMixPopup();
@@ -84,6 +86,14 @@ public partial class MainWindow
                     }
                 }
 
+                if (isGlamourerEntry && _selectedSnapshot != null && LookUses.FindScenesWithVersion(_dellow.Configuration, _selectedSnapshot.Name,
+                        _historyEntryToDelete!.Timestamp) is { Count: > 0 } scenes)
+                {
+                    ImGui.Spacing();
+                    using var usedColor = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudYellow);
+                    Im.TextWrapped($"These scenes use this version and cannot load it afterwards: {string.Join(", ", scenes)}");
+                }
+
                 ImGui.Spacing();
                 using (var warningColor = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudRed))
                 {
@@ -138,11 +148,13 @@ public partial class MainWindow
                 Im.Text(
                     $"Move the look '{_selectedSnapshot?.Name}' to the recycle bin?\nYou can restore it for {SnapshotRecycleBin.RetentionDays} days in Settings > Storage.\nIt keeps using disk space until then."
                 );
+                if (_selectedSnapshot != null)
+                    DrawUsesOfDeleted([_selectedSnapshot]);
                 ImGui.Separator();
                 if (Im.Button("Move to Recycle Bin", buttonSize with { X = 180f * ImGuiHelpers.GlobalScale }))
                 {
                     if (_selectedSnapshot != null)
-                        MoveToRecycleBin(_selectedSnapshot);
+                        MoveToRecycleBin([_selectedSnapshot]);
                     ImGui.CloseCurrentPopup();
                 }
 
@@ -206,40 +218,75 @@ public partial class MainWindow
         }
     }
 
-    private void MoveToRecycleBin(Snapshot snapshot)
+    /// <summary> Says what would miss the looks. Nothing is changed there, so that all of it works again once they are restored. </summary>
+    private void DrawUsesOfDeleted(IReadOnlyList<Snapshot> looks)
     {
-        var snapshotPath = snapshot.FullName;
-        var isFavorite = IsFavorite(snapshot.Name);
-        _dellow.ExecuteTrackedTask("Deleting look", _ =>
+        var configuration = _dellow.Configuration;
+        var uses = looks.Select(look => (look.Name, Uses: LookUses.Find(configuration, look.Name, DescribeLookPlace)))
+            .Where(look => look.Uses.Count > 0).ToArray();
+        if (uses.Length == 0)
+            return;
+
+        ImGui.Spacing();
+        using var wrap = ImRaii.TextWrapPos(ImGui.GetCursorPosX() + 420f * ImGuiHelpers.GlobalScale);
+        using (ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudYellow))
+            ImGui.TextUnformatted(looks.Count == 1 ? "This look is still used here:" : $"{uses.Length} of them are still used:");
+        foreach (var (name, lines) in uses.Take(MaximumListedUses))
+            ImGui.TextUnformatted(looks.Count == 1 ? string.Join('\n', lines) : $"{name} ({string.Join("; ", lines)})");
+        if (uses.Length > MaximumListedUses)
+            ImGui.TextDisabled($"and {uses.Length - MaximumListedUses} more");
+        ImGui.Spacing();
+    }
+
+    private void MoveToRecycleBin(IReadOnlyList<Snapshot> looks)
+    {
+        var items = looks.Select(look => (look.FullName, IsFavorite(look.Name))).ToArray();
+        _dellow.ExecuteTrackedTask(items.Length == 1 ? "Deleting look" : "Deleting looks", task =>
         {
-            try
+            var moved = new List<RecycledSnapshot>();
+            foreach (var (index, (path, isFavorite)) in items.Index())
             {
-                RecycledSnapshot recycled;
-                // A save that is still running would make the folder again, but only with a part of the files.
-                using (_snapshotFileService.BlockChanges())
-                    recycled = SnapshotRecycleBin.MoveToBin(snapshotPath, DateTime.UtcNow);
-                if (isFavorite)
-                    MoveFavoriteToBin(recycled);
-                _dellow.QueueAction(() =>
-                {
-                    _activeSnapshotManager.OnSnapshotMoved(snapshotPath, recycled.SnapshotPath);
-                    _dellow.InvokeSnapshotsUpdated();
-                });
-                Notify.Success($"Look '{recycled.Name}' moved to the recycle bin.");
-            }
-            catch (Exception e)
-            {
-                _dellow.QueueAction(() => _pathToSelect ??= snapshotPath);
-                _dellow.InvokeSnapshotsUpdated();
-                Notify.Error($"Could not move the look to the recycle bin.\n{e.Message}");
-                PluginLog.Error($"Could not move the snapshot to the recycle bin: {e}");
+                task.Report(index / (float)items.Length);
+                if (MoveToRecycleBin(path, isFavorite) is { } recycled)
+                    moved.Add(recycled);
             }
 
+            if (moved.Count > 0)
+            {
+                Notify.Success(moved.Count == 1 ? $"Look '{moved[0].Name}' moved to the recycle bin." : $"Moved {moved.Count} looks to the recycle bin.");
+                _dellow.QueueAction(() => OfferRestore([.. moved]));
+            }
+
+            _dellow.QueueAction(_dellow.InvokeSnapshotsUpdated);
             return Task.CompletedTask;
         });
 
-        // Nothing may read the files of the look while its folder is moved.
+        // Nothing may read the files of the looks while their folders are moved.
+        _chosenLooks.Clear();
         ClearSnapshotSelection();
+    }
+
+    /// <summary> Returns where the look is now, or null if it could not be moved. </summary>
+    private RecycledSnapshot? MoveToRecycleBin(string snapshotPath, bool isFavorite)
+    {
+        try
+        {
+            RecycledSnapshot recycled;
+            // A save that is still running would make the folder again, but only with a part of the files.
+            using (_snapshotFileService.BlockChanges())
+                recycled = SnapshotRecycleBin.MoveToBin(snapshotPath, DateTime.UtcNow);
+            if (isFavorite)
+                MoveFavoriteToBin(recycled);
+            _dellow.QueueAction(() => _activeSnapshotManager.OnSnapshotMoved(snapshotPath, recycled.SnapshotPath));
+            return recycled;
+        }
+        catch (Exception e)
+        {
+            _dellow.QueueAction(() => _pathToSelect ??= snapshotPath);
+            Notify.Error($"Could not move '{Path.GetFileName(snapshotPath)}' to the recycle bin.\n{e.Message}");
+            PluginLog.Error($"Could not move the snapshot to the recycle bin: {e}");
+            return null;
+        }
     }
 
     /// <summary> The heart goes along, and comes back if the look is restored. </summary>

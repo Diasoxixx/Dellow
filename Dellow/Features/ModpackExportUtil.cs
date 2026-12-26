@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using Dellow.Common;
 
 namespace Dellow.Features;
@@ -6,7 +5,7 @@ namespace Dellow.Features;
 public static class ModpackExportUtil
 {
     public static void AddSnapshotFilesToArchive(
-        ZipArchive archive,
+        ZipWriter archive,
         SnapshotInfo snapshotInfo,
         string sourceFilesDirectory,
         Dictionary<string, string> filesDictionary,
@@ -48,7 +47,7 @@ public static class ModpackExportUtil
                 && !string.Equals(existingHash, hash, StringComparison.OrdinalIgnoreCase))
                 archiveFilePath = BuildCollisionSafeArchivePath(archiveFilePath, hash, archivePathToHash);
 
-            archive.CreateEntryFromFile(sourceFilePath, archiveFilePath);
+            archive.AddFile(sourceFilePath, archiveFilePath);
             archivePathToHash[archiveFilePath] = hash;
 
             foreach (var gamePath in gamePaths)
@@ -77,7 +76,7 @@ public static class ModpackExportUtil
     }
 
     private static void AddSnapshotFilesWithReadablePaths(
-        ZipArchive archive,
+        ZipWriter archive,
         string sourceFilesDirectory,
         IReadOnlyDictionary<string, string> fileMap,
         Dictionary<string, string> filesDictionary,
@@ -109,7 +108,7 @@ public static class ModpackExportUtil
                 archiveFilePath = BuildCollisionSafeArchivePath(archiveFilePath, hash, archivePathToHash);
             }
 
-            archive.CreateEntryFromFile(sourceFilePath, archiveFilePath);
+            archive.AddFile(sourceFilePath, archiveFilePath);
             archivePathToHash[archiveFilePath] = hash;
             filesDictionary[gamePath] = archiveFilePath.Replace('/', '\\');
         }

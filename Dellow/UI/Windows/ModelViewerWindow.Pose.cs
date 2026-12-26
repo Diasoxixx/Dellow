@@ -56,7 +56,7 @@ public sealed partial class ModelViewerWindow
     {
         using var id = ImRaii.PushId("Pose");
         var spacing = ImGui.GetStyle().ItemSpacing.X;
-        var buttons = (ImGui.GetFrameHeight() + spacing) * 4f;
+        var buttons = (ImGui.GetFrameHeight() + spacing) * 5f;
         var width = Math.Max(ImGui.GetContentRegionAvail().X - buttons - spacing, 2f);
 
         ImGui.SetNextItemWidth(width * 0.55f);
@@ -66,6 +66,9 @@ public sealed partial class ModelViewerWindow
         if (UiHelpers.IconButton(FontAwesomeIcon.FolderOpen, "Open a pose file (.pose), for example from Anamnesis or Brio",
                 disabled: _animator == null))
             OpenPoseFile();
+
+        ImGui.SameLine();
+        DrawPoseExportButton();
 
         var animator = _animator;
         var duration = animator?.Duration ?? 0f;
@@ -240,7 +243,7 @@ public sealed partial class ModelViewerWindow
         string? group = null;
         foreach (var (index, animation) in _animations.Index())
         {
-            if (!animation.Name.Contains(_animationFilter, StringComparison.OrdinalIgnoreCase))
+            if (!LookSearch.HasAllWords(animation.Name, _animationFilter))
                 continue;
 
             if (animation.Group != group)
@@ -353,8 +356,20 @@ public sealed partial class ModelViewerWindow
         _dellow.Configuration.Save();
     }
 
+    /// <summary> The same for something else than the viewer. </summary>
+    /// <returns> False if no pose may be read by itself. Otherwise, <see cref="FinishPose"/> has to be called afterwards. </returns>
+    internal bool TryBeginPose()
+    {
+        CheckLastStart();
+        if (!_dellow.Configuration.ViewerStartsWithAnimation)
+            return false;
+
+        BeginPose();
+        return true;
+    }
+
     /// <param name="isStandingFine"> Whether one of the usual poses was read, so that the viewer can start with them again. </param>
-    private void FinishPose(bool isStandingFine)
+    internal void FinishPose(bool isStandingFine)
     {
         --_unfinishedPoses;
         var configuration = _dellow.Configuration;

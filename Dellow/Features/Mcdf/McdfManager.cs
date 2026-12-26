@@ -22,12 +22,12 @@ public class McdfManager : IMcdfManager
         _snapshotsUpdatedCallback = snapshotsUpdatedCallback;
     }
 
-    public void ImportMcdf(string filePath, Action<float>? progress = null)
+    public string? ImportMcdf(string filePath, Action<float>? progress = null)
     {
         if (!SnapshotImportUtil.TryAcquireImportLock(out var importLease))
         {
             Notify.Info("Another look import is already in progress.");
-            return;
+            return null;
         }
 
         string? createdSnapshotPath = null;
@@ -36,7 +36,7 @@ public class McdfManager : IMcdfManager
             if (!File.Exists(filePath))
             {
                 Notify.Error($"MCDF file not found: {filePath}");
-                return;
+                return null;
             }
 
             using var fileStream = File.OpenRead(filePath);
@@ -67,11 +67,13 @@ public class McdfManager : IMcdfManager
 
             _snapshotFileService.SaveSnapshotToDisk(paths.RootPath, snapshotInfo, glamourerHistory, customizeHistory);
 
+            var importedPath = createdSnapshotPath;
             var importedSnapshotName = Path.GetFileName(createdSnapshotPath);
             createdSnapshotPath = null;
             _snapshotsUpdatedCallback();
             Notify.Success(
                 $"Successfully imported '{Path.GetFileName(filePath)}' as new look '{importedSnapshotName}'.");
+            return importedPath;
         }
         catch (Exception ex)
         {
@@ -80,6 +82,7 @@ public class McdfManager : IMcdfManager
 
             Notify.Error($"Could not import '{Path.GetFileName(filePath)}'.\n{SnapshotImportUtil.DescribeProblem(ex)}");
             PluginLog.Error($"Failed during MCDF extraction for file: {Path.GetFileName(filePath)}: {ex}");
+            return null;
         }
         finally
         {
@@ -90,16 +93,32 @@ public class McdfManager : IMcdfManager
     public async Task ExportMcdf(string snapshotPath, string outputPath, GlamourerHistoryEntry? selectedGlamourer,
         CustomizeHistoryEntry? selectedCustomize, Action<float>? progress = null)
     {
+        var mcdfOutputPath = Path.ChangeExtension(outputPath, ".mcdf");
+        try
+        {
+            var missingFiles = await WriteMcdfAsync(snapshotPath, mcdfOutputPath, selectedGlamourer, selectedCustomize, progress);
+            if (missingFiles == null)
+                Notify.Success($"Successfully exported MCDF: {mcdfOutputPath}");
+            else
+                Notify.Warning($"Exported MCDF: {mcdfOutputPath}\n{missingFiles}");
+        }
+        catch (Exception ex)
+        {
+            Notify.Error($"Failed during MCDF export: {ex.Message}");
+            PluginLog.Error($"Failed during MCDF export for '{snapshotPath}': {ex}");
+        }
+    }
+
+    public async Task<string?> WriteMcdfAsync(string snapshotPath, string outputPath, GlamourerHistoryEntry? selectedGlamourer,
+        CustomizeHistoryEntry? selectedCustomize, Action<float>? progress = null)
+    {
         string? temporaryOutput = null;
         try
         {
             var paths = SnapshotPaths.From(snapshotPath);
             var snapshotInfo = await JsonUtil.DeserializeStateAsync<SnapshotInfo>(paths.SnapshotFile);
             if (snapshotInfo == null)
-            {
-                Notify.Error("Failed to load look info for MCDF export.");
-                return;
-            }
+                throw new InvalidDataException("The look cannot be read.");
 
             var glamourerHistory = await JsonUtil.DeserializeStateAsync<GlamourerHistory>(paths.GlamourerHistoryFile) ??
                                    new GlamourerHistory();
@@ -129,8 +148,7 @@ public class McdfManager : IMcdfManager
                 FileSwaps = BuildMcdfFileSwaps(resolvedFileSwaps)
             });
 
-            var mcdfOutputPath = Path.ChangeExtension(outputPath, ".mcdf");
-            temporaryOutput = AtomicFileUtil.CreateTemporaryOutputPath(mcdfOutputPath);
+            temporaryOutput = AtomicFileUtil.CreateTemporaryOutputPath(outputPath);
             using (var fileStream = new FileStream(temporaryOutput, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             using (var lz4Stream = new LZ4Stream(fileStream, LZ4StreamMode.Compress, LZ4StreamFlags.HighCompression))
             using (var writer = new BinaryWriter(lz4Stream, Encoding.UTF8, true))
@@ -141,17 +159,9 @@ public class McdfManager : IMcdfManager
                     CopyFileExactly(file.Path, file.Data.Length, lz4Stream);
             }
 
-            AtomicFileUtil.Complete(temporaryOutput, mcdfOutputPath);
+            AtomicFileUtil.Complete(temporaryOutput, outputPath);
             temporaryOutput = null;
-            if (missingFiles == null)
-                Notify.Success($"Successfully exported MCDF: {mcdfOutputPath}");
-            else
-                Notify.Warning($"Exported MCDF: {mcdfOutputPath}\n{missingFiles}");
-        }
-        catch (Exception ex)
-        {
-            Notify.Error($"Failed during MCDF export: {ex.Message}");
-            PluginLog.Error($"Failed during MCDF export for '{snapshotPath}': {ex}");
+            return missingFiles;
         }
         finally
         {
@@ -208,6 +218,7 @@ public class McdfManager : IMcdfManager
         string filesDir, Action<float>? progress)
     {
         var gamePathToHash = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var knownHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var buffer = new byte[CopyBufferSize];
         foreach (var fileData in (charaFileHeader.CharaFileData.Files ?? []).WithProgress(progress))
         {
@@ -225,7 +236,7 @@ public class McdfManager : IMcdfManager
                 continue;
             }
 
-            var hash = ExtractFileToBlob(reader, fileData.Length, filesDir, gamePaths[0], buffer);
+            var hash = ExtractFileToBlob(reader, fileData.Length, filesDir, gamePaths[0], buffer, knownHashes);
             foreach (var path in gamePaths)
                 gamePathToHash[path] = hash;
         }
@@ -234,7 +245,7 @@ public class McdfManager : IMcdfManager
     }
 
     private static string ExtractFileToBlob(BinaryReader reader, int length, string filesDir, string gamePath,
-        byte[] buffer)
+        byte[] buffer, HashSet<string> knownHashes)
     {
         var temporaryPath = Path.Combine(filesDir, $".{Guid.NewGuid():N}.tmp");
         try
@@ -256,12 +267,11 @@ public class McdfManager : IMcdfManager
 
                 sha1.TransformFinalBlock([], 0, 0);
                 var hash = Convert.ToHexString(sha1.Hash!);
-                var existingPath = SnapshotBlobUtil.FindAnyExistingBlobPath(filesDir, hash);
-                var blobPath = existingPath ?? SnapshotBlobUtil.GetPreferredBlobPath(filesDir, hash, gamePath);
                 output.Flush();
                 output.Close();
-                if (!File.Exists(blobPath))
-                    File.Move(temporaryPath, blobPath);
+                // The folder is new, so it only has what was extracted before.
+                if (knownHashes.Add(hash))
+                    File.Move(temporaryPath, SnapshotBlobUtil.GetPreferredBlobPath(filesDir, hash, gamePath));
 
                 return hash;
             }

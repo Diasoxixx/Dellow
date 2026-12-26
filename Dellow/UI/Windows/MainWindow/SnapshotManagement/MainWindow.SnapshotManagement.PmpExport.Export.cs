@@ -147,9 +147,11 @@ public partial class MainWindow
 
     private void SetAllPmpSelections(bool selected)
     {
-        var keys = _pmpItemSelection.Keys.ToArray();
-        foreach (var key in keys)
-            _pmpItemSelection[key] = selected;
+        if (_pmpChangedItems == null)
+            return;
+
+        foreach (var item in _pmpChangedItems.Categories.SelectMany(FindPmpItems))
+            _pmpItemSelection[item.Key] = selected;
     }
 
     private HashSet<string> GetSelectedPmpItemKeys()

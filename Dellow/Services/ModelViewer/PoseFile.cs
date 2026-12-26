@@ -78,11 +78,14 @@ public sealed class PoseFile
 
     /// <summary> Save a pose, without the shape of the body. </summary>
     public static PoseFile FromPose(ViewerPose pose)
+        => FromTransforms(pose.Skeleton, pose.GetUnshapedTransforms());
+
+    /// <param name="transforms"> Where each bone of the skeleton is on the character. </param>
+    public static PoseFile FromTransforms(ViewerSkeleton skeleton, IReadOnlyList<BoneTransform> transforms)
     {
-        var transforms = pose.GetUnshapedTransforms();
         var bones = new Dictionary<string, SavedBone>(StringComparer.Ordinal);
-        for (var i = 0; i < transforms.Length; ++i)
-            bones.TryAdd(pose.Skeleton.Bones[i].Name,
+        for (var i = 0; i < transforms.Count; ++i)
+            bones.TryAdd(skeleton.Bones[i].Name,
                 new SavedBone(transforms[i].Position, transforms[i].Rotation, transforms[i].Scale));
         return new PoseFile(bones);
     }

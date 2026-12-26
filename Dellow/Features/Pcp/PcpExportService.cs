@@ -17,6 +17,32 @@ internal sealed class PcpExportService
         int? homeWorldIdOverride,
         Action<float>? progress)
     {
+        var pcpOutputPath = Path.ChangeExtension(outputPath, ".pcp");
+        try
+        {
+            var missingFiles = await WritePcpAsync(snapshotPath, pcpOutputPath, selectedGlamourer, selectedCustomize,
+                playerNameOverride, homeWorldIdOverride, progress);
+            if (missingFiles == null)
+                Notify.Success($"Successfully exported PCP: {pcpOutputPath}");
+            else
+                Notify.Warning($"Exported PCP: {pcpOutputPath}\n{missingFiles}");
+        }
+        catch (Exception ex)
+        {
+            Notify.Error($"Failed during PCP export: {ex.Message}");
+            PluginLog.Error($"Failed during PCP export for '{snapshotPath}': {ex}");
+        }
+    }
+
+    public async Task<string?> WritePcpAsync(
+        string snapshotPath,
+        string outputPath,
+        GlamourerHistoryEntry? selectedGlamourer,
+        CustomizeHistoryEntry? selectedCustomize,
+        string? playerNameOverride,
+        int? homeWorldIdOverride,
+        Action<float>? progress)
+    {
         string? temporaryOutput = null;
         try
         {
@@ -24,10 +50,7 @@ internal sealed class PcpExportService
 
             var snapshotInfo = await JsonUtil.DeserializeStateAsync<SnapshotInfo>(paths.SnapshotFile);
             if (snapshotInfo == null)
-            {
-                Notify.Error("Failed to load look info for PCP export");
-                return;
-            }
+                throw new InvalidDataException("The look cannot be read.");
 
             var glamourerHistory = await JsonUtil.DeserializeStateAsync<GlamourerHistory>(paths.GlamourerHistoryFile) ??
                                    new GlamourerHistory();
@@ -44,9 +67,8 @@ internal sealed class PcpExportService
             var missingFiles = SnapshotBlobUtil.RemoveMissingFiles(paths.FilesDirectory, resolvedFileMap);
             var resolvedManipulations = FileMapUtil.ResolveManipulation(snapshotInfo, fileMapId);
 
-            var pcpOutputPath = Path.ChangeExtension(outputPath, ".pcp");
-            temporaryOutput = AtomicFileUtil.CreateTemporaryOutputPath(pcpOutputPath);
-            using (var archive = ZipFile.Open(temporaryOutput, ZipArchiveMode.Create))
+            temporaryOutput = AtomicFileUtil.CreateTemporaryOutputPath(outputPath);
+            using (var archive = new ZipWriter(temporaryOutput))
             {
                 var actorName = !string.IsNullOrWhiteSpace(playerNameOverride)
                     ? playerNameOverride!
@@ -116,19 +138,12 @@ internal sealed class PcpExportService
                 ModPackageBuilder.AddSnapshotFiles(archive, snapshotInfo, paths.FilesDirectory, modData.Files,
                     resolvedFileMap, progress: progress);
                 ArchiveUtil.WriteJsonEntry(archive, "default_mod.json", modData);
+                archive.Complete();
             }
 
-            AtomicFileUtil.Complete(temporaryOutput, pcpOutputPath);
+            AtomicFileUtil.Complete(temporaryOutput, outputPath);
             temporaryOutput = null;
-            if (missingFiles == null)
-                Notify.Success($"Successfully exported PCP: {pcpOutputPath}");
-            else
-                Notify.Warning($"Exported PCP: {pcpOutputPath}\n{missingFiles}");
-        }
-        catch (Exception ex)
-        {
-            Notify.Error($"Failed during PCP export: {ex.Message}");
-            PluginLog.Error($"Failed during PCP export for '{snapshotPath}': {ex}");
+            return missingFiles;
         }
         finally
         {

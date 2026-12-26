@@ -9,8 +9,6 @@ public class WorldSelector
 {
     private string _worldFilter = string.Empty;
     private bool _worldFilterActive;
-    private const int WorldCacheRefreshIntervalMs = 250;
-    private long _nextWorldCacheRefreshTick;
     private string _cachedWorldFilter = string.Empty;
     private Dictionary<ExcelWorldHelper.Region, Dictionary<uint, List<uint>>>? _cachedRegions;
 
@@ -166,14 +164,11 @@ public class WorldSelector
 
     private Dictionary<ExcelWorldHelper.Region, Dictionary<uint, List<uint>>> GetCachedRegions()
     {
-        var now = Environment.TickCount64;
-        if (_cachedRegions != null
-            && _cachedWorldFilter == _worldFilter
-            && now < _nextWorldCacheRefreshTick)
+        // The worlds of the game do not change while it runs.
+        if (_cachedRegions != null && _cachedWorldFilter == _worldFilter)
             return _cachedRegions;
 
         _cachedWorldFilter = _worldFilter;
-        _nextWorldCacheRefreshTick = now + WorldCacheRefreshIntervalMs;
         _cachedRegions = BuildRegionMap();
         return _cachedRegions;
     }

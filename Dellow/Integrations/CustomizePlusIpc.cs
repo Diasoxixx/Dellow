@@ -5,7 +5,7 @@ using Dellow.Services;
 
 namespace Dellow.Integrations;
 
-public sealed class CustomizePlusIpc : IpcSubscriber
+public sealed partial class CustomizePlusIpc : IpcSubscriber
 {
     private static readonly JsonSerializerSettings IpcProfileSerializerSettings = new()
     { DefaultValueHandling = DefaultValueHandling.Ignore };
@@ -19,6 +19,7 @@ public sealed class CustomizePlusIpc : IpcSubscriber
 
     private bool _reflectionSearched;
     private object? _profileManager;
+    private object? _templateManager;
     private object? _gameObjectService;
     private FieldInfo? _gameObjectServiceActorManagerField;
     private MethodInfo? _getActorByObjectIndexMethod;
@@ -277,6 +278,9 @@ public sealed class CustomizePlusIpc : IpcSubscriber
 
             _profileManager = serviceProvider.GetService(profileManagerType);
             _gameObjectService = serviceProvider.GetService(gameObjectServiceType);
+            _templateManager = pluginAssembly.GetType("CustomizePlus.Templates.TemplateManager") is { } templateManagerType
+                ? serviceProvider.GetService(templateManagerType)
+                : null;
             _ipcProfileFromFullProfileMethod =
                 ipcProfileType.GetMethod("FromFullProfile", BindingFlags.Public | BindingFlags.Static);
 
@@ -300,6 +304,7 @@ public sealed class CustomizePlusIpc : IpcSubscriber
     private void ResetReflectionState()
     {
         _profileManager = null;
+        _templateManager = null;
         _gameObjectService = null;
         _gameObjectServiceActorManagerField = null;
         _getActorByObjectIndexMethod = null;

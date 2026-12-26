@@ -1,3 +1,4 @@
+using Dellow.Common;
 using Dalamud.Interface.Colors;
 using Dellow.Services.SnapshotManager;
 
@@ -77,7 +78,8 @@ public partial class MainWindow
     {
         _historyOrder.Clear();
         for (var i = 0; i < entries.Count; ++i)
-            _historyOrder.Add(i);
+            if (IsVersionFound(entries[i]))
+                _historyOrder.Add(i);
 
         Comparison<int> comparison = _historySortMode switch
         {
@@ -101,8 +103,7 @@ public partial class MainWindow
     private static int CompareDescriptions<T>(List<T> entries, int a, int b)
         where T : HistoryEntryBase
     {
-        var result = string.Compare(entries[a].Description, entries[b].Description,
-            StringComparison.OrdinalIgnoreCase);
+        var result = NaturalComparer.Instance.Compare(entries[a].Description, entries[b].Description);
         return result != 0 ? result : CompareTimestamps(entries, a, b);
     }
 
@@ -114,6 +115,15 @@ public partial class MainWindow
             AlbumUi.DrawMessage(_selectedSnapshotInfo == null ? "Reading the look..."
                 : typeof(T) == typeof(CustomizeHistoryEntry) ? "No Customize+ profile was saved with this look."
                 : "This look has no saved version.");
+            return;
+        }
+
+        if (typeof(T) == typeof(GlamourerHistoryEntry))
+            DrawVersionSearch();
+        var order = BuildHistoryOrder(entries);
+        if (order.Count == 0)
+        {
+            AlbumUi.DrawMessage(VersionSearch.IsReading ? "Nothing yet. Dellow is still reading what the versions wear..." : "No version fits to your search.");
             return;
         }
 
@@ -151,13 +161,14 @@ public partial class MainWindow
 
         // Comfortable row padding so entries don't feel stacked on top of each other.
         var rowHeight = ImGui.GetFrameHeight() + 16f * ImGuiHelpers.GlobalScale;
-        var totalEntries = entries.Count;
         var activeSnapshot = TryGetSelectedActor(out var selectedActor)
             ? _activeSnapshotManager.GetSnapshotForCharacter(selectedActor)
             : null;
         var selectedSnapshotPath = _selectedSnapshot == null ? null : Path.GetFullPath(_selectedSnapshot.FullName);
-        var order = BuildHistoryOrder(entries);
-        using var clipper = new Im.ListClipper(totalEntries, rowHeight);
+        var photoPath = typeof(T) == typeof(GlamourerHistoryEntry) && _selectedSnapshot is { } look && LookVersionPhotos.Any(look.FullName)
+            ? look.FullName
+            : null;
+        using var clipper = new Im.ListClipper(order.Count, rowHeight);
         foreach (var row in clipper)
         {
             var i = order[row];
@@ -167,6 +178,12 @@ public partial class MainWindow
 
             var initialY = ImGui.GetCursorPosY();
             var frameHeight = ImGui.GetFrameHeight();
+            if (photoPath != null && entry is GlamourerHistoryEntry photographed)
+            {
+                DrawVersionPhoto(photoPath, photographed, rowHeight - ImGui.GetStyle().CellPadding.Y * 2f);
+                ImGui.SameLine();
+            }
+
             if (_historyEntryToRename == entry)
             {
                 ImGui.SetCursorPosY(initialY + (rowHeight - frameHeight) / 2f);
@@ -185,13 +202,22 @@ public partial class MainWindow
                 var y = initialY + (rowHeight - lineHeight * (hasTime ? 2f : 1f)) / 2f - ImGui.GetStyle().CellPadding.Y;
                 ImGui.SetCursorPosY(y);
                 var isCutOff = ImGui.CalcTextSize(description).X > ImGui.GetContentRegionAvail().X;
-                Im.Text(description);
-                if (isCutOff)
-                    Im.Tooltip.OnHover(description);
-                if (hasTime)
+                using (ImRaii.Group())
                 {
-                    ImGui.SetCursorPos(new Vector2(x, y + lineHeight));
-                    ImGui.TextDisabled($"{time.ToLocalTime():g}");
+                    Im.Text(description);
+                    if (hasTime)
+                    {
+                        ImGui.SetCursorPos(new Vector2(x, y + lineHeight));
+                        ImGui.TextDisabled($"{time.ToLocalTime():g}");
+                    }
+                }
+
+                if (ImGui.IsItemHovered())
+                {
+                    var changes = entry is GlamourerHistoryEntry version ? GetVersionChanges(version) : string.Empty;
+                    var tooltip = string.Join("\n\n", new[] { isCutOff ? description : string.Empty, changes }.Where(part => part.Length > 0));
+                    if (tooltip.Length > 0)
+                        ImGui.SetTooltip(tooltip);
                 }
             }
 
@@ -249,8 +275,7 @@ public partial class MainWindow
 
         if (entry is GlamourerHistoryEntry)
         {
-            if (UiHelpers.IconButton(FontAwesomeIcon.CaretDown, "Load only a part of this entry", default,
-                    loadDisabled))
+            if (UiHelpers.IconButton(FontAwesomeIcon.CaretDown, "Load only a part of this entry, see it in 3D, make a card or a look of it, or take its photo", default))
                 ImGui.OpenPopup(LoadPartPopupId);
             DrawLoadPartPopup(entry, loadDisabled);
             ImGui.SameLine();
@@ -264,17 +289,7 @@ public partial class MainWindow
             )
         )
         {
-            var textToCopy = string.Empty;
-            if (entry is GlamourerHistoryEntry g)
-                textToCopy = g.GlamourerString;
-            else if (entry is CustomizeHistoryEntry c)
-                textToCopy = c.CustomizeTemplate;
-
-            if (!string.IsNullOrEmpty(textToCopy))
-            {
-                Im.Clipboard.Set(textToCopy);
-                Notify.Info("Copied data to clipboard.");
-            }
+            CopyHistoryEntry(entry);
         }
 
         ImGui.SameLine();
@@ -331,6 +346,26 @@ public partial class MainWindow
             _historyEntryToDelete = entry;
     }
 
+    /// <summary> Copies a design or profile as Glamourer and Customize+ import it from the clipboard. </summary>
+    private static void CopyHistoryEntry(HistoryEntryBase entry)
+    {
+        var (text, name, target) = entry switch
+        {
+            GlamourerHistoryEntry design => (design.GlamourerString, "Glamourer design", "Glamourer"),
+            CustomizeHistoryEntry profile => (CustomizePlusUtil.GetClipboardTemplate(profile), "Customize+ template",
+                "the templates of Customize+"),
+            _ => (string.Empty, "data", string.Empty)
+        };
+        if (string.IsNullOrEmpty(text))
+        {
+            Notify.Error($"This version has no {name} that can be copied.");
+            return;
+        }
+
+        Im.Clipboard.Set(text);
+        Notify.Success($"{name} copied. Import it from the clipboard in {target}.");
+    }
+
     private void DrawLoadPartPopup(HistoryEntryBase entry, bool disabled)
     {
         // The row uses no vertical spacing, which would squeeze the menu.
@@ -339,16 +374,44 @@ public partial class MainWindow
         if (!popup)
             return;
 
-        using var _ = ImRaii.Disabled(disabled);
-        foreach (var (label, tooltip, loadComponents, part) in LoadParts)
+        using (ImRaii.Disabled(disabled))
         {
-            if (ImGui.Selectable(label))
-                LoadHistoryEntryOntoSelectedActor(entry, loadComponents, part);
-            Im.Tooltip.OnHover(tooltip);
+            foreach (var (label, tooltip, loadComponents, part) in LoadParts)
+            {
+                if (ImGui.Selectable(label))
+                    LoadHistoryEntryOntoSelectedActor(entry, loadComponents, part);
+                Im.Tooltip.OnHover(tooltip);
+            }
         }
+
+        if (entry is not GlamourerHistoryEntry version || _selectedSnapshot is not { } look)
+            return;
+
+        ImGui.Separator();
+        if (ImGui.Selectable("See it in 3D"))
+            _dellow.ModelViewerWindow.ShowVersion(look.FullName, version);
+        if (ImGui.Selectable("See its mods"))
+            ShowPageOfVersion(version, LookPage.Mods);
+        if (ImGui.Selectable("Make a card of it"))
+            ShowPageOfVersion(version, LookPage.Card);
+        using (ImRaii.Disabled(_isCopyingLook))
+        {
+            if (ImGui.Selectable("Make it a look of its own"))
+                SplitOffVersion(look, version);
+        }
+
+        Im.Tooltip.OnHover("Adds this version to your album as a new look, with only the files it needs.");
+        DrawVersionPhotoMenu(look, version);
     }
 
-    // Glamourer entries have an additional button to load only a part of them.
+    /// <param name="page"> One where a version can be chosen. </param>
+    private void ShowPageOfVersion(GlamourerHistoryEntry version, LookPage page)
+    {
+        _pmpHistoryCombo.SetSelection(version);
+        _lookPage = page;
+    }
+
+    // Glamourer entries have an additional button to load only a part of them, or to make a look of them.
     private static int GetHistoryButtonCount<T>()
         where T : HistoryEntryBase
         => typeof(T) == typeof(GlamourerHistoryEntry) ? 6 : 5;
@@ -364,14 +427,23 @@ public partial class MainWindow
     private void LoadSnapshotOnto(ICharacter actor, int objIdx, string snapshotPath, HistoryEntryBase? entry,
         SnapshotLoadComponents loadComponents, SnapshotLookPart part)
     {
+        var worn = GetWornLooks(actor, objIdx);
         _isSnapshotLoadInProgress = true;
         _dellow.ExecuteTrackedTask("Loading look", async _ =>
         {
             try
             {
-                await _snapshotApplicationService.LoadSnapshotAsync(actor, objIdx, snapshotPath,
+                var isLoaded = await _snapshotApplicationService.LoadSnapshotAsync(actor, objIdx, snapshotPath,
                     entry as GlamourerHistoryEntry, entry as CustomizeHistoryEntry, loadComponents, part)
                     .ConfigureAwait(false);
+                _dellow.QueueAction(() =>
+                {
+                    if (!isLoaded)
+                        return;
+
+                    worn.Looks.Add(new WornLook(snapshotPath, entry, loadComponents, part));
+                    RememberWornLook(actor, objIdx, worn);
+                });
             }
             catch (Exception ex)
             {

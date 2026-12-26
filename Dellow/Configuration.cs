@@ -13,6 +13,8 @@ public class Configuration
     public bool DeleteUniqueFilesWithGlamourerHistoryEntry { get; set; }
     public bool TakePictureWhenSaving { get; set; } = true;
     public bool ReplacePictureWhenSaving { get; set; }
+    /// <summary> Whether what the own character wears is saved without a click. </summary>
+    public bool SaveOwnLooks { get; set; }
     public bool RebuildTogglesInPmp { get; set; } = true;
     public bool UseInstalledModsInPmp { get; set; } = true;
     public bool UseOtherSavesInPmp { get; set; } = true;
@@ -29,6 +31,24 @@ public class Configuration
         get;
         set => field = new HashSet<string>(value ?? [], StringComparer.OrdinalIgnoreCase);
     } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary> Whether looks of friends are forgotten when their files do not come. </summary>
+    public bool ForgetIncompleteSyncedLooks { get; set; }
+    public DateTime ForgetIncompleteSyncedLooksSinceUtc { get; set; }
+    public int ForgetIncompleteSyncedLooksMinutes { get; set; } = 60;
+    /// <summary> From how many missing files on a look is forgotten. Only files that can be seen count. </summary>
+    public int ForgetIncompleteSyncedLooksFiles { get; set; } = 5;
+    /// <summary> The looks of friends with a heart, by the name of the person and of the folder of the look. </summary>
+    public HashSet<string> FavoriteSyncedLooks
+    {
+        get;
+        set => field = new HashSet<string>(value ?? [], StringComparer.OrdinalIgnoreCase);
+    } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary> The names that the user gave to looks of friends, by the same key. </summary>
+    public Dictionary<string, string> SyncedLookNames
+    {
+        get;
+        set => field = new Dictionary<string, string>(value ?? [], StringComparer.OrdinalIgnoreCase);
+    } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary> Where the sync plugins keep their files, if they do not tell it themselves. </summary>
     public List<string> SyncFolders { get; set; } = [];
     public SnapshotSortMode SnapshotSortMode { get; set; } = SnapshotSortMode.NameAscending;
@@ -40,8 +60,23 @@ public class Configuration
         set => field = new HashSet<string>(value ?? [], StringComparer.OrdinalIgnoreCase);
     } = new(StringComparer.OrdinalIgnoreCase);
     public List<GroupScene> GroupScenes { get; set; } = new();
+    /// <summary> The names of the looks that the own characters put on with a job or at a place, see <see cref="Services.JobLookNames"/>
+    /// and <see cref="Services.LookPlaces"/>. </summary>
+    public Dictionary<string, string> JobLooks { get; set; } = [];
+    /// <summary> Whether the looks for jobs and places are not put on for now. </summary>
+    public bool PausesJobLooks { get; set; }
+    /// <summary> After how many minutes another look of the same job or place is put on, or zero to keep the first one. </summary>
+    public int JobLookMinutes { get; set; }
+    /// <summary> The dyes that the user keeps for other looks. </summary>
+    public List<Services.LookTools.ColorSet> ColorSets { get; set => field = value ?? []; } = [];
+    /// <summary> Outfits of the Mix page that the user did not save as looks. </summary>
+    public List<Services.OutfitLab.KeptOutfit> KeptOutfits { get; set => field = value ?? []; } = [];
+    /// <summary> The colors of the last look card. </summary>
+    public Services.LookCards.LookCardStyle LookCardStyle { get; set; }
     public bool SpawnMissingSceneActors { get; set; } = true;
     public bool SpreadOutSceneActors { get; set; } = true;
+    /// <summary> Whether actors go to where they stood when the scene was saved. </summary>
+    public bool RestoreScenePlaces { get; set; } = true;
     public RaceConversionSettings RaceConversion { get; set; } = new();
     public ViewerBackgroundSettings ViewerBackground { get; set; } = new();
     public Services.ModelViewer.PhotoPreferences Photo { get; set; } = new();

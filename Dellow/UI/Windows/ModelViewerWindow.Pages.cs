@@ -30,6 +30,10 @@ public sealed partial class ModelViewerWindow
     private RaceConversionParts _mixPart = RaceConversionParts.Outfit;
     private int _mixPhotoPage;
     private string _mixFilter = string.Empty;
+    private bool _mixShowsOnlyFavorites;
+    private object? _mixSnapshots;
+    // The folders of the looks. The notes of a look belong to the album and not to the pieces.
+    private Dictionary<string, Snapshot> _mixLooks = [];
 
     /// <summary> Frees the graphics card, but keeps the outfit for the next time. </summary>
     internal void LeavePage()
@@ -85,6 +89,7 @@ public sealed partial class ModelViewerWindow
     private void ResumeLab(PausedLab lab, string path)
     {
         var choices = FindLabChoices(lab.Choices);
+        _labHistory.Update(choices, FindLabChoices);
         var adjustments = lab.Adjustments;
         // The height was measured for shoes that are gone now.
         if (choices.Any(choice => choice.Part == RaceConversionParts.Feet)
@@ -150,7 +155,8 @@ public sealed partial class ModelViewerWindow
         DrawAdjustments(snapshot);
         DrawHeading("More");
         if (AlbumUi.Button("Open in its own window", FontAwesomeIcon.ExternalLinkAlt, "Keeps the 3D viewer next to the game."))
-            IsOpen = true;
+            // The other page is still drawn in this frame.
+            _dellow.QueueAction(() => IsOpen = true);
         ImGui.SameLine();
         if (AlbumUi.Button("Read again", FontAwesomeIcon.Sync, "Read the look again, for example after saving to it."))
             OpenSnapshot(snapshot.FullName);
@@ -196,10 +202,14 @@ public sealed partial class ModelViewerWindow
         UpdateLabSources();
         DellowTheme.DrawTitle("Mix an outfit");
         var buttonWidth = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X;
-        ImGui.SameLine(ImGui.GetContentRegionMax().X - buttonWidth * 2f + ImGui.GetStyle().ItemSpacing.X);
+        ImGui.SameLine(ImGui.GetContentRegionMax().X - buttonWidth * 6f + ImGui.GetStyle().ItemSpacing.X);
+        DrawLabHistory(_mixPart, true);
+        ImGui.SameLine();
+        DrawKeptOutfits();
+        ImGui.SameLine();
         drawExtraButton();
         ImGui.SameLine();
-        if (AlbumUi.IconButton(FontAwesomeIcon.Undo, "Start over: give the character back everything of their own",
+        if (AlbumUi.IconButton(FontAwesomeIcon.Eraser, "Start over: give the character back everything of their own",
                 disabled: _labChoices.Count == 0))
             ChangeLab([]);
 
@@ -228,18 +238,41 @@ public sealed partial class ModelViewerWindow
     private void DrawMixSearch()
     {
         var name = MixParts.First(item => item.Part == _mixPart).Name.ToLowerInvariant();
-        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - ImGui.GetFrameHeight() - ImGui.GetStyle().ItemSpacing.X);
         if (Im.Input.Text("##MixFilter", ref _mixFilter, _mixPart == RaceConversionParts.Outfit
-                ? "Search looks by name..."
-                : $"Search {name} by name, mod or look..."))
+                ? "Search looks by name, clothes or #tag..."
+                : $"Search {name} by name, mod, look or #tag..."))
             _mixPhotoPage = 0;
+        Im.Tooltip.OnHover("Also finds your notes. The dice only picks from what is found."u8);
+        ImGui.SameLine();
+        if (!AlbumUi.IconButton(FontAwesomeIcon.Heart, _mixShowsOnlyFavorites
+                    ? "Show all looks"
+                    : "Show only pieces of your favorites. The dice only picks from them, too.",
+                _mixShowsOnlyFavorites ? AlbumButton.Primary : AlbumButton.Normal))
+            return;
+
+        _mixShowsOnlyFavorites ^= true;
+        _mixPhotoPage = 0;
     }
 
     private bool IsFoundInMix(OutfitLabSource offer)
-        => offer.Name.Contains(_mixFilter, StringComparison.OrdinalIgnoreCase)
-           || (_mixPart != RaceConversionParts.Outfit
-               && (offer.Pieces.GetValueOrDefault(_mixPart)?.Contains(_mixFilter, StringComparison.OrdinalIgnoreCase) == true
-                   || offer.Mods.GetValueOrDefault(_mixPart)?.Contains(_mixFilter, StringComparison.OrdinalIgnoreCase) == true));
+        => (!_mixShowsOnlyFavorites || _mainWindow.IsFavorite(offer.Name))
+           && (_mixFilter.Length == 0 || IsInMixSearch(offer, _mixPart, _mixFilter));
+
+    /// <summary> Whether every word is in the name or the note of a look, or in what it has for a part. </summary>
+    private bool IsInMixSearch(OutfitLabSource offer, RaceConversionParts part, string search)
+    {
+        if (!ReferenceEquals(_mixSnapshots, _mainWindow.Snapshots))
+        {
+            _mixSnapshots = _mainWindow.Snapshots;
+            _mixLooks = new Dictionary<string, Snapshot>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in _mainWindow.Snapshots)
+                _mixLooks[item.Value.FullName] = item.Value;
+        }
+
+        var words = GetLabParts(part).SelectMany(item => new[] { offer.Pieces.GetValueOrDefault(item), offer.Mods.GetValueOrDefault(item) });
+        return LookSearch.HasAllWords($"{offer.Name}\n{_mixLooks.GetValueOrDefault(offer.Path)?.Note}\n{string.Join('\n', words)}", search);
+    }
 
     private void DrawMixCharacterCombo()
     {
@@ -358,7 +391,9 @@ public sealed partial class ModelViewerWindow
         var extraCount = _mixFilter.Length > 0 ? 0 : CanBeEmpty(part) ? 2 : 1;
         if (offers.Count + extraCount == 0)
         {
-            AlbumUi.DrawMessage("Nothing has this name.");
+            AlbumUi.DrawMessage(_mixShowsOnlyFavorites
+                ? "None of your favorites fits. Press the heart above to search all looks."
+                : "Nothing fits to these words.");
             return;
         }
 
@@ -384,7 +419,7 @@ public sealed partial class ModelViewerWindow
             var offer = offers[index - extraCount];
             var isSelected = string.Equals(choice?.SnapshotPath, offer.Path, StringComparison.OrdinalIgnoreCase);
             if (AlbumUi.Photo(offer.Path, offer.Name, _mainWindow.PreviewCache.Get(offer.Path), size, isSelected,
-                    note: isOutfit ? string.Empty : offer.Pieces.GetValueOrDefault(part) ?? string.Empty))
+                    _mainWindow.IsFavorite(offer.Name), isOutfit ? string.Empty : offer.Pieces.GetValueOrDefault(part) ?? string.Empty))
                 SetLabPart(part, offer.Path, false);
             var match = GetBodyMatch(offer.Path, part);
             if (match != null)
@@ -408,8 +443,9 @@ public sealed partial class ModelViewerWindow
 
         var spacing = ImGui.GetStyle().ItemSpacing;
         var inGpose = PluginUtil.IsInGpose();
+        var wearer = _mainWindow.GetWearerName();
         var saveHeight = 42f * ImGuiHelpers.GlobalScale;
-        var footer = ImGui.GetFrameHeightWithSpacing() * (inGpose ? 3f : 2f) + saveHeight + spacing.Y;
+        var footer = ImGui.GetFrameHeightWithSpacing() * (inGpose || wearer != null ? 3f : 2f) + saveHeight + spacing.Y;
         using (var picture = ImRaii.Child("MixPicture", new Vector2(0f, -footer), false,
                    ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
         {
@@ -438,7 +474,7 @@ public sealed partial class ModelViewerWindow
         }
 
         if (_labName.Length == 0)
-            _labName = GetFreeLabName(character.Name);
+            _labName = GetFreeLabName($"{character.Name} outfit");
         const string saveText = "Save as new look";
         var saveWidth = AlbumUi.GetButtonWidth(saveText, FontAwesomeIcon.Check);
         var start = ImGui.GetCursorPos();
@@ -454,24 +490,24 @@ public sealed partial class ModelViewerWindow
                 new Vector2(saveWidth, saveHeight), AlbumButton.Primary, saveProblem != null))
             SaveLab(ShownLabLook!, _labName.Trim(), "Outfit lab");
 
+        var width = ImGui.GetContentRegionAvail().X;
+        if (inGpose && wearer != null)
+            width = (width - spacing.X) / 2f;
+        DrawWearButton(problem, () => ShownLabLook!, new Vector2(width, 0f));
         if (!inGpose)
             return;
 
+        if (wearer != null)
+            ImGui.SameLine();
         var spawnProblem = problem ?? GetSpawnProblem();
         if (AlbumUi.Button("Spawn in GPose", FontAwesomeIcon.UserPlus,
                 spawnProblem ?? "Spawn a new actor with Brio that wears this, without saving it.",
-                new Vector2(ImGui.GetContentRegionAvail().X, 0f), disabled: spawnProblem != null))
+                new Vector2(width, 0f), disabled: spawnProblem != null))
             SpawnLab(ShownLabLook!);
     }
 
-    private string GetFreeLabName(string characterName)
-    {
-        var name = $"{characterName} outfit";
-        var result = name;
-        for (var i = 2; _mainWindow.GetNewSnapshotNameProblem(result) != null && i < 1000; ++i)
-            result = $"{name} {i}";
-        return result;
-    }
+    private string GetFreeLabName(string name)
+        => _mainWindow.GetFreeLookName(name);
 
     private void DrawMixViewButtons()
     {

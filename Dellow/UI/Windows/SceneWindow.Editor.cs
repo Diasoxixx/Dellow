@@ -1,4 +1,6 @@
 using Dellow.Common;
+using Dellow.Services;
+using Dellow.Services.SnapshotManager;
 using Luna;
 
 namespace Dellow.UI.Windows;
@@ -6,6 +8,7 @@ namespace Dellow.UI.Windows;
 public sealed partial class SceneWindow
 {
     private const string CharacterPopupId = "PickCharacter";
+    private const string PartPopupId = "PickPart";
 
     private SceneDraft? _draft;
 
@@ -63,10 +66,12 @@ public sealed partial class SceneWindow
         ImGui.TableSetupColumn("Character", ImGuiTableColumnFlags.WidthStretch);
         ImGui.TableSetupColumn("Look", ImGuiTableColumnFlags.WidthStretch);
         ImGui.TableSetupColumn("Version", ImGuiTableColumnFlags.WidthStretch);
-        ImGui.TableSetupColumn("##Remove", ImGuiTableColumnFlags.WidthFixed, ImGui.GetFrameHeight());
+        ImGui.TableSetupColumn("##Buttons", ImGuiTableColumnFlags.WidthFixed, ImGui.GetFrameHeight() * 4f + ImGui.GetStyle().ItemSpacing.X * 3f);
         ImGui.TableHeadersRow();
 
         SceneRow? removed = null;
+        SceneRow? copied = null;
+        var raised = 0;
         for (var i = 0; i < draft.Rows.Count; i++)
         {
             using var id = ImRaii.PushId(i);
@@ -75,15 +80,33 @@ public sealed partial class SceneWindow
             DrawCharacterInput(draft.Rows[i]);
             ImGui.TableNextColumn();
             DrawSnapshotInput(draft.Rows[i]);
+            DrawPartNote(draft.Rows[i]);
             ImGui.TableNextColumn();
             DrawLookInput(draft.Rows[i]);
             ImGui.TableNextColumn();
+            DrawPartInput(draft.Rows[i]);
+            ImGui.SameLine();
+            if (UiHelpers.IconButton(FontAwesomeIcon.ArrowUp, "Move this one up. If there are too few actors, the first ones get their look.", default, i == 0))
+                raised = i;
+            ImGui.SameLine();
+            if (UiHelpers.IconButton(FontAwesomeIcon.Clone, "Add another one with the same look"))
+                copied = draft.Rows[i];
+            ImGui.SameLine();
             if (UiHelpers.IconButton(FontAwesomeIcon.Trash, "Remove this character from the scene"))
                 removed = draft.Rows[i];
         }
 
+        if (raised > 0)
+            draft.Rows.Reverse(raised - 1, 2);
         if (removed != null)
             draft.Rows.Remove(removed);
+        // The same character cannot wear it twice.
+        if (copied != null)
+            draft.Rows.Insert(draft.Rows.IndexOf(copied) + 1, CreateRow(new GroupSceneEntry
+            {
+                SnapshotName = copied.SnapshotName, LookTimestamp = copied.LookTimestamp,
+                Part = copied.Part, OutfitName = copied.OutfitName, OutfitTimestamp = copied.OutfitTimestamp
+            }));
     }
 
     private void DrawCharacterInput(SceneRow row)
@@ -116,10 +139,7 @@ public sealed partial class SceneWindow
         // The list is rebuilt after every change, so the selection is looked up by name.
         var node = FindSnapshot(row.SnapshotName);
         row.SnapshotCombo.SetSelection(node);
-        var isMissing = node == null && row.SnapshotName.Length > 0;
-        var preview = isMissing ? $"{row.SnapshotName} (missing)"
-            : node == null ? "Select a Look..."
-            : row.SnapshotName;
+        var preview = row.SnapshotName.Length == 0 ? "Select a Look..." : GetNameWithState(row.SnapshotName);
         if (!row.SnapshotCombo.Draw("##Snapshot", preview, ImGui.GetContentRegionAvail().X)
             || row.SnapshotCombo.Selection is not { } selection || selection.Value.Name == row.SnapshotName)
             return;
@@ -129,11 +149,103 @@ public sealed partial class SceneWindow
         LoadLooks(row);
     }
 
+    private void DrawPartInput(SceneRow row)
+    {
+        if (UiHelpers.IconButton(FontAwesomeIcon.Tshirt, "Put on only a part of the look, or mix it with another one"))
+            ImGui.OpenPopup(PartPopupId);
+
+        using var popup = ImRaii.Popup(PartPopupId);
+        if (!popup)
+            return;
+
+        DrawChoice("The whole look", SnapshotLookPart.All, false, "Face, hair, body, clothes and Customize+.");
+        DrawChoice("The whole look in another outfit", SnapshotLookPart.All, true, "Clothes, accessories and weapons come from another look.");
+        if (row.OutfitName != null)
+        {
+            using var indent = ImRaii.PushIndent();
+            var node = FindSnapshot(row.OutfitName);
+            row.OutfitCombo.SetSelection(node);
+            var preview = row.OutfitName.Length == 0 ? "Select a Look..." : GetNameWithState(row.OutfitName);
+            if (row.OutfitCombo.Draw("##Outfit", preview, 260f * ImGuiHelpers.GlobalScale)
+                && row.OutfitCombo.Selection is { } selection && selection.Value.Name != row.OutfitName)
+                (row.OutfitName, row.OutfitTimestamp) = (selection.Value.Name, null);
+            if (row.OutfitTimestamp != null)
+            {
+                ImGui.TextDisabled(HistoryEntryUtil.TryParseTimestamp(row.OutfitTimestamp, out var time)
+                    ? $"The version of {time.ToLocalTime():g}"
+                    : "An older version");
+                ImGui.SameLine();
+                if (Im.Button("Use the newest"))
+                    row.OutfitTimestamp = null;
+            }
+        }
+
+        DrawChoice("Only the outfit", SnapshotLookPart.Outfit, false, "Clothes, accessories and weapons. The character stays as it is.");
+        DrawChoice("Only the character", SnapshotLookPart.Character, false, "Face, hair, body and Customize+. The clothes stay as they are.");
+        DrawKeptOutfitChoice(row);
+        return;
+
+        void DrawChoice(string text, SnapshotLookPart part, bool hasOtherOutfit, string tooltip)
+        {
+            if (ImGui.RadioButton(text, row.Part == part && row.OutfitName != null == hasOtherOutfit))
+                (row.Part, row.OutfitName, row.OutfitTimestamp) = (part, hasOtherOutfit ? row.OutfitName ?? string.Empty : null,
+                    hasOtherOutfit ? row.OutfitTimestamp : null);
+            Im.Tooltip.OnHover(tooltip);
+        }
+    }
+
+    private void DrawKeptOutfitChoice(SceneRow row)
+    {
+        var outfits = _dellow.Configuration.KeptOutfits;
+        if (outfits.Count == 0)
+            return;
+
+        ImGui.Separator();
+        ImGui.SetNextItemWidth(260f * ImGuiHelpers.GlobalScale);
+        using var combo = ImRaii.Combo("##KeptOutfit", JobLookNames.IsOutfit(row.SnapshotName) ? GetNameWithState(row.SnapshotName) : "Use an outfit from the Mix page...");
+        Im.Tooltip.OnHover("Outfits that you keep there with the button with the bookmark. The look that wears it comes with it.");
+        if (!combo)
+            return;
+
+        foreach (var (index, outfit) in outfits.Index())
+        {
+            using var id = ImRaii.PushId(index);
+            var name = JobLookNames.FromOutfit(outfit.Name);
+            if (ImGui.Selectable(outfit.Name, string.Equals(name, row.SnapshotName, StringComparison.OrdinalIgnoreCase)))
+            {
+                (row.SnapshotName, row.LookTimestamp) = (name, null);
+                LoadLooks(row);
+            }
+        }
+    }
+
+    private string GetNameWithState(string name)
+        => (JobLookNames.IsOutfit(name) ? name[1..] : name) + (FindPhotoOwner(name) == null ? " (missing)" : string.Empty);
+
+    private void DrawPartNote(SceneRow row)
+    {
+        var note = row.Part switch
+        {
+            SnapshotLookPart.Outfit => "Only the outfit",
+            SnapshotLookPart.Character => "Only the character",
+            _ when row.OutfitName is not { } outfit => null,
+            _ when row.OutfitName.Length == 0 => "Choose the other outfit",
+            _ => $"Outfit: {GetNameWithState(row.OutfitName)}"
+        };
+        if (note == null)
+            return;
+
+        using var color = ImRaii.PushColor(ImGuiCol.Text, DellowTheme.MutedText);
+        Im.Text(AlbumUi.Shorten(note, ImGui.GetContentRegionAvail().X));
+        Im.Tooltip.OnHover(note);
+    }
+
     private void DrawLookInput(SceneRow row)
     {
         var look = row.Looks.Find(entry => entry.Timestamp == row.LookTimestamp);
         row.LookCombo.SetSelection(look);
-        var preview = row.LookTimestamp != null && look == null
+        var preview = JobLookNames.IsOutfit(row.SnapshotName) ? "Outfit you kept"
+            : row.LookTimestamp != null && look == null
             ? row.AreLooksLoaded ? "Deleted version" : "Loading..."
             : row.LookCombo.PreviewLabel;
         using var disabled = ImRaii.Disabled(!row.AreLooksLoaded);
@@ -147,7 +259,8 @@ public sealed partial class SceneWindow
 
     private SceneRow CreateRow(GroupSceneEntry entry)
     {
-        var row = new SceneRow(entry, new SnapshotCombo(() => _mainWindow.Snapshots, _mainWindow.PreviewCache));
+        var row = new SceneRow(entry, new SnapshotCombo(() => _mainWindow.Snapshots, _mainWindow.PreviewCache),
+            new SnapshotCombo(() => _mainWindow.Snapshots, _mainWindow.PreviewCache));
         LoadLooks(row);
         return row;
     }
@@ -157,7 +270,8 @@ public sealed partial class SceneWindow
         var snapshotName = row.SnapshotName;
         row.Looks = [];
         row.AreLooksLoaded = false;
-        if (snapshotName.Length == 0)
+        // Outfits have no versions.
+        if (snapshotName.Length == 0 || JobLookNames.IsOutfit(snapshotName))
             return;
 
         var historyFile = SnapshotPaths
@@ -188,6 +302,7 @@ public sealed partial class SceneWindow
             return "Add at least one character.";
         return draft.Rows.Exists(row => row.SnapshotName.Length == 0)
             ? "Choose a look in every row, or remove the row."
+            : draft.Rows.Exists(row => row.OutfitName is { Length: 0 }) ? "Choose the other outfit, or use the whole look."
             : null;
     }
 
@@ -205,9 +320,13 @@ public sealed partial class SceneWindow
         {
             CharacterName = row.CharacterName.Trim(),
             SnapshotName = row.SnapshotName,
-            LookTimestamp = row.LookTimestamp
+            LookTimestamp = row.LookTimestamp,
+            Place = row.Place,
+            Part = row.Part,
+            OutfitName = row.OutfitName,
+            OutfitTimestamp = row.OutfitTimestamp
         }).ToList();
-        Scenes.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+        Scenes.Sort((a, b) => NaturalComparer.Instance.Compare(a.Name, b.Name));
         _dellow.Configuration.Save();
         _draft = null;
         return scene;
@@ -217,11 +336,15 @@ public sealed partial class SceneWindow
     public void OnSnapshotRenamed(string oldName, string newName)
     {
         foreach (var row in _draft?.Rows ?? [])
+        {
+            if (string.Equals(row.OutfitName, oldName, StringComparison.OrdinalIgnoreCase))
+                row.OutfitName = newName;
             if (string.Equals(row.SnapshotName, oldName, StringComparison.OrdinalIgnoreCase))
             {
                 row.SnapshotName = newName;
                 LoadLooks(row);
             }
+        }
     }
 
     /// <summary> A scene while it is edited. Nothing is changed until it is saved. </summary>
@@ -238,20 +361,31 @@ public sealed partial class SceneWindow
     {
         public string CharacterName;
 
-        public SceneRow(GroupSceneEntry entry, SnapshotCombo snapshotCombo)
+        public SceneRow(GroupSceneEntry entry, SnapshotCombo snapshotCombo, SnapshotCombo outfitCombo)
         {
             CharacterName = entry.CharacterName;
             SnapshotName = entry.SnapshotName;
             LookTimestamp = entry.LookTimestamp;
+            Place = entry.Place;
+            Part = entry.Part;
+            OutfitName = string.IsNullOrEmpty(entry.OutfitName) ? null : entry.OutfitName;
+            OutfitTimestamp = entry.OutfitTimestamp;
             SnapshotCombo = snapshotCombo;
+            OutfitCombo = outfitCombo;
             LookCombo = new HistoryEntryCombo<GlamourerHistoryEntry>(() => Looks, "Newest version");
         }
 
         public string SnapshotName { get; set; }
         public string? LookTimestamp { get; set; }
+        public ScenePlace? Place { get; }
+        public SnapshotLookPart Part { get; set; }
+        /// <summary> Another look for the outfit. Null without one, and empty until it is chosen. </summary>
+        public string? OutfitName { get; set; }
+        public string? OutfitTimestamp { get; set; }
         public List<GlamourerHistoryEntry> Looks { get; set; } = [];
         public bool AreLooksLoaded { get; set; }
         public SnapshotCombo SnapshotCombo { get; }
+        public SnapshotCombo OutfitCombo { get; }
         public HistoryEntryCombo<GlamourerHistoryEntry> LookCombo { get; }
     }
 }

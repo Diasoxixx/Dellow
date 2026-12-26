@@ -11,7 +11,7 @@ namespace Dellow.Services.LookCards;
 /// Draws the card of a look with the parts of Windows for text and pictures. It does not need the game, so it can run on any
 /// thread.
 /// </summary>
-internal sealed unsafe class LookCardRenderer : IDisposable
+internal sealed unsafe partial class LookCardRenderer : IDisposable
 {
     private const float Margin = 48f;
     private const float Gap = 52f;
@@ -31,11 +31,30 @@ internal sealed unsafe class LookCardRenderer : IDisposable
     private const float LineHeight = 1.33f;
     private const string FontName = "Segoe UI";
 
-    private static readonly Vector4 Background = FromHex(0x1A1319);
-    private static readonly Vector4 Line = FromHex(0x4D3644);
-    private static readonly Vector4 Text = FromHex(0xF8E9EF);
-    private static readonly Vector4 MutedText = FromHex(0xC3A3B1);
-    private static readonly Vector4 Accent = FromHex(0xF07FA8);
+    private static readonly Dictionary<LookCardStyle, Palette> Palettes = new()
+    {
+        [LookCardStyle.Night] = new Palette(0x1A1319, 0x4D3644, 0xF8E9EF, 0xC3A3B1, 0xF07FA8),
+        [LookCardStyle.Paper] = new Palette(0xFBF6F1, 0xE0D0C8, 0x33262B, 0x7A6269, 0xB83768),
+        [LookCardStyle.Ocean] = new Palette(0x0F1A26, 0x2B4259, 0xE8F2FA, 0x9DB6CB, 0x5FC3E8),
+        [LookCardStyle.Forest] = new Palette(0x141C16, 0x34493A, 0xEDF5EC, 0xA9BFAB, 0x8FCB7E)
+    };
+
+    private Vector4 Background
+        => FromHex(_palette.Background);
+
+    private Vector4 Line
+        => FromHex(_palette.Line);
+
+    private Vector4 Text
+        => FromHex(_palette.Text);
+
+    private Vector4 MutedText
+        => FromHex(_palette.MutedText);
+
+    private Vector4 Accent
+        => FromHex(_palette.Accent);
+
+    private readonly Palette _palette;
 
     private readonly LookCard _card;
     private ComPtr<IWICImagingFactory> _pictures;
@@ -47,6 +66,7 @@ internal sealed unsafe class LookCardRenderer : IDisposable
     private LookCardRenderer(LookCard card)
     {
         _card = card;
+        _palette = Palettes.GetValueOrDefault(card.Style, Palettes[LookCardStyle.Night]);
         try
         {
             var pictureClass = CLSID.CLSID_WICImagingFactory;
@@ -80,7 +100,7 @@ internal sealed unsafe class LookCardRenderer : IDisposable
     private LookCardPicture Draw()
     {
         var height = MathF.Ceiling(MathF.Max(MinimumHeight, DrawDetails(0f) + FooterHeight + Margin * 2f));
-        using var photo = OpenPhoto();
+        using var photo = OpenPhoto(_card.PhotoFile);
         uint photoWidth = 0, photoHeight = 0;
         if (photo.Get() != null)
             ThrowIfFailed(photo.Get()->GetSize(&photoWidth, &photoHeight));
@@ -91,7 +111,21 @@ internal sealed unsafe class LookCardRenderer : IDisposable
                 height - Margin * 2f);
         var left = area.X > 0f ? Margin + area.X + Gap : Margin;
         var width = left + TextWidth + Margin;
+        var photoSource = photo.Get();
+        var photoSize = new Vector2(photoWidth, photoHeight);
+        return Render((int)width, (int)height, () =>
+        {
+            if (area.X > 0f)
+                DrawPhoto(photoSource, photoSize, new Vector2(Margin), area);
+            DrawDetails(left);
+            DrawText("Made with Dellow", 20f, MutedText, new Vector2(left, height - Margin - 28f), TextWidth,
+                alignment: DWRITE_TEXT_ALIGNMENT.DWRITE_TEXT_ALIGNMENT_TRAILING);
+        });
+    }
 
+    /// <param name="draw"> Draws on the background of the card. </param>
+    private LookCardPicture Render(int width, int height, Action draw)
+    {
         using var bitmap = new ComPtr<IWICBitmap>();
         var format = GUID.GUID_WICPixelFormat32bppPBGRA;
         ThrowIfFailed(_pictures.Get()->CreateBitmap((uint)width, (uint)height, &format,
@@ -117,11 +151,7 @@ internal sealed unsafe class LookCardRenderer : IDisposable
             _target->BeginDraw();
             var background = ToColor(Background);
             _target->Clear(&background);
-            if (area.X > 0f)
-                DrawPhoto(photo.Get(), new Vector2(photoWidth, photoHeight), new Vector2(Margin), area);
-            DrawDetails(left);
-            DrawText("Made with Dellow", 20f, MutedText, new Vector2(left, height - Margin - 28f), TextWidth,
-                alignment: DWRITE_TEXT_ALIGNMENT.DWRITE_TEXT_ALIGNMENT_TRAILING);
+            draw();
             ThrowIfFailed(_target->EndDraw(null, null));
         }
         finally
@@ -129,10 +159,10 @@ internal sealed unsafe class LookCardRenderer : IDisposable
             _target = null;
         }
 
-        var pixels = new byte[(int)width * (int)height * 4];
+        var pixels = new byte[width * height * 4];
         fixed (byte* data = pixels)
             ThrowIfFailed(bitmap.Get()->CopyPixels(null, (uint)width * 4, (uint)pixels.Length, data));
-        return new LookCardPicture((int)width, (int)height, pixels);
+        return new LookCardPicture(width, height, pixels);
     }
 
     /// <summary> Writes everything about the look below each other. </summary>
@@ -152,6 +182,9 @@ internal sealed unsafe class LookCardRenderer : IDisposable
 
         if (_card.Subtitle.Length > 0)
             y += DrawText(_card.Subtitle, 25f, MutedText, new Vector2(left, y + 2f), TextWidth) + 2f;
+
+        if (_card.Note.Length > 0)
+            y += DrawText(_card.Note, 25f, Accent, new Vector2(left, y + 4f), TextWidth) + 4f;
 
         if (_card.Pieces.Count > 0)
         {
@@ -311,10 +344,24 @@ internal sealed unsafe class LookCardRenderer : IDisposable
         return result;
     }
 
-    private ComPtr<IWICBitmapSource> OpenPhoto()
+    /// <summary> Empty without a photo, also if its file is damaged. </summary>
+    private ComPtr<IWICBitmapSource> OpenPhoto(string? file)
+    {
+        try
+        {
+            return ReadPhoto(file);
+        }
+        catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException)
+        {
+            PluginLog.Warning($"The photo '{file}' cannot be read, so the card is made without it: {ex.Message}");
+            return default;
+        }
+    }
+
+    private ComPtr<IWICBitmapSource> ReadPhoto(string? file)
     {
         var result = new ComPtr<IWICBitmapSource>();
-        if (_card.PhotoFile is not { } file || !File.Exists(file))
+        if (file == null || !File.Exists(file))
             return result;
 
         using var decoder = new ComPtr<IWICBitmapDecoder>();
@@ -366,6 +413,9 @@ internal sealed unsafe class LookCardRenderer : IDisposable
             PhotoRounding, PhotoRounding);
         _target->FillRoundedRectangle(&frame, (ID2D1Brush*)brush.Get());
     }
+
+    /// <summary> Colors with red, green and blue as one byte each. </summary>
+    private sealed record Palette(uint Background, uint Line, uint Text, uint MutedText, uint Accent);
 
     private static DXGI_RGBA ToColor(Vector4 color)
         => new(color.X, color.Y, color.Z, color.W);

@@ -169,7 +169,7 @@ public sealed class CharacterAnimator
         _content = new Content(entry.Name, await ReadClipAsync(entry).ConfigureAwait(false), entry.IsLoop, null);
     }
 
-    private async Task<AnimationClip> ReadClipAsync(AnimationEntry entry)
+    private async Task<AnimationClip> ReadClipAsync(AnimationEntry entry, float maxSeconds = HavokReader.MaxShownSeconds)
     {
         var data = _files.Read(entry.PapPath) ?? throw new FileNotFoundException("The animation is missing.");
         var names = HavokReader.ReadAnimationNames(data);
@@ -182,7 +182,7 @@ public sealed class CharacterAnimator
         if (skeletons.Length == 0)
             throw new FileNotFoundException("The skeleton is missing.");
 
-        var clips = await Svc.Framework.RunOnFrameworkThread(() => HavokReader.ReadAnimations(data, skeletons, name))
+        var clips = await Svc.Framework.RunOnFrameworkThread(() => HavokReader.ReadAnimations(data, skeletons, name, maxSeconds))
             .ConfigureAwait(false);
         var clip = entry.IsLoop ? clips[0].MakeSeamless() : clips[0];
         Movement = $"'{entry.PapPath}' (modded: {entry.IsModded}) has {string.Join(", ", names)}. "
@@ -227,6 +227,71 @@ public sealed class CharacterAnimator
 
         return result;
     }
+
+    /// <summary> What the character does at one moment, for other programs. It has the usual body shape. </summary>
+    /// <returns> Null before the first pose was read. </returns>
+    public PoseFile? GetPoseFile(float time)
+    {
+        if (_skeleton is not { } skeleton)
+            return null;
+
+        var pose = new ViewerPose(skeleton);
+        Apply(pose, _content, time, BodyShape.None);
+        var transforms = pose.GetUnshapedTransforms();
+        var height = UsesBodyShape ? Math.Max(_shape.Height, 0.01f) : 1f;
+        pose.Look(transforms, Gaze with { Target = Gaze.Target / height });
+        return PoseFile.FromTransforms(skeleton, transforms);
+    }
+
+    /// <summary> The first moment of some animations, without showing them. Ones that cannot be read are left out. </summary>
+    public async Task<IReadOnlyList<(string Name, PoseFile Pose)>> ReadPosesAsync(IEnumerable<AnimationEntry> entries)
+    {
+        await ReadSkeletonAsync().ConfigureAwait(false);
+        var pose = new ViewerPose(_skeleton!);
+        var result = new List<(string, PoseFile)>();
+        foreach (var entry in entries)
+            try
+            {
+                var clip = await ReadClipAsync(entry, 0f).ConfigureAwait(false);
+                Apply(pose, new Content(entry.Name, clip, false, null), 0f, BodyShape.None);
+                result.Add((entry.Name, PoseFile.FromPose(pose)));
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Warning($"[Viewer] '{entry.PapPath}' could not be read: {ex}");
+            }
+
+        return result;
+    }
+
+    /// <summary> All of an animation, also what the viewer leaves out of long ones. </summary>
+    public async Task<SampledMotion> ReadMotionAsync(AnimationEntry entry)
+    {
+        await ReadSkeletonAsync().ConfigureAwait(false);
+        // Other programs repeat it in their own way.
+        var clip = await ReadClipAsync(entry with { IsLoop = false }, HavokReader.MaxExportedSeconds).ConfigureAwait(false);
+        var pose = new ViewerPose(_skeleton!);
+        var bones = pose.Skeleton.Bones.Count;
+        var frames = new BoneTransform[bones * clip.FrameCount];
+        for (var i = 0; i < clip.FrameCount; ++i)
+        {
+            // The time after the last picture would be the first one again.
+            var picture = clip with { Frames = clip.Frames[(i * clip.Bones.Count)..((i + 1) * clip.Bones.Count)] };
+            Apply(pose, new Content(entry.Name, picture, false, null), 0f, BodyShape.None);
+            pose.GetLocalTransforms().CopyTo(frames, i * bones);
+        }
+
+        return new SampledMotion(entry.Name, pose.Skeleton, clip.FramesPerSecond, frames);
+    }
+
+    /// <summary> The file of an animation, as the game has it. </summary>
+    public byte[] ReadFile(AnimationEntry entry)
+        => _files.Read(entry.PapPath) ?? throw new FileNotFoundException("The animation is missing.");
+
+    /// <summary> Makes a mod of the modded ones of these animations, with their sounds and effects. </summary>
+    /// <returns> How many emotes and poses are in it. </returns>
+    public int WriteMod(string outputPath, IEnumerable<AnimationEntry> entries)
+        => new AnimationModWriter(_files, _race).Write(outputPath, entries);
 
     private static void Apply(ViewerPose pose, Content content, float time, BodyShape shape)
     {

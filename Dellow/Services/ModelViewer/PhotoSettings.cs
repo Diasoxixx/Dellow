@@ -21,6 +21,14 @@ public enum PhotoSize
     Huge
 }
 
+/// <summary> How many pixels the longer side of a clip has. </summary>
+public enum ClipSize
+{
+    Small = 400,
+    Medium = 600,
+    Large = 800
+}
+
 public enum PhotoFilter
 {
     None,
@@ -155,9 +163,40 @@ public sealed class PhotoPreferences
 {
     public PhotoSettings Settings { get; set; } = PhotoSettings.Default;
 
+    /// <summary> Where the camera is for photos that are taken by themselves. </summary>
+    public PhotoView View { get; set; } = PhotoView.Default;
+
+    /// <summary> The views that the player saved, by name. </summary>
+    public Dictionary<string, PhotoView> OwnViews { get; set; } = [];
+
+    /// <summary> Whether photos that are saved as files are compressed. The ones in the album always are. </summary>
+    public bool SavesSmallFiles { get; set; }
+
     /// <summary> Where photos are saved. Empty for the pictures folder of the player. </summary>
     public string Folder { get; set; } = string.Empty;
 
     /// <summary> The looks that the player saved, by name. </summary>
     public Dictionary<string, PhotoSettings> OwnPresets { get; set; } = [];
+
+    /// <summary> In seconds. Longer clips are too large to send. </summary>
+    public const float ShortestClip = 1f;
+
+    public const float LongestClip = 15f;
+
+    /// <summary> Whether the camera moves in a clip. </summary>
+    public bool ClipTurns { get; set; } = true;
+
+    /// <summary> Whether it goes to both sides and back, and not around once. </summary>
+    public bool ClipSwings { get; set; }
+
+    public float ClipSeconds { get; set; } = 4f;
+    public ClipSize ClipSize { get; set; } = ClipSize.Medium;
+
+    /// <summary> Settings from a file can have any number. </summary>
+    public float GetClipSeconds()
+        => float.IsNaN(ClipSeconds) ? ShortestClip : Math.Clamp(ClipSeconds, ShortestClip, LongestClip);
+
+    /// <inheritdoc cref="GetClipSeconds"/>
+    public ClipSize GetClipSize()
+        => Enum.IsDefined(ClipSize) ? ClipSize : ClipSize.Medium;
 }

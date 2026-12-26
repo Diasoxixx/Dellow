@@ -54,6 +54,13 @@ internal sealed class ViewerDyes(LookFiles files)
     public byte[]? Write(MtrlFile material, CharacterModel model, int materialIndex)
         => Write(material, [], HumanOwner, GetSlot(model), materialIndex);
 
+    /// <summary> Where the advanced dyes of a material are in the design: their keys without the number of the row. </summary>
+    public static uint GetKey(ViewerPiece piece, int materialIndex)
+    {
+        var (owner, slot) = GetPlace(piece);
+        return ((uint)(owner & 0xFF) << 24) | ((uint)(slot & 0xFF) << 16) | ((uint)(materialIndex & 0xFF) << 8);
+    }
+
     /// <summary> How many materials have advanced dyes, whether they are found or not. </summary>
     public int MaterialCount
         => _advancedDyes.Value.Count;

@@ -67,6 +67,7 @@ internal static class BodySwapper
         var warps = new List<(Change[] Changes, BodyWarp? Warp)>();
         var moves = new Dictionary<MeshKey, Vector3[]>();
         var changed = new List<string>();
+        var bodies = new Dictionary<string, IReadOnlyList<BodyTarget>>(StringComparer.OrdinalIgnoreCase);
         foreach (var piece in pieces)
         {
             cancellation.ThrowIfCancellationRequested();
@@ -98,12 +99,21 @@ internal static class BodySwapper
                     isChanged = true;
                 }
 
-            if (isChanged)
-                changed.Add(piece.Item.Name);
+            if (!isChanged)
+                continue;
+
+            changed.Add(piece.Item.Name);
+            bodies[piece.Item.ModelPath] = changes.Where(change => piece.Own.ContainsKey(change.From.Slot))
+                .Select(change => new BodyTarget(change.To.Slot, change.To.Name, change.To.Size)).ToArray();
         }
 
         cancellation.ThrowIfCancellationRequested();
-        return new BodySwapResult(moves.Count == 0 ? look : GearReshaper.Apply(reader, moves, look.Problems), changed, problems);
+        if (moves.Count > 0)
+            look = GearReshaper.Apply(reader, moves, look.Problems);
+        foreach (var (path, own) in bodies)
+            if (own.Count > 0 && look.Look.Files.TryGetValue(path, out var hash))
+                look.NewFiles.SetBodies(hash, own);
+        return new BodySwapResult(look, changed, problems);
 
         // Most pieces of a look are for the same body.
         BodyWarp? GetWarp(Change[] changes)

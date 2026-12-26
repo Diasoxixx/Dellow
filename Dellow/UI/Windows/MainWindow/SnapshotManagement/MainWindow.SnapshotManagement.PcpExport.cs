@@ -1,4 +1,5 @@
 using Dalamud.Interface.Colors;
+using Dellow.Services.SnapshotManager;
 using ECommons.ExcelServices;
 
 namespace Dellow.UI.Windows;
@@ -69,6 +70,12 @@ public partial class MainWindow
                 Im.Tooltip.OnHover(GetExportTooltip(_pcpGlamourerCombo.PreviewLabel,
                     "Pick a specific Glamourer design to include in the export. If not selected, the latest design will be used."));
 
+                var design = PcpSelectedGlamourerEntry ?? _glamourerHistory.Entries.LastOrDefault();
+                DrawCopyEntryButton("Copy Glamourer design", string.IsNullOrEmpty(design?.GlamourerString) ? null : design,
+                    "Copies the design. In Glamourer, make a new design from the clipboard to use it.\nMods are not part of a design.",
+                    "This look has no Glamourer design.");
+                DrawApplyDesignButtons(string.IsNullOrEmpty(design?.GlamourerString) ? null : design);
+
                 ImGui.TableNextColumn();
                 ImGui.AlignTextToFramePadding();
                 Im.Text("Customize+"u8);
@@ -79,6 +86,17 @@ public partial class MainWindow
 
                 Im.Tooltip.OnHover(GetExportTooltip(_pcpCustomizeCombo.PreviewLabel,
                     "Pick a specific Customize+ profile/template to include in the export. If not selected, the one that belongs to the design will be used."));
+
+                var profile = PcpSelectedCustomizeEntry
+                              ?? HistoryEntryUtil.FindCustomizeEntry(_customizeHistory.Entries,
+                                  PcpSelectedGlamourerEntry ?? _glamourerHistory.Entries.LastOrDefault());
+                DrawCopyEntryButton("Copy Customize+", profile,
+                    "Copies the profile as a template. In Customize+, open Templates and add one from the clipboard to use it.",
+                    "No Customize+ profile was saved with this look.");
+                DrawApplyToSelfButton("Apply Customize+", FontAwesomeIcon.Child,
+                    profile == null ? "No Customize+ profile was saved with this look." : null,
+                    "Makes a new profile in Customize+ and turns it on for your own character.\nIt gets a higher priority than your other profiles, which stay as they are.",
+                    lookName => _snapshotApplicationService.AddCustomizePlusProfileToSelfAsync(profile!, lookName));
             }
         }
 
@@ -126,6 +144,41 @@ public partial class MainWindow
                 Im.Tooltip.OnHover("Search and select the player's home world. Written to PCP's Actor.HomeWorld (ID)."u8);
             }
         }
+    }
+
+    private static void DrawCopyEntryButton(string label, HistoryEntryBase? entry, string tooltip, string missingTooltip)
+    {
+        ImGui.Spacing();
+        if (AlbumUi.Button(label, FontAwesomeIcon.Copy, entry == null ? missingTooltip : tooltip,
+                new Vector2(ImGui.GetContentRegionAvail().X, 0f), disabled: entry == null) && entry != null)
+            CopyHistoryEntry(entry);
+    }
+
+    private void DrawApplyDesignButtons(GlamourerHistoryEntry? design)
+    {
+        var missing = design == null ? "This look has no Glamourer design." : null;
+        DrawApplyToSelfButton("Apply gear only", FontAwesomeIcon.Tshirt, missing,
+            "Changes your own Glamourer look to the gear, accessories, weapons and dyes of the design, also outside of GPose.\nKeeps your appearance, Customize+ and mods.",
+            lookName => _snapshotApplicationService.ApplyDesignToSelfAsync(design!.GlamourerString, SnapshotLookPart.Outfit, lookName));
+        DrawApplyToSelfButton("Apply customizations only", FontAwesomeIcon.User, missing,
+            "Changes your own Glamourer look to the face, hair, body and colors of the design, also outside of GPose.\nKeeps your gear, Customize+ and mods.",
+            lookName => _snapshotApplicationService.ApplyDesignToSelfAsync(design!.GlamourerString, SnapshotLookPart.Character, lookName));
+    }
+
+    /// <summary> For the own character of the user, no matter who is chosen on the left. </summary>
+    private void DrawApplyToSelfButton(string label, FontAwesomeIcon icon, string? missing, string tooltip,
+        Func<string, Task<bool>> apply)
+    {
+        var problem = missing
+                      ?? (_isSnapshotLoadInProgress ? "Another look is being loaded..."
+                          : ECommons.GameHelpers.Player.Object == null ? "Log in with your character first."
+                          : null);
+        if (!AlbumUi.Button(label, icon, problem ?? tooltip, new Vector2(ImGui.GetContentRegionAvail().X, 0f),
+                disabled: problem != null) || _selectedSnapshot is not { } snapshot)
+            return;
+
+        var lookName = snapshot.Name;
+        _dellow.ExecuteTrackedTask(label, _ => apply(lookName));
     }
 
     private void DrawCharacterExportButtons()

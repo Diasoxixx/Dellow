@@ -60,6 +60,22 @@ public sealed class GlamourerIpc : IpcSubscriber
     }
 
     /// <summary>
+    /// Changes the look like the user does it in Glamourer: it is not locked, and it stays until something changes it.
+    /// </summary>
+    /// <param name="key"> The key if the look is locked with it, which it then stays, or 0. </param>
+    public bool ChangeState(string base64, ICharacter obj, uint key)
+    {
+        if (!IsReady() || string.IsNullOrEmpty(base64)) return false;
+
+        var result = _apply.Invoke(base64, obj.ObjectIndex, key, ApplyFlagEx.DesignDefault);
+        if (result is GlamourerApiEc.Success or GlamourerApiEc.NothingDone)
+            return true;
+
+        PluginLog.Warning($"Glamourer did not change the look of object index {obj.ObjectIndex}: {result}");
+        return false;
+    }
+
+    /// <summary>
     /// Applies a state to a character that only exists for a while. Returns what makes Glamourer forget it, or null if it was
     /// not applied.
     /// </summary>

@@ -10,6 +10,8 @@ public class SnapshotPaths
         CustomizeHistoryFile = Path.Combine(snapshotPath, Constants.CustomizeHistoryFileName);
         MaterialFixesFile = Path.Combine(snapshotPath, Constants.MaterialFixesFileName);
         PreviewFile = Path.Combine(snapshotPath, Constants.PreviewFileName);
+        NoteFile = Path.Combine(snapshotPath, Constants.NoteFileName);
+        WornFile = Path.Combine(snapshotPath, Constants.WornFileName);
         FilesDirectory = Path.Combine(snapshotPath, Constants.FilesSubdirectory);
         MigrationMarker = Path.Combine(snapshotPath, Constants.MigrationMarkerFileName);
     }
@@ -20,6 +22,8 @@ public class SnapshotPaths
     public string CustomizeHistoryFile { get; }
     public string PreviewFile { get; }
     public string MaterialFixesFile { get; }
+    public string NoteFile { get; }
+    public string WornFile { get; }
     public string FilesDirectory { get; }
     public string MigrationMarker { get; }
 

@@ -72,6 +72,42 @@ public sealed record ViewerMesh(ViewerVertex[] Vertices, ushort[] Indices, Viewe
 
     /// <summary> Whether it has the skin of the body on it, which gear also has. </summary>
     public bool IsSkin { get; init; }
+
+    /// <summary> Whether pictures for the skin can be on it. </summary>
+    /// <remarks>
+    /// Many face mods give the teeth their own material with the shader of faces. They are close behind the cheeks and the chin,
+    /// and would get a part of a picture there.
+    /// </remarks>
+    public bool TakesSkinPictures
+        => Material is { Surface: ViewerSurface.Skin or ViewerSurface.Face or ViewerSurface.Fur, Path.Length: > 0 }
+           && !Material.Path.EndsWith("_teeth.mtrl", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary> Whether pictures for this piece of gear can be on it. </summary>
+    public bool TakesGearPictures
+        => IsGear && ModelPath.Length > 0 && Material is { Surface: ViewerSurface.Gear, TakesPictures: true, Path.Length: > 0 } && HasLayout;
+
+    private bool? _hasLayout;
+
+    /// <summary> Whether different places have different parts of the texture. Gear with a single color often has just one point. </summary>
+    private bool HasLayout
+        => _hasLayout ??= FindLayout();
+
+    private bool FindLayout()
+    {
+        const float smallest = 1e-9f;
+        var (all, usable) = (0f, 0f);
+        for (var i = 0; i + 2 < Indices.Length; i += 3)
+        {
+            var (a, b, c) = (Vertices[Indices[i]], Vertices[Indices[i + 1]], Vertices[Indices[i + 2]]);
+            var area = Vector3.Cross(b.Position - a.Position, c.Position - a.Position).Length();
+            var (first, second) = (b.Uv - a.Uv, c.Uv - a.Uv);
+            all += area;
+            if (MathF.Abs(first.X * second.Y - first.Y * second.X) > smallest)
+                usable += area;
+        }
+
+        return usable > all / 2f;
+    }
 }
 
 /// <summary> The layout has to match the input of the vertex shader. </summary>
@@ -123,6 +159,25 @@ public struct ViewerBoneWeights
         // What rounding left over goes to the strongest one.
         result.Amounts[0] += (byte)rest;
         return result;
+    }
+
+    /// <summary> How the bones move a point. The same as in the vertex shader. </summary>
+    /// <param name="bones"> The movement of each bone. The others stay where they are. </param>
+    public readonly Matrix4x4 GetMovement(ReadOnlySpan<Matrix4x4> bones)
+    {
+        var result = new Matrix4x4();
+        var total = 0f;
+        for (var i = 0; i < Count; ++i)
+        {
+            if (Amounts[i] == 0)
+                continue;
+
+            var amount = Amounts[i] / (float)byte.MaxValue;
+            total += amount;
+            result += (Bones[i] < bones.Length ? bones[Bones[i]] : Matrix4x4.Identity) * amount;
+        }
+
+        return total > 0f ? result : Matrix4x4.Identity;
     }
 
     [InlineArray(Count)]
@@ -264,6 +319,9 @@ public sealed record ViewerMaterial(ViewerSurface Surface, bool IsTransparent, b
 
     /// <summary> Whether the rows are used in pairs that the index texture picks, instead of one after another. </summary>
     public bool HasIndexRows { get; init; }
+
+    /// <summary> Whether Dellow knows how to put a picture into the textures of this gear. </summary>
+    public bool TakesPictures { get; init; }
 
     /// <summary> The colors of the character. Unused for gear. </summary>
     public ViewerColors Colors { get; init; } = ViewerColors.White;

@@ -99,7 +99,8 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         public uint Surface;
         public MaterialFlags Flags;
         public float SolidOpacity;
-        public float Unused;
+        // Which pictures are on it.
+        public float StampNumber;
         public ViewerColors Colors;
         public Vector4 Glow;
         public Vector4 EyeWhite;
@@ -198,6 +199,8 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         public ComPtr<ID3D11BlendState> TransparentBlend;
         public ComPtr<ID3D11BlendState> ModelBlend;
         public ComPtr<ID3D11BlendState> TransparentModelBlend;
+        public ComPtr<ID3D11SamplerState> StampSampler;
+        public ComPtr<ID3D11Buffer> StampConstants;
         public ComPtr<ID3D11Buffer> ViewConstants;
         public ComPtr<ID3D11DepthStencilView> ShadowDepth;
         public ComPtr<ID3D11ShaderResourceView> ShadowView;
@@ -244,6 +247,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
             Check(((IUnknown*)device)->QueryInterface(__uuidof<ID3D11Device>(), (void**)Own.Device.GetAddressOf()));
             Check(Own.Device.Get()->CreateDeferredContext(0, Own.Recorder.GetAddressOf()));
             CreateStates();
+            CreateStampResources();
             CreateBackgroundResources();
             try
             {
@@ -286,6 +290,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
     public IReadOnlyList<string> SetModel(ViewerModel? model)
     {
         ClearMeshes();
+        KeepStampPictures();
         if (model == null)
         {
             ReleaseUnusedTextures();
@@ -293,24 +298,29 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         }
 
         var problems = new List<string>();
-        var materials = new Dictionary<ViewerMaterial, Material>(ReferenceEqualityComparer.Instance);
+        // Two pieces can share a material, but not the pictures on it.
+        var materials = new Dictionary<ViewerMaterial, Dictionary<int, Material>>(ReferenceEqualityComparer.Instance);
         var failedTextures = new HashSet<ViewerTexture>(ReferenceEqualityComparer.Instance);
         try
         {
             _tileNormals = GetTiles(model.TileNormals, problems);
             _tileOrb = GetTiles(model.TileOrb, problems);
             _spheres = GetTiles(model.Spheres, problems);
-            CreateBones(model);
-            foreach (var mesh in model.Meshes)
+            var sizes = Sizes.GetValue(model, MeasureNow);
+            CreateBones(model, sizes);
+            foreach (var (number, mesh) in model.Meshes.Index())
             {
-                if (!materials.TryGetValue(mesh.Material, out var material))
-                    materials[mesh.Material] = material = CreateMaterial(mesh.Material, failedTextures, problems);
+                if (!materials.TryGetValue(mesh.Material, out var variants))
+                    materials[mesh.Material] = variants = [];
+                var stampNumber = GetStampNumber(mesh);
+                if (!variants.TryGetValue(stampNumber, out var material))
+                    variants[stampNumber] = material = CreateMaterial(mesh.Material, stampNumber, failedTextures, problems);
 
                 var created = new Mesh
                 {
                     Material = material,
                     IndexCount = (uint)mesh.Indices.Length,
-                    Center = GetCenter(mesh)
+                    Center = sizes.Centers[number]
                 };
                 _meshes.Add(created);
                 created.Vertices = CreateBuffer<ViewerVertex>(mesh.Vertices, D3D11_BIND_FLAG.D3D11_BIND_VERTEX_BUFFER,
@@ -381,6 +391,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
                 _isPoseNew = false;
             }
 
+            UpdateStamps(context);
             StartScene(context);
             context->OMSetDepthStencilState(Own.ShadowDepthState.Get(), 0);
             DrawShadowMap(context, Own.ShadowDepth.Get(), ShadowSize, Own.ShadowVertexShader.Get(), Own.ShadowShader.Get());
@@ -440,6 +451,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         context->PSSetSamplers(0, 1, Own.Sampler.GetAddressOf());
         context->PSSetSamplers(1, 1, Own.ShadowSampler.GetAddressOf());
         context->PSSetSamplers(2, 1, Own.FloorSampler.GetAddressOf());
+        BindStamps(context);
         context->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY.D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context->IASetInputLayout(Own.InputLayout.Get());
     }
@@ -528,6 +540,8 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         Own.ShadowView.Dispose();
         Own.ShadowDepth.Dispose();
         Own.ViewConstants.Dispose();
+        Own.StampConstants.Dispose();
+        Own.StampSampler.Dispose();
         Own.TransparentModelBlend.Dispose();
         Own.ModelBlend.Dispose();
         Own.TransparentBlend.Dispose();
@@ -622,13 +636,24 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         };
     }
 
-    /// <summary> Prepares the bones for the vertex shader, and finds out how far each of them reaches. </summary>
-    private void CreateBones(ViewerModel model)
+    /// <summary> Measures a model ahead, as it takes a moment to go through all of its points. Can be used from every thread. </summary>
+    internal static void Measure(ViewerModel model)
+        => Sizes.GetValue(model, MeasureNow);
+
+    // The same model is shown again after others, such as when the fixed gear is compared with the old one.
+    private static readonly ConditionalWeakTable<ViewerModel, ModelSizes> Sizes = [];
+
+    /// <param name="BoneBoxes"> How far each bone reaches. </param>
+    /// <param name="FixedBox"> The points that have no bones. </param>
+    /// <param name="Centers"> The middle of each mesh. </param>
+    private sealed record ModelSizes(BoneBox[] BoneBoxes, BoneBox FixedBox, Vector3[] Centers);
+
+    private static ModelSizes MeasureNow(ViewerModel model)
     {
         var boxes = new List<BoneBox>();
         foreach (var _ in model.Bones)
             boxes.Add(new BoneBox());
-        _fixedBox = new BoneBox();
+        var fixedBox = new BoneBox();
         // Meshes keep the points of the parts that are not shown, and those must not count.
         foreach (var vertex in model.Meshes.SelectMany(GetUsedVertices))
         {
@@ -646,11 +671,17 @@ public sealed unsafe partial class ModelRenderer : IDisposable
             }
 
             if (!hasBone)
-                _fixedBox.Add(vertex.Position);
+                fixedBox.Add(vertex.Position);
         }
 
-        _boneBoxes = boxes.ToArray();
-        _pose = new Matrix4x4[boxes.Count];
+        return new ModelSizes([.. boxes], fixedBox, [.. model.Meshes.Select(GetCenter)]);
+    }
+
+    /// <summary> Prepares the bones for the vertex shader. </summary>
+    private void CreateBones(ViewerModel model, ModelSizes sizes)
+    {
+        (_boneBoxes, _fixedBox) = (sizes.BoneBoxes, sizes.FixedBox);
+        _pose = new Matrix4x4[_boneBoxes.Length];
         SetPose([]);
         // Only characters stand on something.
         _floor = model.Face != null && !_bounds.IsEmpty ? Math.Clamp(_bounds.Minimum.Y, -MaximumFloorDepth, 0f) : null;
@@ -727,7 +758,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         return (minimum + maximum) / 2f;
     }
 
-    private Material CreateMaterial(ViewerMaterial source, HashSet<ViewerTexture> failedTextures, List<string> problems)
+    private Material CreateMaterial(ViewerMaterial source, int stampNumber, HashSet<ViewerTexture> failedTextures, List<string> problems)
     {
         var result = new Material
         {
@@ -767,6 +798,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         var constants = new MaterialConstants
         {
             Surface = (uint)source.Surface,
+            StampNumber = stampNumber,
             SolidOpacity = source.Surface switch
             {
                 ViewerSurface.Tattoo => NeverSolidOpacity,
@@ -853,7 +885,8 @@ public sealed unsafe partial class ModelRenderer : IDisposable
     {
         if (!_knownTextures.TryGetValue(source, out var result) || result.View == 0)
         {
-            result = new Texture { View = create(source) };
+            var view = UploadedTextures.Take(source);
+            result = new Texture { View = view != 0 ? view : create(source) };
             _textures.Add(result);
             _knownTextures.AddOrUpdate(source, result);
         }
@@ -865,18 +898,28 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         return result.View;
     }
 
+    /// <summary> Whether a texture is on the graphics card already. Can be asked from every thread. </summary>
+    public bool Knows(object texture)
+        => _knownTextures.TryGetValue(texture, out var known) && known.View != 0;
+
     private nint CreateTexture(ViewerTexture texture)
-        => CreateTexture(texture.Width, texture.Height, texture.Format, texture.Levels.Count, null,
-            texture.Levels.Select(level => (level.Data, level.RowSize)).ToArray());
+        => CreateTexture(Own.Device.Get(), texture);
 
     private nint CreateTextureArray(ViewerTextureArray texture)
-        => CreateTexture(texture.Width, texture.Height, texture.Format, texture.Levels.Count, texture.LayerCount,
+        => CreateTextureArray(Own.Device.Get(), texture);
+
+    internal static nint CreateTexture(ID3D11Device* device, ViewerTexture texture)
+        => CreateTexture(device, texture.Width, texture.Height, texture.Format, texture.Levels.Count, null,
+            texture.Levels.Select(level => (level.Data, level.RowSize)).ToArray());
+
+    internal static nint CreateTextureArray(ID3D11Device* device, ViewerTextureArray texture)
+        => CreateTexture(device, texture.Width, texture.Height, texture.Format, texture.Levels.Count, texture.LayerCount,
             Enumerable.Range(0, texture.LayerCount).SelectMany(layer => texture.Levels.Select(level =>
                 (level.Data.Slice(layer * level.LayerSize, level.LayerSize), level.RowSize))).ToArray());
 
     /// <param name="layerCount"> Null for a texture that is not an array. </param>
     /// <param name="parts"> All levels of the first layer, then those of the next one. </param>
-    private nint CreateTexture(int width, int height, DXGI_FORMAT format, int levelCount, int? layerCount,
+    private static nint CreateTexture(ID3D11Device* device, int width, int height, DXGI_FORMAT format, int levelCount, int? layerCount,
         (ReadOnlyMemory<byte> Data, int RowSize)[] parts)
     {
         var description = new D3D11_TEXTURE2D_DESC
@@ -910,9 +953,9 @@ public sealed unsafe partial class ModelRenderer : IDisposable
 
             using var resource = new ComPtr<ID3D11Texture2D>();
             fixed (D3D11_SUBRESOURCE_DATA* contents = data)
-                Check(Own.Device.Get()->CreateTexture2D(&description, contents, resource.GetAddressOf()));
+                Check(device->CreateTexture2D(&description, contents, resource.GetAddressOf()));
             ID3D11ShaderResourceView* view;
-            Check(Own.Device.Get()->CreateShaderResourceView((ID3D11Resource*)resource.Get(),
+            Check(device->CreateShaderResourceView((ID3D11Resource*)resource.Get(),
                 layerCount == null ? null : &viewDescription, &view));
             return (nint)view;
         }
@@ -938,6 +981,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
             texture.IsUsed = false;
         _meshes.Clear();
         _materials.Clear();
+        _gearNumbers.Clear();
         Own.BoneView.Dispose();
         Own.BoneView = default;
         Own.BoneBuffer.Dispose();
@@ -965,9 +1009,8 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         var source = GetSource("ModelViewer.hlsl");
 
         var device = Own.Device.Get();
-        using var vertexCode = Compile(source, "VertexMain", "vs_5_0");
-        var vertex = vertexCode.Get();
-        Check(device->CreateVertexShader(vertex->GetBufferPointer(), vertex->GetBufferSize(), null,
+        var vertex = ShaderCache.Get(source, "VertexMain", "vs_5_0");
+        Check(device->CreateVertexShader(vertex.Pointer, vertex.Size, null,
             Own.VertexShader.GetAddressOf()));
         CreateVertexShader(source, "ShadowVertexMain", ref Own.ShadowVertexShader);
         CreateVertexShader(source, "HeightVertexMain", ref Own.HeightVertexShader);
@@ -994,7 +1037,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
                 CreateElement(amounts, DXGI_FORMAT.DXGI_FORMAT_R8G8B8A8_UNORM, 84, 1),
                 CreateElement(color, DXGI_FORMAT.DXGI_FORMAT_R32G32B32A32_FLOAT, 88)
             };
-            Check(device->CreateInputLayout(elements, 11, vertex->GetBufferPointer(), vertex->GetBufferSize(),
+            Check(device->CreateInputLayout(elements, 11, vertex.Pointer, vertex.Size,
                 Own.InputLayout.GetAddressOf()));
         }
     }
@@ -1020,15 +1063,15 @@ public sealed unsafe partial class ModelRenderer : IDisposable
 
     private void CreateVertexShader(byte[] source, string entryPoint, ref ComPtr<ID3D11VertexShader> shader)
     {
-        using var code = Compile(source, entryPoint, "vs_5_0");
-        Check(Own.Device.Get()->CreateVertexShader(code.Get()->GetBufferPointer(), code.Get()->GetBufferSize(), null,
+        var code = ShaderCache.Get(source, entryPoint, "vs_5_0");
+        Check(Own.Device.Get()->CreateVertexShader(code.Pointer, code.Size, null,
             shader.GetAddressOf()));
     }
 
     private void CreatePixelShader(byte[] source, string entryPoint, ref ComPtr<ID3D11PixelShader> shader)
     {
-        using var code = Compile(source, entryPoint, "ps_5_0");
-        Check(Own.Device.Get()->CreatePixelShader(code.Get()->GetBufferPointer(), code.Get()->GetBufferSize(), null,
+        var code = ShaderCache.Get(source, entryPoint, "ps_5_0");
+        Check(Own.Device.Get()->CreatePixelShader(code.Pointer, code.Size, null,
             shader.GetAddressOf()));
     }
 
@@ -1044,9 +1087,12 @@ public sealed unsafe partial class ModelRenderer : IDisposable
 
     /// <summary> The files one after the other. What they write depends on whether there is a way from light to the picture. </summary>
     private byte[] GetSource(params ReadOnlySpan<string> names)
+        => GetSource(_hasLight, names);
+
+    private static byte[] GetSource(bool hasLight, params ReadOnlySpan<string> names)
     {
         var result = new StringBuilder();
-        if (_hasLight)
+        if (hasLight)
             result.Append("#define HDR 1\n");
         foreach (var name in names)
             result.Append(ReadSource(name)).Append('\n');
@@ -1061,25 +1107,48 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         return reader.ReadToEnd();
     }
 
-    internal static ComPtr<ID3DBlob> Compile(byte[] source, string entryPoint, string target)
-    {
-        const uint optimize = 1 << 15; // D3DCOMPILE_OPTIMIZATION_LEVEL3
-        var result = new ComPtr<ID3DBlob>();
-        using var errors = new ComPtr<ID3DBlob>();
-        fixed (byte* pointer = source, entry = Encoding.ASCII.GetBytes(entryPoint + '\0'),
-               profile = Encoding.ASCII.GetBytes(target + '\0'))
+    /// <summary>
+    /// Makes everything ready that the renderer needs, so that creating one does not stop the game. Only the first time takes
+    /// a while.
+    /// </summary>
+    public static Task PrepareAsync()
+        => _preparation is { IsCompletedSuccessfully: true } or { IsCompleted: false } ? _preparation : _preparation = Task.Run(() =>
         {
-            var status = D3DCompile(pointer, (nuint)source.Length, null, null, null, (sbyte*)entry, (sbyte*)profile, optimize,
-                0, result.GetAddressOf(), errors.GetAddressOf());
-            if (status.SUCCEEDED)
-                return result;
+            byte[][] sources =
+            [
+                GetSource(true, "ModelViewer.hlsl"), GetSource(true, "ModelViewer.hlsl", "Scenery.hlsl"),
+                GetSource(true, "ModelViewer.hlsl", "Scenery.hlsl", "Post.hlsl")
+            ];
+            // The rest of the game needs some of the processor, too.
+            var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) };
+            // Without one of these, the renderer finds out itself what to do.
+            Parallel.ForEach(Shaders, options, shader =>
+            {
+                try
+                {
+                    ShaderCache.Get(sources[shader.Source], shader.EntryPoint, shader.Target);
+                }
+                catch (Exception ex)
+                {
+                    PluginLog.Warning($"[Viewer] {shader.EntryPoint} is not ready: {ex.Message}");
+                }
+            });
+        });
 
-            var message = errors.Get() == null
-                ? $"error {(int)status:X8}"
-                : Marshal.PtrToStringAnsi((nint)errors.Get()->GetBufferPointer());
-            throw new InvalidOperationException($"The shaders of the viewer do not work here: {message}");
-        }
-    }
+    private static Task? _preparation;
+
+    /// <summary> Everything that is in use with the full range of light. The numbers are how many of the files it needs, less one. </summary>
+    private static readonly (int Source, string EntryPoint, string Target)[] Shaders =
+    [
+        (0, "SolidMain", "ps_5_0"), (0, "TransparentMain", "ps_5_0"), (0, "ShadowMain", "ps_5_0"), (0, "FloorMain", "ps_5_0"),
+        (0, "VertexMain", "vs_5_0"), (0, "ShadowVertexMain", "vs_5_0"), (0, "HeightVertexMain", "vs_5_0"), (0, "FloorVertexMain", "vs_5_0"),
+        (1, "PlaceMain", "ps_5_0"), (1, "ColorsMain", "ps_5_0"), (1, "PictureMain", "ps_5_0"), (1, "CopyMain", "ps_5_0"),
+        (1, "SkyMain", "ps_5_0"), (1, "PlaceShadowMain", "ps_5_0"), (1, "ScreenVertexMain", "vs_5_0"),
+        (1, "PlaceShadowVertexMain", "vs_5_0"), (1, "PlaceVertexMain", "vs_5_0"),
+        (2, "ResolveMain", "ps_5_0"), (2, "OcclusionMain", "ps_5_0"), (2, "SmoothOcclusionMain", "ps_5_0"), (2, "GlowMain", "ps_5_0"),
+        (2, "ShrinkMain", "ps_5_0"), (2, "SpreadMain", "ps_5_0"), (2, "JoinGlowMain", "ps_5_0"), (2, "CombineMain", "ps_5_0"),
+        (2, "ToneMapMain", "ps_5_0"), (2, "PictureOutMain", "ps_5_0")
+    ];
 
     private void CreateStates()
     {

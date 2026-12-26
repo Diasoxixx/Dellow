@@ -68,23 +68,23 @@ internal sealed unsafe partial class GameViewComposer : IDisposable
                 ModelRenderer.Check(_device.Get()->CreateDeferredContext(0, pointer));
 
             var source = Encoding.UTF8.GetBytes(ModelRenderer.ReadSource("GameView.hlsl"));
-            using var vertexCode = ModelRenderer.Compile(source, "ScreenMain", "vs_5_0");
+            var vertexCode = ShaderCache.Get(source, "ScreenMain", "vs_5_0");
             fixed (ID3D11VertexShader** pointer = &_vertexShader.GetPinnableReference())
-                ModelRenderer.Check(_device.Get()->CreateVertexShader(vertexCode.Get()->GetBufferPointer(),
-                    vertexCode.Get()->GetBufferSize(), null, pointer));
-            using var pixelCode = ModelRenderer.Compile(source, "ComposeMain", "ps_5_0");
+                ModelRenderer.Check(_device.Get()->CreateVertexShader(vertexCode.Pointer,
+                    vertexCode.Size, null, pointer));
+            var pixelCode = ShaderCache.Get(source, "ComposeMain", "ps_5_0");
             fixed (ID3D11PixelShader** pointer = &_pixelShader.GetPinnableReference())
-                ModelRenderer.Check(_device.Get()->CreatePixelShader(pixelCode.Get()->GetBufferPointer(),
-                    pixelCode.Get()->GetBufferSize(), null, pointer));
+                ModelRenderer.Check(_device.Get()->CreatePixelShader(pixelCode.Pointer,
+                    pixelCode.Size, null, pointer));
 
-            using var measureCode = ModelRenderer.Compile(source, "MeasureMain", "ps_5_0");
+            var measureCode = ShaderCache.Get(source, "MeasureMain", "ps_5_0");
             fixed (ID3D11PixelShader** pointer = &_measureShader.GetPinnableReference())
-                ModelRenderer.Check(_device.Get()->CreatePixelShader(measureCode.Get()->GetBufferPointer(),
-                    measureCode.Get()->GetBufferSize(), null, pointer));
-            using var sampleCode = ModelRenderer.Compile(source, "SampleMain", "ps_5_0");
+                ModelRenderer.Check(_device.Get()->CreatePixelShader(measureCode.Pointer,
+                    measureCode.Size, null, pointer));
+            var sampleCode = ShaderCache.Get(source, "SampleMain", "ps_5_0");
             fixed (ID3D11PixelShader** pointer = &_sampleShader.GetPinnableReference())
-                ModelRenderer.Check(_device.Get()->CreatePixelShader(sampleCode.Get()->GetBufferPointer(),
-                    sampleCode.Get()->GetBufferSize(), null, pointer));
+                ModelRenderer.Check(_device.Get()->CreatePixelShader(sampleCode.Pointer,
+                    sampleCode.Size, null, pointer));
             CreateMeasure();
             CreateSamples();
 

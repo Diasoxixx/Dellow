@@ -40,6 +40,8 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     private SnapshotModelReader? _reader;
     // The newest look of the snapshot without one.
     private GlamourerHistoryEntry? _chosenLook;
+    // The version to begin with when the next look is opened.
+    private GlamourerHistoryEntry? _wantedLook;
     private IReadOnlyList<GlamourerHistoryEntry> _looks = [];
     private bool _isLoading;
     private string? _error;
@@ -119,10 +121,17 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         _opened = (new Snapshot(snapshotPath), _mainWindow.SelectedSnapshot?.FullName);
         // The files can be new, even if the path is not.
         _snapshotPath = null;
+        _wantedLook = null;
         if (IsOpen)
             BringToFront();
         else
             _mainWindow.ShowViewerPage();
+    }
+
+    internal void ShowVersion(string snapshotPath, GlamourerHistoryEntry version)
+    {
+        Show(snapshotPath);
+        _wantedLook = version;
     }
 
     private static string? GetUnsavedProblem(Snapshot snapshot)
@@ -131,6 +140,23 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     /// <summary> A person or a new look can be shown that is not the one that is chosen in the album. </summary>
     private bool IsOpenedInstead(Snapshot snapshot)
         => _labCharacter == null && _opened != null && snapshot.FullName != _mainWindow.SelectedSnapshot?.FullName;
+
+    internal bool IsShowingSomebodyElse
+        => GetSnapshot() is { } snapshot && IsOpenedInstead(snapshot);
+
+    internal bool HasUnsavedChanges
+        => _adjustments != LookAdjustments.None || ShownClippingFix != null;
+
+    internal bool IsSavingLook
+        => _isSavingLab;
+
+    /// <summary> Something works on the look, or takes photos of one after the other. </summary>
+    internal bool IsBusy
+        => _isSavingLab || _round != null;
+
+    /// <summary> The version that was picked, or null for the newest one. </summary>
+    internal GlamourerHistoryEntry? ChosenVersion
+        => _chosenLook == null || _chosenLook == _looks.LastOrDefault() ? null : _chosenLook;
 
     private void DrawOpenedNote(Snapshot snapshot)
     {
@@ -199,9 +225,13 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         if (_snapshotPath != snapshot.FullName)
         {
             ForgetChanges();
+            (_chosenLook, _wantedLook) = (_wantedLook, null);
             OpenSnapshot(snapshot.FullName);
         }
 
+        // The other graphics can need the pictures in the textures, or not anymore.
+        if (_reader != null && !_isLoading && !_isUpdatingParts && !GetReadAdjustments().Stamps.SequenceEqual(_readStamps))
+            _labChanged = true;
         if (_labChanged && !_isLoading && !_isUpdatingParts)
             UpdateLab();
         else if (_partsChanged && !_isLoading && !_isUpdatingParts)
@@ -218,6 +248,8 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         _chosenLook = null;
         _looks = [];
         ForgetStamps();
+        _pictureColors?.Forget();
+        _lookColors?.Forget();
         _adjustments = LookAdjustments.None;
     }
 
@@ -299,13 +331,13 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
 
             _chosenLook = _looks[i];
             // The shoes can be others.
-            _adjustments = _adjustments with { HeelHeight = null };
+            ConvertAdjustments(adjustments => adjustments with { HeelHeight = null });
             OpenSnapshot(snapshot.FullName);
         }
     }
 
     private static string GetName(GlamourerHistoryEntry look)
-        => string.IsNullOrWhiteSpace(look.Description) ? look.Timestamp : look.Description;
+        => HistoryEntryUtil.FormatEntryPreview(look);
 
     private void DrawPieceCombo()
     {
@@ -482,17 +514,22 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         var missing = _missingMaterials.Count > 0
             ? string.Join(", ", _missingMaterials.Select(material => material.GamePaths.FirstOrDefault() ?? material.Name))
             : "none";
-        ImGui.SetClipboardText($"Dellow {typeof(ModelViewerWindow).Assembly.GetName().Version} 3D viewer\ngraphics: {GetGraphicsReport()}\nmovement: {_animator?.Movement ?? "none"}\nproblems: {problems}\nmissing: {missing}\n{_report}");
+        ImGui.SetClipboardText($"Dellow {typeof(ModelViewerWindow).Assembly.GetName().Version} 3D viewer\ngraphics: {GetGraphicsReport()}\nmovement: {_animator?.Movement ?? "none"}\npictures: {GetStampReport()}\nproblems: {problems}\nmissing: {missing}\n{_report}");
         Notify.Success("Copied the report.");
     }
 
     private void DrawView()
     {
-        DrawPicture();
+        // Here, because the window and the pages of the album all show the picture with this.
+        UpdateStamps();
+        CheckClip();
+        CheckSides();
+        DrawPicture(UpdateRound());
         DrawPhotoPopup();
     }
 
-    private void DrawPicture()
+    /// <param name="takesPhoto"> Whether this is the photo of a look without one. </param>
+    private void DrawPicture(bool takesPhoto)
     {
         var area = ImGui.GetContentRegionAvail();
         if (_bounds is not { } bounds || _renderer == null || area.X < 1f || area.Y < 1f)
@@ -516,7 +553,8 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         PickFocus(topLeft, area);
         HandleStamp(topLeft, area);
         var isHovered = ImGui.IsItemHovered();
-        HandleMouse(bounds, area);
+        if (_clip is not { Turns: true } && _sides == null)
+            HandleMouse(bounds, area);
         LimitToGround(area);
 
         var size = (GetPictureSize(area.X), GetPictureSize(area.Y));
@@ -524,7 +562,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         _showsGamePicture = UpdateGameView(area, size);
         if (HoldsGamePicture(showedGame))
         {
-            ImGui.GetWindowDrawList().AddImage(new ImTextureID(_shownPicture), topLeft, topLeft + area);
+            ImGui.GetWindowDrawList().AddImage(new ImTextureID(_shownPicture.View), topLeft, topLeft + area);
             return;
         }
 
@@ -537,9 +575,16 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         // Of what was in the last frame.
         if (_wantsPhoto && _showsGamePicture == showedGame)
             TakePhoto();
+        else if (takesPhoto && _showsGamePicture == showedGame)
+            TakePhotoOfRound();
+        else if (_showsGamePicture == showedGame)
+        {
+            UpdateClip();
+            UpdateSides();
+        }
 
         var camera = new ViewerCamera(_target + GetBackward() * GetDistance(area), _target, _brightness);
-        var isNew = _showsGamePicture || showedGame || _photoSettingsChanged || _shownPicture == 0;
+        var isNew = _showsGamePicture || showedGame || _photoSettingsChanged || _shownPicture.View == 0;
         if (_needsDrawing || size != _drawnSize)
             try
             {
@@ -556,12 +601,24 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
 
         (_shownArea, _shownCamera) = (area, camera);
         if (isNew)
-            _shownPicture = FinishPicture(size, _renderer.Picture, _renderer.Distances, camera);
+            _shownPicture.Set(FinishPicture(size, _renderer.Picture, _renderer.Distances, camera));
         _photoSettingsChanged = false;
 
-        ImGui.GetWindowDrawList().AddImage(new ImTextureID(_shownPicture), topLeft, topLeft + area);
-        DrawStampGhost(topLeft, area, isHovered);
+        ImGui.GetWindowDrawList().AddImage(new ImTextureID(_shownPicture.View), topLeft, topLeft + area);
+        FindHoveredStamp(topLeft, area, isHovered);
+        // Photos are taken by themselves now.
+        if (_round != null || _sides != null)
+            return;
+
+        if (_clip != null)
+        {
+            DrawClipProgress(corner, whole);
+            return;
+        }
+
         DrawPhotoButton(corner, whole);
+        DrawClipButton(corner, whole);
+        DrawSidesButton(corner, whole);
         DrawPhotoTools(corner, whole);
     }
 
@@ -614,7 +671,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     }
 
     private Vector3 GetBackward()
-        => new(MathF.Sin(_yaw) * MathF.Cos(_pitch), MathF.Sin(_pitch), MathF.Cos(_yaw) * MathF.Cos(_pitch));
+        => PhotoFraming.GetBackward(_yaw, _pitch);
 
     private float GetUnitsPerPixel(Vector2 area)
         => 2f * GetDistance(area) * MathF.Tan(ModelRenderer.FieldOfView / 2f) / area.Y;
@@ -670,13 +727,15 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     private void OpenSnapshot(string path)
     {
         var version = BeginLoading();
+        _ = ModelRenderer.PrepareAsync();
         _snapshotPath = path;
         _reader = null;
         ForgetAnimator();
         var look = _chosenLook;
         var labCharacter = _labCharacter;
         var choices = _labChoices.ToArray();
-        var adjustments = _adjustments;
+        var adjustments = GetReadAdjustments();
+        _readStamps = adjustments.Stamps;
         var bodies = CreateBodyLibrary(path);
         var skeletons = _dellow.CreateSkeletonLibrary();
         var shapes = _dellow.LookBodies.GetShapes();
@@ -706,6 +765,8 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
                     _adjustmentNotes = notes;
                     _labError = null;
                     _reader = reader;
+                    if (_labLook == null && _adjustments.Stamps.Count > 0)
+                        _labLook = CreateUnchangedLook(reader);
                     _looks = reader.Looks;
                     // Stays on the newest one if that was shown, also after a new one is saved.
                     _chosenLook = reader.ShownLook == reader.Looks.LastOrDefault() ? null : reader.ShownLook;
@@ -788,7 +849,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     }
 
     private void Read(SnapshotModelReader reader, int version, Func<ViewerModel> read, Action<ViewerModel> show, string name)
-        => _dellow.ExecuteBackgroundTask(() =>
+        => _dellow.ExecuteBackgroundTask(async () =>
         {
             try
             {
@@ -797,18 +858,29 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
                 lock (reader)
                 {
                     if (version != _version)
-                        return Task.CompletedTask;
+                        return;
                     model = read();
                 }
 
+                // The game would stand still if this was done where the model is shown.
+                await ModelRenderer.PrepareAsync().ConfigureAwait(false);
+                if (version != _version)
+                    return;
+
+                ModelRenderer.Measure(model);
+                var uploaded = new UploadedTextures(Svc.PluginInterface.UiBuilder.DeviceHandle, model, texture => _renderer?.Knows(texture) == true);
+                _dellow.QueueAction(() =>
+                {
+                    // Something else was picked in the meantime.
+                    if (version != _version)
+                        uploaded.Dispose();
+                });
                 Finish(version, () => show(model));
             }
             catch (Exception ex)
             {
                 Finish(version, () => Fail($"{name} could not be read", ex));
             }
-
-            return Task.CompletedTask;
         });
 
     private void ShowModel(ViewerModel model, bool keepsView)
@@ -825,6 +897,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
             _face = _posedFace = model.Face;
             _bones = model.Bones;
             _shownModel = model;
+            _shownStamps = _readStamps;
             _picker = null;
             _weapons = model.Weapons;
             _needsPose = true;
@@ -870,6 +943,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         PluginLog.Error($"[Viewer] {text}: {exception}");
         _error = $"{text}: {exception.Message}";
         ForgetModel();
+        _shownPicture.Set(0);
         _renderer?.Dispose();
         _renderer = null;
     }
@@ -892,6 +966,9 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
 
     private void Reset()
     {
+        StopRound();
+        StopClip(false);
+        StopSides();
         ++_version;
         StopPickingMaterial();
         StopClipping();
@@ -911,6 +988,8 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         ForgetBackground();
         ForgetGameView();
         ForgetStamps();
+        _pictureColors?.Forget();
+        _lookColors?.Forget();
         // Its window is closed now, too.
         DiscardPhoto();
         _isLoading = false;

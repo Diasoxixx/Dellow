@@ -28,6 +28,9 @@ public sealed class SyncedLook
     /// <summary> The hashes of the compressed copies that the sync plugin downloaded instead, by the hash of the original. </summary>
     public Dictionary<string, string> Substitutes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary> Since when too many of its files are missing, or null. </summary>
+    public DateTime? IncompleteSinceUtc { get; set; }
+
     [JsonIgnore]
     public string FullName
         => GetFullName(Person, WorldName);
@@ -37,20 +40,22 @@ public sealed class SyncedLook
 
     /// <summary>
     /// The same for as long as someone wears the same. Sync plugins add the files of an emote or a spell when it is used for
-    /// the first time, and that is not another look.
+    /// the first time, and that is not another look. Neither are other weapons, a visor that was moved or wet clothes.
     /// </summary>
     public string GetId()
-        => Hash(Files.Where(file => IsWorn(file.Key)), Swaps.Where(swap => IsWorn(swap.Key)), string.Empty);
+        => Hash(SyncedLookDesign.GetLasting(Glamourer), Files.Where(file => IsWorn(file.Key) && !IsWeapon(file.Key)),
+            Swaps.Where(swap => IsWorn(swap.Key) && !IsWeapon(swap.Key)), string.Empty);
 
     /// <summary> Changes with everything that is in the list. </summary>
     public string GetContentId()
-        => Hash(Files, Swaps, Manipulation);
+        => Hash(Glamourer, Files, Swaps, Manipulation);
 
     /// <summary> Takes over what is new. Files that were only sent while they were used are kept. </summary>
     public void Update(SyncedLook newer)
     {
         WorldId = newer.WorldId ?? WorldId;
         WorldName = newer.WorldName ?? WorldName;
+        Glamourer = newer.Glamourer;
         Manipulation = newer.Manipulation;
         foreach (var (path, hash) in newer.Files)
         {
@@ -88,29 +93,52 @@ public sealed class SyncedLook
            || (gamePath.EndsWith(".tex", StringComparison.OrdinalIgnoreCase)
                && gamePath.StartsWith("chara/", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary> The hashes of the missing files that can be seen. </summary>
+    /// <param name="found"> The files that are there, by their hash. </param>
+    public IReadOnlyCollection<string> GetMissingWornFiles(IReadOnlyDictionary<string, SyncedFile> found)
+        => Files.Where(file => IsWorn(file.Key) && !found.ContainsKey(file.Value)).Select(file => file.Value)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private static bool IsWeapon(string gamePath)
+        => gamePath.StartsWith("chara/weapon/", StringComparison.OrdinalIgnoreCase);
+
     /// <summary> Writes down where the files are, and which of them are compressed copies. </summary>
-    /// <returns> Whether a compressed copy was not known before. </returns>
+    /// <returns> Whether something of it was not known before. </returns>
     public bool AddFiles(IReadOnlyDictionary<string, SyncedFile> files)
     {
-        var hasNewCopies = false;
+        var isNew = false;
         foreach (var (hash, file) in files)
         {
+            isNew |= !string.Equals(Places.GetValueOrDefault(hash), file.Path, StringComparison.OrdinalIgnoreCase);
             Places[hash] = file.Path;
             if (file.IsReduced || string.Equals(file.Hash, hash, StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            hasNewCopies |= !string.Equals(Substitutes.GetValueOrDefault(hash), file.Hash, StringComparison.OrdinalIgnoreCase);
+            isNew |= !string.Equals(Substitutes.GetValueOrDefault(hash), file.Hash, StringComparison.OrdinalIgnoreCase);
             Substitutes[hash] = file.Hash;
         }
 
-        return hasNewCopies;
+        return isNew;
     }
 
-    private string Hash(IEnumerable<KeyValuePair<string, string>> files, IEnumerable<KeyValuePair<string, string>> swaps,
-        string manipulation)
+    /// <summary> The same look with other places for its files. </summary>
+    public SyncedLook WithFiles(IReadOnlyDictionary<string, string> places, IReadOnlyDictionary<string, string> substitutes)
+    {
+        var look = (SyncedLook)MemberwiseClone();
+        var used = Files.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        look.Places = Select(places);
+        look.Substitutes = Select(substitutes);
+        return look;
+
+        Dictionary<string, string> Select(IReadOnlyDictionary<string, string> all)
+            => all.Where(item => used.Contains(item.Key)).ToDictionary(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private string Hash(string design, IEnumerable<KeyValuePair<string, string>> files,
+        IEnumerable<KeyValuePair<string, string>> swaps, string manipulation)
     {
         var text = new StringBuilder();
-        text.Append(Glamourer).Append('\n').Append(Customize).Append('\n').Append(manipulation).Append('\n');
+        text.Append(design).Append('\n').Append(Customize).Append('\n').Append(manipulation).Append('\n');
         foreach (var list in new[] { files, swaps })
         {
             foreach (var (path, target) in list.OrderBy(file => file.Key, StringComparer.OrdinalIgnoreCase))
@@ -127,7 +155,16 @@ public sealed class SyncedLook
 /// <param name="IsReduced"> The sync plugin only has a smaller version that it made of the file. </param>
 public sealed record SyncedFile(string Path, string Hash, bool IsReduced = false);
 
+/// <param name="Look"> With everything that was already known about it. </param>
+/// <param name="IsNew"> Whether it was not remembered before. </param>
+public sealed record SavedSyncedLook(SyncedLookEntry Entry, SyncedLook Look, bool IsNew);
+
 /// <summary> What has to be known about a look to show it in a list. </summary>
 /// <param name="Folder"> Has the list of files, and the picture if there is one. </param>
 public sealed record SyncedLookEntry(string Folder, string FullName, DateTime FirstSeenUtc, DateTime LastSeenUtc,
-    int FileCount, string Glamourer);
+    int FileCount, string Glamourer, DateTime? IncompleteSinceUtc = null)
+{
+    /// <summary> The last two folders, which stay the same if the settings of the game are moved. </summary>
+    public string Key
+        => $"{Path.GetFileName(Path.GetDirectoryName(Folder))}/{Path.GetFileName(Folder)}";
+}

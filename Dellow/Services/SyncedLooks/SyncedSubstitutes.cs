@@ -9,9 +9,10 @@ internal static class SyncedSubstitutes
     /// <summary> Finds the files that are used instead of the ones that are not there. Reads them for their hashes. </summary>
     /// <param name="look"> The places of the files that are there have to be in it. </param>
     /// <param name="worn"> The file that the character has now for each path of the game. </param>
-    /// <param name="last"> What the same person wore before, or null. </param>
+    /// <param name="earlier"> What the same person wore before. </param>
     /// <returns> The place and the hash of each one, by the hash of the file that was sent. </returns>
-    public static Dictionary<string, SyncedFile> Find(SyncedLook look, IReadOnlyDictionary<string, string> worn, SyncedLook? last)
+    public static Dictionary<string, SyncedFile> Find(SyncedLook look, IReadOnlyDictionary<string, string> worn,
+        IReadOnlyList<SyncedLook> earlier)
     {
         var result = new Dictionary<string, SyncedFile>(StringComparer.OrdinalIgnoreCase);
         if (worn.Count == 0 || !IsWearing(look, worn))
@@ -24,7 +25,8 @@ internal static class SyncedSubstitutes
                 continue;
 
             var actual = PluginUtil.GetFileHash(place);
-            if (string.Equals(actual, hash, StringComparison.OrdinalIgnoreCase) || !IsOfLastLook(last, gamePath, hash, actual))
+            if (string.Equals(actual, hash, StringComparison.OrdinalIgnoreCase) 
+                || !earlier.Any(other => IsOf(other, gamePath, hash, actual)))
                 result[hash] = new SyncedFile(place, actual);
         }
 
@@ -42,7 +44,7 @@ internal static class SyncedSubstitutes
             if (!worn.TryGetValue(gamePath, out var current))
                 return false;
             // The same file can also be in an installed mod, so only names that are hashes can tell a difference.
-            if (!string.Equals(Path.GetFullPath(current), Path.GetFullPath(place), StringComparison.OrdinalIgnoreCase)
+            if (!IsSamePlace(current, place)
                 && Path.GetFileNameWithoutExtension(current) is { } name && name.Length == hash.Length
                 && name.All(char.IsAsciiHexDigit) && !string.Equals(name, hash, StringComparison.OrdinalIgnoreCase))
                 return false;
@@ -51,11 +53,14 @@ internal static class SyncedSubstitutes
         return true;
     }
 
-    private static bool IsOfLastLook(SyncedLook? last, string gamePath, string hash, string actual)
-        => last != null && last.Files.TryGetValue(gamePath, out var lastHash)
+    private static bool IsOf(SyncedLook last, string gamePath, string hash, string actual)
+        => last.Files.TryGetValue(gamePath, out var lastHash)
            && !string.Equals(lastHash, hash, StringComparison.OrdinalIgnoreCase)
            && (string.Equals(lastHash, actual, StringComparison.OrdinalIgnoreCase)
                || string.Equals(last.Substitutes.GetValueOrDefault(lastHash), actual, StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsSamePlace(string path, string other)
+        => string.Equals(Path.GetFullPath(path), Path.GetFullPath(other), StringComparison.OrdinalIgnoreCase);
 
     private static bool IsShape(string gamePath)
         => gamePath.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase) || gamePath.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase);

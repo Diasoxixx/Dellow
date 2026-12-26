@@ -1,10 +1,13 @@
 using System.IO.Compression;
 using System.Threading;
 using Dellow.Common;
+using Dellow.Services.BodySwap;
+using Dellow.Services.LookTools;
 
 namespace Dellow.Services.SnapshotManager;
 
-public sealed record SnapshotRestoreResult(int RestoredCount, IReadOnlyList<string> SkippedNames);
+/// <param name="Favorites"> The looks with a heart among those that were restored. </param>
+public sealed record SnapshotRestoreResult(int RestoredCount, IReadOnlyList<string> SkippedNames, IReadOnlyList<string> Favorites);
 
 /// <summary>
 /// Writes all snapshots to one zip file, with a folder per snapshot, and restores them from it.
@@ -12,6 +15,10 @@ public sealed record SnapshotRestoreResult(int RestoredCount, IReadOnlyList<stri
 public static class SnapshotBackupService
 {
     public const string AutomaticPrefix = "Dellow Auto Backup ";
+    // Next to the folders of the looks. Older backups do not have it.
+    private const string FavoritesFileName = "favorites.json";
+    private const string ReshapedGearFileName = "reshaped-gear.json";
+    private const string ChoicesFileName = "choices.json";
     private const string TimestampFormat = "yyyy-MM-dd HHmmss'Z'";
     private static readonly TimeSpan AutomaticInterval = TimeSpan.FromDays(7);
 
@@ -19,21 +26,28 @@ public static class SnapshotBackupService
     /// Returns the number of snapshots in the backup. Changes are blocked for one snapshot at a time, so that saving
     /// never has to wait for the whole backup.
     /// </summary>
+    /// <param name="names"> The ones to back up, or null for all. </param>
+    /// <param name="favorites"> The names of the looks with a heart. </param>
+    /// <param name="pictures"> The pictures for the skin that belong into the backup, if any. </param>
+    /// <param name="choices"> What else belongs into the backup, if anything. </param>
     public static int Create(string workingDirectory, string outputPath, Func<IDisposable> blockChanges,
-        Action<float>? progress = null, CancellationToken cancellation = default)
+        Action<float>? progress = null, CancellationToken cancellation = default, IReadOnlySet<string>? names = null,
+        IReadOnlyCollection<string>? favorites = null, KeptPictures? pictures = null, BackedUpChoices? choices = null)
     {
         var fullOutputPath = Path.GetFullPath(outputPath);
         var temporaryPath = AtomicFileUtil.CreateTemporaryOutputPath(fullOutputPath);
-        var snapshots = EnumerateSnapshots(workingDirectory).ToList();
+        var snapshots = EnumerateSnapshots(workingDirectory).Where(path => names?.Contains(Path.GetFileName(path)) != false).ToList();
         if (snapshots.Count == 0)
             throw new InvalidOperationException("There are no snapshots to back up.");
 
         var totalBytes = Math.Max(1L, snapshots.Sum(GetSize));
         var writtenBytes = 0L;
         var count = 0;
+        var savedFavorites = new List<string>();
+        var reshaped = new Dictionary<string, IReadOnlyList<BodyTarget>>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            using (var archive = ZipFile.Open(temporaryPath, ZipArchiveMode.Create))
+            using (var archive = new ZipWriter(temporaryPath))
             {
                 for (var i = 0; i < snapshots.Count; i++)
                 {
@@ -42,8 +56,9 @@ public static class SnapshotBackupService
                     // It may have been deleted or renamed while the previous ones were written.
                     if (!Directory.Exists(snapshot))
                     {
-                        snapshots.AddRange(EnumerateSnapshots(workingDirectory)
-                            .Except(snapshots, StringComparer.OrdinalIgnoreCase).ToArray());
+                        if (names == null)
+                            snapshots.AddRange(EnumerateSnapshots(workingDirectory)
+                                .Except(snapshots, StringComparer.OrdinalIgnoreCase).ToArray());
                         continue;
                     }
 
@@ -51,13 +66,29 @@ public static class SnapshotBackupService
                     {
                         cancellation.ThrowIfCancellationRequested();
                         var entryName = Path.GetRelativePath(workingDirectory, file.FullName).Replace('\\', '/');
-                        archive.CreateEntryFromFile(file.FullName, entryName, CompressionLevel.Fastest);
+                        archive.AddFile(file.FullName, entryName, CompressionLevel.Fastest);
+                        // The files of a look are named after their hash.
+                        if (Path.GetFileNameWithoutExtension(file.Name) is var hash && ReshapedGear.Find(hash) is { } bodies)
+                            reshaped[hash] = bodies;
                         writtenBytes += file.Length;
                         progress?.Invoke(Math.Min(1f, writtenBytes / (float)totalBytes));
                     }
 
+                    archive.Flush();
                     count++;
+                    if (favorites?.Contains(Path.GetFileName(snapshot), StringComparer.OrdinalIgnoreCase) == true)
+                        savedFavorites.Add(Path.GetFileName(snapshot));
                 }
+
+                if (savedFavorites.Count > 0)
+                    archive.AddText(FavoritesFileName, JsonConvert.SerializeObject(savedFavorites));
+                if (reshaped.Count > 0)
+                    archive.AddText(ReshapedGearFileName, JsonConvert.SerializeObject(reshaped));
+                if (choices is { IsEmpty: false })
+                    archive.AddText(ChoicesFileName, JsonConvert.SerializeObject(choices));
+                pictures?.WriteTo(archive);
+
+                archive.Complete();
             }
 
             AtomicFileUtil.Complete(temporaryPath, fullOutputPath);
@@ -89,11 +120,22 @@ public static class SnapshotBackupService
                                && !string.Equals(file.FullName, temporaryPath, StringComparison.OrdinalIgnoreCase));
     }
 
-    /// <summary> Adds the snapshots from a backup. Snapshots whose name already exists are left alone. </summary>
-    public static SnapshotRestoreResult Restore(string workingDirectory, string backupPath,
-        Func<IDisposable> blockChanges, Action<float>? progress = null, CancellationToken cancellation = default)
+    /// <summary> The names and sizes of the looks that there are now. </summary>
+    public static IReadOnlyList<(string Name, long Size)> ReadCurrent(string workingDirectory)
+        => EnumerateSnapshots(workingDirectory).Order(StringComparer.OrdinalIgnoreCase)
+            .Select(path => (Path.GetFileName(path), new DirectoryInfo(path).EnumerateFiles("*", SearchOption.AllDirectories).Sum(file => file.Length)))
+            .ToArray();
+
+    /// <summary> The names and sizes of the looks in a backup. </summary>
+    public static IReadOnlyList<(string Name, long Size)> Read(string backupPath)
     {
         using var archive = ZipFile.OpenRead(backupPath);
+        return GetSnapshots(archive).Select(group => (group.Key, group.Sum(item => item.Entry.Length)))
+            .OrderBy(item => item.Key, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    private static IGrouping<string, (ZipArchiveEntry Entry, string[] Parts)>[] GetSnapshots(ZipArchive archive)
+    {
         var snapshots = archive.Entries
             .Select(entry => (Entry: entry, Parts: entry.FullName.Replace('\\', '/').Split('/')))
             .Where(item => item.Parts.Length > 1 && item.Entry.Name.Length > 0)
@@ -104,7 +146,16 @@ public static class SnapshotBackupService
             .ToArray();
         if (snapshots.Length == 0)
             throw new InvalidDataException("This file does not contain any looks.");
+        return snapshots;
+    }
 
+    /// <summary> Adds the snapshots from a backup. Snapshots whose name already exists are left alone. </summary>
+    /// <param name="names"> The ones to restore. </param>
+    public static SnapshotRestoreResult Restore(string workingDirectory, string backupPath, IReadOnlySet<string> names,
+        Func<IDisposable> blockChanges, Action<float>? progress = null, CancellationToken cancellation = default)
+    {
+        using var archive = ZipFile.OpenRead(backupPath);
+        var snapshots = GetSnapshots(archive).Where(group => names.Contains(group.Key)).ToArray();
         foreach (var part in snapshots.SelectMany(group => group).SelectMany(item => item.Parts))
             if (part != PathSanitizer.SanitizeFileSystemName(part, string.Empty))
                 throw new InvalidDataException($"The backup contains an invalid file name: '{part}'.");
@@ -113,7 +164,7 @@ public static class SnapshotBackupService
         var toRestore = snapshots.Where(group => !skippedNames.Contains(group.Key)).ToArray();
         var totalBytes = Math.Max(1L, toRestore.SelectMany(group => group).Sum(item => item.Entry.Length));
         var extractedBytes = 0L;
-        var restoredCount = 0;
+        var restoredNames = new List<string>();
 
         var stagingPath = SnapshotStagingUtil.Create(workingDirectory);
         try
@@ -141,19 +192,35 @@ public static class SnapshotBackupService
                 }
 
                 Directory.Move(Path.Combine(stagingPath, group.Key), Path.Combine(workingDirectory, group.Key));
-                restoredCount++;
+                restoredNames.Add(group.Key);
             }
         }
         finally
         {
-            Directory.Delete(stagingPath, true);
+            SnapshotStagingUtil.Delete(stagingPath);
         }
 
-        return new SnapshotRestoreResult(restoredCount, skippedNames);
+        if (restoredNames.Count > 0 && ReadExtra<Dictionary<string, BodyTarget[]>>(archive, ReshapedGearFileName) is { } reshaped)
+            ReshapedGear.Remember(reshaped.Select(item => KeyValuePair.Create(item.Key, (IReadOnlyList<BodyTarget>)item.Value)));
+        return new SnapshotRestoreResult(restoredNames.Count, skippedNames, ReadFavorites(archive).Intersect(restoredNames, StringComparer.OrdinalIgnoreCase).ToArray());
 
         bool Exists(string name)
             => Directory.Exists(Path.Combine(workingDirectory, name));
     }
+
+    /// <summary> What the user made with the looks. Empty for older backups and the ones with only some looks. </summary>
+    public static BackedUpChoices ReadChoices(string backupPath)
+    {
+        using var archive = ZipFile.OpenRead(backupPath);
+        return ReadExtra<BackedUpChoices>(archive, ChoicesFileName) ?? new BackedUpChoices();
+    }
+
+    /// <summary> The looks are what counts, so a damaged list is only left out. </summary>
+    private static string[] ReadFavorites(ZipArchive archive)
+        => ReadExtra<string[]>(archive, FavoritesFileName) ?? [];
+
+    private static T? ReadExtra<T>(ZipArchive archive, string name) where T : class
+        => ArchiveUtil.FindEntry(archive, name) == null ? null : ArchiveUtil.ReadJsonEntry<T>(archive, name, PluginLog.Warning);
 
     public static bool IsAutomaticBackupDue(string workingDirectory, string backupDirectory, DateTime nowUtc)
         => EnumerateSnapshots(workingDirectory).Any()

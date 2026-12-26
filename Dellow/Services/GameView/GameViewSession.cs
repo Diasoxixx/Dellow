@@ -274,7 +274,10 @@ internal sealed class GameViewSession : IDisposable
         _wasInGpose = isInGpose;
         var isBusy = Svc.Condition[ConditionFlag.BetweenAreas] || Svc.Condition[ConditionFlag.BetweenAreas51]
                                                                || Svc.Condition[ConditionFlag.LoggingOut];
-        Obstacle = !Svc.ClientState.IsLoggedIn ? "Log in with a character to use game graphics." : null;
+        Obstacle = !Svc.ClientState.IsLoggedIn ? "Log in with a character to use game graphics."
+            : isBusy ? null
+            // Goes on by itself once this is over, for example when a window of the game is closed.
+            : GameViewScene.GetObstacle();
         if (hasChanged || isBusy || Obstacle != null)
         {
             End();

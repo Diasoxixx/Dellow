@@ -10,7 +10,7 @@ public sealed partial class ModelViewerWindow
     private const float MinimumCameraHeight = 0.05f;
     private const int MaximumShownProblems = 5;
 
-    private static readonly ViewerBackground DefaultBackground = BackgroundCatalog.Gradients[0].Colors;
+    internal static readonly ViewerBackground DefaultBackground = BackgroundCatalog.Gradients[0].Colors;
 
     // The lists stay the same while the game runs.
     private BackgroundCatalog? _backgrounds;
@@ -199,8 +199,7 @@ public sealed partial class ModelViewerWindow
         foreach (var (index, entry) in entries.Index())
         {
             // Both can be searched, so that a region shows all of its places.
-            if (!getName(entry).Contains(_backgroundFilter, StringComparison.CurrentCultureIgnoreCase)
-                && !getGroup(entry).Contains(_backgroundFilter, StringComparison.CurrentCultureIgnoreCase))
+            if (!LookSearch.HasAllWords($"{getName(entry)}\n{getGroup(entry)}", _backgroundFilter))
                 continue;
 
             if (getGroup(entry) != group)
@@ -323,15 +322,7 @@ public sealed partial class ModelViewerWindow
             string? error = null;
             try
             {
-                background = kind switch
-                {
-                    ViewerBackgroundKind.GamePicture => BackgroundCatalog.ReadGamePicture(path),
-                    ViewerBackgroundKind.PictureFile => await BackgroundCatalog.ReadPictureFileAsync(path, token)
-                        .ConfigureAwait(false),
-                    ViewerBackgroundKind.Place => BackgroundCatalog.ReadPlace(new SceneryPlace(name, string.Empty, path), token),
-                    // From a newer version.
-                    _ => DefaultBackground
-                };
+                background = await ReadBackgroundAsync(kind, path, name, token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
@@ -356,6 +347,17 @@ public sealed partial class ModelViewerWindow
             });
         });
     }
+
+    /// <summary> Reads everything but colors, which are in the settings themselves. </summary>
+    internal static async Task<ViewerBackground> ReadBackgroundAsync(ViewerBackgroundKind kind, string path, string name, CancellationToken token)
+        => kind switch
+        {
+            ViewerBackgroundKind.GamePicture => BackgroundCatalog.ReadGamePicture(path),
+            ViewerBackgroundKind.PictureFile => await BackgroundCatalog.ReadPictureFileAsync(path, token).ConfigureAwait(false),
+            ViewerBackgroundKind.Place => BackgroundCatalog.ReadPlace(new SceneryPlace(name, string.Empty, path), token),
+            // From a newer version.
+            _ => DefaultBackground
+        };
 
     private void CancelBackground()
     {

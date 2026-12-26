@@ -35,8 +35,9 @@ internal sealed class SnapshotCombo : SimpleFilterCombo<IFileSystemData<Snapshot
     public override StringU8 DisplayString(in IFileSystemData<Snapshot> value)
         => new(value.Value.Name);
 
+    // The words and tags of the note, too, like in the album.
     public override string FilterString(in IFileSystemData<Snapshot> value)
-        => value.Value.Name;
+        => $"{value.Value.Name} {value.Value.Note}";
 
     public override IEnumerable<IFileSystemData<Snapshot>> GetBaseItems()
         => _generator();

@@ -19,12 +19,12 @@ internal sealed class PcpImportService
         _snapshotsUpdatedCallback = snapshotsUpdatedCallback;
     }
 
-    public void ImportPcp(string filePath, Action<float>? progress)
+    public string? ImportPcp(string filePath, Action<float>? progress)
     {
         if (!SnapshotImportUtil.TryAcquireImportLock(out var importLease))
         {
             Notify.Info("Another look import is already in progress.");
-            return;
+            return null;
         }
 
         string? snapshotPath = null;
@@ -33,21 +33,21 @@ internal sealed class PcpImportService
             if (!File.Exists(filePath))
             {
                 Notify.Error($"PCP file not found: {filePath}");
-                return;
+                return null;
             }
 
             using var archive = OpenArchive(filePath);
 
             var metadata = ArchiveUtil.ReadJsonEntry<PcpMetadata>(archive, "meta.json", Notify.Error,
                 "Invalid PCP file: missing meta.json", "Failed to parse meta.json from PCP file.");
-            if (metadata == null) return;
+            if (metadata == null) return null;
 
             var characterData = ArchiveUtil.ReadJsonEntry<PcpCharacterData>(archive, "character.json", Notify.Error,
                 "Invalid PCP file: missing character.json", "Failed to parse character.json from PCP file.");
-            if (characterData == null) return;
+            if (characterData == null) return null;
 
             var modData = ReadModData(archive, metadata);
-            if (modData == null) return;
+            if (modData == null) return null;
 
             var entries = FindEntries(archive, modData);
             SnapshotImportUtil.CheckSize(entries.Values.Distinct().Select(entry => entry.Length), _configuration.WorkingDirectory);
@@ -68,11 +68,13 @@ internal sealed class PcpImportService
 
             _snapshotFileService.SaveSnapshotToDisk(paths.RootPath, snapshotInfo, glamourerHistory, customizeHistory);
 
+            var importedPath = snapshotPath;
             var importedSnapshotName = Path.GetFileName(snapshotPath);
             snapshotPath = null;
             _snapshotsUpdatedCallback();
             Notify.Success(
                 $"Successfully imported '{Path.GetFileName(filePath)}' as new look '{importedSnapshotName}'.");
+            return importedPath;
         }
         catch (Exception ex)
         {
@@ -81,6 +83,7 @@ internal sealed class PcpImportService
 
             Notify.Error($"Could not import '{Path.GetFileName(filePath)}'.\n{SnapshotImportUtil.DescribeProblem(ex)}");
             PluginLog.Error($"Failed during PCP import for file: {Path.GetFileName(filePath)}: {ex}");
+            return null;
         }
         finally
         {
@@ -248,27 +251,27 @@ internal sealed class PcpImportService
     {
         var gamePathToHashMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var hashes = new Dictionary<ZipArchiveEntry, string>();
+        var knownHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (gamePath, entry) in entries.WithProgress(progress))
         {
             if (!hashes.TryGetValue(entry, out var hash))
-                hashes[entry] = hash = ExtractEntryToBlob(entry, filesDir, gamePath);
+                hashes[entry] = hash = ExtractEntryToBlob(entry, filesDir, gamePath, knownHashes);
             gamePathToHashMap[gamePath] = hash;
         }
 
         return gamePathToHashMap;
     }
 
-    private static string ExtractEntryToBlob(ZipArchiveEntry entry, string filesDir, string gamePath)
+    private static string ExtractEntryToBlob(ZipArchiveEntry entry, string filesDir, string gamePath, HashSet<string> knownHashes)
     {
         var temporaryPath = Path.Combine(filesDir, $".{Guid.NewGuid():N}.tmp");
         try
         {
             ArchiveUtil.ExtractEntry(entry, temporaryPath);
             var hash = PluginUtil.GetFileHash(temporaryPath);
-            var existingPath = SnapshotBlobUtil.FindAnyExistingBlobPath(filesDir, hash);
-            var outputPath = existingPath ?? SnapshotBlobUtil.GetPreferredBlobPath(filesDir, hash, gamePath);
-            if (!File.Exists(outputPath))
-                File.Move(temporaryPath, outputPath);
+            // The folder is new, so it only has what was extracted before.
+            if (knownHashes.Add(hash))
+                File.Move(temporaryPath, SnapshotBlobUtil.GetPreferredBlobPath(filesDir, hash, gamePath));
 
             return hash;
         }

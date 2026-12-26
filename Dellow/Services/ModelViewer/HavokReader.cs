@@ -29,7 +29,10 @@ namespace Dellow.Services.ModelViewer;
 internal static unsafe class HavokReader
 {
     private const float SampleRate = 30;
-    private const float MaxSeconds = 60;
+    /// <summary> Enough for the viewer, and quick to read. </summary>
+    public const float MaxShownSeconds = 60;
+    /// <summary> Enough for the longest dances. </summary>
+    public const float MaxExportedSeconds = 600;
     private const float MaxDuration = 3600;
     private const float MinDuration = 0.0001f;
 
@@ -68,7 +71,7 @@ internal static unsafe class HavokReader
     }
 
     /// <summary>
-    /// The movements of a pap file, read out 30 times per second and at most for the first minute.
+    /// The movements of a pap file, read out 30 times per second.
     /// Movements that can not be read are left out, and it only throws if none could be read.
     /// Only on the framework thread.
     /// </summary>
@@ -77,7 +80,9 @@ internal static unsafe class HavokReader
     /// bones of races that they share movements with.
     /// </param>
     /// <param name="nameFilter"> The whole name of the only movement to read, or null for all of them. </param>
-    public static IReadOnlyList<AnimationClip> ReadAnimations(byte[] pap, IReadOnlyList<byte[]> skeletons, string? nameFilter = null)
+    /// <param name="maxSeconds"> Longer movements are cut off there. </param>
+    public static IReadOnlyList<AnimationClip> ReadAnimations(byte[] pap, IReadOnlyList<byte[]> skeletons, string? nameFilter = null,
+        float maxSeconds = MaxShownSeconds)
     {
         RequireReady();
         var (allEntries, papData) = ParsePap(pap);
@@ -129,7 +134,7 @@ internal static unsafe class HavokReader
 
                     var binding = bindings[entry.HavokIndex].ptr;
                     var body = FindBody(entry.Name, binding, bodies);
-                    var clip = Sample(entry.Name, binding, (hkaSkeleton*)body.Skeleton, body.Bones, room);
+                    var clip = Sample(entry.Name, binding, (hkaSkeleton*)body.Skeleton, body.Bones, room, maxSeconds);
                     room -= clip.Frames.Length;
                     clips.Add(clip);
                 }
@@ -201,7 +206,7 @@ internal static unsafe class HavokReader
         {
             try
             {
-                var start = Sample(name, binding, (hkaSkeleton*)body.Skeleton, body.Bones, MaxTransforms, 1);
+                var start = Sample(name, binding, (hkaSkeleton*)body.Skeleton, body.Bones, MaxTransforms, 0f);
                 if (start.IsAdditive)
                     return body;
 
@@ -462,7 +467,7 @@ internal static unsafe class HavokReader
 
     /// <summary> Reads out one movement. Expects a skeleton that <see cref="ReadBones"/> accepted. </summary>
     private static AnimationClip Sample(string name, hkaAnimationBinding* binding, hkaSkeleton* skeleton,
-        IReadOnlyList<ViewerBone> bones, int room, int maxFrames = int.MaxValue)
+        IReadOnlyList<ViewerBone> bones, int room, float maxSeconds)
     {
         Check(binding, "binding");
         var animation = binding->Animation.ptr;
@@ -487,7 +492,7 @@ internal static unsafe class HavokReader
         if (tracks.Length == 0)
             throw new InvalidDataException("It does not move any bones.");
 
-        var frameCount = Math.Min((int)(MathF.Min(duration, MaxSeconds) * SampleRate + 0.01f) + 1, maxFrames);
+        var frameCount = (int)(MathF.Min(duration, maxSeconds) * SampleRate + 0.01f) + 1;
         if ((long)frameCount * tracks.Length > room)
             throw new InvalidDataException("The file has too many movements to read them all at once.");
 

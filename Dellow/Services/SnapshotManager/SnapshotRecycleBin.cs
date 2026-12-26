@@ -70,9 +70,18 @@ public static class SnapshotRecycleBin
             targetPath = Path.Combine(workingDirectory, $"{entry.Name} ({number})");
 
         Directory.Move(entry.SnapshotPath, targetPath);
-        File.Delete(Path.Combine(entry.EntryPath, FavoriteFileName));
-        if (!Directory.EnumerateFileSystemEntries(entry.EntryPath).Any())
-            Directory.Delete(entry.EntryPath);
+        try
+        {
+            File.Delete(Path.Combine(entry.EntryPath, FavoriteFileName));
+            if (!Directory.EnumerateFileSystemEntries(entry.EntryPath).Any())
+                Directory.Delete(entry.EntryPath);
+        }
+        catch (Exception ex)
+        {
+            // The look is back. What is left is an entry without a look, which expires like the others.
+            PluginLog.Warning($"Could not remove an empty entry of the recycle bin: {ex.Message}");
+        }
+
         return targetPath;
     }
 

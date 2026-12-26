@@ -1,0 +1,189 @@
+using Dellow.Common;
+using Dellow.Services.RaceConversion;
+using Penumbra.GameData.Enums;
+
+namespace Dellow.UI.Windows;
+
+/// <summary> Converts all looks that are chosen in the album to another race, one after the other. </summary>
+public partial class MainWindow
+{
+    private const int MaximumListedRaceProblems = 6;
+
+    // Read once for every frame, since the whole album is searched for it.
+    private Snapshot[] _raceLooks = [];
+
+    // The races of them. Read again when the list of looks was, since they can have new versions then.
+    private Dictionary<string, (SubRace Clan, bool Female)> _severalRaces = [];
+    private (string Paths, object? List) _severalRacesSource = (string.Empty, null);
+
+    private bool ConvertsSeveral
+        => _raceLooks.Length > 1;
+
+    private void DrawSeveralRaceLooks()
+    {
+        DellowTheme.DrawTitle($"Change the race of {_raceLooks.Length} looks");
+        var width = ImGui.GetContentRegionAvail().X;
+        using (ImRaii.PushColor(ImGuiCol.Text, DellowTheme.MutedText))
+            Im.Text(AlbumUi.Shorten(string.Join(", ", _raceLooks.Select(look => look.Name)), width));
+        Im.Tooltip.OnHover(string.Join('\n', _raceLooks.Select(look => look.Name)));
+        if (_selectedSnapshot is { } selected
+            && AlbumUi.Button(AlbumUi.Shorten($"Only '{selected.Name}'", width * 0.8f), null, "Convert one look, and choose only that one in the album."))
+        {
+            _chosenLooks.Clear();
+            _raceLooks = [];
+        }
+    }
+
+    private void DrawSeveralRaceResults()
+    {
+        ReadSeveralRaces();
+        var area = ImGui.GetContentRegionAvail();
+        var convertHeight = 42f * ImGuiHelpers.GlobalScale;
+        var footer = convertHeight + ImGui.GetTextLineHeight() * 5f + ImGui.GetStyle().ItemSpacing.Y * 3f;
+        using (var child = ImRaii.Child("RaceLooks", new Vector2(area.X, area.Y - footer), false))
+        {
+            if (child)
+                DrawChosenPhotos(_raceLooks, GetRaceNote);
+        }
+
+        var problem = _raceConversionInProgress ? "Other looks are being converted..."
+            : GetRaceParts() == RaceConversionParts.None ? "Select what to convert first."
+            : _raceUseWearer && _raceWearerCombo.Selection == null ? "Select the look of the character first."
+            : !_dellow.Configuration.IsValid() ? "Choose a folder for your looks in the settings first."
+            : Array.TrueForAll(_raceLooks, HasTargetRace) ? "All of these looks have this race and gender already."
+            : null;
+        if (AlbumUi.Button("Convert all", FontAwesomeIcon.PeopleArrows, problem ?? "Make a converted look of each. The originals stay as they are.",
+                new Vector2(area.X, convertHeight), AlbumButton.Primary, problem != null))
+            ConvertSeveral(_raceLooks);
+        AlbumUi.DrawMessage("The new looks are called like the old ones, with \"converted\" behind it. Looks that have this race and gender already are left out. "
+                            + "Faces, horns and ears that are not part of a tail mod are not converted.");
+    }
+
+    private void ReadSeveralRaces()
+    {
+        var paths = Array.ConvertAll(_raceLooks, look => look.FullName);
+        var source = (string.Join('|', paths), _snapshotList);
+        if (_severalRacesSource.Paths == source.Item1 && ReferenceEquals(_severalRacesSource.List, source._snapshotList))
+            return;
+
+        _severalRacesSource = source;
+        _dellow.ExecuteBackgroundTask(async () =>
+        {
+            var races = new Dictionary<string, (SubRace, bool)>();
+            foreach (var path in paths)
+                try
+                {
+                    if (await ReadRaceAsync(path).ConfigureAwait(false) is { } race)
+                        races[path] = race;
+                }
+                catch (Exception ex)
+                {
+                    PluginLog.Warning($"Could not read the race of '{path}': {ex.Message}");
+                }
+
+            _dellow.QueueAction(() =>
+            {
+                if (_severalRacesSource.Paths == source.Item1)
+                    _severalRaces = races;
+            });
+        });
+    }
+
+    private string? GetRaceNote(Snapshot look)
+        => !_severalRaces.TryGetValue(look.FullName, out var race) ? null
+            : HasTargetRace(look) ? "Stays as it is"
+            : $"{race.Clan.ToRace().ToName()}, {(race.Female ? "Female" : "Male")}";
+
+    /// <summary> Whether there is nothing to convert. False as long as that is not known. </summary>
+    private bool HasTargetRace(Snapshot look)
+        => (_raceUseWearer ? _raceWearer : (_raceClan, _raceFemale)) is { } target && _severalRaces.TryGetValue(look.FullName, out var race)
+           && SnapshotRaceConverter.GetGenderRace(race.Clan, race.Female) == SnapshotRaceConverter.GetGenderRace(target.Clan, target.Female);
+
+    private void ConvertSeveral(IReadOnlyList<Snapshot> sources)
+    {
+        RememberRaceChoices();
+        var workingDirectory = _dellow.Configuration.WorkingDirectory;
+        // The names are looked up now, as the list of looks may only be read on this thread.
+        var looks = sources.Select(source => (source.FullName, source.Name, NewName: GetFreeRaceName(source.Name))).ToArray();
+        var options = GetRaceOptions();
+        var skeletons = _dellow.CreateSkeletonLibrary();
+        _raceConversionInProgress = true;
+        _dellow.ExecuteTrackedTask($"Converting {looks.Length} looks", async task =>
+        {
+            var problems = new List<string>();
+            var (created, skipped) = (0, 0);
+            try
+            {
+                var target = options.WearerPath == null ? (options.Clan, options.Female) : await ReadRaceAsync(options.WearerPath).ConfigureAwait(false)
+                    ?? throw new InvalidDataException("The look of the character has no complete Glamourer design.");
+                foreach (var (index, (path, name, newName)) in looks.Index())
+                    try
+                    {
+                        if (await ReadRaceAsync(path).ConfigureAwait(false) is not { } race)
+                            throw new InvalidDataException("This look has no complete Glamourer design.");
+                        var parts = SnapshotRaceConverter.HasTail(race.Clan) ? options.Parts : options.Parts & ~RaceConversionParts.Tail;
+                        if (path == options.WearerPath || parts == RaceConversionParts.None
+                            || SnapshotRaceConverter.GetGenderRace(race.Clan, race.Female) == SnapshotRaceConverter.GetGenderRace(target.Clan, target.Female))
+                        {
+                            ++skipped;
+                            continue;
+                        }
+
+                        RaceConversionResult result;
+                        using (_snapshotFileService.BlockChanges())
+                            result = await SnapshotRaceConverter.CreateAsync(GameRaceData.FromGame(), workingDirectory, path, newName,
+                                options with { Parts = parts }, skeletons, progress => task.Report((index + progress) / looks.Length)).ConfigureAwait(false);
+                        ++created;
+                        if (result.Problems.Count > 0)
+                            problems.Add($"{newName}: {result.Problems.Count} model(s) could not be converted.");
+                        if (result.MissingFileCount > 0)
+                            problems.Add($"{newName}: {result.MissingFileCount} mod file(s) were already missing from the original.");
+                        foreach (var problem in result.Problems)
+                            PluginLog.Warning($"'{newName}': {problem}");
+                    }
+                    catch (Exception ex)
+                    {
+                        PluginLog.Error($"Could not convert '{path}': {ex}");
+                        problems.Add($"{name}: {ex.Message}");
+                    }
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Error($"Could not convert the looks: {ex}");
+                problems.Add(ex.Message);
+            }
+            finally
+            {
+                _dellow.QueueAction(() => _raceConversionInProgress = false);
+            }
+
+            if (created > 0)
+                _dellow.InvokeSnapshotsUpdated();
+            NotifySeveralConverted(created, skipped, problems);
+        });
+    }
+
+    private static void NotifySeveralConverted(int created, int skipped, IReadOnlyList<string> problems)
+    {
+        var text = $"Converted {created} look(s)." + (skipped > 0 ? $" Left out {skipped}, because there was nothing to convert." : string.Empty);
+        if (problems.Count == 0)
+        {
+            if (created > 0)
+                Notify.Success(text);
+            else
+                Notify.Info(text);
+            return;
+        }
+
+        Notify.Warning($"{text}\n{string.Join('\n', problems.Take(MaximumListedRaceProblems))}"
+                       + (problems.Count > MaximumListedRaceProblems ? $"\nand {problems.Count - MaximumListedRaceProblems} more" : string.Empty));
+    }
+
+    private static async Task<(SubRace Clan, bool Female)?> ReadRaceAsync(string path)
+    {
+        var history = await JsonUtil.DeserializeStateAsync<GlamourerHistory>(SnapshotPaths.From(path).GlamourerHistoryFile).ConfigureAwait(false);
+        return history?.Entries.LastOrDefault() is { } entry && SnapshotRaceConverter.TryGetRace(entry.GlamourerString, out var clan, out var female)
+            ? (clan, female)
+            : null;
+    }
+}

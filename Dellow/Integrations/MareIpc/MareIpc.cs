@@ -204,6 +204,7 @@ public sealed partial class MareIpc : IpcSubscriber
         pluginInfo.CompressedCopies = null;
         pluginInfo.CompressedCopyLookupMethod = null;
         _recentAddresses.Clear();
+        _shownPairs.Clear();
     }
 
     private void RefreshPluginAvailability()

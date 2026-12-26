@@ -19,7 +19,13 @@ public sealed partial class ModelViewerWindow
     private sealed record NewPhoto(Task<IDalamudTextureWrap> Picture, Snapshot? Look, string Name, string? Folder)
     {
         public bool CanBeUsed
-            => Look == null || Folder != null;
+            => !HasAllSides && (Look == null || Folder != null);
+
+        /// <summary> Whether it is several photos next to each other, which would be too small in the album. </summary>
+        public bool HasAllSides { get; init; }
+
+        /// <summary> The version that is on it, if the look is in the album and has several of them. </summary>
+        public GlamourerHistoryEntry? Version { get; init; }
     }
 
     private NewPhoto? _photo;
@@ -54,8 +60,11 @@ public sealed partial class ModelViewerWindow
         try
         {
             var picture = DrawPhoto();
-            _photo = new NewPhoto(picture, look, look?.Name ?? $"{_labCharacter?.Name} outfit",
-                look == null ? null : _mainWindow.GetPhotoFolder(look));
+            var folder = look == null ? null : _mainWindow.GetPhotoFolder(look);
+            _photo = new NewPhoto(picture, look, look?.Name ?? $"{_labCharacter?.Name} outfit", folder)
+            {
+                Version = folder != null && folder == look?.FullName && _looks.Count > 1 ? _chosenLook ?? _looks[^1] : null
+            };
             ImGui.OpenPopup(PhotoPopupId);
         }
         catch (Exception ex)
@@ -98,10 +107,12 @@ public sealed partial class ModelViewerWindow
         }
 
         ImGui.Spacing();
-        ImGui.TextUnformatted(AlbumUi.Shorten(!photo.CanBeUsed ? $"A photo of {photo.Name}"
+        ImGui.TextUnformatted(AlbumUi.Shorten(photo.HasAllSides ? photo.Name : !photo.CanBeUsed ? $"A photo of {photo.Name}"
             : photo.Look == null ? "Use this photo for the new look?"
             : $"Use this as the photo of {photo.Look.Name}?", width));
-        if (!photo.CanBeUsed)
+        if (photo.HasAllSides)
+            ImGui.TextDisabled("Copy it, or keep it as a picture.");
+        else if (!photo.CanBeUsed)
             ImGui.TextDisabled("They are not in your album.");
         else if (photo.Look == null)
             ImGui.TextDisabled("It is added when you save the new look.");
@@ -109,7 +120,7 @@ public sealed partial class ModelViewerWindow
             ImGui.TextDisabled("It replaces the photo that the look has now.");
 
         var isReady = photo.Picture.IsCompletedSuccessfully;
-        if (AlbumUi.Button("Use as photo", FontAwesomeIcon.Check,
+        if (!photo.HasAllSides && AlbumUi.Button("Use as photo", FontAwesomeIcon.Check,
                 photo.CanBeUsed ? string.Empty : "Save them to your album first, or keep this photo as a picture.",
                 new Vector2(width, 38f * scale), AlbumButton.Primary, !isReady || !photo.CanBeUsed))
         {
@@ -117,16 +128,34 @@ public sealed partial class ModelViewerWindow
             ImGui.CloseCurrentPopup();
         }
 
-        var half = new Vector2((width - ImGui.GetStyle().ItemSpacing.X) / 2f, 0f);
+        if (photo is { Version: { } version, Folder: { } versionFolder }
+            && AlbumUi.Button("Use for this version only", FontAwesomeIcon.History,
+                $"Shows it next to \"{GetName(version)}\" under Versions. The photo of the look stays.", new Vector2(width, 0f), disabled: !isReady))
+        {
+            _photo = null;
+            // This frame still draws the picture.
+            _dellow.QueueAction(() => _mainWindow.SaveSnapshotPreview(LookVersionPhotos.GetFolder(versionFolder, version),
+                LookVersionPhotos.SaveAsync(versionFolder, version, photo.Picture)));
+            ImGui.CloseCurrentPopup();
+        }
+
+        var third = new Vector2((width - ImGui.GetStyle().ItemSpacing.X * 2f) / 3f, 0f);
+        if (AlbumUi.Button("Copy", FontAwesomeIcon.Copy, "Then you can paste it, for example in a chat.", third, disabled: !isReady))
+        {
+            CopyPhoto(photo);
+            ImGui.CloseCurrentPopup();
+        }
+
+        ImGui.SameLine();
         if (AlbumUi.Button("Save", FontAwesomeIcon.Save,
-                $"Keep it as a picture on your computer, in {PhotoFiles.GetFolder(_dellow.Configuration.Photo)}", half, disabled: !isReady))
+                $"Keep it as a picture on your computer, in {PhotoFiles.GetFolder(_dellow.Configuration.Photo)}", third, disabled: !isReady))
         {
             SavePhotoToFolder(photo);
             ImGui.CloseCurrentPopup();
         }
 
         ImGui.SameLine();
-        if (AlbumUi.Button("Save as...", null, "Choose where to keep it.", half, disabled: !isReady))
+        if (AlbumUi.Button("Save as...", null, "Choose where to keep it.", third, disabled: !isReady))
         {
             SavePhotoToFile(photo);
             ImGui.CloseCurrentPopup();
@@ -160,7 +189,8 @@ public sealed partial class ModelViewerWindow
         // There is only one file dialog at a time. One that was replaced never answers, so its photo is let go here.
         DiscardPhotoForDialog();
         _photoForDialog = photo;
-        _dellow.FileDialogManager.SaveFileDialog("Save photo", ".png", $"{photo.Name}.png", ".png", (isChosen, path) =>
+        var extension = PhotoFiles.GetExtension(_dellow.Configuration.Photo.SavesSmallFiles);
+        _dellow.FileDialogManager.SaveFileDialog("Save photo", "Large and exact{.png},Small{.jpg}", photo.Name + extension, extension, (isChosen, path) =>
         {
             if (_photoForDialog != photo)
                 return;
@@ -176,7 +206,8 @@ public sealed partial class ModelViewerWindow
             {
                 try
                 {
-                    await SnapshotPreviewService.SaveToFileAsync(path, photo.Picture).ConfigureAwait(false);
+                    await SnapshotPreviewService.SaveToFileAsync(path, photo.Picture,
+                        path.EndsWith(PhotoFiles.GetExtension(true), StringComparison.OrdinalIgnoreCase)).ConfigureAwait(false);
                     Notify.Success("Photo saved.");
                 }
                 catch (Exception ex)
@@ -188,15 +219,35 @@ public sealed partial class ModelViewerWindow
         });
     }
 
+    private void CopyPhoto(NewPhoto photo)
+    {
+        _photo = null;
+        _dellow.ExecuteTrackedTask("Copying photo", async _ =>
+        {
+            try
+            {
+                using var picture = await photo.Picture.ConfigureAwait(false);
+                await Svc.TextureReadback.CopyToClipboardAsync(picture, photo.Name, true).ConfigureAwait(false);
+                Notify.Success("The photo was copied. You can paste it now.");
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Error($"[Viewer] Could not copy a photo: {ex}");
+                Notify.Error($"Could not copy the photo.\n{ex.Message}");
+            }
+        });
+    }
+
     private void SavePhotoToFolder(NewPhoto photo)
     {
         _photo = null;
         var folder = PhotoFiles.GetFolder(_dellow.Configuration.Photo);
+        var isSmall = _dellow.Configuration.Photo.SavesSmallFiles;
         _dellow.ExecuteTrackedTask("Saving photo", async _ =>
         {
             try
             {
-                var path = await PhotoFiles.SaveAsync(folder, photo.Name, photo.Picture).ConfigureAwait(false);
+                var path = await PhotoFiles.SaveAsync(folder, photo.Name, photo.Picture, isSmall).ConfigureAwait(false);
                 Notify.Success($"Photo saved as {Path.GetFileName(path)}.");
             }
             catch (Exception ex)

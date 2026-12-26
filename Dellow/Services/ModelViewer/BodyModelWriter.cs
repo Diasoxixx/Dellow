@@ -121,8 +121,9 @@ internal sealed class BodyModelWriter
     {
         var result = 0u;
         for (var i = 0; i < Math.Min(model.Attributes.Length, 32); ++i)
-            if ((mask & (1u << i)) != 0)
-                result |= 1u << GetNumber(_attributes, model.Attributes[i]);
+            if ((mask & (1u << i)) != 0 && GetNumber(_attributes, model.Attributes[i]) is < 32 and var number)
+                // More of them have no bit, and would hide something else.
+                result |= 1u << number;
         return result;
     }
 

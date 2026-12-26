@@ -20,6 +20,11 @@ public static class SnapshotPreviewService
     // GUID_ContainerFormatPng from the Windows Imaging Component.
     private static readonly Guid PngContainerGuid = new("1b7cfaf4-713f-473c-bbcd-6137425faeaf");
 
+    // GUID_ContainerFormatJpeg. About a tenth of the size, and the difference cannot be seen in the album.
+    private static readonly Guid JpegContainerGuid = new("19e4a5aa-5662-4fc5-a0c0-1758028e1057");
+    private static readonly Dictionary<string, object> JpegProperties = new() { ["ImageQuality"] = 0.9f };
+    private static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47];
+
     /// <summary>
     /// Saves the centered square of the game screen, without plugin windows. Must be started on the main thread.
     /// </summary>
@@ -84,10 +89,42 @@ public static class SnapshotPreviewService
         => File.Delete(SnapshotPaths.From(snapshotPath).PreviewFile);
 
     /// <summary> Saves a picture in its full size as a file outside of the snapshots. </summary>
-    public static async Task SaveToFileAsync(string filePath, Task<IDalamudTextureWrap> source)
+    /// <param name="isSmall"> Whether it is compressed, which changes single pixels a bit. </param>
+    public static async Task SaveToFileAsync(string filePath, Task<IDalamudTextureWrap> source, bool isSmall = false)
     {
         using var texture = await source.ConfigureAwait(false);
-        await Svc.TextureReadback.SaveToFileAsync(texture, PngContainerGuid, filePath, leaveWrapOpen: true).ConfigureAwait(false);
+        await WriteAsync(texture, filePath, isSmall).ConfigureAwait(false);
+    }
+
+    private static Task WriteAsync(IDalamudTextureWrap texture, string filePath, bool isSmall)
+        => Svc.TextureReadback.SaveToFileAsync(texture, isSmall ? JpegContainerGuid : PngContainerGuid, filePath,
+            isSmall ? JpegProperties : null, true);
+
+    /// <summary> Compresses the photo of a look from before photos were compressed. </summary>
+    /// <returns> How many bytes smaller it is now. </returns>
+    public static async Task<long> CompressAsync(string previewFile)
+    {
+        var bytes = await File.ReadAllBytesAsync(previewFile).ConfigureAwait(false);
+        if (!bytes.AsSpan().StartsWith(PngSignature))
+            return 0;
+
+        var temporaryPath = AtomicFileUtil.CreateTemporaryOutputPath(previewFile);
+        try
+        {
+            using (var texture = await FitAsync(await Svc.Texture.CreateFromImageAsync(bytes, "Dellow.PreviewCompress").ConfigureAwait(false),
+                       MaxPreviewSize).ConfigureAwait(false))
+                await WriteAsync(texture, temporaryPath, true).ConfigureAwait(false);
+            var saved = bytes.Length - new FileInfo(temporaryPath).Length;
+            if (saved <= 0)
+                return 0;
+
+            AtomicFileUtil.Complete(temporaryPath, previewFile);
+            return saved;
+        }
+        finally
+        {
+            AtomicFileUtil.TryDelete(temporaryPath);
+        }
     }
 
     public static async Task SaveAsync(string snapshotPath, Task<IDalamudTextureWrap> source, int maximumSize = MaxPreviewSize)
@@ -103,8 +140,9 @@ public static class SnapshotPreviewService
             var temporaryPath = AtomicFileUtil.CreateTemporaryOutputPath(previewFile);
             try
             {
-                await Svc.TextureReadback.SaveToFileAsync(texture, PngContainerGuid, temporaryPath,
-                    leaveWrapOpen: true).ConfigureAwait(false);
+                // It keeps its name, because older versions of Dellow and backups have it too. Everything that reads
+                // pictures looks at what is in the file.
+                await WriteAsync(texture, temporaryPath, true).ConfigureAwait(false);
                 AtomicFileUtil.Complete(temporaryPath, previewFile);
             }
             finally

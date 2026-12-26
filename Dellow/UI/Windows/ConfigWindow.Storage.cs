@@ -9,9 +9,34 @@ public sealed partial class ConfigWindow
 {
     internal const string DefaultBackupDirectoryName = ".dellow_backups";
 
+    private const float RecycledPhotoSize = 220f;
+    // With fewer looks, the search would only be in the way.
+    private const int MinimumRecycledForSearch = 6;
+
+    private string _recycledSearch = string.Empty;
+
     private IReadOnlyList<RecycledSnapshot>? _recycledSnapshots;
     private RunningTask? _storageTask;
     private bool _isDeletingPermanently;
+
+    private const string RestorePopupId = "Restore a Backup";
+    private const string BackupPopupId = "Back Up Looks";
+    private readonly HashSet<string> _chosenLooks = new(StringComparer.OrdinalIgnoreCase);
+    private BackedUpLook[] _openBackupLooks = [];
+    // Null while choosing what to back up.
+    private string? _openBackup;
+    private string _backupFilter = string.Empty;
+    private bool _opensBackupPopup;
+    // Pictures for the skin that are in the open backup, but not here.
+    private int _missingPictures;
+    private bool _restoresPictures;
+    // The same for color sets, scenes and job looks.
+    private BackedUpChoices _missingChoices = new();
+    private bool _restoresChoices;
+
+    /// <param name="IsThere"> Whether there is a look with this name already, which stays as it is. </param>
+    private sealed record BackedUpLook(string Name, long Size, bool IsThere);
+
     private readonly CancellationTokenSource _storageCancellation = new();
 
     // Not right at the start, when the game is busy loading.
@@ -34,6 +59,18 @@ public sealed partial class ConfigWindow
         ImGui.Separator();
         ImGui.Spacing();
 
+        DrawCheckSection();
+
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        DrawPhotoSection();
+
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
+
         DrawRecycleBinSection();
     }
 
@@ -46,6 +83,7 @@ public sealed partial class ConfigWindow
             UiHelpers.DrawRunningTask(_storageTask);
         else
             DrawBackupButtons();
+        DrawBackupPopup();
 
         ImGui.Spacing();
         DrawAutomaticBackupSettings();
@@ -54,20 +92,12 @@ public sealed partial class ConfigWindow
     private void DrawBackupButtons()
     {
         var buttonSize = new Vector2((ImGui.GetContentRegionAvail().X - ImGui.GetStyle().ItemSpacing.X) / 2f, 0);
-        if (Im.Button("Back Up All Looks...", buttonSize))
-            _dellow.FileDialogManager.SaveFileDialog(
-                "Back Up All Looks",
-                ".zip",
-                $"Dellow Backup {DateTime.Now:yyyy-MM-dd}.zip",
-                ".zip",
-                (status, path) =>
-                {
-                    if (status && !string.IsNullOrEmpty(path))
-                        CreateBackup(path);
-                });
+        if (Im.Button("Back Up Looks...", buttonSize))
+            ChooseLooksToBackUp();
         Im.Tooltip.OnHover(
-            "Saves all looks, with their mod files and pictures, to one file.\n"
-            + "The recycle bin and Dellow's settings are not included.");
+            "Saves all looks or only some of them, with their mod files and pictures, to one file.\n"
+            + "Another computer with Dellow can restore it too. Hearts are included.\n"
+            + "With all looks, it also has your scenes, color sets, looks for jobs and places, kept outfits and \"My pictures\". The recycle bin and other settings are not in it.");
 
         ImGui.SameLine();
         if (Im.Button("Restore a Backup...", buttonSize))
@@ -77,11 +107,11 @@ public sealed partial class ConfigWindow
                 (status, path) =>
                 {
                     if (status && path.Count > 0)
-                        RestoreBackup(path[0]);
+                        ReadBackup(path[0]);
                 },
                 1);
         Im.Tooltip.OnHover(
-            "Adds the looks from a backup.\nLooks that you already have under the same name are not changed.");
+            "Shows the looks in a backup, so that you can choose which ones to add.\nLooks that you already have under the same name are not changed.");
     }
 
     private void DrawAutomaticBackupSettings()
@@ -150,6 +180,8 @@ public sealed partial class ConfigWindow
         var workingDirectory = _configuration.WorkingDirectory;
         var backupDirectory = GetAutomaticBackupDirectory();
         var copies = _configuration.AutomaticBackupCopies;
+        var favorites = _configuration.FavoriteSnapshots.ToArray();
+        var choices = BackedUpChoices.From(_configuration);
         RunStorageTask("Backing up", "make the weekly backup", task =>
         {
             if (!SnapshotBackupService.IsAutomaticBackupDue(workingDirectory, backupDirectory, now))
@@ -159,37 +191,179 @@ public sealed partial class ConfigWindow
             _nextAutomaticBackupCheckUtc = now + TimeSpan.FromDays(1);
             var count = SnapshotBackupService.Create(workingDirectory,
                 SnapshotBackupService.GetAutomaticBackupPath(backupDirectory, now),
-                _dellow.SnapshotFileService.BlockChanges, task.Report, _storageCancellation.Token);
+                _dellow.SnapshotFileService.BlockChanges, task.Report, _storageCancellation.Token, favorites: favorites,
+                pictures: _dellow.KeptPictures, choices: choices);
             SnapshotBackupService.DeleteOldAutomaticBackups(backupDirectory, copies, now);
             Notify.Success($"Weekly backup finished. Backed up {count} look(s).");
         });
     }
 
-    private void CreateBackup(string path)
+    private void ChooseLooksToBackUp()
     {
         var workingDirectory = _configuration.WorkingDirectory;
+        RunStorageTask("Reading looks", "read the looks", _ =>
+        {
+            var looks = SnapshotBackupService.ReadCurrent(workingDirectory).Select(look => new BackedUpLook(look.Name, look.Size, false)).ToArray();
+            _dellow.QueueAction(() => OpenBackupPopup(null, looks));
+        });
+    }
+
+    private void OpenBackupPopup(string? backup, BackedUpLook[] looks, int missingPictures = 0, BackedUpChoices? choices = null)
+    {
+        _missingChoices = choices?.GetMissing(_configuration) ?? new BackedUpChoices();
+        _restoresChoices = !_missingChoices.IsEmpty;
+        (_missingPictures, _restoresPictures) = (missingPictures, missingPictures > 0);
+        (_openBackup, _openBackupLooks, _backupFilter, _opensBackupPopup) = (backup, looks, string.Empty, true);
+        _chosenLooks.Clear();
+        _chosenLooks.UnionWith(looks.Where(look => !look.IsThere).Select(look => look.Name));
+    }
+
+    internal void AskWhereToBackUp(IReadOnlySet<string>? names)
+        => _dellow.FileDialogManager.SaveFileDialog(
+            "Back Up Looks",
+            ".zip",
+            names is { Count: 1 } ? $"{names.First()}.zip" : $"Dellow Backup {DateTime.Now:yyyy-MM-dd}.zip",
+            ".zip",
+            (status, path) =>
+            {
+                if (status && !string.IsNullOrEmpty(path))
+                    CreateBackup(path, names);
+            });
+
+    private void CreateBackup(string path, IReadOnlySet<string>? names)
+    {
+        var workingDirectory = _configuration.WorkingDirectory;
+        var favorites = _configuration.FavoriteSnapshots.ToArray();
+        // A few looks can be for somebody else, who has no use for these and the pictures.
+        var choices = names == null ? BackedUpChoices.From(_configuration) : null;
         RunStorageTask("Backing up", "create the backup", task =>
         {
             var count = SnapshotBackupService.Create(workingDirectory, path, _dellow.SnapshotFileService.BlockChanges,
-                task.Report, _storageCancellation.Token);
+                task.Report, _storageCancellation.Token, names, favorites,
+                names == null ? _dellow.KeptPictures : null, choices);
             Notify.Success($"Backed up {count} look(s).");
         });
     }
 
-    private void RestoreBackup(string path)
+    private void ReadBackup(string path)
+    {
+        var workingDirectory = _configuration.WorkingDirectory;
+        RunStorageTask("Reading backup", "read the backup", _ =>
+        {
+            var looks = SnapshotBackupService.Read(path)
+                .Select(look => new BackedUpLook(look.Name, look.Size, Directory.Exists(Path.Combine(workingDirectory, look.Name))))
+                .OrderBy(look => look.IsThere).ToArray();
+            var pictures = _dellow.KeptPictures.CountMissing(path);
+            var choices = SnapshotBackupService.ReadChoices(path);
+            _dellow.QueueAction(() => OpenBackupPopup(path, looks, pictures, choices));
+        });
+    }
+
+    /// <summary> Chooses which looks to back up, or which ones to restore. </summary>
+    private void DrawBackupPopup()
+    {
+        var popupId = _openBackup == null ? BackupPopupId : RestorePopupId;
+        if (_opensBackupPopup)
+        {
+            _opensBackupPopup = false;
+            ImGui.OpenPopup(popupId);
+        }
+
+        using var modal = ImRaii.PopupModal(popupId, ImGuiWindowFlags.AlwaysAutoResize);
+        if (!modal)
+            return;
+
+        var scale = ImGuiHelpers.GlobalScale;
+        var size = new Vector2(380f, 300f) * scale;
+        Im.Text(_openBackup == null ? "Choose the looks that you want to back up."
+            : _openBackupLooks.All(look => look.IsThere)
+            ? "You already have all looks of this backup."
+            : "Choose the looks that you want back.");
+        ImGui.SetNextItemWidth(size.X);
+        Im.Input.Text("##BackupFilter", ref _backupFilter, $"Search {_openBackupLooks.Length} looks...");
+        var shown = _openBackupLooks.Where(look => look.Name.Contains(_backupFilter.Trim(), StringComparison.OrdinalIgnoreCase)).ToArray();
+        using (var list = ImRaii.Child("BackupLooks", size, true))
+        {
+            if (list)
+                foreach (var look in shown)
+                {
+                    var isChosen = _chosenLooks.Contains(look.Name);
+                    using var disabled = ImRaii.Disabled(look.IsThere);
+                    if (ImGui.Checkbox($"{look.Name}##{look.Name}", ref isChosen) && !_chosenLooks.Remove(look.Name))
+                        _chosenLooks.Add(look.Name);
+                    ImGui.SameLine();
+                    ImGui.TextDisabled(look.IsThere ? "already there" : GetSizeText(look.Size));
+                }
+        }
+
+        if (Im.Button("All"))
+            _chosenLooks.UnionWith(shown.Where(look => !look.IsThere).Select(look => look.Name));
+        ImGui.SameLine();
+        if (Im.Button("None"))
+            _chosenLooks.ExceptWith(shown.Select(look => look.Name));
+        ImGui.SameLine();
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextDisabled($"{_chosenLooks.Count} chosen, {GetSizeText(_openBackupLooks.Where(look => _chosenLooks.Contains(look.Name)).Sum(look => look.Size))}");
+        if (_missingPictures > 0)
+            ImGui.Checkbox($"Also bring back {_missingPictures} picture(s) of \"My pictures\"", ref _restoresPictures);
+        if (!_missingChoices.IsEmpty)
+        {
+            ImGui.Checkbox($"Also bring back {_missingChoices}", ref _restoresChoices);
+            Im.Tooltip.OnHover("What you do not have now. Scenes and looks for jobs or places also need the looks that they were made with.");
+        }
+
+        ImGui.Separator();
+
+        var buttonSize = new Vector2(120f * scale, 0f);
+        var problem = _chosenLooks.Count == 0 && !_restoresPictures && !_restoresChoices ? "Choose at least one look first."
+            : _storageTask != null ? "Wait until Dellow is finished with the current backup, restore or check."
+            : null;
+        if (_openBackup == null)
+        {
+            if (UiHelpers.ButtonEx("Back Up...", problem ?? "Choose where to save the chosen looks.", buttonSize, problem != null))
+            {
+                // All of them also means the ones that are added meanwhile.
+                AskWhereToBackUp(_chosenLooks.Count == _openBackupLooks.Length ? null : _chosenLooks.ToHashSet(StringComparer.OrdinalIgnoreCase));
+                ImGui.CloseCurrentPopup();
+            }
+        }
+        else if (UiHelpers.ButtonEx("Restore", problem ?? "Adds the chosen looks. Nothing that you have now is changed.", buttonSize, problem != null))
+        {
+            RestoreBackup(_openBackup, _chosenLooks.ToHashSet(StringComparer.OrdinalIgnoreCase), _restoresPictures,
+                _restoresChoices ? _missingChoices : null);
+            ImGui.CloseCurrentPopup();
+        }
+
+        ImGui.SameLine();
+        if (Im.Button("Cancel", buttonSize))
+            ImGui.CloseCurrentPopup();
+    }
+
+    private static string GetSizeText(long bytes)
+        => LookSizes.Describe(bytes);
+
+    private void RestoreBackup(string path, IReadOnlySet<string> names, bool restoresPictures, BackedUpChoices? choices)
     {
         var workingDirectory = _configuration.WorkingDirectory;
         RunStorageTask("Restoring", "restore the backup", task =>
         {
-            var result = SnapshotBackupService.Restore(workingDirectory, path,
+            var result = SnapshotBackupService.Restore(workingDirectory, path, names,
                 _dellow.SnapshotFileService.BlockChanges, task.Report, _storageCancellation.Token);
+            if (result.Favorites.Count > 0 || choices != null)
+                _dellow.QueueAction(() =>
+                {
+                    choices?.AddTo(_configuration);
+                    _configuration.FavoriteSnapshots.UnionWith(result.Favorites);
+                    _configuration.Save();
+                });
             if (result.SkippedNames.Count > 0)
                 PluginLog.Information(
                     $"Skipped looks that already exist: {string.Join(", ", result.SkippedNames)}");
 
-            Notify.Success(result.SkippedNames.Count == 0
-                ? $"Restored {result.RestoredCount} look(s)."
-                : $"Restored {result.RestoredCount} look(s). Skipped {result.SkippedNames.Count} that you already have.");
+            var pictures = restoresPictures ? _dellow.KeptPictures.Restore(path) : 0;
+            Notify.Success($"Restored {result.RestoredCount} look(s){(pictures > 0 ? $" and {pictures} picture(s)" : string.Empty)}."
+                           + (choices != null ? $" Brought back {choices}." : string.Empty)
+                           + (result.SkippedNames.Count > 0 ? $" Skipped {result.SkippedNames.Count} that you already have." : string.Empty));
             _dellow.InvokeSnapshotsUpdated();
         });
     }
@@ -199,7 +373,7 @@ public sealed partial class ConfigWindow
         // The file dialog stays usable while another task runs.
         if (_storageTask != null)
         {
-            Notify.Warning("Wait until the current backup or restore is finished.");
+            Notify.Warning("Wait until Dellow is finished with the current backup, restore or check.");
             return;
         }
 
@@ -242,6 +416,18 @@ public sealed partial class ConfigWindow
             return;
         }
 
+        if (entries.Count >= MinimumRecycledForSearch)
+        {
+            ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
+            ImGui.InputTextWithHint("##RecycledSearch", $"Search {entries.Count} deleted looks...", ref _recycledSearch, 100);
+            entries = [.. entries.Where(entry => LookSearch.HasAllWords(entry.Name, _recycledSearch))];
+            if (entries.Count == 0)
+            {
+                ImGui.TextDisabled("No deleted look has this name.");
+                return;
+            }
+        }
+
         using var table = ImRaii.Table("DellowRecycleBin", 3,
             ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.BordersOuter,
             // Still shows a few looks in a small window, where the page scrolls.
@@ -263,7 +449,8 @@ public sealed partial class ConfigWindow
             ImGui.TableNextColumn();
             ImGui.AlignTextToFramePadding();
             Im.Text(entry.Name);
-            Im.Tooltip.OnHover($"{entry.Name}\nDeleted on {entry.DeletedUtc.ToLocalTime():g}");
+            if (ImGui.IsItemHovered())
+                DrawRecycledTooltip(entry);
 
             ImGui.TableNextColumn();
             ImGui.AlignTextToFramePadding();
@@ -273,20 +460,10 @@ public sealed partial class ConfigWindow
             ImGui.TableNextColumn();
             if (UiHelpers.IconButton(FontAwesomeIcon.Undo, "Restore this look.", default,
                     _isDeletingPermanently))
-                ChangeRecycleBin("restore the look", () =>
-                {
-                    var isFavorite = SnapshotRecycleBin.IsFavorite(entry);
-                    var restoredPath = SnapshotRecycleBin.Restore(_configuration.WorkingDirectory, entry);
-                    if (isFavorite)
-                    {
-                        _configuration.FavoriteSnapshots.Add(Path.GetFileName(restoredPath));
-                        _configuration.Save();
-                    }
-
-                    _activeSnapshotManager.OnSnapshotMoved(entry.SnapshotPath, restoredPath);
-                    Notify.Success($"Restored '{Path.GetFileName(restoredPath)}'.");
-                    _dellow.InvokeSnapshotsUpdated();
-                });
+            {
+                _dellow.MainWindow.RestoreLooks([entry]);
+                _recycledSnapshots = null;
+            }
 
             ImGui.SameLine();
             if (UiHelpers.IconButton(FontAwesomeIcon.Trash,
@@ -324,19 +501,17 @@ public sealed partial class ConfigWindow
         });
     }
 
-    private void ChangeRecycleBin(string description, Action action)
+    /// <summary> The photo helps when several looks have almost the same name. </summary>
+    private void DrawRecycledTooltip(RecycledSnapshot entry)
     {
-        try
-        {
-            action();
-        }
-        catch (Exception ex)
-        {
-            Notify.Error($"Could not {description}.\n{ex.Message}");
-            PluginLog.Error($"Could not {description}: {ex}");
-        }
+        using var tooltip = ImRaii.Tooltip();
+        Im.Text($"{entry.Name}\nDeleted on {entry.DeletedUtc.ToLocalTime():g}");
+        if (_dellow.MainWindow.PreviewCache.Get(entry.SnapshotPath) is not { } photo)
+            return;
 
-        _recycledSnapshots = null;
+        var size = photo.Size * (RecycledPhotoSize * ImGuiHelpers.GlobalScale / Math.Max(photo.Width, photo.Height));
+        AlbumUi.DrawPicture(photo, ImGui.GetCursorScreenPos(), size);
+        ImGui.Dummy(size);
     }
 
     private IReadOnlyList<RecycledSnapshot> LoadRecycledSnapshots()

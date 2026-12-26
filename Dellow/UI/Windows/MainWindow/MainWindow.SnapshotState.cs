@@ -1,4 +1,5 @@
 using ECommons.ExcelServices;
+using Dellow.Services.SnapshotManager;
 using Luna;
 using Dellow.Common;
 
@@ -25,6 +26,7 @@ public partial class MainWindow
         {
             _isRenamingSnapshot = false;
             _lookPage = LookPage.Overview;
+            _versionFilter = string.Empty;
         }
 
         _selectedSnapshot = newSnapshot;
@@ -71,7 +73,9 @@ public partial class MainWindow
                 {
                     CreatedUtc = GetCreationTimeUtc(path),
                     ModifiedUtc = GetModifiedTimeUtc(path),
-                    HasPreview = File.Exists(SnapshotPaths.From(path).PreviewFile)
+                    HasPreview = File.Exists(SnapshotPaths.From(path).PreviewFile),
+                    Note = LookNotes.Read(path),
+                    WornUtc = LookWearTimes.Read(path)
                 })
                 .ToArray();
         }
@@ -145,26 +149,38 @@ public partial class MainWindow
         => _dellow.Configuration.SnapshotSortMode switch
         {
             SnapshotSortMode.NameDescending => snapshots
-                .OrderByDescending(s => s.Value.Name, StringComparer.OrdinalIgnoreCase)
+                .OrderByDescending(s => s.Value.Name, NaturalComparer.Instance)
                 .ToArray(),
             SnapshotSortMode.DateNewestFirst => snapshots
                 .OrderByDescending(s => s.Value.CreatedUtc)
-                .ThenBy(s => s.Value.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(s => s.Value.Name, NaturalComparer.Instance)
                 .ToArray(),
             SnapshotSortMode.DateOldestFirst => snapshots
                 .OrderBy(s => s.Value.CreatedUtc)
-                .ThenBy(s => s.Value.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(s => s.Value.Name, NaturalComparer.Instance)
                 .ToArray(),
             SnapshotSortMode.ModifiedNewestFirst => snapshots
                 .OrderByDescending(s => s.Value.ModifiedUtc)
-                .ThenBy(s => s.Value.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(s => s.Value.Name, NaturalComparer.Instance)
                 .ToArray(),
             SnapshotSortMode.ModifiedOldestFirst => snapshots
                 .OrderBy(s => s.Value.ModifiedUtc)
-                .ThenBy(s => s.Value.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(s => s.Value.Name, NaturalComparer.Instance)
+                .ToArray(),
+            SnapshotSortMode.WornNewestFirst => snapshots
+                .OrderByDescending(s => LookWearTimes.Get(s.Value))
+                .ThenBy(s => s.Value.Name, NaturalComparer.Instance)
+                .ToArray(),
+            SnapshotSortMode.WornOldestFirst => snapshots
+                .OrderBy(s => LookWearTimes.Get(s.Value))
+                .ThenBy(s => s.Value.Name, NaturalComparer.Instance)
+                .ToArray(),
+            SnapshotSortMode.SizeLargestFirst => snapshots
+                .OrderByDescending(s => _lookSizes.GetValueOrDefault(s.Value.FullName))
+                .ThenBy(s => s.Value.Name, NaturalComparer.Instance)
                 .ToArray(),
             _ => snapshots
-                .OrderBy(s => s.Value.Name, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(s => s.Value.Name, NaturalComparer.Instance)
                 .ToArray()
         };
 
@@ -176,6 +192,8 @@ public partial class MainWindow
         _dellow.Configuration.SnapshotSortMode = mode;
         _dellow.Configuration.Save();
         _snapshotList = SortSnapshots(_snapshotList);
+        // The first looks are why it was sorted.
+        _albumPhotoPage = 0;
     }
 
     private void ClearSnapshotSelection()
@@ -252,6 +270,14 @@ public partial class MainWindow
             {
                 if (!IsCurrentHistoryLoad(snapshotPath, loadVersion))
                     return;
+
+                // It was deleted or got another name in the meantime, so nothing is damaged.
+                if (!Directory.Exists(snapshotPath))
+                {
+                    _selectedSnapshotError = "This look is not in your album anymore.";
+                    PluginLog.Debug($"'{snapshotPath}' was gone before it was read: {e.Message}");
+                    return;
+                }
 
                 var snapshotName = _selectedSnapshot?.Name ?? Path.GetFileName(snapshotPath);
                 _selectedSnapshotError = $"This look could not be read. Its files may be damaged.\n{e.Message}";

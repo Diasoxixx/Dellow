@@ -8,6 +8,7 @@ public abstract class IpcSubscriber
 {
     protected readonly string _identifier;
     protected bool _wasAvailable;
+    private volatile bool _isNew;
 
     public IpcSubscriber(string identifier)
     {
@@ -64,8 +65,27 @@ public abstract class IpcSubscriber
                     $"[{_identifier} IPC] Plugin state changed via plugin list event: {_wasAvailable} -> {isAvailable}");
                 OnPluginStateChanged(isAvailable, _wasAvailable);
                 _wasAvailable = isAvailable;
+                _isNew = isAvailable;
+            }
+            else if (isAvailable)
+            {
+                // An update can unload and load it before this is called. What was found in the old one is of no use anymore.
+                PluginLog.Information($"[{_identifier} IPC] The plugin was loaded again or updated.");
+                OnPluginStateChanged(false, true);
+                OnPluginStateChanged(true, false);
+                _isNew = true;
             }
         }
+    }
+
+    /// <summary> Returns true once after the plugin was loaded again, as soon as it can be used. </summary>
+    public bool TakeReload()
+    {
+        if (!_isNew || !IsReady())
+            return false;
+
+        _isNew = false;
+        return true;
     }
 
     protected virtual void OnPluginStateChanged(bool isAvailable, bool wasAvailable)

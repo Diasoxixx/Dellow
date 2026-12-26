@@ -5,7 +5,22 @@ namespace Dellow.Services.LookCards;
 /// <param name="Subtitle"> The line below it, or empty. </param>
 /// <param name="PhotoFile"> The photo of the look, or null without one. </param>
 public sealed record LookCard(string Title, string Subtitle, string? PhotoFile, IReadOnlyList<LookCardPiece> Pieces,
-    IReadOnlyList<LookCardMod> Mods);
+    IReadOnlyList<LookCardMod> Mods)
+{
+    /// <summary> Something that the user wants to say, or empty. </summary>
+    public string Note { get; init; } = string.Empty;
+
+    public LookCardStyle Style { get; init; }
+}
+
+/// <summary> The colors of a card. </summary>
+public enum LookCardStyle
+{
+    Night,
+    Paper,
+    Ocean,
+    Forest
+}
 
 /// <summary> Something that the character wears. </summary>
 public sealed record LookCardPiece(string Slot, string Name, IReadOnlyList<LookCardDye> Dyes);

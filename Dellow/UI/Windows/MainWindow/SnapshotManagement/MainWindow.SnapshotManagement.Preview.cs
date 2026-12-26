@@ -18,6 +18,8 @@ public partial class MainWindow
             return;
 
         var snapshotPath = snapshot.FullName;
+        if (hasPreview && ImGui.Selectable("Show Large"))
+            ShowLargePhoto(snapshotPath, snapshot.Name);
         if (ImGui.Selectable("Take Picture"))
             SaveSnapshotPreview(snapshotPath, SnapshotPreviewService.SaveFromGameScreenAsync(snapshotPath));
         Im.Tooltip.OnHover(
@@ -37,6 +39,33 @@ public partial class MainWindow
 
         if (hasPreview && ImGui.Selectable("Remove Picture"))
             RemoveSnapshotPreview(snapshotPath);
+        if (ImGui.Selectable(hasPreview ? "Take a New 3D Photo" : "Take a 3D Photo"))
+            _dellow.ModelViewerWindow.TakePhotosOf([snapshotPath], hasPreview);
+        Im.Tooltip.OnHover("Shows the look on the 3D page and takes its photos there, from all sides. Nobody has to wear it.\n"
+                           + "The settings of the Friends page and the photo tools of the 3D page say where the camera is and how many there are.");
+        if (LookSidePhotos.Find(snapshotPath).Length > 0 && ImGui.Selectable("Remove the Pictures of the Other Sides"))
+        {
+            LookSidePhotos.TryDelete(snapshotPath);
+            _dellow.QueueAction(() => ForgetPhotos(snapshotPath));
+        }
+
+        if (hasPreview)
+            return;
+
+        ImGui.Separator();
+        if (ImGui.Selectable("Take 3D Photos of All Looks Without One"))
+            _dellow.ModelViewerWindow.TakePhotosOf(GetLooksWithoutPicture());
+        Im.Tooltip.OnHover("Shows one look after the other on the 3D page and takes their photos. This takes a few seconds for each.\n"
+                           + "The background, pose and photo tools that you chose there are used for all of them.");
+    }
+
+    private string[] GetLooksWithoutPicture()
+        => _snapshotList.Select(item => item.Value.FullName).Where(path => !File.Exists(SnapshotPaths.From(path).PreviewFile)).ToArray();
+
+    internal void ShowNewPicture(string snapshotPath)
+    {
+        ForgetPhotos(snapshotPath);
+        _previewCache.AnyPreviews = true;
     }
 
     internal void SaveSnapshotPreview(string snapshotPath, Task save)
@@ -64,7 +93,7 @@ public partial class MainWindow
                     return;
                 }
 
-                _previewCache.Invalidate(snapshotPath);
+                ForgetPhotos(snapshotPath);
                 _previewCache.AnyPreviews = true;
                 Notify.Success("Preview picture saved.");
             });
@@ -93,6 +122,16 @@ public partial class MainWindow
 
     private async Task SaveAutomaticPictureAsync(string snapshotPath, Task<IDalamudTextureWrap> picture)
     {
+        try
+        {
+            if (await LookVersionPhotos.SaveNewestAsync(snapshotPath, await picture.ConfigureAwait(false)).ConfigureAwait(false) is { } folder)
+                _dellow.QueueAction(() => _previewCache.Invalidate(folder));
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"Failed to save the picture of the new version of '{snapshotPath}': {ex}");
+        }
+
         if (!_dellow.Configuration.ReplacePictureWhenSaving
             && File.Exists(SnapshotPaths.From(snapshotPath).PreviewFile))
         {
@@ -103,6 +142,8 @@ public partial class MainWindow
         try
         {
             await SnapshotPreviewService.SaveAsync(snapshotPath, picture).ConfigureAwait(false);
+            // They show what the character had on before.
+            LookSidePhotos.TryDelete(snapshotPath);
         }
         catch (Exception ex)
         {

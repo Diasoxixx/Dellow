@@ -15,8 +15,8 @@ internal static partial class AnimationCatalog
     public const string PoseGroup = "Poses";
     public const string SnapshotGroup = "In this snapshot";
     private const string EmoteGroup = "Emotes";
-    private const string ResidentIdleKey = "resident/idle";
-    private const string IdleKey = "normal/idle";
+    public const string ResidentIdleKey = "resident/idle";
+    public const string IdleKey = "normal/idle";
 
     private static readonly (string Name, string Key)[] Poses =
     [

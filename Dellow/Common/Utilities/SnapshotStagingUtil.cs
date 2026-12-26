@@ -15,6 +15,22 @@ public static class SnapshotStagingUtil
         return path;
     }
 
+    /// <summary>
+    /// Never throws, because the snapshot can be in place already. A scanner that still reads one of the files must not make
+    /// that look like a failure. What is left gets removed later.
+    /// </summary>
+    public static void Delete(string stagingPath)
+    {
+        try
+        {
+            AtomicFileUtil.DeleteDirectory(stagingPath);
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"Could not remove a temporary folder: {ex.Message}");
+        }
+    }
+
     /// <summary> Removes what was left behind when the game closed in the middle of an operation. </summary>
     public static void DeleteAbandoned(string workingDirectory, DateTime nowUtc)
     {

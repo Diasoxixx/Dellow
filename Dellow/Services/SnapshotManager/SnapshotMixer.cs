@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Dellow.Services.BodySwap;
 using Dellow.Services.MaterialFixes;
 using Dellow.Services.RaceConversion;
 using Newtonsoft.Json.Linq;
@@ -50,11 +51,11 @@ public static partial class SnapshotMixer
             => NewFiles.ContainsKey(hash) || OtherPaths.Prepend(Paths).Any(paths => paths.FindAnyExistingHashedFilePath(hash) != null);
 
         public byte[]? ReadFile(string hash)
-            => NewFiles.GetValueOrDefault(hash)
-               ?? (OtherPaths.Prepend(Paths).Select(paths => paths.FindAnyExistingHashedFilePath(hash))
-                   .FirstOrDefault(path => path != null) is { } path
-                   ? File.ReadAllBytes(path)
-                   : null);
+            => NewFiles.GetValueOrDefault(hash) ?? (FindFile(hash) is { } path ? File.ReadAllBytes(path) : null);
+
+        /// <summary> Where a file of one of the snapshots is, or null. </summary>
+        public string? FindFile(string hash)
+            => OtherPaths.Prepend(Paths).Select(paths => paths.FindAnyExistingHashedFilePath(hash)).FirstOrDefault(path => path != null);
     }
 
     /// <param name="parts"> The pieces to take from the outfit. The character keeps their own for the others. </param>
@@ -75,6 +76,16 @@ public static partial class SnapshotMixer
             $"Outfit from {Path.GetFileName(outfitPath)}, character from {Path.GetFileName(characterPath)}";
         return WriteSnapshot(workingDirectory, name, description, design, mix.Files, mix.Swaps, mix.Manipulations,
             mix.CustomizePlus, [outfit.Paths, character.Paths], newFiles, progress);
+    }
+
+    /// <summary> Creates a snapshot from a single version of another one. </summary>
+    public static async Task<SnapshotMixResult> SplitOffAsync(string workingDirectory, string snapshotPath, GlamourerHistoryEntry entry,
+        string name, Action<float>? progress = null)
+    {
+        var look = await ReadLookAsync(snapshotPath, entry).ConfigureAwait(false);
+        var description = string.IsNullOrWhiteSpace(entry.Description) ? $"From {Path.GetFileName(snapshotPath)}" : entry.Description;
+        return WriteSnapshot(workingDirectory, name, description, entry.GlamourerString, look.Files, look.Swaps, look.Manipulations,
+            look.CustomizePlus, [look.Paths], new NewFiles(), progress);
     }
 
     /// <summary> Creates a snapshot from parts of others. </summary>
@@ -118,7 +129,7 @@ public static partial class SnapshotMixer
         }
         finally
         {
-            Directory.Delete(stagingPath, true);
+            SnapshotStagingUtil.Delete(stagingPath);
         }
     }
 
@@ -189,6 +200,35 @@ public static partial class SnapshotMixer
             design = decoded ?? [];
             return isComplete;
         }
+    }
+
+    /// <summary>
+    /// Glamourer keeps advanced dyes that a design does not mention when it is applied like a change of the user, so the
+    /// ones of the previous gear have to be taken back by the design.
+    /// </summary>
+    public static string RemoveOldDyes(string design, string currentDesign, out bool hasRemoved)
+    {
+        hasRemoved = false;
+        if (!GlamourerDesignUtil.TryDecodeDesignJson(design, out var result) || result == null
+            || !GlamourerDesignUtil.TryDecodeDesignJson(currentDesign, out var current)
+            || current?["Materials"] is not JObject oldDyes)
+            return design;
+
+        var dyes = result["Materials"] as JObject ?? [];
+        foreach (var (key, value) in oldDyes)
+        {
+            if (dyes.ContainsKey(key) || value is not JObject oldDye)
+                continue;
+
+            var removal = (JObject)oldDye.DeepClone();
+            removal["Enabled"] = true;
+            removal["Revert"] = true;
+            dyes[key] = removal;
+            hasRemoved = true;
+        }
+
+        result["Materials"] = dyes;
+        return hasRemoved && GlamourerDesignUtil.TryEncodeDesignJson(result, out var encoded) ? encoded : design;
     }
 
     /// <param name="entry"> One of the looks that the snapshot has saved, or null for the newest one. </param>
@@ -369,6 +409,7 @@ public static partial class SnapshotMixer
                 File.Copy(source, target.GetPreferredHashedFilePath(hash, gamePath));
         }
 
+        ReshapedGear.Remember(newFiles.Bodies.Where(item => written.Contains(item.Key)));
         return missing;
     }
 

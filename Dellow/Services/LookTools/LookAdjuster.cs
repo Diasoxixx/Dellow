@@ -10,7 +10,7 @@ namespace Dellow.Services.LookTools;
 
 /// <param name="FitsHair"> Whether hair is pressed down below the hat. </param>
 /// <param name="HeelHeight"> How far to lift the character, in meters, or null to leave it as it is. </param>
-/// <param name="Stamps"> The pictures on the skin, from the lowest to the highest one. </param>
+/// <param name="Stamps"> The pictures on the skin and the gear, from the lowest to the highest one. </param>
 public sealed record LookAdjustments(bool FitsHair, float? HeelHeight, IReadOnlyList<SkinStamp> Stamps)
 {
     public static readonly LookAdjustments None = new(false, null, []);
@@ -18,12 +18,19 @@ public sealed record LookAdjustments(bool FitsHair, float? HeelHeight, IReadOnly
     /// <summary> The bodies that the gear is reshaped for. </summary>
     public IReadOnlyList<BodyTarget> Bodies { get; init; } = [];
 
+    /// <summary> Other dyes for the gear. </summary>
+    public IReadOnlyList<DyeChoice> Dyes { get; init; } = [];
+
     public bool Equals(LookAdjustments? other)
         => other != null && FitsHair == other.FitsHair && HeelHeight == other.HeelHeight && Stamps.SequenceEqual(other.Stamps)
-           && Bodies.SequenceEqual(other.Bodies);
+           && Bodies.SequenceEqual(other.Bodies) && Dyes.SequenceEqual(other.Dyes);
+
+    /// <summary> The viewer can draw pictures on its own, so the look only needs them when it is saved. </summary>
+    public LookAdjustments WithoutStamps()
+        => Stamps.Count == 0 ? this : this with { Stamps = [] };
 
     public override int GetHashCode()
-        => HashCode.Combine(FitsHair, HeelHeight, Stamps.Count, Bodies.Count);
+        => HashCode.Combine(FitsHair, HeelHeight, Stamps.Count, Bodies.Count, Dyes.Count);
 }
 
 /// <param name="Look"> The changed look. </param>
@@ -51,6 +58,9 @@ public static class LookAdjuster
     internal static async Task<AdjustedLook> ApplyAsync(OutfitLabLook look, LookAdjustments adjustments,
         Func<SnapshotMixer.Look, Task<SnapshotModelReader>> open, IReadOnlyList<KnownBody>? shapes = null)
     {
+        if (adjustments.Dyes.Count > 0)
+            look = new OutfitLabLook(look.Look with { Design = LookDyer.Apply(look.Look.Design, adjustments.Dyes) }, look.NewFiles, look.Problems);
+
         // First, since everything else depends on the shape of the gear.
         BodySwapResult? bodyResult = null;
         if (adjustments.Bodies.Count > 0)
@@ -71,7 +81,8 @@ public static class LookAdjuster
         return new AdjustedLook(look, hairNote, heelNote, stampNote) { BodyResult = bodyResult };
     }
 
-    private static (OutfitLabLook, string?) Stamp(OutfitLabLook look, IReadOnlyList<SkinStamp> stamps, SnapshotModelReader reader)
+    /// <returns> The changed look, and a note for the user or null. </returns>
+    internal static (OutfitLabLook Look, string? Note) Stamp(OutfitLabLook look, IReadOnlyList<SkinStamp> stamps, SnapshotModelReader reader)
     {
         var parts = reader.Parts.Where(part => part != ViewerPart.Weapons).ToHashSet();
         var dressed = reader.ReadCharacter(parts);
@@ -129,7 +140,8 @@ public static class LookAdjuster
         var result = HatHairFitter.Fit(shown, hats, path, GetKeptPoints(model));
         if (result == null || result.Coverage < SmallestCoverage && result.Before == 0f)
             return (look, wasBald ? "The hair is back under the hat." : "Nothing comes through this piece.");
-        if (result.Moves.Count > 0)
+        // Hair that is below the hat already would only get flatter each time.
+        if (result.Moves.Count > 0 && (result.Before > 0f || wasBald))
             look = GearReshaper.Apply(reader, result.Moves, look.Problems);
 
         var part = result.Before < 0.001f

@@ -85,6 +85,14 @@ public sealed partial class ModelViewerWindow
             return;
         }
 
+        if (_round is { Work: RoundWork.FixClipping })
+        {
+            // It saves this by itself.
+            UiHelpers.DrawLoadingText("Working on the chosen looks...");
+            ImGui.Separator();
+            return;
+        }
+
         var problem = _isLoading || _isUpdatingParts ? "The look is still loading..."
             : _isOpeningAnimator ? "The poses are still loading..."
             : _reader == null || _animator == null || !_showsCharacter ? "Show the whole character first."
@@ -232,19 +240,23 @@ public sealed partial class ModelViewerWindow
 
         var problem = GetUnsavedProblem(snapshot) ?? (_isSavingLab ? _isPreparingSpawn ? "The look is being prepared for GPose..." : "The look is being saved..." : _isChoosingClipping ? "The gear is being changed..."
             : _isMeasuringHeels ? "The shoes are being measured..." : null);
+        if (UiHelpers.ButtonEx("Save", problem ?? "Save it to this look as a new version. The old version stays in the list.", default, problem != null))
+            SaveAsVersion(snapshot, fix.Look, DescribeAdjustments(true));
         ImGui.SameLine();
         if (UiHelpers.ButtonEx("Save as new look...", problem ?? "Keep the look with the fixed gear in your list.", default, problem != null))
         {
-            _labName = $"{snapshot.Name} fixed";
+            _labName = GetFreeLabName($"{snapshot.Name} fixed");
             ImGui.OpenPopup(ClippingSavePopupId);
         }
 
-        DrawSavePopup(ClippingSavePopupId, problem, fix.Look, "Clipping fixed");
+        var wearProblem = problem;
+        DrawSavePopup(ClippingSavePopupId, problem, fix.Look, DescribeAdjustments(true));
         ImGui.SameLine();
         problem = _isSavingLab ? _isPreparingSpawn ? "The look is being prepared for GPose..." : "The look is being saved..." : _isChoosingClipping ? "The gear is being changed..." : _isMeasuringHeels ? "The shoes are being measured..." : GetSpawnProblem();
         if (UiHelpers.ButtonEx("Spawn in GPose", problem ?? "Spawn a new actor with Brio that wears the fixed gear, without saving it.",
                 default, problem != null))
             SpawnLab(fix.Look);
+        DrawWearButton(wearProblem, () => fix.Look);
     }
 
     private static string FormatArea(float area)

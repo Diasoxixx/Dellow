@@ -9,7 +9,7 @@ namespace Dellow.Services.LookTools;
 /// </summary>
 internal static class Bc7BlockEncoder
 {
-    private const int PixelCount = 16;
+    public const int PixelCount = 16;
     private const int ModeBits = 1 << 6;
     private static readonly int[] Weights = [0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64];
 
@@ -25,6 +25,7 @@ internal static class Bc7BlockEncoder
         var (start, end) = FindLine(colors, center);
         Span<int> best = stackalloc int[PixelCount];
         Span<int> indices = stackalloc int[PixelCount];
+        Span<Vector4> steps = stackalloc Vector4[Weights.Length];
         var bestError = float.MaxValue;
         (Vector4 Start, Vector4 End) bestLine = default;
         // The steps between the colors are not even, so the line fits better once it is known which one each pixel has.
@@ -33,7 +34,8 @@ internal static class Bc7BlockEncoder
             for (var bits = 0; bits < 4; ++bits)
             {
                 var line = (Round(start, bits & 1), Round(end, bits >> 1));
-                var lineError = Match(colors, line, indices);
+                GetSteps(line.Item1, line.Item2, Weights, steps);
+                var lineError = Match(colors, steps, indices);
                 if (lineError >= bestError)
                     continue;
 
@@ -41,14 +43,14 @@ internal static class Bc7BlockEncoder
                 indices.CopyTo(best);
             }
 
-            (start, end) = Refine(colors, best, start, end);
+            (start, end) = Refine(colors, best, Weights, start, end);
         }
 
         error = bestError / (PixelCount * 4);
         return Write(bestLine, best);
     }
 
-    private static (Vector4, Vector4) FindLine(ReadOnlySpan<Vector4> colors, Vector4 center)
+    public static (Vector4, Vector4) FindLine(ReadOnlySpan<Vector4> colors, Vector4 center)
     {
         var direction = Vector4.Zero;
         foreach (var color in colors)
@@ -79,13 +81,13 @@ internal static class Bc7BlockEncoder
     }
 
     /// <summary> Finds the ends of the line with the smallest error for the steps that the pixels have. </summary>
-    private static (Vector4, Vector4) Refine(ReadOnlySpan<Vector4> colors, ReadOnlySpan<int> indices, Vector4 start, Vector4 end)
+    public static (Vector4, Vector4) Refine(ReadOnlySpan<Vector4> colors, ReadOnlySpan<int> indices, int[] weights, Vector4 start, Vector4 end)
     {
         var (startStart, startEnd, endEnd) = (0f, 0f, 0f);
         var (startSum, endSum) = (Vector4.Zero, Vector4.Zero);
-        for (var i = 0; i < PixelCount; ++i)
+        for (var i = 0; i < colors.Length; ++i)
         {
-            var part = Weights[indices[i]] / 64f;
+            var part = weights[indices[i]] / 64f;
             startStart += (1f - part) * (1f - part);
             startEnd += (1f - part) * part;
             endEnd += part * part;
@@ -106,17 +108,22 @@ internal static class Bc7BlockEncoder
     private static float Round(float value, int sharedBit)
         => Math.Clamp(MathF.Round((value - sharedBit) / 2f), 0f, 127f) * 2f + sharedBit;
 
-    private static float Match(ReadOnlySpan<Vector4> colors, (Vector4 Start, Vector4 End) line, Span<int> indices)
+    /// <summary> The colors on a line, rounded like the graphics card does it. </summary>
+    public static void GetSteps(Vector4 start, Vector4 end, int[] weights, Span<Vector4> steps)
     {
-        Span<Vector4> steps = stackalloc Vector4[Weights.Length];
         for (var i = 0; i < steps.Length; ++i)
         {
-            var sum = line.Start * (64 - Weights[i]) + line.End * Weights[i] + new Vector4(32f);
+            var sum = start * (64 - weights[i]) + end * weights[i] + new Vector4(32f);
             steps[i] = new Vector4((int)sum.X >> 6, (int)sum.Y >> 6, (int)sum.Z >> 6, (int)sum.W >> 6);
         }
+    }
 
+    /// <summary> Finds the closest step for each color. </summary>
+    /// <returns> The sum of the squares of how far they are away. </returns>
+    public static float Match(ReadOnlySpan<Vector4> colors, ReadOnlySpan<Vector4> steps, Span<int> indices)
+    {
         var error = 0f;
-        for (var i = 0; i < PixelCount; ++i)
+        for (var i = 0; i < colors.Length; ++i)
         {
             var smallest = float.MaxValue;
             for (var j = 0; j < steps.Length; ++j)

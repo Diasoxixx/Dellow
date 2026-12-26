@@ -1,3 +1,4 @@
+using Dellow.Services.BodySwap;
 using Dellow.Services.LookTools;
 using Dellow.Services.ModelViewer;
 using Dellow.Services.OutfitLab;
@@ -13,6 +14,7 @@ public sealed partial class ModelViewerWindow
     // These belong to the shown snapshot, and go away with it.
     private LookAdjustments _adjustments = LookAdjustments.None;
     private AdjustedLook? _adjustmentNotes;
+    private readonly StepHistory<LookAdjustments> _adjustmentHistory = new((first, second) => first == second);
     // While the slider moves, in centimeters.
     private float _heelHeight;
     private bool _isMeasuringHeels;
@@ -94,8 +96,10 @@ public sealed partial class ModelViewerWindow
 
         if ((_adjustments.HeelHeight == null ? _heelNote : _adjustmentNotes?.HeelNote ?? _heelNote) is { } heelNote)
             DrawAdjustmentNote(heelNote);
-        DrawHeading("Tattoo");
+        DrawDyes(problem ?? (_isMeasuringHeels ? "The shoes are being measured..." : null));
+        DrawHeading("Pictures on skin and gear");
         DrawStamps(problem);
+        DrawAdjustmentHistory(problem ?? (_isSavingLab ? "The look is being saved..." : null));
         if (_adjustments == LookAdjustments.None)
             return;
 
@@ -117,15 +121,16 @@ public sealed partial class ModelViewerWindow
         if (AlbumUi.Button("Save", FontAwesomeIcon.Check,
                 problem ?? "Save it to this look as a new version. The old version stays in the list.",
                 kind: AlbumButton.Primary, disabled: problem != null))
-            SaveAdjusted(snapshot, ShownLabLook!);
+            SaveAsVersion(snapshot, ShownLabLook!, DescribeAdjustments());
         ImGui.SameLine();
         if (AlbumUi.Button("Save as new look...", null, problem ?? "Keep both looks in your album.", disabled: problem != null))
         {
-            _labName = GetFreeLabName(snapshot.Name);
+            _labName = GetFreeLabName($"{snapshot.Name} outfit");
             ImGui.OpenPopup(AdjustSavePopupId);
         }
 
         DrawSavePopup(AdjustSavePopupId, problem, ShownLabLook, DescribeAdjustments());
+        DrawWearButton(problem, () => ShownLabLook!);
     }
 
     private static void DrawAdjustmentNote(string text)
@@ -135,8 +140,47 @@ public sealed partial class ModelViewerWindow
         ImGui.TextWrapped(text);
     }
 
+    private void DrawAdjustmentHistory(string? problem)
+    {
+        if (!_adjustmentHistory.CanUndo && !_adjustmentHistory.CanRedo)
+            return;
+
+        ImGui.Spacing();
+        if (AlbumUi.Button("Undo", FontAwesomeIcon.Undo, problem ?? "Takes back the last change of the body, hat, shoes, dyes or pictures.",
+                disabled: problem != null || !_adjustmentHistory.CanUndo) && _adjustmentHistory.TryUndo(_adjustments, out var before))
+            ShowAdjustments(before);
+        ImGui.SameLine();
+        if (AlbumUi.Button("Redo", FontAwesomeIcon.Redo, problem ?? "Does it again.",
+                disabled: problem != null || !_adjustmentHistory.CanRedo) && _adjustmentHistory.TryRedo(_adjustments, out var after))
+            ShowAdjustments(after);
+    }
+
+    private void ShowAdjustments(LookAdjustments adjustments)
+    {
+        StopPlacingStamp();
+        (_editedStamp, _editedStampColor, _bodyNote) = (null, null, null);
+        _chosenStamp = Math.Clamp(_chosenStamp, 0, Math.Max(0, adjustments.Stamps.Count - 1));
+        if (adjustments.HeelHeight is { } height)
+            _heelHeight = height * Centimeters;
+        // Pictures alone are shown without reading the look again.
+        var isOnlyPictures = adjustments.WithoutStamps() == _adjustments.WithoutStamps();
+        _adjustments = adjustments;
+        if (isOnlyPictures)
+            ShowStamps(adjustments.Stamps);
+        else
+            _labChanged = true;
+    }
+
+    /// <summary> Takes something out that does not work anymore, also from the steps to undo. </summary>
+    private void ConvertAdjustments(Func<LookAdjustments, LookAdjustments> convert)
+    {
+        _adjustments = convert(_adjustments);
+        _adjustmentHistory.Update(_adjustments, convert);
+    }
+
     private void Adjust(LookAdjustments adjustments)
     {
+        _adjustmentHistory.Add(_adjustments);
         _adjustments = adjustments;
         _labChanged = true;
     }
@@ -189,32 +233,35 @@ public sealed partial class ModelViewerWindow
         });
     }
 
-    private string DescribeAdjustments()
+    private string DescribeAdjustments(bool hasFixedClipping = false)
     {
-        var parts = _adjustments.Bodies.GroupBy(target => target.Name).Select(group =>
-        {
-            var sizes = string.Join(", ", group.Select(target => target.Size).Where(size => size.Length > 0).Distinct());
-            return sizes.Length > 0 ? $"gear for {group.Key} ({sizes})" : $"gear for {group.Key}";
-        }).ToList();
+        var parts = new List<string>();
+        if (hasFixedClipping)
+            parts.Add(ClippingVersionName);
+        if (_adjustments.Bodies.Count > 0)
+            parts.Add(LookBodyFitter.Describe(_adjustments.Bodies));
         if (_adjustments.FitsHair)
             parts.Add("hair under the hat");
+        if (_adjustments.Dyes.Count > 0)
+            parts.Add("other dyes");
         if (_adjustments.HeelHeight != null)
             parts.Add("height of the shoes");
         if (_adjustments.Stamps.Count > 0)
-            parts.Add("own tattoo");
+            parts.Add(_adjustments.Stamps.All(stamp => stamp.GearPath == null) ? "own tattoo" : "own picture");
         var text = string.Join(", ", parts);
         return text.Length > 0 ? char.ToUpperInvariant(text[0]) + text[1..] : text;
     }
 
-    private void SaveAdjusted(Snapshot snapshot, OutfitLabLook look)
+    private void SaveAsVersion(Snapshot snapshot, OutfitLabLook look, string description)
     {
-        var description = DescribeAdjustments();
+        var addStamps = PrepareStamps();
         _isSavingLab = true;
         _dellow.ExecuteBackgroundTask(async () =>
         {
             var isSaved = false;
             try
             {
+                look = await addStamps(look).ConfigureAwait(false);
                 await LookVersionWriter.SaveAsync(_dellow.SnapshotFileService, look, description).ConfigureAwait(false);
                 isSaved = true;
                 Notify.Success($"Saved to '{snapshot.Name}'.");

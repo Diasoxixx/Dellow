@@ -83,15 +83,16 @@ public sealed class BrioIpc : IpcSubscriber
         }
     }
 
-    /// <summary> Moves the shown model of an actor in GPose. The rotation and scale stay as they are. </summary>
-    public bool MoveActor(IGameObject actor, Vector3 offset)
+    /// <summary> Moves the shown model of an actor in GPose. The scale stays as it is. </summary>
+    /// <param name="turn"> How much to turn it in the world, or null to leave the rotation as it is. </param>
+    public bool MoveActor(IGameObject actor, Vector3 offset, Quaternion? turn = null)
     {
         if (!IsReady()) return false;
 
         try
         {
-            var (position, _, _) = _getModelTransform.InvokeFunc(actor);
-            return position != null && _setModelTransform.InvokeFunc(actor, position + offset, null, null, false);
+            var (position, rotation, _) = _getModelTransform.InvokeFunc(actor);
+            return position != null && _setModelTransform.InvokeFunc(actor, position + offset, turn * rotation, null, false);
         }
         catch (Exception ex)
         {

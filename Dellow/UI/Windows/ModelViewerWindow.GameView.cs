@@ -15,7 +15,7 @@ public sealed partial class ModelViewerWindow
     private long? _gamePictureHeldSince;
     private const long LongestHold = 10_000;
     // What is in the window: from the renderer, or put together with the picture of the game.
-    private nint _shownPicture;
+    private readonly ShownPicture _shownPicture = new();
 
     // The pose file that the character of the game holds.
     private string? _gamePosePath;
@@ -167,7 +167,7 @@ public sealed partial class ModelViewerWindow
     private bool HoldsGamePicture(bool showedGame)
     {
         var now = Environment.TickCount64;
-        if (_showsGamePicture || !IsLoadingGameView || _shownPicture == 0 || (!showedGame && _gamePictureHeldSince == null))
+        if (_showsGamePicture || !IsLoadingGameView || _shownPicture.View == 0 || (!showedGame && _gamePictureHeldSince == null))
         {
             _gamePictureHeldSince = null;
             return false;
@@ -255,7 +255,7 @@ public sealed partial class ModelViewerWindow
     private void ForgetGameView()
     {
         ReleaseGameView();
-        _shownPicture = 0;
+        _shownPicture.Set(0);
         _wantsPhoto = false;
         _gamePosePath = null;
         _gamePose = null;
