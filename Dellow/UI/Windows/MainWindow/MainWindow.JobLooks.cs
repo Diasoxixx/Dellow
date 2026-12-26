@@ -20,6 +20,8 @@ public partial class MainWindow
     // Only a look that was put on for a job is taken off with it.
     private string? _wornJobLook;
     private bool _openJobPopup;
+    // Whether the jobs are chosen for all looks with a tag, and not for a single one.
+    private string? _jobTag;
 
     private bool CanWearOutsideGpose
         => _dellow.Configuration is { DisableAutomaticRevert: true, AllowOutsideGpose: true };
@@ -28,7 +30,8 @@ public partial class MainWindow
     internal void UpdateJobLook()
     {
         var looks = _dellow.Configuration.JobLooks;
-        if (looks.Count == 0 || !CanWearOutsideGpose)
+        // Without an album, it is not known yet which looks there are.
+        if (looks.Count == 0 || !CanWearOutsideGpose || _snapshotList.Length == 0)
             return;
 
         var isLoading = Svc.Condition[ConditionFlag.BetweenAreas] || Svc.Condition[ConditionFlag.BetweenAreas51];
@@ -44,24 +47,21 @@ public partial class MainWindow
             return;
 
         var worn = _activeSnapshotManager.GetSnapshotForCharacter(own)?.GlamourerSnapshotPath;
-        if (!looks.TryGetValue(job, out var names))
+        // One of them can be in the recycle bin, and comes back with its job then.
+        var found = looks.TryGetValue(job, out var names)
+            ? Array.FindAll(_snapshotList, item => JobLookNames.IsOneOf(names, item.Value.Name, item.Value.Note))
+            : [];
+        if (found.Length == 0)
         {
+            if (names != null)
+                PluginLog.Information($"The looks '{names}' for this job are not in the album.");
             if (_wornJobLook != null && string.Equals(worn, _wornJobLook, StringComparison.OrdinalIgnoreCase))
                 _activeSnapshotManager.RevertSnapshotForCharacter(own);
             _wornJobLook = null;
             return;
         }
 
-        // It can be in the recycle bin, and comes back with its job then.
-        var found = Array.FindAll(_snapshotList, item => JobLookNames.Contains(names, item.Value.Name));
-        if (found.Length == 0)
-        {
-            PluginLog.Information($"The looks '{names}' for this job are not in the album.");
-            return;
-        }
-
         var look = found[Random.Shared.Next(found.Length)];
-
         _wornJobLook = look.Value.FullName;
         if (!string.Equals(worn, _wornJobLook, StringComparison.OrdinalIgnoreCase))
             LoadSnapshotOnto(own, own.ObjectIndex, _wornJobLook, null, SnapshotLoadComponents.All, SnapshotLookPart.All);
@@ -108,6 +108,7 @@ public partial class MainWindow
         if (_openJobPopup)
         {
             _openJobPopup = false;
+            _jobTag = null;
             ImGui.OpenPopup(JobPopupId);
         }
 
@@ -116,6 +117,21 @@ public partial class MainWindow
             return;
 
         Im.Text($"Wear '{snapshot.Name}' with these jobs");
+        var tags = LookTags.Read(snapshot.Note);
+        if (tags.Count > 0)
+        {
+            if (ImGui.RadioButton("Only this look", _jobTag == null))
+                _jobTag = null;
+            foreach (var tag in tags.Take(3))
+            {
+                ImGui.SameLine();
+                if (ImGui.RadioButton($"Any with #{tag}", _jobTag == tag))
+                    _jobTag = tag;
+                Im.Tooltip.OnHover("Each time, a random look with this tag is put on. Looks that get the tag later are among them, too.");
+            }
+        }
+
+        var name = _jobTag == null ? snapshot.Name : JobLookNames.FromTag(_jobTag);
         if (Player.Object is not IPlayerCharacter own || !own.IsValid())
         {
             ImGui.TextDisabled("Log in with the character that should wear it.");
@@ -123,7 +139,7 @@ public partial class MainWindow
         }
 
         var configuration = _dellow.Configuration;
-        ImGui.TextDisabled($"When {own.Name.TextValue} changes to one of them, Dellow puts this look on.");
+        ImGui.TextDisabled($"When {own.Name.TextValue} changes to one of them, Dellow puts {(_jobTag == null ? "this look" : $"a random look with #{_jobTag}")} on.");
         if (!CanWearOutsideGpose)
         {
             ImGui.TextDisabled("This needs looks to stay on outside of GPose, which is turned off in the settings.");
@@ -142,23 +158,23 @@ public partial class MainWindow
                 ImGui.SameLine();
             var key = GetJobKey(own, job.Id);
             var current = configuration.JobLooks.GetValueOrDefault(key);
-            var isThis = JobLookNames.Contains(current, snapshot.Name);
-            var others = JobLookNames.Read(JobLookNames.Remove(current, snapshot.Name));
+            var isThis = JobLookNames.Contains(current, name);
+            var others = JobLookNames.Read(JobLookNames.Remove(current, name));
             var tooltip = others.Length == 0 ? job.Name
-                : isThis ? $"{job.Name}\nA random one of these: {string.Join(", ", others.Prepend(snapshot.Name))}."
-                : $"{job.Name}\nNow: {string.Join(", ", others)}. Click to wear this look instead.\nHold Ctrl to keep both. Each time, a random one is put on.";
+                : isThis ? $"{job.Name}\nA random one of these: {string.Join(", ", others.Prepend(name))}."
+                : $"{job.Name}\nNow: {string.Join(", ", others)}. Click to wear {(_jobTag == null ? "this look" : name)} instead.\nHold Ctrl to keep both. Each time, a random one is put on.";
             if (!AlbumUi.Button($"{job.ShortName}##Job{job.Id}", null,
                     tooltip, size,
                     isThis ? AlbumButton.Primary : AlbumButton.Normal))
                 continue;
 
-            if (isThis && JobLookNames.Remove(current, snapshot.Name) is { } left)
+            if (isThis && JobLookNames.Remove(current, name) is { } left)
                 configuration.JobLooks[key] = left;
             else if (isThis)
                 configuration.JobLooks.Remove(key);
             else
             {
-                configuration.JobLooks[key] = ImGui.GetIO().KeyCtrl ? JobLookNames.Add(current, snapshot.Name) : snapshot.Name;
+                configuration.JobLooks[key] = ImGui.GetIO().KeyCtrl ? JobLookNames.Add(current, name) : name;
                 if (job.Id == own.ClassJob.RowId)
                     _jobWatch.Forget();
             }

@@ -1,3 +1,5 @@
+using Dellow.Services.SnapshotManager;
+
 namespace Dellow.Services;
 
 /// <summary> The looks for a job, in one text for the settings. With several of them, a random one is put on. </summary>
@@ -11,6 +13,14 @@ public static class JobLookNames
 
     public static bool Contains(string? text, string name)
         => Read(text).Contains(name, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary> Stands for all looks with this tag, also for those that get it later. </summary>
+    public static string FromTag(string tag)
+        => $"#{tag}";
+
+    /// <param name="note"> The note of the look, which has its tags. </param>
+    public static bool IsOneOf(string? text, string name, string note)
+        => Contains(text, name) || Read(text).Any(item => item.StartsWith('#') && LookTags.Has(note, item[1..]));
 
     public static string Add(string? text, string name)
         => string.Join(Separator, Read(text).Append(name).Distinct(StringComparer.OrdinalIgnoreCase));

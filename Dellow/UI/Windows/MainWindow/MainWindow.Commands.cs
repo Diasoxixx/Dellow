@@ -11,6 +11,7 @@ public partial class MainWindow
                                       + "random (one of your favorites, or any look if there are none)\n"
                                       + "random <words> (one of the looks that the search of the album finds)\n"
                                       + "next, previous (goes through your favorites, or all looks if there are none)\n"
+                                      + "next <words>, previous <words> (goes through the looks that the search finds, such as next #raid)\n"
                                       + "scene <name of a scene>\n"
                                       + "back (what was worn before)\noff (everyone's own look)\nsave (your look)";
 
@@ -38,7 +39,7 @@ public partial class MainWindow
                 return true;
             case "next":
             case "previous":
-                WearNeighbor(parts[0].Equals("next", StringComparison.OrdinalIgnoreCase));
+                WearNeighbor(parts[0].Equals("next", StringComparison.OrdinalIgnoreCase), name);
                 return true;
             case "scene":
                 _dellow.SceneWindow.LoadSceneByName(name);
@@ -91,16 +92,9 @@ public partial class MainWindow
         var known = Array.ConvertAll(_snapshotList, item => item.Value);
         if (search.Length > 0)
         {
-            ReadAlbumForSearch();
-            known = Array.FindAll(known, look => AlbumSearch.IsMatch(search, look.FullName, $"{look.Name} {look.Note}"));
+            known = SearchByCommand(search);
             if (known.Length == 0)
-            {
-                if (AlbumSearch.IsReading)
-                    Notify.Info("Dellow is still reading what your looks wear. Try it again in a moment.");
-                else
-                    Notify.Error($"No look fits to '{search}'.");
                 return;
-            }
         }
 
         var usesFavorites = false;
@@ -117,14 +111,34 @@ public partial class MainWindow
             Wear(looks[Random.Shared.Next(looks.Length)].Name, SnapshotLoadComponents.All, SnapshotLookPart.All);
     }
 
+    /// <summary> Says what is wrong if it finds nothing. </summary>
+    private Snapshot[] SearchByCommand(string search)
+    {
+        ReadAlbumForSearch();
+        var found = Array.FindAll(Array.ConvertAll(_snapshotList, item => item.Value),
+            look => AlbumSearch.IsMatch(search, look.FullName, $"{look.Name} {look.Note}"));
+        if (found.Length > 0)
+            return found;
+
+        if (AlbumSearch.IsReading)
+            Notify.Info("Dellow is still reading what your looks wear. Try it again in a moment.");
+        else
+            Notify.Error($"No look fits to '{search}'.");
+        return found;
+    }
+
     /// <summary> Goes through the looks in the order of the album. </summary>
-    private void WearNeighbor(bool isForward)
+    /// <param name="search"> Words to choose the looks by, or nothing for the favorites. </param>
+    private void WearNeighbor(bool isForward, string search)
     {
         if (GetCommandActor() is not { } actor)
             return;
 
-        var looks = Array.ConvertAll(_snapshotList, item => item.Value);
-        if (Array.FindAll(looks, look => IsFavorite(look.Name)) is { Length: > 0 } favorites)
+        var looks = search.Length > 0 ? SearchByCommand(search) : Array.ConvertAll(_snapshotList, item => item.Value);
+        if (search.Length > 0 && looks.Length == 0)
+            return;
+
+        if (search.Length == 0 && Array.FindAll(looks, look => IsFavorite(look.Name)) is { Length: > 0 } favorites)
             looks = favorites;
         var worn = _activeSnapshotManager.GetSnapshotForCharacter(actor)?.GlamourerSnapshotPath;
         if (LookNames.GetNeighbor(Array.ConvertAll(looks, look => look.Name), worn == null ? null : Path.GetFileName(worn), isForward) is { } name)
