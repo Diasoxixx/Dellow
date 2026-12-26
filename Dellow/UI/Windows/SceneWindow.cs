@@ -12,6 +12,10 @@ public sealed partial class SceneWindow : DellowWindow
 {
     private const int CharacterRefreshIntervalMs = 250;
     private const string DeletePopupId = "DeleteScene";
+    private const string ShufflePopupId = "ShuffleScene";
+    private const float ScenePhotoSize = 44f;
+    // With fewer scenes, the search would only be in the way.
+    private const int MinimumScenesForSearch = 6;
 
     private readonly Dellow _dellow;
     private readonly MainWindow _mainWindow;
@@ -29,6 +33,7 @@ public sealed partial class SceneWindow : DellowWindow
     private bool _inGpose;
     private bool _canSpawn;
     private RunningTask? _loadTask;
+    private string _sceneSearch = string.Empty;
 
     internal SceneWindow(Dellow dellow, MainWindow mainWindow, IActorService actorService,
         IActiveSnapshotManager activeSnapshotManager, GroupSceneService sceneService,
@@ -188,6 +193,19 @@ public sealed partial class SceneWindow : DellowWindow
             return;
         }
 
+        var shown = Scenes.ToArray();
+        if (shown.Length >= MinimumScenesForSearch)
+        {
+            ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
+            ImGui.InputTextWithHint("##SceneSearch", "Search for a scene, look or character", ref _sceneSearch, 100);
+            shown = Array.FindAll(shown, IsInSearch);
+            if (shown.Length == 0)
+            {
+                ImGui.TextDisabled("No scene fits to the search.");
+                return;
+            }
+        }
+
         using var child = ImRaii.Child("SceneList", Vector2.Zero, false);
         if (!child)
             return;
@@ -200,12 +218,46 @@ public sealed partial class SceneWindow : DellowWindow
         ImGui.TableSetupColumn("Characters", ImGuiTableColumnFlags.WidthFixed);
         ImGui.TableSetupColumn("Buttons", ImGuiTableColumnFlags.WidthFixed);
 
-        // A copy, because a scene can be deleted while the list is drawn.
-        foreach (var scene in Scenes.ToArray())
+        // It is a copy, because a scene can be deleted while the list is drawn.
+        foreach (var scene in shown)
         {
             using var id = ImRaii.PushId(scene.Name);
             DrawSceneRow(scene);
         }
+    }
+
+    private bool IsInSearch(GroupScene scene)
+    {
+        var text = string.Join(' ', scene.Entries.SelectMany(entry => entry.LookNames.Append(entry.CharacterName)).Prepend(scene.Name));
+        return LookSearch.HasAllWords(text, _sceneSearch);
+    }
+
+    /// <summary> Draws the photos of the looks below the name. The last one counts those that have no space. </summary>
+    private void DrawScenePhotos(GroupScene scene)
+    {
+        var size = new Vector2(ScenePhotoSize * ImGuiHelpers.GlobalScale);
+        var gap = ImGui.GetStyle().ItemInnerSpacing.X;
+        var space = Math.Max(1, (int)((ImGui.GetContentRegionAvail().X + gap) / (size.X + gap)));
+        var count = scene.Entries.Count <= space ? scene.Entries.Count : space - 1;
+        for (var i = 0; i < count; ++i)
+        {
+            if (i > 0)
+                ImGui.SameLine(0f, gap);
+            var entry = scene.Entries[i];
+            var look = FindSnapshot(entry.SnapshotName)?.Value;
+            AlbumUi.DrawPicture(look == null ? null : _mainWindow.PreviewCache.Get(look.FullName), ImGui.GetCursorScreenPos(), size);
+            ImGui.Dummy(size);
+            Im.Tooltip.OnHover(entry.CharacterName.Length > 0 ? $"{entry.CharacterName}: {DescribeEntry(entry)}" : DescribeEntry(entry));
+        }
+
+        if (count == scene.Entries.Count)
+            return;
+
+        if (count > 0)
+            ImGui.SameLine(0f, gap);
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextDisabled($"+{scene.Entries.Count - count}");
+        Im.Tooltip.OnHover(string.Join('\n', scene.Entries.Skip(count).Select(DescribeEntry)));
     }
 
     private void DrawSceneRow(GroupScene scene)
@@ -220,6 +272,7 @@ public sealed partial class SceneWindow : DellowWindow
         Im.Text(scene.Name);
         if (isCutOff)
             Im.Tooltip.OnHover(scene.Name);
+        DrawScenePhotos(scene);
 
         ImGui.TableNextColumn();
         ImGui.AlignTextToFramePadding();
@@ -247,6 +300,9 @@ public sealed partial class SceneWindow : DellowWindow
         if (UiHelpers.ButtonEx("Load", problem ?? "Load all looks of this scene.",
                 new Vector2(80f * ImGuiHelpers.GlobalScale, 0), problem != null))
             LoadScene(scene);
+
+        ImGui.SameLine();
+        DrawShuffleButton(scene, problem);
 
         ImGui.SameLine();
         if (UiHelpers.IconButton(FontAwesomeIcon.Pen, "Edit Scene"))
@@ -282,6 +338,29 @@ public sealed partial class SceneWindow : DellowWindow
         ImGui.SameLine();
         if (Im.Button("Cancel"))
             ImGui.CloseCurrentPopup();
+    }
+
+    private void DrawShuffleButton(GroupScene scene, string? problem)
+    {
+        if (scene.Entries.Count < 2)
+            problem = "This needs a scene with at least two looks.";
+        if (UiHelpers.IconButton(FontAwesomeIcon.Dice, problem ?? "Load it with the looks or outfits swapped at random.\nThe scene itself stays as it is.",
+                disabled: problem != null))
+            ImGui.OpenPopup(ShufflePopupId);
+
+        using var popup = ImRaii.Popup(ShufflePopupId);
+        if (!popup)
+            return;
+
+        // The scene could be loading by now.
+        using var disabled = ImRaii.Disabled(problem != null);
+        if (ImGui.Selectable("Swap the looks"))
+            LoadScene(scene, SceneShuffle.MixLooks(scene.Entries, Random.Shared));
+        Im.Tooltip.OnHover("Everyone gets the whole look of someone else.");
+        using var tooFew = ImRaii.Disabled(scene.Entries.Count(SceneShuffle.HasOutfit) < 2);
+        if (ImGui.Selectable("Swap only the outfits"))
+            LoadScene(scene, SceneShuffle.MixOutfits(scene.Entries, Random.Shared));
+        Im.Tooltip.OnHover("Everyone keeps their character and gets the outfit of someone else.");
     }
 
     private string? GetMissingLook(GroupSceneEntry entry)
@@ -378,16 +457,20 @@ public sealed partial class SceneWindow : DellowWindow
     }
 
     private void LoadScene(GroupScene scene)
+        => LoadScene(scene, scene.Entries);
+
+    /// <param name="entries"> The ones of the scene, or the same ones with other looks. </param>
+    private void LoadScene(GroupScene scene, IReadOnlyList<GroupSceneEntry> entries)
     {
         RefreshCharacters();
 
-        var matches = GroupSceneService.MatchActors(scene.Entries, _actors, !SpawnsMissingActors);
+        var matches = GroupSceneService.MatchActors(entries, _actors, !SpawnsMissingActors);
         var targets = new List<GroupSceneTarget>();
         var unusedSnapshots = new List<string>();
         for (var i = 0; i < matches.Length; i++)
         {
             // Copied, so that editing the scene does not change what is being loaded.
-            var entry = scene.Entries[i] with { };
+            var entry = entries[i] with { };
             if (matches[i] is { } index)
                 targets.Add(new GroupSceneTarget(entry, _actors[index]));
             else if (SpawnsMissingActors)
