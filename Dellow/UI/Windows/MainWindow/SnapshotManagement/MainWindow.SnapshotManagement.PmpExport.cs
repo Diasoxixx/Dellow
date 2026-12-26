@@ -4,6 +4,8 @@ namespace Dellow.UI.Windows;
 
 public partial class MainWindow
 {
+    private const string PmpExportText = "Export Selected to PMP";
+
     private void DrawPmpExportTab()
     {
         using (var warningColor = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudYellow))
@@ -37,6 +39,11 @@ public partial class MainWindow
         ImGui.Separator();
         ImGui.Spacing();
         DrawPmpToggleOptions();
+        DrawSkinExportButton();
+        ImGui.SameLine();
+        // Its text would be cut off in a narrow window.
+        if (ImGui.GetContentRegionAvail().X < AlbumUi.GetButtonWidth(PmpExportText, FontAwesomeIcon.BoxOpen))
+            ImGui.NewLine();
         DrawPmpExportButton();
     }
 

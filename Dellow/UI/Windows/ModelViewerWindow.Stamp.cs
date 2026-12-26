@@ -46,6 +46,9 @@ public partial class ModelViewerWindow
     private (IReadOnlyList<SkinStamp> Stamps, ViewerModel? Model) _checkedStamps = ([], null);
     private (bool IsPlaced, SkinStamper.TextureSharing Sharing)[] _stampPlaces = [];
     private bool _isCheckingStamps;
+    private SkinExport? _skinExport;
+    // What has skin in the shown look, so that its files are not searched in every frame.
+    private (SnapshotMixer.Look? Look, SkinModParts Parts) _exportableSkin;
 
     private bool IsPlacingStamp
         => _stampPlacement != null;
@@ -107,6 +110,28 @@ public partial class ModelViewerWindow
             DrawStampSettings(stamps, problem);
         if (stamps.Count > 0 && GetStampNote() is { } stampNote)
             DrawAdjustmentNote(stampNote);
+        DrawSkinExport(problem);
+    }
+
+    /// <summary> Works with pictures that are not saved yet as well. </summary>
+    private void DrawSkinExport(string? problem)
+    {
+        if (_reader is not { } reader)
+            return;
+
+        _skinExport ??= new SkinExport(_dellow);
+        var shown = ShownLabLook?.Look ?? reader.Files.Look;
+        if (!ReferenceEquals(_exportableSkin.Look, shown))
+            _exportableSkin = (shown, SkinModWriter.Find(shown.Files.Keys.Concat(shown.Swaps.Keys)));
+
+        var available = _exportableSkin.Parts;
+        if (_adjustments.Stamps.Any(stamp => stamp.GearPath == null))
+            available |= SkinModParts.Body | SkinModParts.Face;
+        _skinExport.Draw(GetExportName(), available, () =>
+        {
+            var (look, addStamps) = (ShownLabLook ?? CreateUnchangedLook(reader), PrepareStamps());
+            return async () => (await addStamps(look).ConfigureAwait(false)).Look;
+        }, problem);
     }
 
     private void DrawStampSettings(IReadOnlyList<SkinStamp> stamps, string? problem)
