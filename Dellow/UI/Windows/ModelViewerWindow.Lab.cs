@@ -313,7 +313,7 @@ public sealed partial class ModelViewerWindow
         if (UiHelpers.ButtonEx("Save as new look...", problem ?? "Keep this look in your list.", width, problem != null))
         {
             if (_labName.Length == 0)
-                _labName = $"{_labCharacter!.Name} outfit";
+                _labName = GetFreeLabName($"{_labCharacter!.Name} outfit");
             ImGui.OpenPopup(LabSavePopupId);
         }
 

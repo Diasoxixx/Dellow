@@ -458,7 +458,7 @@ public partial class MainWindow
     private string GetFreeLookName(string name)
     {
         var free = name;
-        for (var number = 2; IsSnapshotNameTaken(free) || Directory.Exists(Path.Combine(_dellow.Configuration.WorkingDirectory, free)); ++number)
+        for (var number = 2; IsSnapshotNameTaken(free); ++number)
             free = $"{name} {number}";
         return free;
     }

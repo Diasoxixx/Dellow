@@ -121,7 +121,7 @@ public sealed partial class ModelViewerWindow
         ImGui.SameLine();
         if (AlbumUi.Button("Save as new look...", null, problem ?? "Keep both looks in your album.", disabled: problem != null))
         {
-            _labName = GetFreeLabName(snapshot.Name);
+            _labName = GetFreeLabName($"{snapshot.Name} outfit");
             ImGui.OpenPopup(AdjustSavePopupId);
         }
 

@@ -454,13 +454,9 @@ public partial class MainWindow
     private string GetFreeRaceName()
     {
         var name = $"{_selectedSnapshot?.Name} converted";
-        for (var i = 2; IsTaken(name); ++i)
+        for (var i = 2; IsSnapshotNameTaken(name); ++i)
             name = $"{_selectedSnapshot?.Name} converted {i}";
         return name;
-
-        // A look that was just made is not in the list yet.
-        bool IsTaken(string value)
-            => IsSnapshotNameTaken(value) || Directory.Exists(Path.Combine(_dellow.Configuration.WorkingDirectory, value));
     }
 
     private string? GetRaceProblem(Snapshot? source)

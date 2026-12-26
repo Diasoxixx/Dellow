@@ -235,7 +235,7 @@ public sealed partial class ModelViewerWindow
         ImGui.SameLine();
         if (UiHelpers.ButtonEx("Save as new look...", problem ?? "Keep the look with the fixed gear in your list.", default, problem != null))
         {
-            _labName = $"{snapshot.Name} fixed";
+            _labName = GetFreeLabName($"{snapshot.Name} fixed");
             ImGui.OpenPopup(ClippingSavePopupId);
         }
 

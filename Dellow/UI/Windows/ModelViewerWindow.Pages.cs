@@ -439,7 +439,7 @@ public sealed partial class ModelViewerWindow
         }
 
         if (_labName.Length == 0)
-            _labName = GetFreeLabName(character.Name);
+            _labName = GetFreeLabName($"{character.Name} outfit");
         const string saveText = "Save as new look";
         var saveWidth = AlbumUi.GetButtonWidth(saveText, FontAwesomeIcon.Check);
         var start = ImGui.GetCursorPos();
@@ -465,9 +465,8 @@ public sealed partial class ModelViewerWindow
             SpawnLab(ShownLabLook!);
     }
 
-    private string GetFreeLabName(string characterName)
+    private string GetFreeLabName(string name)
     {
-        var name = $"{characterName} outfit";
         var result = name;
         for (var i = 2; _mainWindow.GetNewSnapshotNameProblem(result) != null && i < 1000; ++i)
             result = $"{name} {i}";

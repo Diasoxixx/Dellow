@@ -162,7 +162,9 @@ public partial class MainWindow
     }
 
     private bool IsSnapshotNameTaken(string name)
-        => Array.Exists(_snapshotList, item => string.Equals(item.Value.Name, name, StringComparison.OrdinalIgnoreCase));
+        => Array.Exists(_snapshotList, item => string.Equals(item.Value.Name, name, StringComparison.OrdinalIgnoreCase))
+           // One that was saved just now is not in the list yet.
+           || Directory.Exists(Path.Combine(_dellow.Configuration.WorkingDirectory, name));
 
     private void CreateMix(Snapshot outfit, Snapshot character, string name)
     {
