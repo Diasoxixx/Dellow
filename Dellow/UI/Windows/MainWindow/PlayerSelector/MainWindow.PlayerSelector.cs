@@ -146,45 +146,7 @@ public partial class MainWindow
             }
             else
             {
-                var charToSnap = selectedActor;
-                var isLocalPlayer = Player.Object != null && charToSnap.Address == Player.Object.Address;
-                var actorDisplayName = GetActorDisplayName(charToSnap);
-                var picture = StartAutomaticPicture(charToSnap);
-                Notify.Info($"Saving the look of {actorDisplayName} in the background...");
-                _snapshotSaveTask = _dellow.ExecuteTrackedTask("Saving look", async task =>
-                {
-                    try
-                    {
-                        var updatedSnapshotPath = await _snapshotFileService.UpdateSnapshotAsync(charToSnap, isLocalPlayer,
-                            task.Report);
-                        if (picture != null && updatedSnapshotPath != null)
-                        {
-                            await SaveAutomaticPictureAsync(updatedSnapshotPath, picture).ConfigureAwait(false);
-                            picture = null;
-                        }
-
-                        _dellow.QueueAction(() =>
-                        {
-                            _snapshotSaveTask = null;
-                            if (updatedSnapshotPath != null)
-                                _dellow.InvokeSnapshotsUpdated();
-                        });
-                    }
-                    catch (Exception ex)
-                    {
-                        PluginLog.Error($"Failed to capture snapshot for {actorDisplayName}: {ex}");
-                        _dellow.QueueAction(() =>
-                        {
-                            _snapshotSaveTask = null;
-                            Notify.Error($"Could not save the look of {actorDisplayName}.\n{ex.Message}");
-                        });
-                    }
-                    finally
-                    {
-                        if (picture != null)
-                            SnapshotPreviewService.Discard(picture);
-                    }
-                });
+                SaveLookOf(selectedActor);
             }
         }
 
@@ -192,5 +154,47 @@ public partial class MainWindow
             UiHelpers.DrawLoadingCircle(
                 topLeft + new Vector2(size.Y - ImGui.GetTextLineHeight()) / 2f,
                 ImGui.GetTextLineHeight(), _snapshotSaveTask.Progress);
+    }
+
+    private void SaveLookOf(ICharacter charToSnap)
+    {
+        var isLocalPlayer = Player.Object != null && charToSnap.Address == Player.Object.Address;
+        var actorDisplayName = GetActorDisplayName(charToSnap);
+        var picture = StartAutomaticPicture(charToSnap);
+        Notify.Info($"Saving the look of {actorDisplayName} in the background...");
+        _snapshotSaveTask = _dellow.ExecuteTrackedTask("Saving look", async task =>
+        {
+            try
+            {
+                var updatedSnapshotPath = await _snapshotFileService.UpdateSnapshotAsync(charToSnap, isLocalPlayer,
+                    task.Report);
+                if (picture != null && updatedSnapshotPath != null)
+                {
+                    await SaveAutomaticPictureAsync(updatedSnapshotPath, picture).ConfigureAwait(false);
+                    picture = null;
+                }
+
+                _dellow.QueueAction(() =>
+                {
+                    _snapshotSaveTask = null;
+                    if (updatedSnapshotPath != null)
+                        _dellow.InvokeSnapshotsUpdated();
+                });
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Error($"Failed to capture snapshot for {actorDisplayName}: {ex}");
+                _dellow.QueueAction(() =>
+                {
+                    _snapshotSaveTask = null;
+                    Notify.Error($"Could not save the look of {actorDisplayName}.\n{ex.Message}");
+                });
+            }
+            finally
+            {
+                if (picture != null)
+                    SnapshotPreviewService.Discard(picture);
+            }
+        });
     }
 }

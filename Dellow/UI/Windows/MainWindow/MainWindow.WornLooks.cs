@@ -74,11 +74,16 @@ public partial class MainWindow
         if (_isSnapshotLoadInProgress || !_isActorModifiable || _objIdxSelected is not { } index || !TryGetSelectedActor(out var actor))
             return null;
 
+        return GetWayBack(actor, index);
+    }
+
+    private (string Tooltip, Action Run)? GetWayBack(ICharacter actor, int index)
+    {
         var worn = GetWornLooks(actor, index);
         if (GetPreviousLooks(worn) is not { } looks)
             return null;
 
-        var name = GetSelectedActorName();
+        var name = GetActorDisplayName(actor);
         return looks.Length == 0
             ? ($"Give {name} their own look back.", () =>
             {

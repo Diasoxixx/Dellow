@@ -1,4 +1,5 @@
 using Dellow.Services.ModelViewer;
+using Dellow.UI.Windows;
 
 namespace Dellow;
 
@@ -6,7 +7,8 @@ public sealed partial class Dellow
 {
     private void OnCommand(string command, string args)
     {
-        args = args.Trim().ToLowerInvariant();
+        var text = args.Trim();
+        args = text.ToLowerInvariant();
 
         if (args == "config")
         {
@@ -26,7 +28,10 @@ public sealed partial class Dellow
             return;
         }
 
-        ToggleMainUI();
+        if (args.Length == 0)
+            ToggleMainUI();
+        else if (!MainWindow.RunCommand(text))
+            Notify.Error($"Dellow does not know \"{text}\". It knows:\n{MainWindow.CommandHelp}");
     }
 
     private void DrawUI()

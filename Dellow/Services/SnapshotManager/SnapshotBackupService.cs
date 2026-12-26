@@ -19,12 +19,13 @@ public static class SnapshotBackupService
     /// Returns the number of snapshots in the backup. Changes are blocked for one snapshot at a time, so that saving
     /// never has to wait for the whole backup.
     /// </summary>
+    /// <param name="names"> The ones to back up, or null for all. </param>
     public static int Create(string workingDirectory, string outputPath, Func<IDisposable> blockChanges,
-        Action<float>? progress = null, CancellationToken cancellation = default)
+        Action<float>? progress = null, CancellationToken cancellation = default, IReadOnlySet<string>? names = null)
     {
         var fullOutputPath = Path.GetFullPath(outputPath);
         var temporaryPath = AtomicFileUtil.CreateTemporaryOutputPath(fullOutputPath);
-        var snapshots = EnumerateSnapshots(workingDirectory).ToList();
+        var snapshots = EnumerateSnapshots(workingDirectory).Where(path => names?.Contains(Path.GetFileName(path)) != false).ToList();
         if (snapshots.Count == 0)
             throw new InvalidOperationException("There are no snapshots to back up.");
 
@@ -42,8 +43,9 @@ public static class SnapshotBackupService
                     // It may have been deleted or renamed while the previous ones were written.
                     if (!Directory.Exists(snapshot))
                     {
-                        snapshots.AddRange(EnumerateSnapshots(workingDirectory)
-                            .Except(snapshots, StringComparer.OrdinalIgnoreCase).ToArray());
+                        if (names == null)
+                            snapshots.AddRange(EnumerateSnapshots(workingDirectory)
+                                .Except(snapshots, StringComparer.OrdinalIgnoreCase).ToArray());
                         continue;
                     }
 
@@ -91,6 +93,12 @@ public static class SnapshotBackupService
                 .Where(file => !string.Equals(file.FullName, fullOutputPath, StringComparison.OrdinalIgnoreCase)
                                && !string.Equals(file.FullName, temporaryPath, StringComparison.OrdinalIgnoreCase));
     }
+
+    /// <summary> The names and sizes of the looks that there are now. </summary>
+    public static IReadOnlyList<(string Name, long Size)> ReadCurrent(string workingDirectory)
+        => EnumerateSnapshots(workingDirectory).Order(StringComparer.OrdinalIgnoreCase)
+            .Select(path => (Path.GetFileName(path), new DirectoryInfo(path).EnumerateFiles("*", SearchOption.AllDirectories).Sum(file => file.Length)))
+            .ToArray();
 
     /// <summary> The names and sizes of the looks in a backup. </summary>
     public static IReadOnlyList<(string Name, long Size)> Read(string backupPath)
