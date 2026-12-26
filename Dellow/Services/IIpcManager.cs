@@ -20,6 +20,10 @@ public interface IIpcManager : IDisposable
     string GetMetaManipulations(int objIdx);
     Dictionary<string, HashSet<string>> PenumbraGetGameObjectResourcePaths(int objIdx);
     Dictionary<string, string> PenumbraGetCollectionResolvedFiles(int objIdx);
+
+    /// <summary> The same, but only this part has to be on the main thread. Null if there are none. </summary>
+    Lazy<Dictionary<string, string>>? PenumbraStartCollectionResolvedFiles(int objIdx);
+
     bool PenumbraHasTemporaryCollection(int objIdx);
 
     /// <summary> The collection whose mods a character uses, or null if there is none. </summary>

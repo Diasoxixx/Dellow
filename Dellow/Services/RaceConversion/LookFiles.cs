@@ -34,6 +34,10 @@ internal sealed class LookFiles(GameRaceData game, SnapshotMixer.Look look)
         return game.ReadFile(look.Swaps.GetValueOrDefault(gamePath, gamePath));
     }
 
+    /// <summary> Where a file of the look is on the disk, or null if it is not from there. </summary>
+    public string? FindOnDisk(string gamePath)
+        => look.Files.TryGetValue(gamePath, out var hash) && !look.NewFiles.ContainsKey(hash) ? look.FindFile(hash) : null;
+
     /// <summary> Skeleton mods add bones, and bring a file along that says how to reshape them. </summary>
     public PbdFile ReadDeformers()
     {

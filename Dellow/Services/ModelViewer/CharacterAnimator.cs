@@ -1,4 +1,5 @@
 using System.Threading;
+using Dellow.Services.Effects;
 using Dellow.Services.RaceConversion;
 using Penumbra.GameData.Data;
 using Penumbra.GameData.Enums;
@@ -25,7 +26,7 @@ public sealed class CharacterAnimator
     private const float EndGap = 0.001f;
 
     /// <summary> What the character does. </summary>
-    private sealed record Content(string? Name, AnimationClip? Clip, bool IsLoop, PoseFile? File)
+    private sealed record Content(string? Name, AnimationClip? Clip, bool IsLoop, PoseFile? File, EffectPlayer? Effects = null)
     {
         public static readonly Content Rest = new(null, null, false, null);
 
@@ -38,6 +39,7 @@ public sealed class CharacterAnimator
     private readonly IReadOnlyList<(string Path, byte[] Data)> _skeletonFiles;
     private readonly BodyShape _shape;
     private readonly Dictionary<(PrimaryId Id, bool IsOffHand, bool IsDrawn), WeaponPlacement> _placements = [];
+    private readonly EffectReader _effects;
 
     private volatile ViewerSkeleton? _skeleton;
     private volatile Content _content = Content.Rest;
@@ -56,6 +58,7 @@ public sealed class CharacterAnimator
     {
         _files = reader.Files;
         _race = reader.Race;
+        _effects = new EffectReader(_files, _race);
         var skeletons = reader.CreateSkeletons();
         _skeletonFiles = skeletons.Read();
         // Damaged data for one of these is no reason to lose the others.
@@ -82,13 +85,43 @@ public sealed class CharacterAnimator
     }
 
     /// <summary> Finds what the character can do. Slow, and uses the reader, so nothing else may do so at the same time. </summary>
-    public static CharacterAnimator Open(SnapshotModelReader reader)
-        => new(reader);
+    /// <param name="readsEffects"> Whether the effects of animations can be shown. Otherwise, they are not read. </param>
+    public static CharacterAnimator Open(SnapshotModelReader reader, bool readsEffects = false)
+        => new(reader) { ReadsEffects = readsEffects };
 
     public IReadOnlyList<AnimationEntry> Animations { get; }
 
     /// <summary> What was read last, for the report. </summary>
     public string? Movement { get; private set; }
+
+    /// <summary> The effects of the animation that is shown, or null without any. </summary>
+    public EffectPlayer? Effects
+        => ShowsEffects ? _appliedContent?.Effects : null;
+
+    /// <summary> How many effects the chosen animation shows on the character. </summary>
+    public int EffectCount
+        => _content.Effects?.EffectCount ?? 0;
+
+    /// <summary> How many effects of the chosen animation are on the person that it is for. </summary>
+    public int TargetEffectCount
+        => _content.Effects?.TargetCount ?? 0;
+
+    /// <summary> How many effects of the chosen animation could not be read. </summary>
+    public int MissingEffectCount
+        => _content.Effects?.MissingCount ?? 0;
+
+    /// <summary> Whether to read the effects of animations, for something that can show them. </summary>
+    public bool ReadsEffects { get; init; }
+
+    public bool ShowsEffects
+    {
+        get;
+        set
+        {
+            _hasChanged |= field != value;
+            field = value;
+        }
+    } = true;
 
     /// <summary> What went wrong without keeping the character from moving. </summary>
     public string? Error { get; private set; }
@@ -166,7 +199,24 @@ public sealed class CharacterAnimator
             return;
         }
 
-        _content = new Content(entry.Name, await ReadClipAsync(entry).ConfigureAwait(false), entry.IsLoop, null);
+        var clip = await ReadClipAsync(entry).ConfigureAwait(false);
+        _content = new Content(entry.Name, clip, entry.IsLoop, null, ReadEffects(entry, clip.Name));
+    }
+
+    private EffectPlayer? ReadEffects(AnimationEntry entry, string movement)
+    {
+        if (!ReadsEffects)
+            return null;
+
+        try
+        {
+            return _files.Read(entry.PapPath) is { } data && _effects.Read(entry.PapPath, data, movement) is { } effects ? new EffectPlayer(effects) : null;
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"[Effects] The effects of '{entry.PapPath}' could not be read: {ex}");
+            return null;
+        }
     }
 
     private async Task<AnimationClip> ReadClipAsync(AnimationEntry entry, float maxSeconds = HavokReader.MaxShownSeconds)
@@ -351,6 +401,7 @@ public sealed class CharacterAnimator
             _time += deltaSeconds * Speed;
 
         var duration = content.Duration;
+        var hasRepeated = content == _appliedContent && content.IsLoop && duration > 0f && _time >= duration && _time < duration * 2f;
         if (duration <= 0f)
         {
             _time = 0f;
@@ -371,6 +422,8 @@ public sealed class CharacterAnimator
         _pose ??= new ViewerPose(skeleton);
         Apply(_pose, content, _time, UsesBodyShape ? _shape : BodyShape.None);
         _pose.Look(Gaze);
+        if (ShowsEffects)
+            content.Effects?.Update(_pose, _time, duration, hasRepeated);
         (_appliedContent, _appliedTime, _hasChanged) = (content, _time, false);
         return true;
     }

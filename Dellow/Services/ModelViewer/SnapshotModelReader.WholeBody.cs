@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using System.Text;
 using Dellow.Features.Pmp;
@@ -287,6 +288,10 @@ public sealed partial class SnapshotModelReader
         }
     }
 
+    // Every look with modded gear asks for these, and someone can have hundreds of bodies. By the hash of the model.
+    private static readonly ConcurrentDictionary<string, string?> KnownBodyKinds = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<(string Hash, GenderRace Race), string[]> KnownBodyNames = new();
+
     /// <summary> The bodies of a kind, in the shape of the race. The ones that are made for it come first. </summary>
     private IEnumerable<BodyCandidate> FindCandidates(EquipSlot slot, string kind, Func<string, bool> hasBone, BodyRecognizer recognizer)
     {
@@ -303,17 +308,22 @@ public sealed partial class SnapshotModelReader
 
             var candidate = TryRead(() =>
             {
-                var content = File.ReadAllBytes(stored.FilePath);
-                if (!known.Add(PluginUtil.GetFileHash(content)))
+                var hash = FileHashes.Get(stored.FilePath);
+                if (!known.Add(hash) || (KnownBodyKinds.TryGetValue(hash, out var knownKind) && knownKind != kind))
                     return null;
 
+                var content = File.ReadAllBytes(stored.FilePath);
+                // Stays like this for a file that cannot be read.
+                KnownBodyKinds[hash] = null;
                 var model = new MdlFile(content);
-                if (model.LodCount == 0 || FindSkinMaterialName(model) is not { } material || GetBodyKind(material) != kind
-                    || !model.Bones.All(hasBone))
+                var material = model.LodCount == 0 ? null : FindSkinMaterialName(model);
+                KnownBodyKinds[hash] = material == null ? null : GetBodyKind(material);
+                if (material == null || GetBodyKind(material) != kind || !model.Bones.All(hasBone))
                     return null;
 
                 // Bodies are known in the shape of the race that they are made for.
-                IReadOnlyList<string> names = GetNames(recognizer.Find(BodyPoints.Read(ReadShape(model, material)), stored.Race)).ToArray();
+                if (!KnownBodyNames.TryGetValue((hash, stored.Race), out var names))
+                    KnownBodyNames[(hash, stored.Race)] = names = GetNames(recognizer.Find(BodyPoints.Read(ReadShape(model, material)), stored.Race)).ToArray();
                 if (stored.Race != _race)
                     new RacialModelDeformer(_deformers.Value, stored.Race, _race).Apply(model, SnapshotRaceConverter.GetDefaultBone(slot));
                 return new BodyCandidate(stored, model, material, ReadShape(model, material)) { Names = names };

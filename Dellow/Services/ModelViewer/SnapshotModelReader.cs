@@ -1191,8 +1191,9 @@ public sealed partial class SnapshotModelReader
 
         try
         {
-            return _textures[path] = ViewerTexture.Parse(_files.Read(path)
-                                                         ?? throw new FileNotFoundException("The texture is missing."));
+            return _textures[path] = _files.FindOnDisk(path) is { } file
+                ? ViewerTexture.Read(file)
+                : ViewerTexture.Parse(_files.Read(path) ?? throw new FileNotFoundException("The texture is missing."));
         }
         catch (Exception ex)
         {

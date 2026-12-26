@@ -22,8 +22,10 @@ internal sealed record StoredFile(string GamePath, string Source, string Folder,
 internal sealed class StoredFileSearch(Regex gamePaths, params string[] marks)
 {
     private const int MaximumThreads = 4;
+    // Photos of many looks ask for the same again and again, and there can be thousands of folders to check.
+    private const long CheckIntervalMs = 60_000;
 
-    private readonly ConcurrentDictionary<string, (DateTime Changed, StoredFile[] Files)> _known =
+    private readonly ConcurrentDictionary<string, (DateTime Changed, StoredFile[] Files, long CheckedAt)> _known =
         new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary> The files of the first snapshot come first, then those of the others, and then mods. </summary>
@@ -32,6 +34,9 @@ internal sealed class StoredFileSearch(Regex gamePaths, params string[] marks)
     {
         var snapshots = GetFolders(workingDirectory)
             .OrderByDescending(path => string.Equals(path, firstSnapshot, StringComparison.OrdinalIgnoreCase)).ToArray();
+        // The look that this is for can have been saved just now.
+        if (firstSnapshot != null && _known.TryGetValue(firstSnapshot, out var known))
+            _known[firstSnapshot] = known with { CheckedAt = long.MinValue };
         return Find(snapshots, FindInSnapshot).Concat(Find(GetFolders(modDirectory), FindInMod))
             .DistinctBy(file => (file.GamePath.ToLowerInvariant(), file.FilePath.ToLowerInvariant())).ToArray();
     }
@@ -44,13 +49,20 @@ internal sealed class StoredFileSearch(Regex gamePaths, params string[] marks)
         {
             try
             {
-                var changed = Directory.EnumerateFiles(folder, "*.json").Select(File.GetLastWriteTimeUtc)
-                    .DefaultIfEmpty().Max();
-                if (_known.TryGetValue(folder, out var known) && known.Changed == changed)
+                var now = Environment.TickCount64;
+                if (_known.TryGetValue(folder, out var known) && now < known.CheckedAt + CheckIntervalMs)
                     return known.Files;
 
+                var changed = Directory.EnumerateFiles(folder, "*.json").Select(File.GetLastWriteTimeUtc)
+                    .DefaultIfEmpty().Max();
+                if (known.Files != null && known.Changed == changed)
+                {
+                    _known[folder] = known with { CheckedAt = now };
+                    return known.Files;
+                }
+
                 var files = find(folder).ToArray();
-                _known[folder] = (changed, files);
+                _known[folder] = (changed, files, now);
                 return files;
             }
             catch (Exception ex)

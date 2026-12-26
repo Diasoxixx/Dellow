@@ -20,7 +20,7 @@ public partial class SnapshotApplicationService
         Mare
     }
 
-    private sealed record CapturedOutfit(string Glamourer, string Manipulations, Dictionary<string, string> Paths,
+    private sealed record CapturedOutfit(string Glamourer, string Manipulations, Lazy<Dictionary<string, string>> Paths,
         SnapshotData? MareData);
 
     public async Task<bool> CopyOutfitAsync(ICharacter source, string sourceName, ICharacter target, string targetName)
@@ -56,7 +56,7 @@ public partial class SnapshotApplicationService
             return false;
         }
 
-        var paths = outfit.MareData == null ? outfit.Paths : ResolveMarePaths(outfit.MareData, outfit.Paths);
+        var paths = outfit.MareData == null ? outfit.Paths.Value : ResolveMarePaths(outfit.MareData, outfit.Paths.Value);
         var outfitMayNotFit = OutfitMayNotFit(outfit.Glamourer, currentGlamourer, paths);
         var manipulations = outfit.Manipulations;
         if (!TryKeepCurrentMods(objIdx, SnapshotLookPart.Outfit, ref paths, ref manipulations))

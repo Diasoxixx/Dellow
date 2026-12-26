@@ -514,8 +514,16 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         var missing = _missingMaterials.Count > 0
             ? string.Join(", ", _missingMaterials.Select(material => material.GamePaths.FirstOrDefault() ?? material.Name))
             : "none";
-        ImGui.SetClipboardText($"Dellow {typeof(ModelViewerWindow).Assembly.GetName().Version} 3D viewer\ngraphics: {GetGraphicsReport()}\nmovement: {_animator?.Movement ?? "none"}\npictures: {GetStampReport()}\nproblems: {problems}\nmissing: {missing}\n{_report}");
+        ImGui.SetClipboardText($"Dellow {typeof(ModelViewerWindow).Assembly.GetName().Version} 3D viewer\ngraphics: {GetGraphicsReport()}\nmovement: {_animator?.Movement ?? "none"}\neffects: {GetEffectReport()}\npictures: {GetStampReport()}\nproblems: {problems}\nmissing: {missing}\n{_report}");
         Notify.Success("Copied the report.");
+    }
+
+    private string GetEffectReport()
+    {
+        if (_animator is not { } animator)
+            return "none";
+
+        return $"{(GetEffectNote(animator) is { Length: > 0 } note ? note : "none")}, {animator.Effects?.ParticleCount ?? 0} particles, {(animator.ShowsEffects ? "on" : "off")}";
     }
 
     private void DrawView()

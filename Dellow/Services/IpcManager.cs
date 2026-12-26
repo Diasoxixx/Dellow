@@ -70,6 +70,11 @@ public class IpcManager : IIpcManager, IDisposable
         return _penumbra.GetCollectionResolvedFiles(objIdx);
     }
 
+    public Lazy<Dictionary<string, string>>? PenumbraStartCollectionResolvedFiles(int objIdx)
+    {
+        return _penumbra.StartCollectionResolvedFiles(objIdx);
+    }
+
     public bool PenumbraHasTemporaryCollection(int objIdx)
     {
         return _penumbra.HasTemporaryCollection(objIdx);

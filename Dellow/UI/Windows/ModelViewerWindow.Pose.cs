@@ -107,7 +107,7 @@ public sealed partial class ModelViewerWindow
             _gaze = _gaze == GazeKind.Natural ? GazeKind.HeadAndEyes : GazeKind.Natural;
 
         ImGui.SameLine();
-        if (UiHelpers.IconButton(FontAwesomeIcon.Cog, "Speed, looking at the camera, body shape and weapons"))
+        if (UiHelpers.IconButton(FontAwesomeIcon.Cog, "Speed, looking at the camera, body shape, effects and weapons"))
             ImGui.OpenPopup(PoseSettingsPopupId);
         DrawPoseSettings();
     }
@@ -136,6 +136,8 @@ public sealed partial class ModelViewerWindow
                 : "Uses the height, the bust size and the Customize+ profile of the look.");
         }
 
+        DrawEffectSettings();
+
         ImGui.SetNextItemWidth(160f * ImGuiHelpers.GlobalScale);
         using (var combo = ImRaii.Combo("Weapons", _hiddenParts.Contains(ViewerPart.Weapons) ? "Hidden" : GetName(_weaponPlace)))
         {
@@ -157,6 +159,32 @@ public sealed partial class ModelViewerWindow
                 ApplyPoseSettings();
             }
         }
+    }
+
+    private void DrawEffectSettings()
+    {
+        var showsEffects = _dellow.Configuration.ViewerShowsEffects;
+        if (ImGui.Checkbox("Effects", ref showsEffects))
+        {
+            _dellow.Configuration.ViewerShowsEffects = showsEffects;
+            _dellow.Configuration.Save();
+            ApplyPoseSettings();
+        }
+
+        Im.Tooltip.OnHover("Shows the lights, sparks and props of emotes and dances.\nThose animations are shown with Dellow graphics.");
+        if (_animator is not { } animator || GetEffectNote(animator) is not { Length: > 0 } note)
+            return;
+
+        ImGui.SameLine();
+        ImGui.TextDisabled(note);
+        Im.Tooltip.OnHover("What this animation has. Effects on the person that an emote is for are not shown.");
+    }
+
+    private static string GetEffectNote(CharacterAnimator animator)
+    {
+        (int Count, string Name)[] counts =
+            [(animator.EffectCount, "shown"), (animator.TargetEffectCount, "on someone else"), (animator.MissingEffectCount, "missing")];
+        return string.Join(", ", counts.Where(count => count.Count > 0).Select(count => $"{count.Count} {count.Name}"));
     }
 
     private void DrawGazeCombo()
@@ -196,6 +224,7 @@ public sealed partial class ModelViewerWindow
         animator.Speed = _speed;
         animator.UsesBodyShape = _usesBodyShape;
         animator.WeaponPlace = _weaponPlace;
+        animator.ShowsEffects = _dellow.Configuration.ViewerShowsEffects;
         _needsPose = true;
     }
 
@@ -427,7 +456,7 @@ public sealed partial class ModelViewerWindow
             {
                 // Parts can be read at the same time.
                 lock (reader)
-                    animator = CharacterAnimator.Open(reader);
+                    animator = CharacterAnimator.Open(reader, true);
                 animations = Sort(animator.Animations);
             }
             catch (Exception ex)
@@ -493,6 +522,7 @@ public sealed partial class ModelViewerWindow
 
                 _needsPose = false;
                 _renderer.SetPose([]);
+                _renderer.Effects = null;
                 SetShownBones([]);
                 _posedFace = _face;
             }
@@ -511,6 +541,7 @@ public sealed partial class ModelViewerWindow
 
                 var skinning = animator.GetSkinning(_bones, _weapons);
                 _renderer.SetPose(skinning);
+                _renderer.Effects = animator.Effects;
                 SetShownBones(skinning);
                 _posedFace = MoveFace(skinning);
             }

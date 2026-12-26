@@ -353,22 +353,13 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
         var missingFileCount = 0;
         if (applyFiles && resolvedFileMap.Any())
         {
-            var missingGamePaths = new List<string>();
-            foreach (var (gamePath, hash) in resolvedFileMap)
+            moddedPaths = SnapshotBlobUtil.ResolveBlobPaths(paths.FilesDirectory, resolvedFileMap);
+            var missingGamePaths = resolvedFileMap.Keys.Except(moddedPaths.Keys).ToArray();
+            if (missingGamePaths.Length > 0)
             {
-                var hashedFilePath = paths.ResolveHashedFilePath(hash, gamePath);
-
-                if (File.Exists(hashedFilePath))
-                    moddedPaths[gamePath] = hashedFilePath;
-                else
-                    missingGamePaths.Add(gamePath);
-            }
-
-            if (missingGamePaths.Count > 0)
-            {
-                missingFileCount = missingGamePaths.Count;
+                missingFileCount = missingGamePaths.Length;
                 var loggedPaths = string.Join(", ", missingGamePaths.Take(10));
-                var omittedCount = missingGamePaths.Count - Math.Min(missingGamePaths.Count, 10);
+                var omittedCount = missingGamePaths.Length - Math.Min(missingGamePaths.Length, 10);
                 PluginLog.Warning(
                     $"Snapshot '{path}' will be applied without these missing files: {loggedPaths}"
                     + (omittedCount > 0 ? $" (and {omittedCount} more)" : string.Empty));
@@ -406,8 +397,9 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
     private bool TryKeepCurrentMods(int objIdx, SnapshotLookPart part, ref Dictionary<string, string> moddedPaths,
         ref string manipulations)
     {
-        var (currentPaths, currentManipulations) = Svc.Framework.RunOnFrameworkThread(() =>
+        var (current, currentManipulations) = Svc.Framework.RunOnFrameworkThread(() =>
             (GetCurrentModdedPaths(objIdx), _ipcManager.GetMetaManipulations(objIdx))).GetAwaiter().GetResult();
+        var currentPaths = current.Value;
 
         var isOutfit = part == SnapshotLookPart.Outfit;
         moddedPaths = isOutfit
@@ -418,10 +410,9 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
             : SnapshotMixer.TryMixManipulations(currentManipulations, manipulations, out manipulations);
     }
 
-    private Dictionary<string, string> GetCurrentModdedPaths(int objIdx)
+    private Lazy<Dictionary<string, string>> GetCurrentModdedPaths(int objIdx)
     {
-        var collectionFiles = _ipcManager.PenumbraGetCollectionResolvedFiles(objIdx);
-        if (collectionFiles.Count > 0)
+        if (_ipcManager.PenumbraStartCollectionResolvedFiles(objIdx) is { } collectionFiles)
             return collectionFiles;
 
         // The collection cannot always be read. The files that the character is using right now are the next best.
@@ -431,7 +422,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
                 if (!string.Equals(gamePath, resolvedPath.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase))
                     result[gamePath] = resolvedPath;
 
-        return result;
+        return new Lazy<Dictionary<string, string>>(result);
     }
 
     private sealed record LoadTarget(string Name, bool IsOnLocalPlayer, bool IsInGpose, bool IsCustomizePlusAvailable);

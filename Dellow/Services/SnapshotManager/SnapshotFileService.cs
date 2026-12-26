@@ -144,7 +144,7 @@ public partial class SnapshotFileService : ISnapshotFileService
 
         var penumbraPaths = CapturePenumbraPaths(objectIndex, useLiveData, useResourcePaths);
         // Without the collection, the look would be saved without any mods.
-        useResourcePaths |= useLiveData && penumbraPaths.CollectionFiles.Count == 0;
+        useResourcePaths |= useLiveData && penumbraPaths.CollectionFileList == null;
 
         return new SnapshotCapture(charaName, objectIndex, resolvedWorldId, resolvedWorldName, string.Empty,
             useLiveData, useResourcePaths, !_configuration.UseLiveSnapshotData && !isLocalPlayer, liveState, mareData,
@@ -154,7 +154,7 @@ public partial class SnapshotFileService : ISnapshotFileService
     private PenumbraPathState CapturePenumbraPaths(int objectIndex, bool useLiveData, bool useResourcePaths)
     {
         var resourcePaths = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
-        var collectionFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        Lazy<Dictionary<string, string>>? collectionFiles = null;
 
         if (useLiveData && useResourcePaths)
         {
@@ -162,8 +162,8 @@ public partial class SnapshotFileService : ISnapshotFileService
         }
         else
         {
-            collectionFiles = _ipcManager.PenumbraGetCollectionResolvedFiles(objectIndex);
-            if (collectionFiles.Count == 0)
+            collectionFiles = _ipcManager.PenumbraStartCollectionResolvedFiles(objectIndex);
+            if (collectionFiles == null)
                 resourcePaths = _ipcManager.PenumbraGetGameObjectResourcePaths(objectIndex);
         }
 
@@ -222,10 +222,12 @@ public partial class SnapshotFileService : ISnapshotFileService
         // Looking for each file on its own takes long when there are thousands. Empty files were not copied completely.
         var existingHashes = new DirectoryInfo(paths.FilesDirectory).EnumerateFiles().Where(file => file.Length > 0)
             .Select(file => Path.GetFileNameWithoutExtension(file.Name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (capture.IsRemembered)
+        // The cache of a sync plugin is asked for each file instead.
+        var copiesAtOnce = !capture.UseMareFileCache;
+        if (copiesAtOnce)
             CopyFiles(snapshotData, paths, existingHashes, progress);
         foreach (var (gamePath, hash) in snapshotData.FileReplacements.ToList()
-                     .WithProgress(capture.IsRemembered ? null : progress, ReadProgressShare))
+                     .WithProgress(copiesAtOnce ? null : progress, ReadProgressShare))
         {
             if (existingHashes.Contains(hash))
                 continue;
@@ -261,6 +263,9 @@ public partial class SnapshotFileService : ISnapshotFileService
                 $"[Dellow] Skipped {skippedMissingFiles.Count} missing file(s) while capturing '{capture.CharacterName}'.");
         }
 
+        // They can have sounds, too.
+        if (AnimationEffects.AddFrom(capture.PenumbraPaths.CollectionFiles, snapshotData.FileReplacements, snapshotData.FileSwaps, paths) is > 0 and var count)
+            PluginLog.Debug($"[Dellow] Added {count} files of effects that the game had not loaded.");
         var sounds = new AnimationSounds(snapshotData.FileReplacements, snapshotData.FileSwaps, paths, Svc.Data.FileExists);
         sounds.AddFrom(capture.PenumbraPaths.CollectionFiles);
         // What is not in the own collection was turned off. Synced players have sounds that did not get here.

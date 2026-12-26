@@ -116,14 +116,32 @@ public static class SnapshotBlobUtil
         return anyExisting ?? preferredPath;
     }
 
+    /// <summary> Finds the files of a whole look. Looking for each one on its own takes long when there are thousands. </summary>
+    /// <returns> The paths by game path. Files that do not exist are left out. </returns>
+    public static Dictionary<string, string> ResolveBlobPaths(string filesDirectory, IReadOnlyDictionary<string, string> fileMap)
+    {
+        var folder = new DirectoryInfo(filesDirectory);
+        var names = folder.Exists ? folder.EnumerateFiles().Select(file => file.Name).ToHashSet(StringComparer.OrdinalIgnoreCase) : [];
+        var result = new Dictionary<string, string>(fileMap.Count);
+        foreach (var (gamePath, hash) in fileMap)
+        {
+            var path = GetPreferredBlobPath(filesDirectory, hash, gamePath);
+            // Some are stored with another ending, or are not in the folder at all because the look is not saved.
+            if (names.Contains(Path.GetFileName(path)) || File.Exists(path = ResolveBlobPath(filesDirectory, hash, gamePath)))
+                result[gamePath] = path;
+        }
+
+        return result;
+    }
+
     /// <summary>
     /// Leaves out the files that a look does not have anymore, or never had because they were not downloaded yet when it was
     /// saved. Returns a note about them for the user, or null if there are none.
     /// </summary>
     public static string? RemoveMissingFiles(string filesDirectory, IDictionary<string, string> fileMap)
     {
-        var missing = fileMap.Where(file => !File.Exists(ResolveBlobPath(filesDirectory, file.Value, file.Key)))
-            .Select(file => file.Key).ToArray();
+        var found = ResolveBlobPaths(filesDirectory, fileMap.AsReadOnly());
+        var missing = fileMap.Keys.Where(path => !found.ContainsKey(path)).ToArray();
         if (missing.Length == 0)
             return null;
         if (missing.Length == fileMap.Count)

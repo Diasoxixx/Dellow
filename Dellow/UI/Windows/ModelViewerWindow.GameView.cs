@@ -82,6 +82,7 @@ public sealed partial class ModelViewerWindow
             : ShownClippingFix != null ? "Fixed gear is shown with Dellow graphics."
             : IsPlacingStamp ? "Pictures are placed with Dellow graphics."
             : !CanGamePlayAnimation() ? "This animation only works with Dellow graphics."
+            : _animator is { ShowsEffects: true, EffectCount: > 0 } ? "Effects are shown with Dellow graphics. Turn them off in the pose settings to use game graphics."
             : null;
 
     /// <summary> Some files of mods are not known to the game as an animation. </summary>

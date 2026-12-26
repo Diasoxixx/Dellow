@@ -241,7 +241,7 @@ public sealed partial class AnimationSounds(Dictionary<string, string> files, IR
     private static bool IsAnimation(string gamePath)
         => EmoteSoundOptions.IsAnimation(gamePath) || gamePath.EndsWith(".avfx", StringComparison.OrdinalIgnoreCase);
 
-    private static void WriteFile(string targetPath, byte[] bytes)
+    internal static void WriteFile(string targetPath, byte[] bytes)
     {
         var temporaryPath = AtomicFileUtil.CreateTemporaryOutputPath(targetPath);
         try
