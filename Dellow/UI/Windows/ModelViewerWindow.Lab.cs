@@ -33,6 +33,7 @@ public sealed partial class ModelViewerWindow
     private Snapshot? _labCharacter;
     // From the first to the last one that was picked.
     private List<OutfitLabChoice> _labChoices = [];
+    private readonly OutfitLabHistory _labHistory = new();
     private IReadOnlyList<OutfitLabSource> _labSources = [];
     // The list of the main window that the sources were read for. It is replaced after every change to a snapshot.
     private IReadOnlyList<Luna.IFileSystemData<Snapshot>> _labSnapshots = [];
@@ -59,6 +60,8 @@ public sealed partial class ModelViewerWindow
     {
         _labCharacter = character;
         _labChoices = choices ?? [];
+        if (paused == null)
+            _labHistory.Clear();
         _labWidthChange += LabPanelWidth;
         _labName = string.Empty;
         ReadLabSources();
@@ -130,8 +133,10 @@ public sealed partial class ModelViewerWindow
         using var id = ImRaii.PushId("Lab");
         Im.Text("Outfit lab"u8);
         var iconWidth = ImGui.GetFrameHeight();
-        ImGui.SameLine(ImGui.GetContentRegionMax().X - iconWidth);
-        if (UiHelpers.IconButton(FontAwesomeIcon.Undo, "Give the character back everything of their own",
+        ImGui.SameLine(ImGui.GetContentRegionMax().X - iconWidth * 4f - ImGui.GetStyle().ItemSpacing.X * 3f);
+        DrawLabHistory(RaceConversionParts.Outfit);
+        ImGui.SameLine();
+        if (UiHelpers.IconButton(FontAwesomeIcon.Eraser, "Give the character back everything of their own",
                 disabled: _labChoices.Count == 0))
             ChangeLab([]);
         ImGui.Separator();
@@ -526,6 +531,7 @@ public sealed partial class ModelViewerWindow
 
         var path = FindLabLook(character.FullName);
         var choices = FindLabChoices(_labChoices);
+        _labHistory.Update(choices, FindLabChoices);
         _labComposer.Forget();
         ReadLabSources();
         if (path != character.FullName)
@@ -536,8 +542,9 @@ public sealed partial class ModelViewerWindow
             _labChanged = true;
         }
 
+        // Not a step of its own, as the pieces before it are gone.
         if (!choices.SequenceEqual(_labChoices))
-            ChangeLab(choices);
+            ShowLabChoices(choices);
     }
 
     /// <summary> The same pieces, without the ones of looks that are gone. </summary>
@@ -615,6 +622,54 @@ public sealed partial class ModelViewerWindow
     }
 
     private void ChangeLab(List<OutfitLabChoice> choices)
+    {
+        _labHistory.Add(_labChoices);
+        ShowLabChoices(choices);
+    }
+
+    /// <summary> The buttons to go back and forth between the changes, and to pick something by chance. </summary>
+    /// <param name="randomParts"> One of the parts, or the outfit for all pieces of it. </param>
+    private void DrawLabHistory(RaceConversionParts randomParts)
+    {
+        if (AlbumUi.IconButton(FontAwesomeIcon.Undo, "Undo the last change of the outfit", disabled: _labCharacter == null || !_labHistory.CanUndo)
+            && _labHistory.TryUndo(_labChoices, out var before))
+            ShowLabChoices(before);
+        ImGui.SameLine();
+        if (AlbumUi.IconButton(FontAwesomeIcon.Redo, "Do it again", disabled: _labCharacter == null || !_labHistory.CanRedo)
+            && _labHistory.TryRedo(_labChoices, out var after))
+            ShowLabChoices(after);
+        ImGui.SameLine();
+        if (AlbumUi.IconButton(FontAwesomeIcon.Dice, randomParts == RaceConversionParts.Outfit
+                    ? "Surprise me: pick every piece of the outfit from a random look.\nWeapons, hair and face stay as they are."
+                    : "Surprise me: pick a random one for this place.",
+                disabled: GetLabOffers(randomParts).Count == 0))
+            PickRandomPieces(randomParts);
+    }
+
+    /// <summary> Leaves out what is known not to fit the body, as long as there is something else. </summary>
+    private void PickRandomPieces(RaceConversionParts parts)
+    {
+        var changed = GetLabParts(parts)
+            .Where(part => parts != RaceConversionParts.Outfit || part != RaceConversionParts.Weapons).ToArray();
+        var choices = _labChoices.Where(choice => !changed.Contains(choice.Part)).ToList();
+        foreach (var part in changed)
+        {
+            var current = GetLabChoice(part);
+            var offers = GetLabOffers(part).Where(offer => offer.Path != current?.SnapshotPath).ToList();
+            var fitting = offers.Where(offer => GetBodyMatch(offer.Path, part)?.Fitness != BodyFitness.WontFit).ToList();
+            if (fitting.Count > 0)
+                offers = fitting;
+            if (offers.Count > 0)
+                choices.Add(new OutfitLabChoice(part, offers[Random.Shared.Next(offers.Count)].Path));
+            else if (current != null)
+                choices.Add(current);
+        }
+
+        if (!choices.SequenceEqual(_labChoices))
+            ChangeLab(choices);
+    }
+
+    private void ShowLabChoices(List<OutfitLabChoice> choices)
     {
         // It shows the outfit before the change.
         DiscardLabPhoto();

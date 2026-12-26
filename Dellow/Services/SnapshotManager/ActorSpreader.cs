@@ -15,7 +15,11 @@ public sealed class ActorSpreader(IIpcManager ipcManager, IActorService actorSer
     private const int MaximumPerSide = 2;
 
     /// <summary> Only for the main thread. </summary>
-    public SpreadResult SpreadOut()
+    /// <param name="placed">
+    /// Actors that were just put somewhere on purpose, with their new position. They stay there, and the game may not
+    /// show them there yet.
+    /// </param>
+    public SpreadResult SpreadOut(IReadOnlyDictionary<int, Vector3>? placed = null)
     {
         if (!PluginUtil.IsInGpose())
             return default;
@@ -24,13 +28,16 @@ public sealed class ActorSpreader(IIpcManager ipcManager, IActorService actorSer
         var actors = new List<(ICharacter Character, Vector3 Position, Quaternion Rotation)>();
         foreach (var character in actorService.GetSelectableActors()
                      .Where(actorService.IsPerson)
-                     .OrderBy(character => character.ObjectIndex == ObjectIndex.GPosePlayer.Index ? 0 : 1))
+                     .OrderBy(character => character.ObjectIndex == ObjectIndex.GPosePlayer.Index ? 0
+                         : placed?.ContainsKey(character.ObjectIndex) == true ? 1 : 2))
             if (TryGetShownPlace(character, out var position, out var rotation))
-                actors.Add((character, position, rotation));
+                actors.Add((character, placed?.GetValueOrDefault(character.ObjectIndex, position) ?? position, rotation));
         if (actors.Count < 2)
             return default;
 
-        var targets = FindPositions(actors.Select(actor => actor.Position).ToArray(), actors[0].Rotation);
+        var targets = FindPositions(actors.Select(actor => actor.Position).ToArray(), actors[0].Rotation,
+            actors.Count(actor => placed?.ContainsKey(actor.Character.ObjectIndex) == true
+                                  || actor.Character.ObjectIndex == ObjectIndex.GPosePlayer.Index));
         var moved = 0;
         var failed = 0;
         for (var i = 0; i < targets.Length; i++)
@@ -47,11 +54,59 @@ public sealed class ActorSpreader(IIpcManager ipcManager, IActorService actorSer
         return new SpreadResult(moved, failed);
     }
 
+    /// <summary> Where actors stand, as seen from the own character. Without that one and those that are not shown. Only for the main thread. </summary>
+    public Dictionary<int, ScenePlace> GetPlaces(IEnumerable<ICharacter> characters)
+    {
+        var result = new Dictionary<int, ScenePlace>();
+        if (!TryGetOwnPlace(out var ownPosition, out var ownRotation))
+            return result;
+
+        foreach (var character in characters.Where(character => character.ObjectIndex != ObjectIndex.GPosePlayer.Index))
+            if (TryGetShownPlace(character, out var position, out var rotation))
+                result[character.ObjectIndex] = ScenePlace.Create(ownPosition, ownRotation, position, rotation);
+        return result;
+    }
+
+    /// <summary> Puts actors where they stood in a scene. The own character stays, as the others stand around it. Only for the main thread. </summary>
+    /// <returns> The new positions of those that were moved, and how many could not be moved. </returns>
+    public (Dictionary<int, Vector3> Moved, int Failed) MoveToPlaces(
+        IReadOnlyCollection<(ICharacter Character, ScenePlace Place)> targets)
+    {
+        var moved = new Dictionary<int, Vector3>();
+        if (!PluginUtil.IsInGpose())
+            return (moved, 0);
+        if (!TryGetOwnPlace(out var ownPosition, out var ownRotation))
+            return (moved, targets.Count);
+
+        var failed = 0;
+        foreach (var (character, place) in targets.Where(target => target.Character.ObjectIndex != ObjectIndex.GPosePlayer.Index))
+        {
+            var target = place.GetWorld(ownPosition, ownRotation);
+            if (TryGetShownPlace(character, out var position, out var rotation)
+                && ipcManager.MoveBrioActor(character, target.Position - position, target.Rotation * Quaternion.Inverse(rotation)))
+                moved[character.ObjectIndex] = target.Position;
+            else
+                failed++;
+        }
+
+        return (moved, failed);
+    }
+
+    private static bool TryGetOwnPlace(out Vector3 position, out Quaternion rotation)
+    {
+        if (Svc.Objects[ObjectIndex.GPosePlayer.Index] is ICharacter own && own.IsValid())
+            return TryGetShownPlace(own, out position, out rotation);
+
+        (position, rotation) = (default, Quaternion.Identity);
+        return false;
+    }
+
     /// <summary>
     /// Returns a new position for every actor that overlaps an earlier one, and null for those that can stay. They are
     /// placed to both sides of the actor they overlap, and in further rows behind it once a row is full.
     /// </summary>
-    public static Vector3?[] FindPositions(IReadOnlyList<Vector3> positions, Quaternion facing)
+    /// <param name="fixedCount"> How many of the first ones stay where they are, even if they overlap. </param>
+    public static Vector3?[] FindPositions(IReadOnlyList<Vector3> positions, Quaternion facing, int fixedCount = 0)
     {
         var forward = Vector3.Transform(Vector3.UnitZ, facing) with { Y = 0f };
         forward = forward.LengthSquared() < 0.001f ? Vector3.UnitZ : Vector3.Normalize(forward);
@@ -61,7 +116,7 @@ public sealed class ActorSpreader(IIpcManager ipcManager, IActorService actorSer
         var taken = new List<Vector3>();
         var overlapping = new List<int>();
         for (var i = 0; i < positions.Count; i++)
-            if (taken.Exists(other => HorizontalDistance(other, positions[i]) < OverlapDistance))
+            if (i >= fixedCount && taken.Exists(other => HorizontalDistance(other, positions[i]) < OverlapDistance))
                 overlapping.Add(i);
             else
                 taken.Add(positions[i]);

@@ -85,6 +85,7 @@ public sealed partial class ModelViewerWindow
     private void ResumeLab(PausedLab lab, string path)
     {
         var choices = FindLabChoices(lab.Choices);
+        _labHistory.Update(choices, FindLabChoices);
         var adjustments = lab.Adjustments;
         // The height was measured for shoes that are gone now.
         if (choices.Any(choice => choice.Part == RaceConversionParts.Feet)
@@ -197,10 +198,12 @@ public sealed partial class ModelViewerWindow
         UpdateLabSources();
         DellowTheme.DrawTitle("Mix an outfit");
         var buttonWidth = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X;
-        ImGui.SameLine(ImGui.GetContentRegionMax().X - buttonWidth * 2f + ImGui.GetStyle().ItemSpacing.X);
+        ImGui.SameLine(ImGui.GetContentRegionMax().X - buttonWidth * 5f + ImGui.GetStyle().ItemSpacing.X);
+        DrawLabHistory(_mixPart);
+        ImGui.SameLine();
         drawExtraButton();
         ImGui.SameLine();
-        if (AlbumUi.IconButton(FontAwesomeIcon.Undo, "Start over: give the character back everything of their own",
+        if (AlbumUi.IconButton(FontAwesomeIcon.Eraser, "Start over: give the character back everything of their own",
                 disabled: _labChoices.Count == 0))
             ChangeLab([]);
 

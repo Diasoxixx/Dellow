@@ -129,7 +129,14 @@ public sealed partial class SceneWindow : DellowWindow
                     ? "Load a look onto at least one character first."
                     : $"Make a scene from the looks that are loaded right now ({_currentLooks.Count} character(s)).",
                 default, _currentLooks.Count == 0))
-            _draft = new SceneDraft(null, string.Empty, _currentLooks.Select(look => look.Entry));
+        {
+            RefreshCharacters();
+            var places = GetPlaces();
+            _draft = new SceneDraft(null, string.Empty, _currentLooks.Select(look => look.Entry with
+            {
+                Place = places.GetValueOrDefault(look.ActorIndex)
+            }));
+        }
 
         ImGui.SameLine();
         if (UiHelpers.ButtonEx("Spread Out Now",
@@ -153,6 +160,16 @@ public sealed partial class SceneWindow : DellowWindow
 
         Im.Tooltip.OnHover(
             "Spawns an actor for every look that nobody is there for. Needs Brio.\nYour own character only gets a look if the scene names it. Without this, it is used last.");
+
+        var restorePlaces = _dellow.Configuration.RestoreScenePlaces;
+        if (ImGui.Checkbox("Put everyone where they stood", ref restorePlaces))
+        {
+            _dellow.Configuration.RestoreScenePlaces = restorePlaces;
+            _dellow.Configuration.Save();
+        }
+
+        Im.Tooltip.OnHover("Scenes remember how the others stand around your own character, so this works anywhere.\n"
+                           + "Your own character stays where it is. The button with the pin saves the places again. Needs Brio.");
 
         var spreadOut = _dellow.Configuration.SpreadOutSceneActors;
         if (ImGui.Checkbox("Spread out overlapping actors", ref spreadOut))
@@ -236,6 +253,13 @@ public sealed partial class SceneWindow : DellowWindow
             _draft = new SceneDraft(scene, scene.Name, scene.Entries);
 
         ImGui.SameLine();
+        var hasPlaces = scene.Entries.Exists(entry => entry.Place != null);
+        if (UiHelpers.IconButton(FontAwesomeIcon.MapMarkerAlt,
+                (hasPlaces ? "This scene knows where everyone stands.\nSave how they stand now instead." : "Save where everyone stands now.")
+                + (_inGpose ? string.Empty : "\nEnter GPose for this."), disabled: !_inGpose || presentCount == 0))
+            SavePlaces(scene);
+
+        ImGui.SameLine();
         if (UiHelpers.IconButton(FontAwesomeIcon.Clone, "Make a new scene that starts like this one"))
             _draft = new SceneDraft(null, GetFreeName(scene.Name), scene.Entries);
 
@@ -258,6 +282,53 @@ public sealed partial class SceneWindow : DellowWindow
         ImGui.SameLine();
         if (Im.Button("Cancel"))
             ImGui.CloseCurrentPopup();
+    }
+
+    private Dictionary<int, ScenePlace> GetPlaces()
+        => _inGpose ? _actorSpreader.GetPlaces(_actors.Select(actor => actor.Character)) : [];
+
+    /// <summary> Those that are not there keep the place that they had. </summary>
+    private void SavePlaces(GroupScene scene)
+    {
+        RefreshCharacters();
+        var places = GetPlaces();
+        var matches = GroupSceneService.MatchActors(scene.Entries, _actors, !SpawnsMissingActors);
+        var count = 0;
+        foreach (var (entry, match) in scene.Entries.Zip(matches))
+            if (match is { } own && _actors[own].IsSelf)
+                entry.Place = null;
+            else if (match is { } index && places.TryGetValue(_actors[index].ObjectIndex, out var place))
+            {
+                entry.Place = place;
+                ++count;
+            }
+
+        if (count == 0)
+        {
+            Notify.Error("Nobody else of this scene is there, or your own character is not.");
+            return;
+        }
+
+        _dellow.Configuration.Save();
+        Notify.Success($"Saved the places of {count} character(s) in '{scene.Name}'.");
+    }
+
+    /// <summary> For the chat and macros. Has to be called on the main thread. </summary>
+    public void LoadSceneByName(string name)
+    {
+        var found = LookNames.Find(Scenes.ConvertAll(scene => scene.Name), name);
+        if (name.Length == 0)
+            Notify.Error("Write the name of the scene behind the command.");
+        else if (found.Count == 0)
+            Notify.Error($"No scene is called '{name}'.");
+        else if (found.Count > 1)
+            Notify.Error($"Several scenes fit to '{name}':\n{string.Join('\n', found.Take(5))}");
+        else if (!PluginUtil.IsInGpose())
+            Notify.Error("Enter GPose to load a scene.");
+        else if (_loadTask != null)
+            Notify.Warning("A scene is already being loaded.");
+        else
+            LoadScene(Scenes.First(scene => scene.Name == found[0]));
     }
 
     private string GetFreeName(string name)

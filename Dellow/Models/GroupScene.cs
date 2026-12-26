@@ -17,4 +17,7 @@ public sealed record GroupSceneEntry
 
     /// <summary> The timestamp of the chosen Glamourer entry, or null for the newest one. </summary>
     public string? LookTimestamp { get; set; }
+
+    /// <summary> Where this one stood when the scene was saved, or null if that was not remembered. </summary>
+    public ScenePlace? Place { get; set; }
 }

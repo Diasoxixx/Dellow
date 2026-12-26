@@ -182,9 +182,9 @@ public class IpcManager : IIpcManager, IDisposable
         return _isDisposed ? null : _brio.SpawnActor();
     }
 
-    public bool MoveBrioActor(IGameObject actor, Vector3 offset)
+    public bool MoveBrioActor(IGameObject actor, Vector3 offset, Quaternion? turn = null)
     {
-        return _brio.MoveActor(actor, offset);
+        return _brio.MoveActor(actor, offset, turn);
     }
 
     // Mare passthroughs

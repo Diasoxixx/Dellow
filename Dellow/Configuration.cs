@@ -56,6 +56,8 @@ public class Configuration
     public Services.LookCards.LookCardStyle LookCardStyle { get; set; }
     public bool SpawnMissingSceneActors { get; set; } = true;
     public bool SpreadOutSceneActors { get; set; } = true;
+    /// <summary> Whether actors go to where they stood when the scene was saved. </summary>
+    public bool RestoreScenePlaces { get; set; } = true;
     public RaceConversionSettings RaceConversion { get; set; } = new();
     public ViewerBackgroundSettings ViewerBackground { get; set; } = new();
     public Services.ModelViewer.PhotoPreferences Photo { get; set; } = new();

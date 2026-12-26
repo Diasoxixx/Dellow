@@ -59,7 +59,7 @@ public interface IIpcManager : IDisposable
     string? GetBrioActorName(IGameObject actor);
     bool CanSpawnBrioActors();
     IGameObject? SpawnBrioActor();
-    bool MoveBrioActor(IGameObject actor, Vector3 offset);
+    bool MoveBrioActor(IGameObject actor, Vector3 offset, Quaternion? turn = null);
     void SetUiOpen(bool isOpen);
     List<ICharacter> GetMarePairedPlayers();
     object? GetCharacterDataFromMare(ICharacter character);

@@ -11,6 +11,7 @@ public partial class MainWindow
                                       + "random (one of your favorites, or any look if there are none)\n"
                                       + "random <words> (one of the looks that the search of the album finds)\n"
                                       + "next, previous (goes through your favorites, or all looks if there are none)\n"
+                                      + "scene <name of a scene>\n"
                                       + "back (what was worn before)\noff (everyone's own look)\nsave (your look)";
 
     private const int ListedLookCount = 5;
@@ -38,6 +39,9 @@ public partial class MainWindow
             case "next":
             case "previous":
                 WearNeighbor(parts[0].Equals("next", StringComparison.OrdinalIgnoreCase));
+                return true;
+            case "scene":
+                _dellow.SceneWindow.LoadSceneByName(name);
                 return true;
             case "back":
                 if (GetCommandActor() is { } actor)

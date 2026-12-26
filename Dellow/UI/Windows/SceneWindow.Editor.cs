@@ -215,7 +215,8 @@ public sealed partial class SceneWindow
         {
             CharacterName = row.CharacterName.Trim(),
             SnapshotName = row.SnapshotName,
-            LookTimestamp = row.LookTimestamp
+            LookTimestamp = row.LookTimestamp,
+            Place = row.Place
         }).ToList();
         Scenes.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
         _dellow.Configuration.Save();
@@ -253,12 +254,14 @@ public sealed partial class SceneWindow
             CharacterName = entry.CharacterName;
             SnapshotName = entry.SnapshotName;
             LookTimestamp = entry.LookTimestamp;
+            Place = entry.Place;
             SnapshotCombo = snapshotCombo;
             LookCombo = new HistoryEntryCombo<GlamourerHistoryEntry>(() => Looks, "Newest version");
         }
 
         public string SnapshotName { get; set; }
         public string? LookTimestamp { get; set; }
+        public ScenePlace? Place { get; }
         public List<GlamourerHistoryEntry> Looks { get; set; } = [];
         public bool AreLooksLoaded { get; set; }
         public SnapshotCombo SnapshotCombo { get; }
