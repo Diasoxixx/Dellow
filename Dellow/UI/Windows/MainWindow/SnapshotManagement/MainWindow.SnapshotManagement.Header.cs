@@ -1,3 +1,5 @@
+using Dellow.Services.SnapshotManager;
+
 namespace Dellow.UI.Windows;
 
 public partial class MainWindow
@@ -86,28 +88,36 @@ public partial class MainWindow
         if (files.Length == 0)
             return;
 
-        _dellow.ExecuteTrackedTask(files.Length == 1 ? "Importing look" : $"Importing {files.Length} looks", task =>
+        var known = Array.ConvertAll(_snapshotList, item => item.Value.FullName);
+        _dellow.ExecuteTrackedTask(files.Length == 1 ? "Importing look" : $"Importing {files.Length} looks", async task =>
         {
+            var added = new List<string>();
             foreach (var (index, file) in files.Index())
             {
-                switch (Path.GetExtension(file).ToLowerInvariant())
+                var path = Path.GetExtension(file).ToLowerInvariant() switch
                 {
-                    case ".pcp":
-                        _pcpManager.ImportPcp(file, Report);
-                        break;
-                    case ".mcdf":
-                        _mcdfManager.ImportMcdf(file, Report);
-                        break;
-                    default:
-                        Notify.Error($"'{Path.GetFileName(file)}' is not a .mcdf or .pcp file.");
-                        break;
-                }
+                    ".pcp" => _pcpManager.ImportPcp(file, Report),
+                    ".mcdf" => _mcdfManager.ImportMcdf(file, Report),
+                    _ => null
+                };
+                if (path != null)
+                    added.Add(path);
+                else if (Path.GetExtension(file).ToLowerInvariant() is not (".pcp" or ".mcdf"))
+                    Notify.Error($"'{Path.GetFileName(file)}' is not a .mcdf or .pcp file.");
 
                 void Report(float progress)
                     => task.Report((index + progress) / files.Length);
             }
 
-            return Task.CompletedTask;
+            await TellAboutDoublesAsync(added, known).ConfigureAwait(false);
         });
+    }
+
+    /// <summary> The same file can be imported twice, or be of a look that was saved from the person already. </summary>
+    private static async Task TellAboutDoublesAsync(IReadOnlyList<string> added, IEnumerable<string> known)
+    {
+        var doubles = await LookDoubles.FindSameAsync(added, known).ConfigureAwait(false);
+        if (doubles.Count > 0)
+            Notify.Info($"You had {(doubles.Count == 1 ? "this look" : "these looks")} already:\n{string.Join('\n', doubles.Select(look => $"'{Path.GetFileName(look.Path)}' is the same as '{Path.GetFileName(look.Same)}'."))}");
     }
 }

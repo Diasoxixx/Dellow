@@ -19,12 +19,12 @@ internal sealed class PcpImportService
         _snapshotsUpdatedCallback = snapshotsUpdatedCallback;
     }
 
-    public void ImportPcp(string filePath, Action<float>? progress)
+    public string? ImportPcp(string filePath, Action<float>? progress)
     {
         if (!SnapshotImportUtil.TryAcquireImportLock(out var importLease))
         {
             Notify.Info("Another look import is already in progress.");
-            return;
+            return null;
         }
 
         string? snapshotPath = null;
@@ -33,21 +33,21 @@ internal sealed class PcpImportService
             if (!File.Exists(filePath))
             {
                 Notify.Error($"PCP file not found: {filePath}");
-                return;
+                return null;
             }
 
             using var archive = OpenArchive(filePath);
 
             var metadata = ArchiveUtil.ReadJsonEntry<PcpMetadata>(archive, "meta.json", Notify.Error,
                 "Invalid PCP file: missing meta.json", "Failed to parse meta.json from PCP file.");
-            if (metadata == null) return;
+            if (metadata == null) return null;
 
             var characterData = ArchiveUtil.ReadJsonEntry<PcpCharacterData>(archive, "character.json", Notify.Error,
                 "Invalid PCP file: missing character.json", "Failed to parse character.json from PCP file.");
-            if (characterData == null) return;
+            if (characterData == null) return null;
 
             var modData = ReadModData(archive, metadata);
-            if (modData == null) return;
+            if (modData == null) return null;
 
             var entries = FindEntries(archive, modData);
             SnapshotImportUtil.CheckSize(entries.Values.Distinct().Select(entry => entry.Length), _configuration.WorkingDirectory);
@@ -68,11 +68,13 @@ internal sealed class PcpImportService
 
             _snapshotFileService.SaveSnapshotToDisk(paths.RootPath, snapshotInfo, glamourerHistory, customizeHistory);
 
+            var importedPath = snapshotPath;
             var importedSnapshotName = Path.GetFileName(snapshotPath);
             snapshotPath = null;
             _snapshotsUpdatedCallback();
             Notify.Success(
                 $"Successfully imported '{Path.GetFileName(filePath)}' as new look '{importedSnapshotName}'.");
+            return importedPath;
         }
         catch (Exception ex)
         {
@@ -81,6 +83,7 @@ internal sealed class PcpImportService
 
             Notify.Error($"Could not import '{Path.GetFileName(filePath)}'.\n{SnapshotImportUtil.DescribeProblem(ex)}");
             PluginLog.Error($"Failed during PCP import for file: {Path.GetFileName(filePath)}: {ex}");
+            return null;
         }
         finally
         {

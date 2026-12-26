@@ -22,12 +22,12 @@ public class McdfManager : IMcdfManager
         _snapshotsUpdatedCallback = snapshotsUpdatedCallback;
     }
 
-    public void ImportMcdf(string filePath, Action<float>? progress = null)
+    public string? ImportMcdf(string filePath, Action<float>? progress = null)
     {
         if (!SnapshotImportUtil.TryAcquireImportLock(out var importLease))
         {
             Notify.Info("Another look import is already in progress.");
-            return;
+            return null;
         }
 
         string? createdSnapshotPath = null;
@@ -36,7 +36,7 @@ public class McdfManager : IMcdfManager
             if (!File.Exists(filePath))
             {
                 Notify.Error($"MCDF file not found: {filePath}");
-                return;
+                return null;
             }
 
             using var fileStream = File.OpenRead(filePath);
@@ -67,11 +67,13 @@ public class McdfManager : IMcdfManager
 
             _snapshotFileService.SaveSnapshotToDisk(paths.RootPath, snapshotInfo, glamourerHistory, customizeHistory);
 
+            var importedPath = createdSnapshotPath;
             var importedSnapshotName = Path.GetFileName(createdSnapshotPath);
             createdSnapshotPath = null;
             _snapshotsUpdatedCallback();
             Notify.Success(
                 $"Successfully imported '{Path.GetFileName(filePath)}' as new look '{importedSnapshotName}'.");
+            return importedPath;
         }
         catch (Exception ex)
         {
@@ -80,6 +82,7 @@ public class McdfManager : IMcdfManager
 
             Notify.Error($"Could not import '{Path.GetFileName(filePath)}'.\n{SnapshotImportUtil.DescribeProblem(ex)}");
             PluginLog.Error($"Failed during MCDF extraction for file: {Path.GetFileName(filePath)}: {ex}");
+            return null;
         }
         finally
         {

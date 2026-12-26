@@ -14,10 +14,8 @@ public class PcpManager : IPcpManager
         _exportService = new PcpExportService();
     }
 
-    public void ImportPcp(string filePath, Action<float>? progress = null)
-    {
-        _importService.ImportPcp(filePath, progress);
-    }
+    public string? ImportPcp(string filePath, Action<float>? progress = null)
+        => _importService.ImportPcp(filePath, progress);
 
     public Task ExportPcp(
         string snapshotPath,

@@ -2,7 +2,8 @@ namespace Dellow.Features.Mcdf;
 
 public interface IMcdfManager
 {
-    void ImportMcdf(string filePath, Action<float>? progress = null);
+    /// <returns> The folder of the new look, or null if there is none. </returns>
+    string? ImportMcdf(string filePath, Action<float>? progress = null);
     Task ExportMcdf(string snapshotPath, string outputPath, GlamourerHistoryEntry? selectedGlamourer,
         CustomizeHistoryEntry? selectedCustomize, Action<float>? progress = null);
 

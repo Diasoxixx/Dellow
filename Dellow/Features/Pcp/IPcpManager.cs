@@ -2,7 +2,8 @@ namespace Dellow.Features.Pcp;
 
 public interface IPcpManager
 {
-    void ImportPcp(string filePath, Action<float>? progress = null);
+    /// <returns> The folder of the new look, or null if there is none. </returns>
+    string? ImportPcp(string filePath, Action<float>? progress = null);
 
     Task ExportPcp(
         string snapshotPath,
