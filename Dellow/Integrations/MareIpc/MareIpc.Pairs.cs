@@ -47,6 +47,45 @@ public sealed partial class MareIpc
         return null;
     }
 
+    /// <summary>
+    /// Finds out what a sync plugin has for someone near, quickly enough to do it several times a second. Reading the whole
+    /// look takes longer and is left to the caller.
+    /// </summary>
+    /// <param name="look"> Null if there is nothing yet. </param>
+    /// <returns> False if no sync plugin tells who this is, so that <see cref="GetCharacterData"/> has to be used. </returns>
+    public bool TryGetShownLook(ICharacter character, out ShownLook? look)
+    {
+        look = null;
+        var isKnown = false;
+        foreach (var plugin in _marePlugins.Values)
+        {
+            if (!plugin.IsAvailable || !IsShownBy(plugin, character.Address)
+                || !_shownPairs.TryGetValue(plugin, out var pairs) || !pairs.TryGetValue(character.Address, out var pair))
+                continue;
+
+            isKnown = true;
+            look = GetShownLook(pair);
+            if (look != null)
+                break;
+        }
+
+        return isKnown;
+    }
+
+    private static ShownLook? GetShownLook(object pair)
+    {
+        // Lightless puts the look together each time that it is asked, but only from this.
+        if (pair.GetFoP("_inboundDesiredState") is { } state)
+            return pair.GetFoP("HasReceivedState") is false ? null : new ShownLook(state, () => GetPairCharacterData(pair));
+
+        // Player Sync only hands out a look, as a copy, once it was put on completely. That is too late if someone leaves
+        // before. Neither of these is changed later, apart from the data of other plugins.
+        if (pair.GetFoP("DataHandler") is { } handler && (handler.GetFoP("_pendingData") ?? handler.GetFoP("_cachedData")) is { } data)
+            return new ShownLook(data, () => data);
+
+        return GetPairCharacterData(pair) is { } other ? new ShownLook(other, () => other) : null;
+    }
+
     private IEnumerable<object> EnumeratePairsFromPlugin(MarePluginInfo pluginInfo)
     {
         if (!pluginInfo.IsAvailable || pluginInfo.PairManager == null)

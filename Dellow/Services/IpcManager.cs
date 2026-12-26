@@ -209,6 +209,12 @@ public class IpcManager : IIpcManager, IDisposable
         return _mare.GetCharacterData(character);
     }
 
+    public bool TryGetShownLook(ICharacter character, out ShownLook? look)
+        => _mare.TryGetShownLook(character, out look);
+
+    public IReadOnlySet<nint> GetMarePairedAddresses()
+        => _mare.GetCurrentPairedAddresses();
+
     public string? GetMareFileCachePath(string hash)
     {
         return _mare.GetFileCachePath(hash);

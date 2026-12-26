@@ -51,7 +51,7 @@ public partial class MainWindow
         if (entries.Count == 0)
         {
             AlbumUi.DrawMessage(_dellow.Configuration.RememberSyncedLooks
-                ? "Nothing here yet. Stay near a synced friend for about 10 seconds, and their look is added."
+                ? "Nothing here yet. Their look is added as soon as you see a synced friend."
                 : "Turn this on, and Dellow writes down which files your synced friends wear. "
                   + "The files stay in the folder of your sync plugin. Nothing is copied until you add a look to your album.");
             return;
@@ -455,7 +455,7 @@ public partial class MainWindow
                         .Select(file => file.Value).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
                     ReducedCount = found.Values.Count(file => file.IsReduced)
                 };
-                _dellow.SyncedLooks.SaveCopies(look.Folder, found);
+                _dellow.SyncedLooks.SaveFiles(look.Folder, found);
             }
             catch (Exception ex)
             {

@@ -155,13 +155,14 @@ public sealed class SyncedLookStore(string rootPath)
     }
 
     /// <summary> Adds a look, or what is new about one that is already there. </summary>
-    public SyncedLookEntry Save(SyncedLook look)
+    public SavedSyncedLook Save(SyncedLook look)
     {
         lock (_lock)
         {
             var folder = GetFolder(look);
             var file = Path.Combine(folder, LookFileName);
-            if (File.Exists(file))
+            var isNew = !File.Exists(file);
+            if (!isNew)
                 try
                 {
                     var saved = ReadCore(folder);
@@ -177,12 +178,13 @@ public sealed class SyncedLookStore(string rootPath)
             Write(file, look);
             var entry = CreateEntry(folder, look);
             SetEntries(_entries.Where(other => !IsIn(other, folder)).Append(entry));
-            return entry;
+            return new SavedSyncedLook(entry, look, isNew);
         }
     }
 
-    /// <summary> Writes down compressed copies that were found out later. Does not count as seeing the person again. </summary>
-    public void SaveCopies(string folder, IReadOnlyDictionary<string, SyncedFile> files)
+    /// <summary> Writes down where files are that were found later. </summary>
+    /// <param name="isWorn"> Whether the person still wears the look. </param>
+    public void SaveFiles(string folder, IReadOnlyDictionary<string, SyncedFile> files, bool isWorn = false)
     {
         lock (_lock)
         {
@@ -197,7 +199,13 @@ public sealed class SyncedLookStore(string rootPath)
                 return;
 
             Write(file, look);
-            File.SetLastWriteTimeUtc(file, lastSeen);
+            if (!isWorn)
+            {
+                File.SetLastWriteTimeUtc(file, lastSeen);
+                return;
+            }
+
+            SetEntries(_entries.Where(other => !IsIn(other, folder)).Append(CreateEntry(folder, look)));
         }
     }
 
@@ -246,7 +254,7 @@ public sealed class SyncedLookStore(string rootPath)
         {
             using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                using (var gzip = new GZipStream(stream, CompressionLevel.Optimal, true))
+                using (var gzip = new GZipStream(stream, CompressionLevel.Fastest, true))
                     gzip.Write(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(look)));
                 stream.Flush(true);
             }

@@ -1,3 +1,5 @@
+using Dellow.Integrations;
+
 namespace Dellow.Services;
 
 public interface IIpcManager : IDisposable
@@ -69,6 +71,15 @@ public interface IIpcManager : IDisposable
     void SetUiOpen(bool isOpen);
     List<ICharacter> GetMarePairedPlayers();
     object? GetCharacterDataFromMare(ICharacter character);
+
+    /// <summary> Quick enough for several times a second. </summary>
+    /// <param name="look"> Null if no sync plugin has something for them yet. </param>
+    /// <returns> False if <see cref="GetCharacterDataFromMare"/> has to be used to find that out. </returns>
+    bool TryGetShownLook(ICharacter character, out ShownLook? look);
+
+    /// <summary> Everyone who is synced now. Quicker than asking for each person. </summary>
+    IReadOnlySet<nint> GetMarePairedAddresses();
+
     string? GetMareFileCachePath(string hash);
     string? GetMareCompressedCopy(string hash);
     Dictionary<string, bool> GetPluginStatus();

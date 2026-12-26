@@ -9,6 +9,7 @@ public sealed partial class MareIpc
     // Shorter than the time between two updates of the list of people.
     private const long AddressLifetimeMs = 100;
     private readonly ConcurrentDictionary<string, (long Time, HashSet<nint> Addresses)> _recentAddresses = new();
+    private readonly ConcurrentDictionary<MarePluginInfo, Dictionary<nint, object>> _shownPairs = new();
 
     public List<ICharacter> GetPairedPlayers()
     {
@@ -31,7 +32,7 @@ public sealed partial class MareIpc
         return pairedAddresses.Contains(address);
     }
 
-    private HashSet<nint> GetCurrentPairedAddresses()
+    public HashSet<nint> GetCurrentPairedAddresses()
     {
         var pairedAddresses = new HashSet<nint>();
 
@@ -223,8 +224,10 @@ public sealed partial class MareIpc
         return Svc.Framework.RunOnFrameworkThread(() => subscriber.InvokeFunc()).GetAwaiter().GetResult();
     }
 
+    /// <summary> Also remembers whom each address belongs to, see <see cref="TryGetShownLook"/>. </summary>
     private HashSet<nint>? GetVisiblePairedAddressesViaPairs(MarePluginInfo pluginInfo)
     {
+        _shownPairs.TryRemove(pluginInfo, out _);
         try
         {
             if (!pluginInfo.IsAvailable)
@@ -239,7 +242,7 @@ public sealed partial class MareIpc
             if (!TryEnumeratePairsFromPlugin(pluginInfo, out var pairs))
                 return null;
 
-            var results = new HashSet<nint>();
+            var results = new Dictionary<nint, object>();
             foreach (var pair in pairs)
             {
                 if (!IsVisibleConnectedPairObject(pair))
@@ -247,10 +250,11 @@ public sealed partial class MareIpc
 
                 var addr = GetPairAddress(pair);
                 if (addr != nint.Zero)
-                    results.Add(addr);
+                    results.TryAdd(addr, pair);
             }
 
-            return results;
+            _shownPairs[pluginInfo] = results;
+            return results.Keys.ToHashSet();
         }
         catch (Exception e)
         {

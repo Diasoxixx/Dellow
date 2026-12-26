@@ -19,6 +19,7 @@ public sealed class SyncedFileFinder(Func<IReadOnlyList<string>> getFolders, Fun
     private Dictionary<string, string> _index = [];
     private string _indexedFolders = string.Empty;
     private DateTime _indexedUtc;
+    private bool _isRefreshing;
     // Asking a sync plugin can mean a search in its database, and old looks can have a lot of files that are gone.
     private readonly ConcurrentDictionary<string, DateTime> _unknown = new(StringComparer.OrdinalIgnoreCase);
 
@@ -30,32 +31,41 @@ public sealed class SyncedFileFinder(Func<IReadOnlyList<string>> getFolders, Fun
             _indexedUtc = default;
     }
 
+    /// <summary> Reads the folders, so that the first search does not have to wait for that. </summary>
+    public void Prepare()
+        => GetIndex();
+
     /// <summary> Finds what is still there of the files of a look, by the hash that the look has for them. </summary>
     /// <param name="isExact"> Also reads the files that are not called after their hash, since those may have changed. </param>
     /// <param name="asksAgain"> Asks the sync plugins even if they did not have a file a moment ago. </param>
     public Dictionary<string, SyncedFile> Find(SyncedLook look, bool isExact, bool asksAgain = false)
     {
         var index = GetIndex();
+        var folders = getFolders();
         var result = new Dictionary<string, SyncedFile>(StringComparer.OrdinalIgnoreCase);
-        foreach (var hash in look.Files.Values.Distinct(StringComparer.OrdinalIgnoreCase))
+        foreach (var (hash, extension) in look.Files.DistinctBy(file => file.Value, StringComparer.OrdinalIgnoreCase)
+                     .Select(file => (file.Value, Path.GetExtension(file.Key))))
         {
             var place = look.Places.GetValueOrDefault(hash);
             var substitute = look.Substitutes.GetValueOrDefault(hash);
             // The place is that of the compressed copy if there is one.
-            var file = FindFile(hash, substitute == null ? place : null);
+            var file = FindFile(hash, extension, substitute == null ? place : null);
             if (file is null or { IsReduced: true } && (substitute ?? askForCopy(hash)) is { } copy
                 && !string.Equals(copy, hash, StringComparison.OrdinalIgnoreCase))
-                file = FindFile(copy, substitute == null ? null : place) ?? file;
+                file = FindFile(copy, extension, substitute == null ? null : place) ?? file;
             if (file != null)
                 result[hash] = file;
         }
 
         return result;
 
-        SyncedFile? FindFile(string hash, string? place)
+        SyncedFile? FindFile(string hash, string extension, string? place)
         {
             string? reduced = null;
-            foreach (var getPath in new Func<string?>[] { () => place, () => index.GetValueOrDefault(hash), () => Ask(hash, asksAgain) })
+            foreach (var getPath in new Func<string?>[]
+                     {
+                         () => place, () => index.GetValueOrDefault(hash), () => FindNew(folders, hash, extension), () => Ask(hash, asksAgain)
+                     })
             {
                 if (getPath() is not { } path || !IsUsable(path, hash, isExact, look.FirstSeenUtc))
                     continue;
@@ -69,6 +79,10 @@ public sealed class SyncedFileFinder(Func<IReadOnlyList<string>> getFolders, Fun
             return reduced == null ? null : new SyncedFile(reduced, isExact ? PluginUtil.GetFileHash(reduced) : hash, true);
         }
     }
+
+    /// <summary> Files that were just downloaded are not in the index yet. </summary>
+    private static string? FindNew(IReadOnlyList<string> folders, string hash, string extension)
+        => folders.Select(folder => Path.Combine(folder, hash + extension)).FirstOrDefault(File.Exists);
 
     private string? Ask(string hash, bool asksAgain)
     {
@@ -110,29 +124,54 @@ public sealed class SyncedFileFinder(Func<IReadOnlyList<string>> getFolders, Fun
         {
             var folders = getFolders();
             var key = string.Join('|', folders);
-            if (key == _indexedFolders && DateTime.UtcNow - _indexedUtc < IndexLifetime)
+            var isKnown = key == _indexedFolders && _indexedUtc != default;
+            if (isKnown && (_isRefreshing || DateTime.UtcNow - _indexedUtc < IndexLifetime))
                 return _index;
 
-            var index = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            var options = new EnumerationOptions { IgnoreInaccessible = true, RecurseSubdirectories = true, MaxRecursionDepth = 2 };
-            foreach (var folder in folders)
-                try
-                {
-                    if (!Directory.Exists(folder))
-                        continue;
+            if (!isKnown)
+            {
+                (_index, _indexedFolders, _indexedUtc) = (ReadFolders(folders), key, DateTime.UtcNow);
+                return _index;
+            }
 
-                    foreach (var path in Directory.EnumerateFiles(folder, "*", options))
-                        if (SyncedFileName.GetHash(path) is { } hash && (!index.TryGetValue(hash, out var other)
-                                                                         || SyncedFileName.GetRank(path) < SyncedFileName.GetRank(other)))
-                            index[hash] = path;
-                }
-                catch (Exception ex)
+            // The old one is good enough until then. Whether a file is still there is always checked.
+            _isRefreshing = true;
+            var oldTime = _indexedUtc;
+            _ = Task.Run(() =>
+            {
+                var index = ReadFolders(folders);
+                lock (_lock)
                 {
-                    PluginLog.Warning($"Could not read the sync folder '{folder}': {ex.Message}");
+                    _isRefreshing = false;
+                    // Something else was asked for in the meantime.
+                    if (_indexedFolders == key && _indexedUtc == oldTime)
+                        (_index, _indexedUtc) = (index, DateTime.UtcNow);
                 }
-
-            (_index, _indexedFolders, _indexedUtc) = (index, key, DateTime.UtcNow);
-            return index;
+            });
+            return _index;
         }
+    }
+
+    private static Dictionary<string, string> ReadFolders(IReadOnlyList<string> folders)
+    {
+        var index = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var options = new EnumerationOptions { IgnoreInaccessible = true, RecurseSubdirectories = true, MaxRecursionDepth = 2 };
+        foreach (var folder in folders)
+            try
+            {
+                if (!Directory.Exists(folder))
+                    continue;
+
+                foreach (var path in Directory.EnumerateFiles(folder, "*", options))
+                    if (SyncedFileName.GetHash(path) is { } hash && (!index.TryGetValue(hash, out var other)
+                                                                     || SyncedFileName.GetRank(path) < SyncedFileName.GetRank(other)))
+                        index[hash] = path;
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Warning($"Could not read the sync folder '{folder}': {ex.Message}");
+            }
+
+        return index;
     }
 }

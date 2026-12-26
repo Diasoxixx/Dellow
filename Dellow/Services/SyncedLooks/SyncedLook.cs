@@ -94,21 +94,35 @@ public sealed class SyncedLook
         => gamePath.StartsWith("chara/weapon/", StringComparison.OrdinalIgnoreCase);
 
     /// <summary> Writes down where the files are, and which of them are compressed copies. </summary>
-    /// <returns> Whether a compressed copy was not known before. </returns>
+    /// <returns> Whether something of it was not known before. </returns>
     public bool AddFiles(IReadOnlyDictionary<string, SyncedFile> files)
     {
-        var hasNewCopies = false;
+        var isNew = false;
         foreach (var (hash, file) in files)
         {
+            isNew |= !string.Equals(Places.GetValueOrDefault(hash), file.Path, StringComparison.OrdinalIgnoreCase);
             Places[hash] = file.Path;
             if (file.IsReduced || string.Equals(file.Hash, hash, StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            hasNewCopies |= !string.Equals(Substitutes.GetValueOrDefault(hash), file.Hash, StringComparison.OrdinalIgnoreCase);
+            isNew |= !string.Equals(Substitutes.GetValueOrDefault(hash), file.Hash, StringComparison.OrdinalIgnoreCase);
             Substitutes[hash] = file.Hash;
         }
 
-        return hasNewCopies;
+        return isNew;
+    }
+
+    /// <summary> The same look with other places for its files. </summary>
+    public SyncedLook WithFiles(IReadOnlyDictionary<string, string> places, IReadOnlyDictionary<string, string> substitutes)
+    {
+        var look = (SyncedLook)MemberwiseClone();
+        var used = Files.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        look.Places = Select(places);
+        look.Substitutes = Select(substitutes);
+        return look;
+
+        Dictionary<string, string> Select(IReadOnlyDictionary<string, string> all)
+            => all.Where(item => used.Contains(item.Key)).ToDictionary(StringComparer.OrdinalIgnoreCase);
     }
 
     private string Hash(string design, IEnumerable<KeyValuePair<string, string>> files,
@@ -131,6 +145,10 @@ public sealed class SyncedLook
 /// <param name="Hash"> Its own hash, which is another one than the look has if it is a compressed copy. </param>
 /// <param name="IsReduced"> The sync plugin only has a smaller version that it made of the file. </param>
 public sealed record SyncedFile(string Path, string Hash, bool IsReduced = false);
+
+/// <param name="Look"> With everything that was already known about it. </param>
+/// <param name="IsNew"> Whether it was not remembered before. </param>
+public sealed record SavedSyncedLook(SyncedLookEntry Entry, SyncedLook Look, bool IsNew);
 
 /// <summary> What has to be known about a look to show it in a list. </summary>
 /// <param name="Folder"> Has the list of files, and the picture if there is one. </param>
