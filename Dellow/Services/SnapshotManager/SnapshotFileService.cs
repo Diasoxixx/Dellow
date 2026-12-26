@@ -711,7 +711,7 @@ public partial class SnapshotFileService : ISnapshotFileService
             finally
             {
                 if (Directory.Exists(stagingPath))
-                    AtomicFileUtil.DeleteDirectory(stagingPath);
+                    SnapshotStagingUtil.Delete(stagingPath);
             }
 
             return newPath;

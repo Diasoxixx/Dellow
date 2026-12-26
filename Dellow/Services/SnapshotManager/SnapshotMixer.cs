@@ -129,7 +129,7 @@ public static partial class SnapshotMixer
         }
         finally
         {
-            Directory.Delete(stagingPath, true);
+            SnapshotStagingUtil.Delete(stagingPath);
         }
     }
 

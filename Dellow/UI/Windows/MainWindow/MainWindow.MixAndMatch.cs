@@ -9,6 +9,9 @@ public partial class MainWindow
 {
     private const string MixPopupId = "Mix and Match";
 
+    // The files of a look have about 50 more letters behind its folder.
+    private const int MaximumLookNameLength = 100;
+
     private readonly SnapshotCombo _mixOutfitCombo;
     private readonly SnapshotCombo _mixCharacterCombo;
     private (SubRace Clan, bool Female)? _mixOutfitRace;
@@ -162,8 +165,16 @@ public partial class MainWindow
             return "Enter a name first.";
         if (name != PathSanitizer.SanitizeFileSystemName(name, string.Empty))
             return "The name contains characters that are not allowed in file names.";
+        if (name.Length > MaximumLookNameLength)
+            return $"The name is too long. It can have up to {MaximumLookNameLength} letters.";
         return IsSnapshotNameTaken(name) ? "A look with this name already exists." : null;
     }
+
+    /// <summary> Names that are made from others get longer each time, and Windows refuses folders with very long ones. </summary>
+    private static string ShortenLookName(string name)
+        // Leaves room for a number.
+        => name.Length <= MaximumLookNameLength - 5 ? name
+            : name[..(MaximumLookNameLength - (char.IsHighSurrogate(name[MaximumLookNameLength - 6]) ? 6 : 5))].TrimEnd(' ', '.');
 
     private bool IsSnapshotNameTaken(string name)
         => Array.Exists(_snapshotList, item => string.Equals(item.Value.Name, name, StringComparison.OrdinalIgnoreCase))

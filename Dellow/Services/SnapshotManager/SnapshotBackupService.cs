@@ -197,7 +197,7 @@ public static class SnapshotBackupService
         }
         finally
         {
-            Directory.Delete(stagingPath, true);
+            SnapshotStagingUtil.Delete(stagingPath);
         }
 
         if (restoredNames.Count > 0 && ReadExtra<Dictionary<string, BodyTarget[]>>(archive, ReshapedGearFileName) is { } reshaped)

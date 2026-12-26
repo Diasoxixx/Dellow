@@ -469,12 +469,7 @@ public sealed partial class ModelViewerWindow
     }
 
     private string GetFreeLabName(string name)
-    {
-        var result = name;
-        for (var i = 2; _mainWindow.GetNewSnapshotNameProblem(result) != null && i < 1000; ++i)
-            result = $"{name} {i}";
-        return result;
-    }
+        => _mainWindow.GetFreeLookName(name);
 
     private void DrawMixViewButtons()
     {

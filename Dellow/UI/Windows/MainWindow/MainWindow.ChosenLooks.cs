@@ -126,7 +126,7 @@ public partial class MainWindow
             _dellow.ModelViewerWindow.FixClippingOf(Array.ConvertAll(looks, look => look.FullName));
 
         if (AlbumUi.Button("Colors...", showsIcons ? FontAwesomeIcon.PaintBrush : null,
-                _isChangingLooks ? ChangingLooksText : "Dyes all of them with one of your color sets.", third, disabled: _isChangingLooks))
+                _isChangingLooks ? ChangingLooksText : "Dyes all of them with one of your color sets, or in the colors of a picture.", third, disabled: _isChangingLooks))
             ImGui.OpenPopup(DyeChosenPopupId);
         DrawDyeChosenPopup(looks);
         ImGui.SameLine();

@@ -13,11 +13,23 @@ public partial class MainWindow
 
     private ColorSetList? _colorSetList;
     private ColorSet? _chosenColorSet;
+    private PictureColorPicker? _pictureColors;
+    // Whether to use the colors of the picture instead of a set that is kept.
+    private bool _usesPictureColors;
 
     private void DrawDyeChosenPopup(Snapshot[] looks)
     {
         _colorSetList ??= new ColorSetList(_dellow.Configuration);
         _colorSetList.Update();
+        _pictureColors ??= new PictureColorPicker(_dellow, () => _dellow.ModelViewerWindow.GameDyes);
+        if (_pictureColors.TakeNew())
+        {
+            _usesPictureColors = true;
+            ImGui.OpenPopup(DyeChosenPopupId);
+        }
+
+        // Also when it opens again after the picture was chosen. The mouse can be anywhere then.
+        ImGui.SetNextWindowPos(ImGui.GetItemRectMin() - new Vector2(0f, 4f * ImGuiHelpers.GlobalScale), ImGuiCond.Appearing, Vector2.UnitY);
         using var popup = ImRaii.Popup(DyeChosenPopupId);
         if (!popup)
             return;
@@ -29,21 +41,26 @@ public partial class MainWindow
         if (_chosenColorSet != null && !sets.Contains(_chosenColorSet))
             _chosenColorSet = null;
         if (sets.Count == 0)
-        {
-            ImGui.TextUnformatted("You do not keep any colors yet.");
-            ImGui.TextDisabled("Open a look on the 3D page, and press \"Color sets...\" below its dyes to keep them.");
-            return;
-        }
+            ImGui.TextDisabled("You do not keep any colors yet. To keep some, open a look on the 3D page, and press \"Color sets...\" below its dyes.");
+        else if (_colorSetList.Draw(_dellow.ModelViewerWindow.GameDyes, _usesPictureColors ? null : _chosenColorSet) is { } clicked)
+            (_chosenColorSet, _usesPictureColors) = (clicked, false);
 
-        if (_colorSetList.Draw(_dellow.ModelViewerWindow.GameDyes, _chosenColorSet) is { } clicked)
-            _chosenColorSet = clicked;
+        ImGui.Separator();
+        if (_pictureColors.Draw("Dyes all of them in the main colors of a picture, such as a drawing, a flower or a photo.\nWhat is in the middle of it counts more than its edge."))
+            _usesPictureColors = true;
+        // For every piece that a look can have, so that all of them get the same colors in the same places.
+        var pictureSet = _pictureColors.CreateSet(LookDyer.Slots);
+        if (pictureSet != null && ImGui.Checkbox("Use the colors of the picture", ref _usesPictureColors) && !_usesPictureColors)
+            _chosenColorSet ??= sets.FirstOrDefault();
+        ImGui.Separator();
+        var colors = _usesPictureColors && pictureSet != null ? pictureSet : _chosenColorSet;
         ImGui.TextDisabled("Each look gets a new version. The old one stays in Versions. Pieces that the colors were not made for stay the same.");
-        var problem = _isChangingLooks ? ChangingLooksText : _chosenColorSet == null ? "Choose the colors first." : null;
+        var problem = _isChangingLooks ? ChangingLooksText : colors == null ? "Choose the colors first." : null;
         if (!AlbumUi.Button("Use them", FontAwesomeIcon.PaintBrush, problem ?? $"Dyes all {looks.Length} looks like this.",
                 new Vector2(width, 34f * ImGuiHelpers.GlobalScale), AlbumButton.Primary, problem != null))
             return;
 
-        DyeLooks(looks, _chosenColorSet!);
+        DyeLooks(looks, colors!);
         ImGui.CloseCurrentPopup();
     }
 

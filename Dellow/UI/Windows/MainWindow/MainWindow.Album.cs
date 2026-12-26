@@ -462,8 +462,9 @@ public partial class MainWindow
         });
     }
 
-    private string GetFreeLookName(string name)
+    internal string GetFreeLookName(string name)
     {
+        name = ShortenLookName(name);
         var free = name;
         for (var number = 2; IsSnapshotNameTaken(free); ++number)
             free = $"{name} {number}";
