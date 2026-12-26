@@ -46,7 +46,7 @@ internal sealed class PcpExportService
 
             var pcpOutputPath = Path.ChangeExtension(outputPath, ".pcp");
             temporaryOutput = AtomicFileUtil.CreateTemporaryOutputPath(pcpOutputPath);
-            using (var archive = ZipFile.Open(temporaryOutput, ZipArchiveMode.Create))
+            using (var archive = new ZipWriter(temporaryOutput))
             {
                 var actorName = !string.IsNullOrWhiteSpace(playerNameOverride)
                     ? playerNameOverride!
@@ -116,6 +116,7 @@ internal sealed class PcpExportService
                 ModPackageBuilder.AddSnapshotFiles(archive, snapshotInfo, paths.FilesDirectory, modData.Files,
                     resolvedFileMap, progress: progress);
                 ArchiveUtil.WriteJsonEntry(archive, "default_mod.json", modData);
+                archive.Complete();
             }
 
             AtomicFileUtil.Complete(temporaryOutput, pcpOutputPath);

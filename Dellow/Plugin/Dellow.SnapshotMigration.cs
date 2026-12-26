@@ -203,7 +203,7 @@ public sealed partial class Dellow
 
             await Task.Run(() =>
             {
-                using var archive = ZipFile.Open(tempZipPath, ZipArchiveMode.Create);
+                using var archive = new ZipWriter(tempZipPath);
                 foreach (var dirPath in dirsToBackup.WithProgress(progress, 0f, 0.5f))
                 {
                     var dirInfo = new DirectoryInfo(dirPath);
@@ -212,9 +212,11 @@ public sealed partial class Dellow
                     foreach (var file in dirInfo.EnumerateFiles("*", SearchOption.AllDirectories))
                     {
                         var entryName = Path.GetRelativePath(dirInfo.Parent!.FullName, file.FullName);
-                        archive.CreateEntryFromFile(file.FullName, entryName, CompressionLevel.Fastest);
+                        archive.AddFile(file.FullName, entryName, CompressionLevel.Fastest);
                     }
                 }
+
+                archive.Complete();
             });
 
             File.Move(tempZipPath, finalBackupPath, true);

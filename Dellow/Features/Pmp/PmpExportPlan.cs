@@ -74,7 +74,7 @@ public sealed class PmpExportPlan(IReadOnlyDictionary<string, string> files, IRe
     /// <param name="archive"> The mod pack. </param>
     /// <param name="metadata"> The general information about the mod. </param>
     /// <param name="data"> What the mod always uses, with the paths of the files of the snapshot in the archive. </param>
-    internal void Write(ZipArchive archive, ModMetadata metadata, PmpDefaultMod data)
+    internal void Write(ZipWriter archive, ModMetadata metadata, PmpDefaultMod data)
     {
         var defaultFiles = data.Files;
         var written = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -140,7 +140,7 @@ public sealed class PmpExportPlan(IReadOnlyDictionary<string, string> files, IRe
 
             var name = PathSanitizer.SanitizeFileSystemName(Path.GetFileName(gamePath), "file");
             path = $"{OptionFolder}/{written.Count + 1:D4}/{name}";
-            archive.CreateEntryFromFile(filePath, path);
+            archive.AddFile(filePath, path);
             path = path.Replace('/', '\\');
             Remember(file, path);
             return path;

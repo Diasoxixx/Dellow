@@ -33,7 +33,7 @@ public static class SnapshotBackupService
         var count = 0;
         try
         {
-            using (var archive = ZipFile.Open(temporaryPath, ZipArchiveMode.Create))
+            using (var archive = new ZipWriter(temporaryPath))
             {
                 for (var i = 0; i < snapshots.Count; i++)
                 {
@@ -51,13 +51,16 @@ public static class SnapshotBackupService
                     {
                         cancellation.ThrowIfCancellationRequested();
                         var entryName = Path.GetRelativePath(workingDirectory, file.FullName).Replace('\\', '/');
-                        archive.CreateEntryFromFile(file.FullName, entryName, CompressionLevel.Fastest);
+                        archive.AddFile(file.FullName, entryName, CompressionLevel.Fastest);
                         writtenBytes += file.Length;
                         progress?.Invoke(Math.Min(1f, writtenBytes / (float)totalBytes));
                     }
 
+                    archive.Flush();
                     count++;
                 }
+
+                archive.Complete();
             }
 
             AtomicFileUtil.Complete(temporaryPath, fullOutputPath);

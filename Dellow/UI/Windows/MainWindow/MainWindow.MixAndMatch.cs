@@ -56,6 +56,15 @@ public partial class MainWindow
         DrawMixParts();
 
         ImGui.Spacing();
+        if (AlbumUi.Button("Swap", FontAwesomeIcon.ExchangeAlt, "Take the outfit from the other look instead."))
+        {
+            var outfitSelection = _mixOutfitCombo.Selection;
+            _mixOutfitCombo.SetSelection(_mixCharacterCombo.Selection);
+            _mixCharacterCombo.SetSelection(outfitSelection);
+            (outfit, character) = (character, outfit);
+        }
+
+        ImGui.Spacing();
         Im.Text("Face, hair, body and Customize+ from"u8);
         _mixCharacterCombo.Draw("##MixCharacter", character?.Name ?? "Select a Look...", width);
 
@@ -63,6 +72,13 @@ public partial class MainWindow
         Im.Text("Name of the new look"u8);
         ImGui.SetNextItemWidth(width);
         Im.Input.Text("##MixName", ref _mixName);
+        if (_mixName.Length == 0 && outfit != null && character != null)
+        {
+            var suggestion = GetFreeLookName($"{character.Name} in {outfit.Name}");
+            if (ImGui.Selectable(AlbumUi.Shorten($"Use \"{suggestion}\"", width), false, ImGuiSelectableFlags.DontClosePopups,
+                    new Vector2(width, 0f)))
+                _mixName = suggestion;
+        }
 
         if (UseDifferentMixRaces())
         {

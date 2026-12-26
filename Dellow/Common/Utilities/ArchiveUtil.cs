@@ -66,13 +66,20 @@ public static class ArchiveUtil
                 break;
 
             output.Write(buffer, 0, count);
-            foreach (var value in buffer.AsSpan(0, count))
-                checksum = ChecksumTable[(byte)(checksum ^ value)] ^ (checksum >> 8);
+            checksum = UpdateChecksum(checksum, buffer.AsSpan(0, count));
         }
 
         // Reading a damaged entry does not have to fail.
         if (length != entry.Length || ~checksum != entry.Crc32)
             throw new InvalidDataException($"'{entry.Name}' in the archive is damaged. Try to get the file again.");
+    }
+
+    /// <summary> Starts with <see cref="uint.MaxValue"/>, and all bits have to be flipped at the end. </summary>
+    public static uint UpdateChecksum(uint checksum, ReadOnlySpan<byte> bytes)
+    {
+        foreach (var value in bytes)
+            checksum = ChecksumTable[(byte)(checksum ^ value)] ^ (checksum >> 8);
+        return checksum;
     }
 
     /// <summary> The CRC-32 that zip archives use. </summary>
@@ -90,11 +97,6 @@ public static class ArchiveUtil
         return table;
     }
 
-    public static void WriteJsonEntry(ZipArchive archive, string entryName, object data)
-    {
-        var entry = archive.CreateEntry(entryName);
-        using var streamWriter = new StreamWriter(entry.Open());
-        var payload = JsonConvert.SerializeObject(data, Formatting.Indented);
-        streamWriter.Write(payload);
-    }
+    public static void WriteJsonEntry(ZipWriter archive, string entryName, object data)
+        => archive.AddText(entryName, JsonConvert.SerializeObject(data, Formatting.Indented));
 }
