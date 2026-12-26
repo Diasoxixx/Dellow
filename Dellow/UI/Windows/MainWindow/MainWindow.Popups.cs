@@ -226,7 +226,7 @@ public partial class MainWindow
         });
 
         // Nothing may read the files of the looks while their folders are moved.
-        ForgetChosenLooks();
+        _chosenLooks.Clear();
         ClearSnapshotSelection();
     }
 

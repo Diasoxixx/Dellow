@@ -14,7 +14,8 @@ public interface ISnapshotFileService
 
     /// <summary> Saves a look that a synced player wore before, with copies of the files that are still there. </summary>
     /// <param name="files"> The files that are there, by the hash that the look has for them. </param>
-    Task<string?> SaveSyncedLookAsync(SyncedLook look, IReadOnlyDictionary<string, SyncedFile> files, Action<float>? progress = null);
+    Task<string?> SaveSyncedLookAsync(SyncedLook look, IReadOnlyDictionary<string, SyncedFile> files, Action<float>? progress = null,
+        string? ownName = null);
 
     /// <summary> Like <see cref="ReadUnsavedLookAsync"/>, for a look that a synced player wore before. </summary>
     string ReadUnsavedSyncedLook(SyncedLook look, IReadOnlyDictionary<string, SyncedFile> files, string parentFolder);

@@ -88,7 +88,7 @@ public partial class MainWindow
             return -1;
 
         _albumShownPath = path;
-        ForgetChosenLooks();
+        _chosenLooks.Clear();
         return Array.FindIndex(looks, item => item.Value.FullName == path);
     }
 

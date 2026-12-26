@@ -1,0 +1,102 @@
+using Dellow.Services.SyncedLooks;
+
+namespace Dellow.UI.Windows;
+
+/// <summary> Several looks of friends can be chosen like in the album. </summary>
+public partial class MainWindow
+{
+    private const int MaximumListedFriendLooks = 5;
+
+    private readonly PhotoSelection _chosenFriendLooks = new();
+
+    private SyncedLookEntry[] GetChosenFriendLooks()
+        => _chosenFriendLooks.Count == 0 ? [] : _dellow.SyncedLooks.Entries.Where(look => _chosenFriendLooks.Contains(look.Folder)).ToArray();
+
+    private void ClickFriendPhoto(SyncedLookEntry[] looks, int index)
+    {
+        var io = ImGui.GetIO();
+        _friendLookFolder = _chosenFriendLooks.Click(Array.ConvertAll(looks, look => look.Folder), index, _friendLookFolder, io.KeyCtrl, io.KeyShift)
+                            ?? _friendLookFolder;
+    }
+
+    /// <summary> The right page while several looks are chosen. </summary>
+    private void DrawChosenFriendLooksPage(SyncedLookEntry[] looks)
+    {
+        var scale = ImGuiHelpers.GlobalScale;
+        var spacing = ImGui.GetStyle().ItemSpacing;
+        DellowTheme.DrawTitle($"{looks.Length} looks");
+        ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight());
+        if (AlbumUi.IconButton(FontAwesomeIcon.Times, "Choose only one look again"))
+        {
+            _chosenFriendLooks.Clear();
+            return;
+        }
+
+        var bigHeight = 42f * scale;
+        var height = 34f * scale;
+        var area = ImGui.GetContentRegionAvail();
+        var missing = looks.Count(look => GetFriendFiles(look) is { MissingWornCount: > 0 });
+        var noteHeight = missing > 0 ? ImGui.GetTextLineHeightWithSpacing() : 0f;
+        using (var child = ImRaii.Child("ChosenFriendLooks", new Vector2(area.X, area.Y - bigHeight - height - noteHeight - spacing.Y * 3f), false))
+        {
+            if (child)
+                DrawChosenFriendPhotos(looks);
+        }
+
+        if (missing > 0)
+        {
+            ImGui.TextDisabled(missing == 1 ? "Files of one look are missing." : $"Files of {missing} looks are missing.");
+            Im.Tooltip.OnHover("The photos say how many. These looks are added without them. A look without any files is not added.");
+        }
+
+        // Without any files, there would be nothing to see of the mods.
+        var usable = Array.FindAll(looks, look => GetFriendFiles(look) is not { FileCount: > 0 } files || files.MissingCount < files.FileCount);
+        var problem = _isUsingFriendLook ? "The looks are being read..."
+            : !_dellow.Configuration.IsValid() ? "Choose a folder for your looks in the settings first."
+            : usable.Length == 0 ? "None of the files are there anymore."
+            : null;
+        if (AlbumUi.Button("Add all to my album", FontAwesomeIcon.Download,
+                problem ?? "Copies the files of these looks, so that you can wear, mix and export them. Each becomes a look of its own.",
+                new Vector2(area.X, bigHeight), AlbumButton.Primary, problem != null))
+            AddFriendLooks(usable);
+
+        var half = new Vector2((area.X - spacing.X) / 2f, height);
+        var allHaveHearts = looks.All(IsFavorite);
+        if (AlbumUi.Button(allHaveHearts ? "Remove hearts" : "Give hearts", FontAwesomeIcon.Heart,
+                allHaveHearts ? "Removes the hearts of all of them." : "Gives all of them a heart.", half))
+        {
+            foreach (var look in looks)
+                if (allHaveHearts)
+                    _dellow.Configuration.FavoriteSyncedLooks.Remove(GetFriendLookKey(look));
+                else
+                    _dellow.Configuration.FavoriteSyncedLooks.Add(GetFriendLookKey(look));
+            _dellow.Configuration.Save();
+        }
+
+        ImGui.SameLine();
+        if (AlbumUi.Button("Forget all", FontAwesomeIcon.Trash,
+                "Hold Ctrl to remove these looks from the list. The files in the sync folder and your album stay as they are.", half,
+                disabled: _isUsingFriendLook || !ImGui.GetIO().KeyCtrl))
+        {
+            foreach (var look in looks)
+                ForgetFriendLook(look);
+            _chosenFriendLooks.Clear();
+        }
+    }
+
+    private void DrawChosenFriendPhotos(SyncedLookEntry[] looks)
+    {
+        var spacing = ImGui.GetStyle().ItemSpacing.X;
+        var width = MathF.Floor((ImGui.GetContentRegionAvail().X - spacing * (ChosenPhotosPerRow - 1)) / ChosenPhotosPerRow);
+        foreach (var (index, look) in looks.Index())
+        {
+            if (index % ChosenPhotosPerRow > 0)
+                ImGui.SameLine();
+            if (AlbumUi.Photo($"##ChosenFriend{index}", GetOwnName(look) ?? look.FullName.Split('@')[0], _previewCache.Get(look.Folder),
+                    new Vector2(width, width * ChosenPhotoHeight), false, IsFavorite(look),
+                    GetFilesNote(GetFriendFiles(look)) ?? GetFriendLookName(look)))
+                _friendLookFolder = _chosenFriendLooks.Toggle(look.Folder) ?? _friendLookFolder;
+            Im.Tooltip.OnHover("Click to take it out.");
+        }
+    }
+}

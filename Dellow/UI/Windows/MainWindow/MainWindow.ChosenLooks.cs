@@ -10,78 +10,33 @@ public partial class MainWindow
     private const int ChosenPhotosPerRow = 3;
     private const float ChosenPhotoHeight = 1.3f;
 
-    // Empty as long as there is only the selected look.
-    private readonly HashSet<string> _chosenLookPaths = new(StringComparer.OrdinalIgnoreCase);
-    // Where a row of looks starts that is chosen with Shift.
-    private string? _firstChosenPath;
+    private readonly PhotoSelection _chosenLooks = new();
 
     private bool IsShownAsSelected(string path)
-        => _chosenLookPaths.Count > 0 ? _chosenLookPaths.Contains(path) : path == _selectedSnapshot?.FullName;
+        => _chosenLooks.Count > 0 ? _chosenLooks.Contains(path) : path == _selectedSnapshot?.FullName;
 
     /// <summary> In the order of the album, without looks that are gone. </summary>
     private Snapshot[] GetChosenLooks()
-        => _chosenLookPaths.Count == 0 ? [] : _snapshotList.Select(item => item.Value).Where(look => _chosenLookPaths.Contains(look.FullName)).ToArray();
+        => _chosenLooks.Count == 0 ? [] : _snapshotList.Select(item => item.Value).Where(look => _chosenLooks.Contains(look.FullName)).ToArray();
 
     private void ClickAlbumPhoto(IFileSystemData<Snapshot>[] looks, int index)
     {
-        var path = looks[index].Value.FullName;
         var io = ImGui.GetIO();
-        var first = _firstChosenPath ?? _selectedSnapshot?.FullName;
-        if (io.KeyShift && Array.FindIndex(looks, item => item.Value.FullName == first) is >= 0 and var start)
-        {
-            if (!io.KeyCtrl)
-                _chosenLookPaths.Clear();
-            _firstChosenPath = first;
-            foreach (var item in looks[Math.Min(start, index)..(Math.Max(start, index) + 1)])
-                _chosenLookPaths.Add(item.Value.FullName);
-        }
-        else if (io.KeyCtrl)
-        {
-            // The look that is open already is the first one.
-            if (_chosenLookPaths.Count == 0 && _selectedSnapshot is { } selected)
-                _chosenLookPaths.Add(selected.FullName);
-            _firstChosenPath = path;
-            ToggleChosenLook(path);
-            return;
-        }
-        else
-        {
-            SelectAlbumLook(looks[index]);
-            return;
-        }
+        OpenAlbumLook(_chosenLooks.Click(Array.ConvertAll(looks, look => look.Value.FullName), index, _selectedSnapshot?.FullName, io.KeyCtrl,
+            io.KeyShift));
+    }
 
-        KeepOnlySeveral();
+    private void OpenAlbumLook(string? path)
+    {
+        if (path != null && Array.Find(_snapshotList, item => item.Value.FullName == path) is { } look)
+            SelectAlbumLook(look);
     }
 
     private void SelectAlbumLook(IFileSystemData<Snapshot> look)
     {
-        ForgetChosenLooks();
-        _firstChosenPath = _albumShownPath = look.Value.FullName;
+        _chosenLooks.Open(look.Value.FullName);
+        _albumShownPath = look.Value.FullName;
         _snapshotCombo.SetSelection(look);
-    }
-
-    private void ToggleChosenLook(string path)
-    {
-        if (!_chosenLookPaths.Remove(path))
-            _chosenLookPaths.Add(path);
-        KeepOnlySeveral();
-    }
-
-    /// <summary> A single one is opened like any other look. </summary>
-    private void KeepOnlySeveral()
-    {
-        if (GetChosenLooks() is not { Length: < 2 } looks)
-            return;
-
-        _chosenLookPaths.Clear();
-        if (looks.Length == 1 && _snapshotList.FirstOrDefault(item => item.Value.FullName == looks[0].FullName) is { } last)
-            SelectAlbumLook(last);
-    }
-
-    private void ForgetChosenLooks()
-    {
-        _chosenLookPaths.Clear();
-        _firstChosenPath = null;
     }
 
     /// <summary> The right page while several looks are chosen. </summary>
@@ -104,7 +59,7 @@ public partial class MainWindow
         ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight());
         if (AlbumUi.IconButton(FontAwesomeIcon.Times, "Choose only one look again"))
         {
-            ForgetChosenLooks();
+            _chosenLooks.Clear();
             return;
         }
 
@@ -169,7 +124,7 @@ public partial class MainWindow
                 ImGui.SameLine();
             if (AlbumUi.Photo($"##Chosen{index}", look.Name, _previewCache.Get(look.FullName), new Vector2(width, height), false,
                     IsFavorite(look.Name)))
-                ToggleChosenLook(look.FullName);
+                OpenAlbumLook(_chosenLooks.Toggle(look.FullName));
             Im.Tooltip.OnHover("Click to take it out.");
         }
     }

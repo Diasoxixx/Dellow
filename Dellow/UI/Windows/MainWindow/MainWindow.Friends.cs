@@ -83,10 +83,11 @@ public partial class MainWindow
             var look = looks[index];
             var person = look.FullName.Split('@')[0];
             var ownName = GetOwnName(look);
-            if (AlbumUi.Photo(look.Folder, ownName ?? person, _previewCache.Get(look.Folder), size, look.Folder == _friendLookFolder,
+            if (AlbumUi.Photo(look.Folder, ownName ?? person, _previewCache.Get(look.Folder), size,
+                    _chosenFriendLooks.Count > 0 ? _chosenFriendLooks.Contains(look.Folder) : look.Folder == _friendLookFolder,
                     IsFavorite(look), GetFilesNote(GetFriendFiles(look)) ?? (ownName == null ? GetFriendLookName(look) : person)))
             {
-                _friendLookFolder = look.Folder;
+                ClickFriendPhoto(looks, index);
                 _showsFriendSettings = false;
             }
         });
@@ -117,11 +118,17 @@ public partial class MainWindow
             return;
         }
 
+        if (GetChosenFriendLooks() is { Length: > 1 } chosen)
+        {
+            DrawChosenFriendLooksPage(chosen);
+            return;
+        }
+
         var look = _dellow.SyncedLooks.Entries.FirstOrDefault(entry => entry.Folder == _friendLookFolder);
         if (look == null)
         {
             if (_dellow.SyncedLooks.Entries.Count > 0)
-                AlbumUi.DrawMessage("Click a photo to see the clothes of a look and to get it back.");
+                AlbumUi.DrawMessage("Click a photo to see the clothes of a look and to get it back. Hold Ctrl or Shift to choose several looks.");
             return;
         }
 
@@ -146,7 +153,7 @@ public partial class MainWindow
         if (AlbumUi.Button("Add to my album", FontAwesomeIcon.Download,
                 problem ?? "Copies the files of this look, so that you can wear, mix and export it. It becomes a look of its own in your album, next to the others of this friend.",
                 new Vector2(area.X, bigHeight), AlbumButton.Primary, problem != null || !_dellow.Configuration.IsValid()))
-            AddFriendLook(look);
+            AddFriendLooks([look]);
 
         var half = new Vector2((area.X - spacing.X) / 2f, height);
         if (AlbumUi.Button("See in 3D##Friend", FontAwesomeIcon.Cube, problem ?? "Shows this look without copying anything. A photo that you take there can become its photo here.", half,
@@ -434,38 +441,47 @@ public partial class MainWindow
         return (look, _dellow.SyncedFiles.Find(look, true));
     }
 
-    private void AddFriendLook(SyncedLookEntry entry)
+    private void AddFriendLooks(IReadOnlyList<SyncedLookEntry> entries)
     {
+        // The settings can change while the looks are copied.
+        var looks = entries.Select(entry => (Entry: entry, OwnName: GetOwnName(entry))).ToArray();
         _isUsingFriendLook = true;
-        _dellow.ExecuteTrackedTask("Adding look", async task =>
+        _dellow.ExecuteTrackedTask(looks.Length == 1 ? "Adding look" : $"Adding {looks.Length} looks", async task =>
         {
-            try
+            string? added = null;
+            var failed = new List<string>();
+            foreach (var (index, (entry, ownName)) in looks.Index())
+                try
+                {
+                    var (look, files) = ReadFriendLook(entry);
+                    var path = await _snapshotFileService.SaveSyncedLookAsync(look, files, progress => task.Report((index + progress) / looks.Length),
+                        ownName).ConfigureAwait(false) ?? throw new InvalidOperationException("The look was not saved.");
+                    added = path;
+                    var picture = SnapshotPaths.From(entry.Folder).PreviewFile;
+                    var target = SnapshotPaths.From(path).PreviewFile;
+                    if (File.Exists(picture) && !File.Exists(target))
+                        File.Copy(picture, target);
+                }
+                catch (Exception ex)
+                {
+                    PluginLog.Error($"Could not add the look in '{entry.Folder}': {ex}");
+                    failed.Add($"{ownName ?? entry.FullName}: {ex.Message}");
+                }
+
+            if (failed.Count > 0)
+                Notify.Error($"Could not add {(failed.Count == 1 ? "this look" : $"{failed.Count} looks")} to your album.\n{string.Join('\n', failed.Take(MaximumListedFriendLooks))}");
+            _dellow.QueueAction(() =>
             {
-                var (look, files) = ReadFriendLook(entry);
-                if (await _snapshotFileService.SaveSyncedLookAsync(look, files, task.Report).ConfigureAwait(false) is not { } path)
+                _isUsingFriendLook = false;
+                if (added == null)
                     return;
 
-                var picture = SnapshotPaths.From(entry.Folder).PreviewFile;
-                var target = SnapshotPaths.From(path).PreviewFile;
-                if (File.Exists(picture) && !File.Exists(target))
-                    File.Copy(picture, target);
-                _dellow.QueueAction(() =>
-                {
-                    ClearSnapshotSelection();
-                    _pathToSelect = path;
-                    _page = AlbumPage.Album;
-                    _dellow.InvokeSnapshotsUpdated();
-                });
-            }
-            catch (Exception ex)
-            {
-                PluginLog.Error($"Could not add the look in '{entry.Folder}': {ex}");
-                Notify.Error($"Could not add the look of {entry.FullName}.\n{ex.Message}");
-            }
-            finally
-            {
-                _dellow.QueueAction(() => _isUsingFriendLook = false);
-            }
+                _chosenFriendLooks.Clear();
+                ClearSnapshotSelection();
+                _pathToSelect = added;
+                _page = AlbumPage.Album;
+                _dellow.InvokeSnapshotsUpdated();
+            });
         });
     }
 
