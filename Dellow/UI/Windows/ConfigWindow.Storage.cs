@@ -9,7 +9,6 @@ public sealed partial class ConfigWindow
 {
     internal const string DefaultBackupDirectoryName = ".dellow_backups";
 
-    private const float RecycledPhotoSize = 220f;
     // With fewer looks, the search would only be in the way.
     private const int MinimumRecycledForSearch = 6;
 
@@ -503,16 +502,7 @@ public sealed partial class ConfigWindow
 
     /// <summary> The photo helps when several looks have almost the same name. </summary>
     private void DrawRecycledTooltip(RecycledSnapshot entry)
-    {
-        using var tooltip = ImRaii.Tooltip();
-        Im.Text($"{entry.Name}\nDeleted on {entry.DeletedUtc.ToLocalTime():g}");
-        if (_dellow.MainWindow.PreviewCache.Get(entry.SnapshotPath) is not { } photo)
-            return;
-
-        var size = photo.Size * (RecycledPhotoSize * ImGuiHelpers.GlobalScale / Math.Max(photo.Width, photo.Height));
-        AlbumUi.DrawPicture(photo, ImGui.GetCursorScreenPos(), size);
-        ImGui.Dummy(size);
-    }
+        => _dellow.MainWindow.PreviewCache.DrawTooltip(entry.SnapshotPath, $"{entry.Name}\nDeleted on {entry.DeletedUtc.ToLocalTime():g}");
 
     private IReadOnlyList<RecycledSnapshot> LoadRecycledSnapshots()
     {

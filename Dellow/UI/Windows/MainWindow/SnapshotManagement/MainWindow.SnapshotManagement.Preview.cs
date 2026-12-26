@@ -43,9 +43,20 @@ public partial class MainWindow
             _dellow.ModelViewerWindow.TakePhotosOf([snapshotPath], hasPreview);
         Im.Tooltip.OnHover("Shows the look on the 3D page and takes its photos there, from all sides. Nobody has to wear it.\n"
                            + "The settings of the Friends page and the photo tools of the 3D page say where the camera is and how many there are.");
-        if (LookSidePhotos.Find(snapshotPath).Length > 0 && ImGui.Selectable("Remove the Pictures of the Other Sides"))
+        var hasSides = LookSidePhotos.Find(snapshotPath).Length > 0;
+        if (hasPreview && _dellow.Configuration.Photo.View.GetValid().SideCount > 1
+            && ImGui.Selectable(hasSides ? "Take the Other Sides Again" : "Take Pictures of the Other Sides"))
         {
             LookSidePhotos.TryDelete(snapshotPath);
+            _dellow.QueueAction(() => ForgetPhotos(snapshotPath));
+            _dellow.SyncedLookPhotographer.AddOfAlbum(snapshotPath, true);
+        }
+
+        if (hasPreview)
+            Im.Tooltip.OnHover("Your picture stays the first one. The others are taken in 3D, in the background.");
+        if (hasSides && ImGui.Selectable("Remove the Pictures of the Other Sides"))
+        {
+            LookSidePhotos.Decline(snapshotPath);
             _dellow.QueueAction(() => ForgetPhotos(snapshotPath));
         }
 
@@ -59,6 +70,9 @@ public partial class MainWindow
                            + "The background, pose and photo tools that you chose there are used for all of them.");
     }
 
+    internal string[] GetLookPaths()
+        => Array.ConvertAll(_snapshotList, item => item.Value.FullName);
+
     private string[] GetLooksWithoutPicture()
         => _snapshotList.Select(item => item.Value.FullName).Where(path => !File.Exists(SnapshotPaths.From(path).PreviewFile)).ToArray();
 
@@ -71,12 +85,16 @@ public partial class MainWindow
     internal void SaveSnapshotPreview(string snapshotPath, Task save)
     {
         _previewSaveInProgress = true;
+        // Without a picture before, the look may have been one that should have none.
+        var isFirst = !File.Exists(SnapshotPaths.From(snapshotPath).PreviewFile);
         _dellow.ExecuteTrackedTask("Saving picture", async _ =>
         {
             string? error = null;
             try
             {
                 await save.ConfigureAwait(false);
+                if (isFirst)
+                    LookSidePhotos.TryForgetDecline(snapshotPath);
             }
             catch (Exception ex)
             {
@@ -143,7 +161,7 @@ public partial class MainWindow
         {
             await SnapshotPreviewService.SaveAsync(snapshotPath, picture).ConfigureAwait(false);
             // They show what the character had on before.
-            LookSidePhotos.TryDelete(snapshotPath);
+            LookSidePhotos.TryDeleteOld(snapshotPath);
         }
         catch (Exception ex)
         {
@@ -158,8 +176,10 @@ public partial class MainWindow
         try
         {
             SnapshotPreviewService.Delete(snapshotPath);
+            // Otherwise, a new one would be taken by itself.
+            LookSidePhotos.Decline(snapshotPath);
             // Queued because this frame may still draw the old picture.
-            _dellow.QueueAction(() => _previewCache.Invalidate(snapshotPath));
+            _dellow.QueueAction(() => ForgetPhotos(snapshotPath));
         }
         catch (Exception ex)
         {

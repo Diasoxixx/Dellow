@@ -14,7 +14,7 @@ namespace Dellow.Services.SyncedLooks;
 /// Takes the photos of remembered looks like the 3D viewer does, but without showing it. The person does not have to be near
 /// anymore. One look at a time.
 /// </summary>
-internal sealed class SyncedLookPhotographer(Dellow dellow, SyncedLookStore store, SyncedFileFinder finder) : IDisposable
+internal sealed partial class SyncedLookPhotographer(Dellow dellow, SyncedLookStore store, SyncedFileFinder finder) : IDisposable
 {
     // Large enough for the details of a look, and small enough for a list with hundreds of them.
     private const int PictureSize = 1024;
@@ -26,9 +26,21 @@ internal sealed class SyncedLookPhotographer(Dellow dellow, SyncedLookStore stor
     /// <param name="AddsSides"> Whether the photos from around the look are taken if only those are missing. </param>
     private sealed record Request(string Folder, bool Replaces, bool NeedsAllFiles, bool AddsSides = false)
     {
+        /// <summary> The folder of the look in the album, or null for the ones of friends. </summary>
+        public string? AlbumPath { get; init; }
+
+        /// <summary> The version of that look whose photos belong into the folder, or null for the newest one. </summary>
+        public string? Version { get; init; }
+
+        /// <summary> Whether many looks get theirs, so that the player can stop that. </summary>
+        public bool IsOneOfMany { get; init; }
+
+        public bool IsInAlbum
+            => AlbumPath != null;
+
         /// <summary> Whether there is nothing to do. </summary>
         public bool IsDone
-            => !Replaces && File.Exists(SnapshotPaths.From(Folder).PreviewFile) && (!AddsSides || LookSidePhotos.Find(Folder).Length > 0);
+            => !IsInAlbum && !Replaces && File.Exists(SnapshotPaths.From(Folder).PreviewFile) && (!AddsSides || LookSidePhotos.Find(Folder).Length > 0);
     }
 
     // Someone who just looks at the 3D page or the preview needs the bones for a moment.
@@ -58,6 +70,16 @@ internal sealed class SyncedLookPhotographer(Dellow dellow, SyncedLookStore stor
             Add(new Request(folder, false, true, true));
     }
 
+    /// <summary> Takes all photos of a look of the album that it does not have, or that are automatic ones of an older version. </summary>
+    /// <param name="isAsked"> Whether the player asked for new ones and wants to know if it does not work. </param>
+    /// <param name="isOneOfMany"> Whether it can wait until the others are done. </param>
+    public void AddOfAlbum(string path, bool isAsked = false, bool isOneOfMany = false)
+        => Add(new Request(path, isAsked, false, true) { AlbumPath = path, IsOneOfMany = isOneOfMany });
+
+    /// <summary> The same for one version. </summary>
+    public void AddOfVersion(string path, GlamourerHistoryEntry version)
+        => Add(new Request(LookVersionPhotos.GetFolder(path, version), false, false, true) { AlbumPath = path, Version = version.Timestamp });
+
     /// <summary> Takes a new photo. </summary>
     public void Replace(string folder, bool needsAllFiles = false)
         => Add(new Request(folder, true, needsAllFiles));
@@ -68,7 +90,26 @@ internal sealed class SyncedLookPhotographer(Dellow dellow, SyncedLookStore stor
         get
         {
             lock (_lock)
-                return _requests.Count(request => request.Replaces);
+                return _requests.Count(request => request is { Replaces: true, IsInAlbum: false });
+        }
+    }
+
+    /// <summary> How many looks of the album still get theirs because the player asked for all of them. </summary>
+    public int WaitingAlbumCount
+    {
+        get
+        {
+            lock (_lock)
+                return _requests.Count(request => request.IsOneOfMany);
+        }
+    }
+
+    public void StopAlbum()
+    {
+        lock (_lock)
+        {
+            var current = _isWorking ? _requests.FirstOrDefault() : null;
+            _requests.RemoveAll(request => request.IsOneOfMany && request != current);
         }
     }
 
@@ -78,7 +119,7 @@ internal sealed class SyncedLookPhotographer(Dellow dellow, SyncedLookStore stor
         lock (_lock)
         {
             var current = _isWorking ? _requests.FirstOrDefault() : null;
-            _requests.RemoveAll(request => request.Replaces && request != current);
+            _requests.RemoveAll(request => request is { Replaces: true, IsInAlbum: false } && request != current);
         }
     }
 
@@ -98,6 +139,8 @@ internal sealed class SyncedLookPhotographer(Dellow dellow, SyncedLookStore stor
         _isDisposed = true;
         lock (_lock)
             _requests.Clear();
+        if (_gamePhotos is { } photos)
+            Finish(photos, GameResult.Failed);
         ReleaseRenderer();
     }
 
@@ -112,13 +155,21 @@ internal sealed class SyncedLookPhotographer(Dellow dellow, SyncedLookStore stor
             if (index >= 0)
             {
                 // Someone near can wear a look that is still waiting from the last time.
-                if (index > 0 || !_isWorking)
+                if (!request.IsInAlbum && (index > 0 || !_isWorking))
                     _requests[index] = new Request(request.Folder, request.Replaces || _requests[index].Replaces,
                         request.NeedsAllFiles && _requests[index].NeedsAllFiles, request.AddsSides || _requests[index].AddsSides);
-                return;
+                if (request is not { IsInAlbum: true, IsOneOfMany: false } || (index == 0 && _isWorking) || (!_requests[index].IsOneOfMany && !request.Replaces))
+                    return;
+
+                // Goes to the front instead, since someone looks at it now.
+                _requests.RemoveAt(index);
             }
 
-            _requests.Add(request);
+            // Someone looks at it right now, and there can be hundreds of others.
+            if (request is { IsInAlbum: true, IsOneOfMany: false })
+                _requests.Insert(_isWorking && _requests.Count > 0 ? 1 : 0, request);
+            else
+                _requests.Add(request);
             if (_isWorking)
                 return;
 
@@ -149,13 +200,13 @@ internal sealed class SyncedLookPhotographer(Dellow dellow, SyncedLookStore stor
 
             try
             {
-                await TakeAsync(request).ConfigureAwait(false);
+                await (request.IsInAlbum ? TakeOfAlbumAsync(request, request.AlbumPath!) : TakeAsync(request)).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
                 PluginLog.Warning($"Could not take a photo of the look in '{request.Folder}': {ex}");
                 if (request.Replaces && !_isDisposed)
-                    Notify.Error($"The photo did not work.\n{ex.Message}");
+                    Notify.Error($"{(request.IsInAlbum ? "The photos from all sides" : "The photo")} did not work.\n{ex.Message}");
             }
 
             lock (_lock)
@@ -180,7 +231,7 @@ internal sealed class SyncedLookPhotographer(Dellow dellow, SyncedLookStore stor
         if (!Directory.Exists(folder) || request.IsDone)
             return;
 
-        using var look = await LoadAsync(folder, request.NeedsAllFiles).ConfigureAwait(false);
+        using var look = await LoadAsync(folder, request.NeedsAllFiles, true).ConfigureAwait(false);
         if (look == null)
             return;
 
@@ -188,22 +239,108 @@ internal sealed class SyncedLookPhotographer(Dellow dellow, SyncedLookStore stor
         var view = View;
         await RunWhileDrawingAsync(() => Show(look)).ConfigureAwait(false);
         var target = SnapshotPaths.From(folder).PreviewFile;
-        if (request.Replaces || !File.Exists(target))
+        var first = request.Replaces || !File.Exists(target) ? 0 : 1;
+        var photos = await DrawPhotosAsync(look, view, first).ConfigureAwait(false);
+        if (first == 0)
         {
-            var picture = await RunWhileDrawingAsync(() => Draw(look, view, 0)).ConfigureAwait(false);
+            var picture = photos[0];
+            photos.RemoveAt(0);
             // Someone can have chosen one while this was drawn.
             if (!request.Replaces && File.Exists(target))
                 SnapshotPreviewService.Discard(picture);
             else
-                await SnapshotPreviewService.SaveAsync(folder, picture, PictureSize).ConfigureAwait(false);
-            ShowNewPicture(folder);
+                await SavePhotoAsync(folder, picture, photos).ConfigureAwait(false);
         }
 
+        // Also removes the ones that do not fit to the new photo.
+        await LookSidePhotos.SaveAsync(folder, photos).ConfigureAwait(false);
+        ShowNewPicture(folder);
+    }
+
+    /// <summary> Lets go of the others if it does not work. </summary>
+    private static async Task SavePhotoAsync(string folder, Task<IDalamudTextureWrap> photo, IEnumerable<Task<IDalamudTextureWrap>> others)
+    {
+        try
+        {
+            await SnapshotPreviewService.SaveAsync(folder, photo, PictureSize).ConfigureAwait(false);
+        }
+        catch
+        {
+            foreach (var other in others)
+                SnapshotPreviewService.Discard(other);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// A picture that someone chose stays. It can be from the game or of anything else, so the front is among the others as well.
+    /// </summary>
+    private async Task TakeOfAlbumAsync(Request request, string path)
+    {
+        var folder = request.Folder;
+        if (await ReadVersionAsync().ConfigureAwait(false) is not { } version || !IsNeeded())
+            return;
+
+        await WaitForPeaceAsync().ConfigureAwait(false);
+        using var look = await PrepareAsync(path, version).ConfigureAwait(false);
+        await WaitForPeaceAsync().ConfigureAwait(false);
+        await RunWhileDrawingAsync(() => Show(look)).ConfigureAwait(false);
+        var photos = await DrawPhotosAsync(look, View, 0).ConfigureAwait(false);
+        // Someone can have taken some, or saved the look again, while these were drawn.
+        if (!IsNeeded() || (await ReadVersionAsync().ConfigureAwait(false))?.Timestamp != version.Timestamp)
+        {
+            foreach (var photo in photos)
+                SnapshotPreviewService.Discard(photo);
+            return;
+        }
+
+        var isOwn = LookSidePhotos.HasAutomaticPhoto(folder) || !File.Exists(SnapshotPaths.From(folder).PreviewFile);
+        if (isOwn)
+        {
+            var picture = photos[0];
+            photos.RemoveAt(0);
+            // Versions have no folder before their first photo.
+            if (request.Version != null)
+                Directory.CreateDirectory(folder);
+            await SavePhotoAsync(folder, picture, photos).ConfigureAwait(false);
+        }
+        else if (photos.Count == 1)
+        {
+            // Only one photo is wanted, and that is there.
+            SnapshotPreviewService.Discard(photos[0]);
+            photos.Clear();
+        }
+
+        await LookSidePhotos.SaveAsync(folder, photos, version.Timestamp, isOwn).ConfigureAwait(false);
+        ShowNewPicture(folder);
+        return;
+
+        bool IsNeeded()
+            => request.Replaces || LookSidePhotos.AreNeeded(folder, version.Timestamp, View.SideCount > 1);
+
+        async Task<GlamourerHistoryEntry?> ReadVersionAsync()
+        {
+            if (!Directory.Exists(path))
+                return null;
+
+            var history = await JsonUtil.DeserializeAsync<GlamourerHistory>(SnapshotPaths.From(path).GlamourerHistoryFile).ConfigureAwait(false);
+            return request.Version == null ? history?.Entries.LastOrDefault() : history?.Entries.FirstOrDefault(entry => entry.Timestamp == request.Version);
+        }
+    }
+
+    /// <summary> With the graphics that the player chose, or with those of Dellow if the game cannot do it. </summary>
+    /// <param name="first"> The number of the first one, from 0. </param>
+    private async Task<List<Task<IDalamudTextureWrap>>> DrawPhotosAsync(LoadedLook look, PhotoView view, int first)
+        => await DrawWithGameAsync(look, view, first).ConfigureAwait(false) ?? await DrawSidesAsync(look, view, first).ConfigureAwait(false);
+
+    /// <param name="first"> The number of the first one, from 0. </param>
+    private async Task<List<Task<IDalamudTextureWrap>>> DrawSidesAsync(LoadedLook look, PhotoView view, int first)
+    {
         var sides = new List<Task<IDalamudTextureWrap>>();
         try
         {
             // One in each frame, so that the game does not stop for all of them.
-            for (var side = 1; side < view.SideCount; ++side)
+            for (var side = first; side < view.SideCount; ++side)
             {
                 var number = side;
                 sides.Add(await RunWhileDrawingAsync(() => Draw(look, view, number)).ConfigureAwait(false));
@@ -216,25 +353,30 @@ internal sealed class SyncedLookPhotographer(Dellow dellow, SyncedLookStore stor
             throw;
         }
 
-        // Also removes the ones that do not fit to the new photo.
-        await LookSidePhotos.SaveAsync(folder, sides).ConfigureAwait(false);
-        ShowNewPicture(folder);
+        return sides;
     }
 
     private void ShowNewPicture(string folder)
         => dellow.QueueAction(() => dellow.MainWindow.ShowNewPicture(folder));
 
     /// <summary> Everything that is needed to draw a look. </summary>
-    internal sealed record LoadedLook(ViewerModel Model, Matrix4x4[] Pose, ViewerBackground Background, PhotoFraming Framing,
-        UploadedTextures Textures) : IDisposable
+    internal sealed record LoadedLook(SnapshotModelReader Reader, ViewerModel Model, Matrix4x4[] Pose, ViewerBackground Background,
+        PhotoFraming Framing, UploadedTextures Textures) : IDisposable
     {
+        /// <summary> Removes the files that were only written for this, once nobody needs the look anymore. </summary>
+        public Action? RemoveFiles { get; init; }
+
         public void Dispose()
-            => Textures.Dispose();
+        {
+            Textures.Dispose();
+            RemoveFiles?.Invoke();
+        }
     }
 
     /// <summary> Reads a look in the background. </summary>
+    /// <param name="keepsFiles"> Whether the game may need its files until the look is not used anymore. </param>
     /// <returns> Null if files are missing that are needed. </returns>
-    internal async Task<LoadedLook?> LoadAsync(string lookFolder, bool needsAllFiles)
+    internal async Task<LoadedLook?> LoadAsync(string lookFolder, bool needsAllFiles, bool keepsFiles = false)
     {
         var look = store.Read(lookFolder);
         var files = finder.Find(look, false, true);
@@ -250,25 +392,20 @@ internal sealed class SyncedLookPhotographer(Dellow dellow, SyncedLookStore stor
         var path = dellow.SnapshotFileService.ReadUnsavedSyncedLook(look, files, folder);
         try
         {
-            ViewerModel model;
-            Matrix4x4[] pose;
-            await _reading.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                (model, pose) = await ReadAsync(path).ConfigureAwait(false);
-            }
-            finally
-            {
-                _reading.Release();
-            }
+            var loaded = await PrepareAsync(path).ConfigureAwait(false);
+            if (keepsFiles)
+                return loaded with { RemoveFiles = RemoveFiles };
 
-            var background = await ReadBackgroundAsync().ConfigureAwait(false);
-            await ModelRenderer.PrepareAsync().ConfigureAwait(false);
-            ModelRenderer.Measure(model);
-            return new LoadedLook(model, pose, background, new PhotoFraming(model, pose),
-                new UploadedTextures(Svc.PluginInterface.UiBuilder.DeviceHandle, model, _ => false));
+            RemoveFiles();
+            return loaded;
         }
-        finally
+        catch
+        {
+            RemoveFiles();
+            throw;
+        }
+
+        void RemoveFiles()
         {
             UnsavedLookFiles.Remove(path);
             try
@@ -281,6 +418,30 @@ internal sealed class SyncedLookPhotographer(Dellow dellow, SyncedLookStore stor
                 PluginLog.Verbose($"Could not remove '{folder}': {ex.Message}");
             }
         }
+    }
+
+    /// <param name="path"> The folder with all files of the look. </param>
+    /// <param name="version"> The one to show, or null for the newest one. </param>
+    private async Task<LoadedLook> PrepareAsync(string path, GlamourerHistoryEntry? version = null)
+    {
+        SnapshotModelReader reader;
+        ViewerModel model;
+        Matrix4x4[] pose;
+        await _reading.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            (reader, model, pose) = await ReadAsync(path, version).ConfigureAwait(false);
+        }
+        finally
+        {
+            _reading.Release();
+        }
+
+        var background = await ReadBackgroundAsync().ConfigureAwait(false);
+        await ModelRenderer.PrepareAsync().ConfigureAwait(false);
+        ModelRenderer.Measure(model);
+        return new LoadedLook(reader, model, pose, background, new PhotoFraming(model, pose),
+            new UploadedTextures(Svc.PluginInterface.UiBuilder.DeviceHandle, model, _ => false));
     }
 
     private static bool IsModel(string gamePath)
@@ -302,10 +463,10 @@ internal sealed class SyncedLookPhotographer(Dellow dellow, SyncedLookStore stor
     private void ThrowIfDisposed()
         => ObjectDisposedException.ThrowIf(_isDisposed, this);
 
-    private async Task<(ViewerModel Model, Matrix4x4[] Pose)> ReadAsync(string path)
+    private async Task<(SnapshotModelReader Reader, ViewerModel Model, Matrix4x4[] Pose)> ReadAsync(string path, GlamourerHistoryEntry? version)
     {
         var bodies = new BodyLibrary(path, dellow.Configuration.WorkingDirectory, dellow.IpcManager.PenumbraGetModDirectory());
-        var reader = await SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), dellow.SnapshotChangedItemService, path, null, bodies)
+        var reader = await SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), dellow.SnapshotChangedItemService, path, version, bodies)
             .ConfigureAwait(false);
         var model = reader.ReadCharacter(reader.Parts.Where(part => part != ViewerPart.Weapons).ToHashSet());
         if (model.Meshes.Count == 0)
@@ -313,13 +474,13 @@ internal sealed class SyncedLookPhotographer(Dellow dellow, SyncedLookStore stor
 
         try
         {
-            return (model, await ReadPoseAsync(reader, model).ConfigureAwait(false));
+            return (reader, model, await ReadPoseAsync(reader, model).ConfigureAwait(false));
         }
         catch (Exception ex)
         {
             // Then it stands like its models were made.
             PluginLog.Warning($"The look in '{path}' has no pose for its photo: {ex.Message}");
-            return (model, []);
+            return (reader, model, []);
         }
     }
 
@@ -433,18 +594,7 @@ internal sealed class SyncedLookPhotographer(Dellow dellow, SyncedLookStore stor
             var renderer = _renderer ?? throw new InvalidOperationException("There is nothing to draw.");
             Task<IDalamudTextureWrap>? photo = null;
             renderer.DrawPhoto(size.Width, size.Height, look.Framing.GetCamera(view, (float)size.Width / size.Height, side), (picture, _) =>
-            {
-                if (!settings.IsNeutral)
-                {
-                    _effects ??= new PhotoEffects(Svc.PluginInterface.UiBuilder.DeviceHandle);
-                    _effects.Draw(new PhotoInput(picture, size.Width, size.Height, null, 1f), settings with { Frame = PhotoFrame.Free });
-                    picture = _effects.Picture;
-                }
-
-                photo = ModelViewerWindow.CopyPicture(picture, size);
-                // It is copied a bit later. Until then, nothing else may be drawn to it.
-                _effects?.ForgetPicture();
-            });
+                photo = CopyWithEffects(picture, size, settings));
             return photo!;
         }
         catch
@@ -453,6 +603,21 @@ internal sealed class SyncedLookPhotographer(Dellow dellow, SyncedLookStore stor
             ReleaseRenderer();
             throw;
         }
+    }
+
+    private Task<IDalamudTextureWrap> CopyWithEffects(nint picture, (int Width, int Height) size, PhotoSettings settings)
+    {
+        if (!settings.IsNeutral)
+        {
+            _effects ??= new PhotoEffects(Svc.PluginInterface.UiBuilder.DeviceHandle);
+            _effects.Draw(new PhotoInput(picture, size.Width, size.Height, null, 1f), settings with { Frame = PhotoFrame.Free });
+            picture = _effects.Picture;
+        }
+
+        var photo = ModelViewerWindow.CopyPicture(picture, size);
+        // It is copied a bit later. Until then, nothing else may be drawn to it.
+        _effects?.ForgetPicture();
+        return photo;
     }
 
     private void ReleaseRenderer()

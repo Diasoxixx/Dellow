@@ -106,10 +106,11 @@ public partial class MainWindow
         {
             if (index % ChosenPhotosPerRow > 0)
                 ImGui.SameLine();
-            if (AlbumUi.Photo($"##ChosenFriend{index}", GetOwnName(look) ?? look.FullName.Split('@')[0], _previewCache.Get(look.Folder),
+            if (AlbumUi.Photo($"##ChosenFriend{index}", GetOwnName(look) ?? look.FullName.Split('@')[0], _previewCache.GetTurning(look.Folder),
                     new Vector2(width, width * ChosenPhotoHeight), false, IsFavorite(look),
                     GetFilesNote(GetFriendFiles(look), look) ?? GetFriendLookName(look)))
                 _friendLookFolder = _chosenFriendLooks.Toggle(look.Folder) ?? _friendLookFolder;
+            _previewCache.TurnWhileHovered(look.Folder);
             Im.Tooltip.OnHover("Click to take it out.");
         }
     }

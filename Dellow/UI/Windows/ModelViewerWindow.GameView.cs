@@ -26,11 +26,17 @@ public sealed partial class ModelViewerWindow
     private IReadOnlyList<GameViewExpression>? _expressions;
     private GameViewExpression? _expression;
 
+    private int _lastShownFrame = -1;
+
+    /// <summary> Whether someone looks at the viewer. Then, nothing else can use the character of the game. </summary>
+    internal bool IsShown
+        => _lastShownFrame >= ImGui.GetFrameCount() - 1;
+
     private bool WantsGameGraphics
         => _dellow.Configuration.ViewerUsesGameGraphics;
 
     // Also finds out whether the game went down the last time, so it has to be there before anything asks for game graphics.
-    private GameViewSession GameView
+    internal GameViewSession GameView
         => _gameView ??= new GameViewSession(_dellow.Configuration, _dellow.IpcManager);
 
     /// <summary> Two buttons, one of which is always chosen. </summary>
@@ -225,18 +231,7 @@ public sealed partial class ModelViewerWindow
     private nint DrawGamePicture((int Width, int Height) size, nint background)
     {
         _gameComposer ??= new GameViewComposer(Svc.PluginInterface.UiBuilder.DeviceHandle);
-        var framing = GameView.Framing;
-        if (_gameComposer.TryMeasure(out var filled, out var lens))
-            framing.Measure(filled, lens);
-        var (picture, buffers) = (GameView.Picture, GameView.Buffers);
-        _gameComposer.FindCutout(picture, buffers, _gameCamera, framing.Lens, framing.IsChanging);
-        GameView.HasBrightWall = _gameComposer.WantsBrightWall;
-        // The game needs a moment to show another part. The last picture is good enough until then.
-        if (((framing.IsChanging && !_gameComposer.KnowsLens) || _gameComposer.HasBrightWall) && _gameComposer.HasPicture(size.Width, size.Height))
-            return _gameComposer.Picture;
-
-        _gameComposer.Draw(size.Width, size.Height, background, picture, buffers, _brightness, framing.Lens, framing.LastLens);
-        return _gameComposer.Picture;
+        return _gameComposer.Compose(GameView, size, background, _gameCamera, _brightness);
     }
 
     private string GetGraphicsReport()

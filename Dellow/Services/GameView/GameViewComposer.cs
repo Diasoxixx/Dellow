@@ -121,6 +121,29 @@ internal sealed unsafe partial class GameViewComposer : IDisposable
     public bool HasPicture(int width, int height)
         => _size == (width, height) && _view.Get() != null;
 
+    /// <summary> Has to be called once in every frame in which the game shows something, before it is needed for a photo. </summary>
+    /// <returns> What the game shows now in front of the background. </returns>
+    public nint Compose(GameViewSession game, (int Width, int Height) size, nint background, GameViewCamera camera, float brightness)
+    {
+        var framing = game.Framing;
+        if (TryMeasure(out var filled, out var lens))
+            framing.Measure(filled, lens);
+        FindCutout(game.Picture, game.Buffers, camera, framing.Lens, framing.IsChanging);
+        game.HasBrightWall = WantsBrightWall;
+        // The game needs a moment to show another part. The last picture is good enough until then.
+        if (((framing.IsChanging && !KnowsLens) || HasBrightWall) && HasPicture(size.Width, size.Height))
+            return Picture;
+
+        return Compose(game, size, background, brightness);
+    }
+
+    /// <summary> The same again in another size or in front of another background, in the same frame. </summary>
+    public nint Compose(GameViewSession game, (int Width, int Height) size, nint background, float brightness)
+    {
+        Draw(size.Width, size.Height, background, game.Picture, game.Buffers, brightness, game.Framing.Lens, game.Framing.LastLens);
+        return Picture;
+    }
+
     /// <param name="background"> The picture behind the character, as a shader resource view. </param>
     /// <param name="character"> The picture of the game. </param>
     /// <param name="buffers"> The other pictures of the game, which can tell where the character is. </param>

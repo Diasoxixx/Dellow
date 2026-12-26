@@ -248,6 +248,41 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
                     "Takes a new picture on every update, also when you chose the current picture yourself.");
             }
         }
+
+        var photo = _configuration.Photo;
+        var addsSides = photo.AddsSidesToAlbum;
+        if (Im.Checkbox("Show looks in the album from all sides", ref addsSides))
+        {
+            photo.AddsSidesToAlbum = addsSides;
+            _configuration.Save();
+        }
+
+        Im.Tooltip.OnHover(
+            "When you open a look in the album, Dellow takes photos from all sides of it in 3D, in the background.\n"
+            + "Your own picture stays the first one. Scroll or drag on it to see the others.\n"
+            + "Looks without a picture get one, and so do versions when you point at them. Remove a picture to have none.\n"
+            + "The settings of the Friends page say where the camera is and how many there are.");
+        MainWindow.DrawGameGraphicsSwitch(_configuration);
+        DrawAlbumPhotosButton();
+    }
+
+    /// <summary> Everyone would have to open each look otherwise. </summary>
+    private void DrawAlbumPhotosButton()
+    {
+        var photographer = _dellow.SyncedLookPhotographer;
+        if (photographer.WaitingAlbumCount is var waiting and > 0)
+        {
+            if (AlbumUi.Button($"Stop ({waiting} left)###AlbumPhotos", FontAwesomeIcon.Times, "The new photos so far stay."))
+                photographer.StopAlbum();
+            return;
+        }
+
+        if (!AlbumUi.Button("Take the photos of my whole album now###AlbumPhotos", FontAwesomeIcon.Camera,
+                "Takes them for all looks that do not have them yet, in the background. Your own pictures stay."))
+            return;
+
+        foreach (var look in _dellow.MainWindow.GetLookPaths())
+            photographer.AddOfAlbum(look, isOneOfMany: true);
     }
 
     private void DrawIntegrationsTab()

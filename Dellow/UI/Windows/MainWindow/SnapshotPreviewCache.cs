@@ -8,7 +8,7 @@ namespace Dellow.UI.Windows;
 /// Loads snapshot preview pictures on demand. Only use this from the main thread, and only clear or invalidate
 /// it between frames. Files are read into memory so that snapshot folders can still be renamed and deleted.
 /// </summary>
-internal sealed class SnapshotPreviewCache : IDisposable
+internal sealed partial class SnapshotPreviewCache : IDisposable
 {
     private const int MaxEntries = 64;
     private const long MinimumIdleMs = 2000;

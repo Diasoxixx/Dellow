@@ -132,10 +132,7 @@ public sealed partial class ModelViewerWindow
                 if (!ImGui.IsItemHovered())
                     continue;
 
-                if (FindCharacter(outfit) is { } character && _mainWindow.PreviewCache.Get(character.FullName) is { } picture)
-                    UiHelpers.DrawImageTooltip(picture, DescribeOutfit(outfit));
-                else
-                    Im.Tooltip.OnHover(DescribeOutfit(outfit));
+                _mainWindow.PreviewCache.DrawTooltip(FindCharacter(outfit)?.FullName, DescribeOutfit(outfit));
             }
         }
 

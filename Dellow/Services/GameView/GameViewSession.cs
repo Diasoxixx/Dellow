@@ -44,6 +44,7 @@ internal sealed class GameViewSession : IDisposable
     private ViewerMotionChoice? _animation;
     private PoseFile? _pose;
     private bool _isPaused;
+    private bool _changesSettings;
     private bool _showsWeapon;
     private GameViewExpression? _expression;
     private GazeKind _gaze;
@@ -72,6 +73,7 @@ internal sealed class GameViewSession : IDisposable
         PluginLog.Warning("[GameView] The game closed while it began to draw a look, so game graphics are turned off.");
         configuration.ViewerIsStartingGameGraphics = false;
         configuration.ViewerUsesGameGraphics = false;
+        configuration.Photo.UsesGameGraphics = false;
         configuration.ViewerGameGraphicsFailed = true;
         configuration.Save();
     }
@@ -86,6 +88,10 @@ internal sealed class GameViewSession : IDisposable
     public bool HasPicture
         => _hasScene && Failure == null && _reader != null && _shownReader == _reader && (_dresser.IsDressed || _showsLastLook)
            && _scene is { HasPicture: true, Picture: not 0 };
+
+    /// <summary> Whether nothing of it is left in the game. </summary>
+    public bool IsIdle
+        => !_hasScene;
 
     public GameViewPicture Picture
         => new(_scene.Picture, _scene.PictureEnd);
@@ -119,12 +125,14 @@ internal sealed class GameViewSession : IDisposable
 
     /// <summary> Asks for a picture. Has to be called again in every frame. </summary>
     /// <param name="size"> The size of the picture in pixels. </param>
-    public void Show(SnapshotModelReader reader, IReadOnlySet<ViewerPart> hiddenParts, GameViewCamera camera, Vector2 size)
+    /// <param name="changesSettings"> Whether settings of the game may change for that time, if the player wants that. </param>
+    public void Show(SnapshotModelReader reader, IReadOnlySet<ViewerPart> hiddenParts, GameViewCamera camera, Vector2 size,
+        bool changesSettings = true)
     {
         if (_isDisposed)
             return;
 
-        (_camera, _size) = (camera, size);
+        (_camera, _size, _changesSettings) = (camera, size, changesSettings);
         if (_reader != reader || !_hiddenParts.SetEquals(hiddenParts))
         {
             // Another look can work where the last one did not.
@@ -317,7 +325,7 @@ internal sealed class GameViewSession : IDisposable
             return;
         }
 
-        _settings.Update(_configuration.ViewerTurnsOffSmoothing);
+        _settings.Update(_changesSettings && _configuration.ViewerTurnsOffSmoothing);
         _framing.SetView(_camera, _size);
         _scene.Update(_camera, _size, _framing.Lens);
         if (_scene.Problem is { } problem)

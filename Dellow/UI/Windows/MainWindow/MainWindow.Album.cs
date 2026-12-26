@@ -83,9 +83,10 @@ public partial class MainWindow
         AlbumUi.DrawPhotoPages("Looks", looks.Length, ref _albumPhotoPage, 0f, (index, size) =>
         {
             var snapshot = looks[index].Value;
-            if (AlbumUi.Photo(snapshot.FullName, snapshot.Name, _previewCache.Get(snapshot.FullName), size, IsShownAsSelected(snapshot.FullName),
+            if (AlbumUi.Photo(snapshot.FullName, snapshot.Name, _previewCache.GetTurning(snapshot.FullName), size, IsShownAsSelected(snapshot.FullName),
                     IsFavorite(snapshot.Name)))
                 ClickAlbumPhoto(looks, index);
+            _previewCache.TurnWhileHovered(snapshot.FullName);
             // The first click has selected it already.
             if (ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left) && !ImGui.GetIO().KeyCtrl && !ImGui.GetIO().KeyShift
                 && _selectedSnapshot?.FullName == snapshot.FullName)
@@ -317,10 +318,15 @@ public partial class MainWindow
     {
         var hasPicture = _previewCache.Get(snapshot.FullName) != null;
         if ((_lookPhotoView ??= new LookPhotoView(_previewCache)).Draw(snapshot.FullName, size,
-                _previewSaveInProgress ? "Saving the picture..." : "Click to add a picture",
+                _previewSaveInProgress ? "Saving the picture..."
+                    : _dellow.SyncedLookPhotographer.IsWaiting(snapshot.FullName) ? "The photos are being taken..." : "Click to add a picture",
                 _previewSaveInProgress ? "Saving the picture..." : hasPicture ? "Click to change or remove the picture." : "Click to add a picture.")
             && !_previewSaveInProgress)
             ImGui.OpenPopup(PreviewPopupId);
+        // Every version is tried once, so that one that does not work is not read again and again.
+        if (_dellow.Configuration.Photo.AddsSidesToAlbum && _glamourerHistory.Entries.LastOrDefault() is { } newest
+            && _albumSidesTried.Add((snapshot.FullName, newest.Timestamp)))
+            _dellow.SyncedLookPhotographer.AddOfAlbum(snapshot.FullName);
         DrawSnapshotPreviewPopup(snapshot, hasPicture);
     }
 

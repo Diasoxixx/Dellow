@@ -22,8 +22,10 @@ public partial class MainWindow
     private PhotoViewPreview? _photoViewPreview;
     private LookPhotoView? _lookPhotoView;
     private LookPhotoView? _friendPhotoView;
+    private LookPhotoView? _racePhotoView;
     // The ones whose files are missing are not tried in every frame.
     private readonly HashSet<string> _friendSidesTried = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<(string Path, string Version)> _albumSidesTried = [];
 
     private void DrawPhotoViewSettings()
     {
@@ -77,6 +79,7 @@ public partial class MainWindow
             preferences.View = view;
         if (hasEnded)
             _dellow.Configuration.Save();
+        DrawGameGraphicsSwitch(_dellow.Configuration);
 
         var half = new Vector2((ImGui.GetContentRegionAvail().X - ImGui.GetStyle().ItemSpacing.X) / 2f, 0f);
         if (AlbumUi.Button("Reset", FontAwesomeIcon.Undo, "Back to how it was at first.", half, disabled: view == PhotoView.Default))
@@ -112,6 +115,20 @@ public partial class MainWindow
                 Im.Tooltip.OnHover(tooltip);
             return hasChanged ? MathF.Round(shown) / scale : value;
         }
+    }
+
+    internal static void DrawGameGraphicsSwitch(Configuration configuration)
+    {
+        var usesGame = configuration.Photo.UsesGameGraphics;
+        if (ImGui.Checkbox("Take them with Game graphics", ref usesGame))
+        {
+            configuration.Photo.UsesGameGraphics = usesGame;
+            configuration.Save();
+        }
+
+        Im.Tooltip.OnHover("The game itself draws the character for automatic photos, so that they look like in the game.\n"
+                           + "That takes about 10 seconds for each look, and waits while the 3D page is open.\n"
+                           + "If the game cannot do it, Dellow draws them as before. Photos that are there already do not change.");
     }
 
     /// <summary> Views to start from, and the ones that the player saved. </summary>

@@ -149,8 +149,8 @@ public partial class MainWindow
         var controls = ImGui.GetFrameHeightWithSpacing() * (_canReplaceRaceResult ? 4f : 3f) + convertHeight
                        + ImGui.GetTextLineHeightWithSpacing() * 2f + ImGui.GetTextLineHeight() * 5f + ImGui.GetStyle().ItemSpacing.Y * 2f;
         var size = new Vector2(area.X, Math.Clamp(area.Y - controls, 60f * ImGuiHelpers.GlobalScale, area.X));
-        AlbumUi.DrawPicture(_previewCache.GetFor(source.FullName, size), ImGui.GetCursorScreenPos(), size, "No picture yet");
-        ImGui.Dummy(size);
+        if ((_racePhotoView ??= new LookPhotoView(_previewCache)).Draw(source.FullName, size, "No picture yet"))
+            ShowLargePhoto(source.FullName, source.Name);
 
         ImGui.Spacing();
         Im.Text("Name of the new look"u8);
