@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798292491,
-    "Changelog": "Friends page: looks are remembered as soon as your friends show up. Each look gets photos from all sides, made from its files, and you can choose how close the camera is. Looks whose files never come can be forgotten by themselves: open the gear button on the Friends page and look for Incomplete looks. 3D page: record clips, take photos from all sides, undo every change, try other dyes, and export poses and animations. Album: choose several looks at once with Ctrl or Shift, sort them with tags, compare two looks, find looks that you have twice, and check looks for missing files. Looks can be put on by themselves for a job or a place, and there are chat commands such as /dellow wear and /dellow random. The Export page can put just the gear, the customizations or the Customize+ profile on you. Exports, backups, pictures and the clipping fixer are faster, and photos of looks need less space.",
+    "Changelog": "Opening and saving files now uses a window of Dellow itself, with small pictures, a search and your own favorite folders. Looks in the album get photos from all sides by themselves, and so do versions when you point at them. Small photos turn while the mouse rests on them, on every page. The picture on the Race page can be turned, and you can choose which side is on a look card. Automatic photos can be taken with Game graphics: turn it on in Settings > Capture.",
     "DownloadCount": 130
   }
 ]
