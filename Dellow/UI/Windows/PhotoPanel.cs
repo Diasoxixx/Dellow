@@ -1,11 +1,10 @@
-using Dalamud.Interface.ImGuiFileDialog;
 using Dellow.Services.ModelViewer;
 
 namespace Dellow.UI.Windows;
 
 /// <summary> Everything that can be changed about a photo. Belongs next to or below the picture. </summary>
 /// <param name="savePreferences"> Called after something was changed that stays for the next photos. </param>
-internal sealed class PhotoPanel(FileDialogManager fileDialogs, PhotoPreferences preferences, Action savePreferences)
+internal sealed class PhotoPanel(FileDialogs fileDialogs, PhotoPreferences preferences, Action savePreferences)
 {
     private const string NewPresetPopupId = "New style##Photo";
 
