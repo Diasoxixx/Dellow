@@ -230,7 +230,8 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
 
         Im.Tooltip.OnHover(
             "Takes a picture of the character when you save a look that has no picture yet.\n"
-            + "Plugin windows are left out, but the game's own UI is not. The character has to be on screen.");
+            + "Plugin windows are left out, but the game's own UI is not. The character has to be on screen.\n"
+            + "Looks on the Friends page get theirs in 3D instead, also after the friend left.");
 
         using (Im.Indent())
         {

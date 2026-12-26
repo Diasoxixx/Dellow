@@ -33,14 +33,6 @@ internal static class SyncedSubstitutes
         return result;
     }
 
-    /// <summary>
-    /// Whether the character has the clothes of a look on for sure. False if that cannot be told, for example without mods.
-    /// </summary>
-    public static bool IsSurelyWearing(SyncedLook look, IReadOnlyDictionary<string, string> worn)
-        => IsWearing(look, worn)
-           && look.Files.Any(file => IsShape(file.Key) && look.Places.TryGetValue(file.Value, out var place)
-                                     && worn.TryGetValue(file.Key, out var current) && IsSamePlace(current, place));
-
     /// <summary> The sync plugin knows a new look before the character wears it. Then these are still the files of the last one. </summary>
     private static bool IsWearing(SyncedLook look, IReadOnlyDictionary<string, string> worn)
     {

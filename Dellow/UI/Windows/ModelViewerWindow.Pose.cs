@@ -353,8 +353,20 @@ public sealed partial class ModelViewerWindow
         _dellow.Configuration.Save();
     }
 
+    /// <summary> The same for something else than the viewer. </summary>
+    /// <returns> False if no pose may be read by itself. Otherwise, <see cref="FinishPose"/> has to be called afterwards. </returns>
+    internal bool TryBeginPose()
+    {
+        CheckLastStart();
+        if (!_dellow.Configuration.ViewerStartsWithAnimation)
+            return false;
+
+        BeginPose();
+        return true;
+    }
+
     /// <param name="isStandingFine"> Whether one of the usual poses was read, so that the viewer can start with them again. </param>
-    private void FinishPose(bool isStandingFine)
+    internal void FinishPose(bool isStandingFine)
     {
         --_unfinishedPoses;
         var configuration = _dellow.Configuration;

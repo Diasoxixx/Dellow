@@ -303,7 +303,7 @@ public partial class MainWindow
         var ownName = GetOwnName(look);
         var title = ownName ?? look.FullName;
         var spacing = 4f * ImGuiHelpers.GlobalScale;
-        var buttonsWidth = (ImGui.GetFrameHeight() + spacing) * 2f;
+        var buttonsWidth = (ImGui.GetFrameHeight() + spacing) * 3f;
         var width = ImGui.GetContentRegionAvail().X - buttonsWidth;
         var titleWidth = DellowTheme.GetTitleSize(title).X;
         // The large letters need more room than the width of the normal ones says.
@@ -327,6 +327,14 @@ public partial class MainWindow
         ImGui.SameLine(0f, spacing);
         if (AlbumUi.IconButton(FontAwesomeIcon.Pen, "Give this look a name of your own. Leave it empty to show the friend again.", AlbumButton.Plain))
             (_friendLookToRename, _friendLookName) = (look.Folder, ownName ?? string.Empty);
+
+        ImGui.SameLine(0f, spacing);
+        var isWaiting = _dellow.SyncedLookPhotographer.IsWaiting(look.Folder);
+        using (ImRaii.Disabled(isWaiting))
+            if (AlbumUi.IconButton(FontAwesomeIcon.Camera, "Take a new photo of this look in 3D. The friend does not have to be near.", AlbumButton.Plain))
+                _dellow.SyncedLookPhotographer.Replace(look.Folder);
+        if (isWaiting)
+            Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled, "The photo is being taken...");
         if (ownName != null)
             ImGui.TextDisabled(look.FullName);
     }
@@ -516,8 +524,7 @@ public partial class MainWindow
     private (SyncedLook Look, Dictionary<string, SyncedFile> Files) ReadFriendLook(SyncedLookEntry entry)
     {
         var look = _dellow.SyncedLooks.Read(entry.Folder);
-        _dellow.SyncedFiles.Refresh();
-        return (look, _dellow.SyncedFiles.Find(look, true));
+        return (look, _dellow.SyncedFiles.Find(look, true, true));
     }
 
     private void AddFriendLooks(IReadOnlyList<SyncedLookEntry> entries)

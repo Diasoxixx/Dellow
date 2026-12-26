@@ -26,7 +26,11 @@ public partial class MainWindow
         var scale = ImGuiHelpers.GlobalScale;
         var spacing = ImGui.GetStyle().ItemSpacing;
         DellowTheme.DrawTitle($"{looks.Length} looks");
-        ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight());
+        ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight() * 2f - spacing.X);
+        if (AlbumUi.IconButton(FontAwesomeIcon.Camera, "Take new photos of all of them in 3D. This replaces the photos that they have."))
+            foreach (var look in looks)
+                _dellow.SyncedLookPhotographer.Replace(look.Folder);
+        ImGui.SameLine();
         if (AlbumUi.IconButton(FontAwesomeIcon.Times, "Choose only one look again"))
         {
             _chosenFriendLooks.Clear();

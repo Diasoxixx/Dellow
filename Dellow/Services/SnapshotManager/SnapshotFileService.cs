@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using ECommons.ExcelServices;
 using Luna;
 using Dellow.Common;
@@ -12,6 +13,7 @@ public partial class SnapshotFileService : ISnapshotFileService
 {
     // Reading the mod files takes up the first part of the progress of a save, and copying them the rest.
     private const float ReadProgressShare = 0.6f;
+    private const int CopiesAtOnce = 4;
 
     private readonly Configuration _configuration;
     private readonly IIpcManager _ipcManager;
@@ -220,8 +222,10 @@ public partial class SnapshotFileService : ISnapshotFileService
         // Looking for each file on its own takes long when there are thousands. Empty files were not copied completely.
         var existingHashes = new DirectoryInfo(paths.FilesDirectory).EnumerateFiles().Where(file => file.Length > 0)
             .Select(file => Path.GetFileNameWithoutExtension(file.Name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (capture.IsRemembered)
+            CopyFiles(snapshotData, paths, existingHashes, progress);
         foreach (var (gamePath, hash) in snapshotData.FileReplacements.ToList()
-                     .WithProgress(progress, ReadProgressShare))
+                     .WithProgress(capture.IsRemembered ? null : progress, ReadProgressShare))
         {
             if (existingHashes.Contains(hash))
                 continue;
@@ -376,6 +380,32 @@ public partial class SnapshotFileService : ISnapshotFileService
     }
 
     /// <summary> An interrupted copy must not look like a complete file to the next save. </summary>
+    /// <summary> Copies several files at once, because most of the time goes to opening hundreds of small ones. </summary>
+    /// <param name="existingHashes"> The files that are there already. The copied ones are added. </param>
+    private static void CopyFiles(SnapshotData data, SnapshotPaths paths, HashSet<string> existingHashes, Action<float>? progress)
+    {
+        var files = data.FileReplacements.Where(file => !existingHashes.Contains(file.Value))
+            .DistinctBy(file => file.Value, StringComparer.OrdinalIgnoreCase)
+            .Select(file => (Hash: file.Value, Source: data.ResolvedPaths.GetValueOrDefault(file.Value), Target: paths.GetPreferredHashedFilePath(file.Value, file.Key)))
+            .Where(file => !string.IsNullOrEmpty(file.Source) && File.Exists(file.Source)).ToArray();
+        var done = 0;
+        try
+        {
+            Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = CopiesAtOnce }, file =>
+            {
+                CopyFile(file.Source!, file.Target);
+                progress?.Invoke(ReadProgressShare + (1f - ReadProgressShare) * Interlocked.Increment(ref done) / files.Length);
+            });
+        }
+        catch (AggregateException ex)
+        {
+            // The others only say the same, for example that the disk is full.
+            ExceptionDispatchInfo.Throw(ex.InnerExceptions[0]);
+        }
+
+        existingHashes.UnionWith(files.Select(file => file.Hash));
+    }
+
     private static void CopyFile(string sourcePath, string targetPath)
     {
         var temporaryPath = AtomicFileUtil.CreateTemporaryOutputPath(targetPath);

@@ -670,8 +670,15 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         _target = bounds.Center + fromCenter;
     }
 
+    /// <summary> How the viewer shows a character until someone turns it. </summary>
+    internal static ViewerCamera GetDefaultCamera(ViewerBounds frame, Vector2 area)
+        => new(frame.Center + GetBackward(DefaultYaw, DefaultPitch) * GetFrameDistance(area, frame), frame.Center, 1f);
+
     private Vector3 GetBackward()
-        => new(MathF.Sin(_yaw) * MathF.Cos(_pitch), MathF.Sin(_pitch), MathF.Cos(_yaw) * MathF.Cos(_pitch));
+        => GetBackward(_yaw, _pitch);
+
+    private static Vector3 GetBackward(float yaw, float pitch)
+        => new(MathF.Sin(yaw) * MathF.Cos(pitch), MathF.Sin(pitch), MathF.Cos(yaw) * MathF.Cos(pitch));
 
     private float GetUnitsPerPixel(Vector2 area)
         => 2f * GetDistance(area) * MathF.Tan(ModelRenderer.FieldOfView / 2f) / area.Y;

@@ -164,21 +164,27 @@ public sealed partial class ModelViewerWindow
         Task<IDalamudTextureWrap>? photo = null;
         renderer.DrawPhoto(size.Width, size.Height, _shownCamera, (picture, distances) =>
         {
-            var finished = new RenderedPicture(FinishPicture(size, picture, distances, _shownCamera), size.Width, size.Height);
+            photo = CopyPicture(FinishPicture(size, picture, distances, _shownCamera), size);
             // It is copied a bit later. Until then, nothing else may be drawn to it.
             _photoEffects?.ForgetPicture();
             _gameComposer?.ForgetPicture();
-            try
-            {
-                photo = Svc.Texture.CreateFromExistingTextureAsync(finished, leaveWrapOpen: false, debugName: "Dellow.ViewerPhoto");
-            }
-            catch
-            {
-                finished.Dispose();
-                throw;
-            }
         });
         return photo!;
+    }
+
+    /// <summary> Copies a picture that was just drawn. It is only kept in memory until that is done. </summary>
+    internal static Task<IDalamudTextureWrap> CopyPicture(nint picture, (int Width, int Height) size)
+    {
+        var finished = new RenderedPicture(picture, size.Width, size.Height);
+        try
+        {
+            return Svc.Texture.CreateFromExistingTextureAsync(finished, leaveWrapOpen: false, debugName: "Dellow.ViewerPhoto");
+        }
+        catch
+        {
+            finished.Dispose();
+            throw;
+        }
     }
 
     private void ForgetPhotoEffects()

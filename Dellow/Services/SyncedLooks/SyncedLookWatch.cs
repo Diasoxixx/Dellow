@@ -2,7 +2,7 @@ namespace Dellow.Services.SyncedLooks;
 
 /// <summary>
 /// Decides what to do for one person: when their look is read and written down, when its files are looked for, and when it can
-/// get a picture. Can be used from any thread. Times are in milliseconds.
+/// get a photo. Can be used from any thread. Times are in milliseconds.
 /// </summary>
 internal sealed class SyncedLookWatch
 {
@@ -18,12 +18,8 @@ internal sealed class SyncedLookWatch
     internal const long LongestPauseMs = 600_000;
     // Asking the sync plugins for a lot of files takes a moment.
     internal const long AskAgainMs = 15_000;
-    // What does not come in this time does not come at all, and the look gets its picture without it.
+    // What does not come in this time does not come at all, and the look gets its photo without it.
     internal const long NothingComesMs = 60_000;
-    // The character is drawn again after it got other clothes.
-    internal const long DrawingMs = 1_500;
-    internal const long CheckClothesMs = 250;
-    internal const long LongestClothesPauseMs = 8_000;
     private const int EarlierLooksToKeep = 4;
 
     private readonly object _lock = new();
@@ -141,7 +137,8 @@ internal sealed class SyncedLookWatch
     }
 
     /// <param name="result"> With all files that were found, or null if that did not work. </param>
-    public void FinishSearch(SyncedLookSearch search, SyncedLook? result, long now)
+    /// <returns> Whether it is time for the photo of the look. True only once. </returns>
+    public bool FinishSearch(SyncedLookSearch search, SyncedLook? result, long now)
     {
         lock (_lock)
         {
@@ -149,7 +146,7 @@ internal sealed class SyncedLookWatch
             worn.IsSearching = false;
             // More was sent in the meantime, and that is looked for next.
             if (!ReferenceEquals(worn.Look, search.Look))
-                return;
+                return false;
 
             var found = result?.Places.Count ?? 0;
             if (result != null)
@@ -163,58 +160,13 @@ internal sealed class SyncedLookWatch
             var look = worn.Look;
             var isComplete = look.Files.Values.All(look.Places.ContainsKey);
             worn.NextSearch = isComplete ? long.MaxValue : now + worn.Pause;
-            if (look.Files.All(file => !SyncedLook.IsWorn(file.Key) || look.Places.ContainsKey(file.Value))
-                || now - worn.FoundAt >= NothingComesMs)
-                worn.VisibleSince ??= now;
-            else
-                worn.VisibleSince = null;
+            if (worn.HasPhoto || (now - worn.FoundAt < NothingComesMs
+                                  && look.Files.Any(file => SyncedLook.IsWorn(file.Key) && !look.Places.ContainsKey(file.Value))))
+                return false;
+
+            worn.HasPhoto = true;
+            return true;
         }
-    }
-
-    /// <summary> The look that needs a picture, or null as long as its files are not there. </summary>
-    /// <param name="isDrawn"> Whether the character can be seen now. </param>
-    /// <param name="checksClothes"> Whether to find out now if the look is on the character, see <see cref="SetOn"/>. </param>
-    public string? GetPictureFolder(bool isDrawn, long now, out SyncedLook? checksClothes)
-    {
-        checksClothes = null;
-        lock (_lock)
-        {
-            // It is not known yet whether a look that is just being read is another one.
-            if (_worn is not { HasPicture: false, VisibleSince: { } visible } worn || _isReading)
-                return null;
-
-            if (!isDrawn)
-            {
-                worn.OnSince = null;
-                return null;
-            }
-
-            if (worn.OnSince == null && now >= worn.NextClothesCheck)
-            {
-                worn.NextClothesCheck = now + worn.ClothesPause;
-                worn.ClothesPause = Math.Min(worn.ClothesPause * 2, LongestClothesPauseMs);
-                checksClothes = worn.Look;
-            }
-
-            // The sync plugin knows a new look before the character has it on. Without mods, only time can tell.
-            return now >= worn.NextPicture && (now - worn.OnSince >= DrawingMs || now - visible >= MinimumWornMs) ? worn.Folder : null;
-        }
-    }
-
-    /// <summary> The clothes of a look are on the character. </summary>
-    public void SetOn(SyncedLook look, long now)
-    {
-        lock (_lock)
-            if (_worn is { } worn && ReferenceEquals(worn.Look, look))
-                worn.OnSince ??= now;
-    }
-
-    /// <param name="isThere"> False if one is being taken, which does not always work. </param>
-    public void SetPicture(string folder, bool isThere, long now)
-    {
-        lock (_lock)
-            if (_worn is { } worn && worn.Folder == folder)
-                (worn.HasPicture, worn.NextPicture) = (isThere, now + ReadAgainMs);
     }
 
     /// <summary> The person was not near for a while. What they had on last stays, however short that was. </summary>
@@ -259,12 +211,7 @@ internal sealed class SyncedLookWatch
         public long? AskedAt { get; set; }
         public int FoundCount { get; set; }
         public long FoundAt { get; set; } = since;
-        public long? VisibleSince { get; set; }
-        public long? OnSince { get; set; }
-        public long NextClothesCheck { get; set; }
-        public long ClothesPause { get; set; } = CheckClothesMs;
-        public long NextPicture { get; set; }
-        public bool HasPicture { get; set; }
+        public bool HasPhoto { get; set; }
     }
 }
 

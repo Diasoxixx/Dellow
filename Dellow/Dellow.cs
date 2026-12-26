@@ -110,7 +110,8 @@ public sealed partial class Dellow : IDalamudPlugin
             ShaderCache.Clean();
             return Task.CompletedTask;
         });
-        SyncedLookRecorder = new SyncedLookRecorder(this, SyncedLooks, SyncedFiles);
+        SyncedLookPhotographer = new SyncedLookPhotographer(this, SyncedLooks, SyncedFiles);
+        SyncedLookRecorder = new SyncedLookRecorder(this, SyncedLooks, SyncedFiles, SyncedLookPhotographer);
         SceneWindow = new SceneWindow(this, MainWindow, ActorService, ActiveSnapshotManager, GroupSceneService,
             actorSpreader, SnapshotIndexService, IpcManager);
         WindowSystem.AddWindow(MainWindow);
@@ -198,6 +199,7 @@ public sealed partial class Dellow : IDalamudPlugin
     internal KeptPictures KeptPictures { get; }
     internal SyncedFileFinder SyncedFiles { get; }
     internal SyncedLookRecorder SyncedLookRecorder { get; }
+    internal SyncedLookPhotographer SyncedLookPhotographer { get; }
     internal LookBodies LookBodies { get; }
     internal ConfigWindow ConfigWindow { get; }
     internal MainWindow MainWindow { get; }
@@ -231,6 +233,7 @@ public sealed partial class Dellow : IDalamudPlugin
 
         StopSelfTest();
         SyncedLookRecorder.Dispose();
+        SyncedLookPhotographer.Dispose();
         WindowSystem.RemoveAllWindows();
         Svc.Commands.RemoveHandler(CommandName);
         Svc.Commands.RemoveHandler(ShortCommandName);

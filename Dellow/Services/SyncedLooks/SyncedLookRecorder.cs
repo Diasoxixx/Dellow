@@ -26,13 +26,11 @@ internal sealed class SyncedLookRecorder : IDisposable
     // It takes a moment until the look of someone who just came arrives.
     private const long UnreadableMs = 10_000;
     private const int SearchesAtOnce = 2;
-    // People that are further away are too small in a picture.
-    private const float PictureDistance = 12f;
-    private const int PictureSize = 512;
 
     private readonly Dellow _dellow;
     private readonly SyncedLookStore _store;
     private readonly SyncedFileFinder _finder;
+    private readonly SyncedLookPhotographer _photographer;
     private readonly MareSnapshotDataBuilder _builder;
     private readonly Dictionary<string, SyncedLookWatch> _watches = new(StringComparer.OrdinalIgnoreCase);
     private long _nextCheck;
@@ -40,11 +38,12 @@ internal sealed class SyncedLookRecorder : IDisposable
     private readonly SemaphoreSlim _searches = new(SearchesAtOnce);
     private bool _isPrepared;
 
-    public SyncedLookRecorder(Dellow dellow, SyncedLookStore store, SyncedFileFinder finder)
+    public SyncedLookRecorder(Dellow dellow, SyncedLookStore store, SyncedFileFinder finder, SyncedLookPhotographer photographer)
     {
         _dellow = dellow;
         _store = store;
         _finder = finder;
+        _photographer = photographer;
         _builder = new MareSnapshotDataBuilder(dellow.IpcManager);
         Svc.Framework.Update += OnUpdate;
     }
@@ -80,6 +79,10 @@ internal sealed class SyncedLookRecorder : IDisposable
             _dellow.ExecuteBackgroundTask(() =>
             {
                 _finder.Prepare();
+                // Those who left quickly, or were seen by an older version.
+                if (_dellow.Configuration.TakePictureWhenSaving)
+                    foreach (var entry in _store.Entries)
+                        _photographer.Add(entry.Folder, true);
                 return Task.CompletedTask;
             });
         }
@@ -111,7 +114,6 @@ internal sealed class SyncedLookRecorder : IDisposable
             .Where(item => !_dellow.Configuration.SyncedPeopleToSkip.Contains(item.Name))
             .ToArray();
         string? unreadable = null;
-        var checksClothes = true;
         foreach (var (person, fullName) in people)
         {
             if (!_watches.TryGetValue(fullName, out var watch))
@@ -124,8 +126,6 @@ internal sealed class SyncedLookRecorder : IDisposable
                 Remember(watch, shown, person);
             if (watch.TryStartSearch(now) is { } search)
                 Search(watch, search, person.EntityId);
-            if (_dellow.Configuration.TakePictureWhenSaving)
-                CheckPicture(watch, person, now, ref checksClothes);
         }
 
         Unreadable = unreadable;
@@ -217,7 +217,8 @@ internal sealed class SyncedLookRecorder : IDisposable
             finally
             {
                 _searches.Release();
-                watch.FinishSearch(search, result, Environment.TickCount64);
+                if (watch.FinishSearch(search, result, Environment.TickCount64) && _dellow.Configuration.TakePictureWhenSaving)
+                    _photographer.Add(search.Folder);
             }
         });
 
@@ -243,32 +244,6 @@ internal sealed class SyncedLookRecorder : IDisposable
         return look;
     }
 
-    /// <param name="checksClothes"> Set to false once that was done for someone, because it takes a moment. </param>
-    private void CheckPicture(SyncedLookWatch watch, IPlayerCharacter person, long now, ref bool checksClothes)
-    {
-        var isDrawn = person.IsCharacterVisible();
-        if (isDrawn && (!checksClothes || Player.Object is not { } self
-                                       || Vector3.Distance(person.Position, self.Position) > PictureDistance))
-            return;
-
-        var folder = watch.GetPictureFolder(isDrawn, now, out var look);
-        if (look != null)
-        {
-            checksClothes = false;
-            if (SyncedSubstitutes.IsSurelyWearing(look, GetWornFiles(person.EntityId)))
-                watch.SetOn(look, now);
-        }
-
-        if (folder == null)
-            return;
-
-        var isThere = File.Exists(SnapshotPaths.From(folder).PreviewFile);
-        watch.SetPicture(folder, isThere, now);
-        var entityId = person.EntityId;
-        if (!isThere && Directory.Exists(folder))
-            _dellow.QueueAction(() => TakePicture(folder, entityId));
-    }
-
     /// <summary> What the sync plugin put on someone. Empty if they left. </summary>
     private Dictionary<string, string> GetWornFiles(uint entityId)
         => FindPerson(entityId) is { } person && _dellow.IpcManager.PenumbraHasTemporaryCollection(person.ObjectIndex)
@@ -279,24 +254,6 @@ internal sealed class SyncedLookRecorder : IDisposable
     private static IPlayerCharacter? FindPerson(uint entityId)
         => Svc.Objects.OfType<IPlayerCharacter>()
             .FirstOrDefault(other => other.ObjectIndex < ObjectIndex.CutsceneStart.Index && other.EntityId == entityId);
-
-    private void TakePicture(string folder, uint entityId)
-    {
-        // Someone else can have their place by now.
-        if (Player.Object is not { } self || PluginUtil.IsInGpose()
-            || FindPerson(entityId) is not { } person
-            || Vector3.Distance(person.Position, self.Position) > PictureDistance
-            || SnapshotPreviewService.TryCaptureCharacter(person) is not { } picture)
-            return;
-
-        _dellow.ExecuteBackgroundTask(() => SavePictureAsync(folder, picture));
-    }
-
-    private async Task SavePictureAsync(string folder, Task<IDalamudTextureWrap> picture)
-    {
-        await SnapshotPreviewService.SaveAsync(folder, picture, PictureSize).ConfigureAwait(false);
-        _dellow.QueueAction(() => _dellow.MainWindow.PreviewCache.Invalidate(folder));
-    }
 
     private static string GetFullName(IPlayerCharacter person)
         => SyncedLook.GetFullName(person.Name.TextValue, GetWorldName((int)person.HomeWorld.RowId));
