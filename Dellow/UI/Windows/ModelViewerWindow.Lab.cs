@@ -676,6 +676,13 @@ public sealed partial class ModelViewerWindow
         // The height was measured for the shoes before.
         if (choices.Find(IsShoes) != _labChoices.Find(IsShoes))
             _adjustments = _adjustments with { HeelHeight = null };
+        // The dyes were tried on the pieces before.
+        if (_adjustments.Dyes.Count > 0)
+            _adjustments = _adjustments with
+            {
+                Dyes = [.. _adjustments.Dyes.Where(dye => SnapshotMixer.GetPart(dye.Slot) is var part
+                    && choices.Find(choice => choice.Part == part) == _labChoices.Find(choice => choice.Part == part))]
+            };
         _labChoices = choices;
         _labChanged = true;
         return;

@@ -94,6 +94,7 @@ public sealed partial class ModelViewerWindow
 
         if ((_adjustments.HeelHeight == null ? _heelNote : _adjustmentNotes?.HeelNote ?? _heelNote) is { } heelNote)
             DrawAdjustmentNote(heelNote);
+        DrawDyes(problem ?? (_isMeasuringHeels ? "The shoes are being measured..." : null));
         DrawHeading("Pictures on skin and gear");
         DrawStamps(problem);
         if (_adjustments == LookAdjustments.None)
@@ -198,6 +199,8 @@ public sealed partial class ModelViewerWindow
         }).ToList();
         if (_adjustments.FitsHair)
             parts.Add("hair under the hat");
+        if (_adjustments.Dyes.Count > 0)
+            parts.Add("other dyes");
         if (_adjustments.HeelHeight != null)
             parts.Add("height of the shoes");
         if (_adjustments.Stamps.Count > 0)

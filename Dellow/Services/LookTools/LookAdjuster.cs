@@ -18,16 +18,19 @@ public sealed record LookAdjustments(bool FitsHair, float? HeelHeight, IReadOnly
     /// <summary> The bodies that the gear is reshaped for. </summary>
     public IReadOnlyList<BodyTarget> Bodies { get; init; } = [];
 
+    /// <summary> Other dyes for the gear. </summary>
+    public IReadOnlyList<DyeChoice> Dyes { get; init; } = [];
+
     public bool Equals(LookAdjustments? other)
         => other != null && FitsHair == other.FitsHair && HeelHeight == other.HeelHeight && Stamps.SequenceEqual(other.Stamps)
-           && Bodies.SequenceEqual(other.Bodies);
+           && Bodies.SequenceEqual(other.Bodies) && Dyes.SequenceEqual(other.Dyes);
 
     /// <summary> The viewer can draw pictures on its own, so the look only needs them when it is saved. </summary>
     public LookAdjustments WithoutStamps()
         => Stamps.Count == 0 ? this : this with { Stamps = [] };
 
     public override int GetHashCode()
-        => HashCode.Combine(FitsHair, HeelHeight, Stamps.Count, Bodies.Count);
+        => HashCode.Combine(FitsHair, HeelHeight, Stamps.Count, Bodies.Count, Dyes.Count);
 }
 
 /// <param name="Look"> The changed look. </param>
@@ -55,6 +58,9 @@ public static class LookAdjuster
     internal static async Task<AdjustedLook> ApplyAsync(OutfitLabLook look, LookAdjustments adjustments,
         Func<SnapshotMixer.Look, Task<SnapshotModelReader>> open, IReadOnlyList<KnownBody>? shapes = null)
     {
+        if (adjustments.Dyes.Count > 0)
+            look = new OutfitLabLook(look.Look with { Design = LookDyer.Apply(look.Look.Design, adjustments.Dyes) }, look.NewFiles, look.Problems);
+
         // First, since everything else depends on the shape of the gear.
         BodySwapResult? bodyResult = null;
         if (adjustments.Bodies.Count > 0)
