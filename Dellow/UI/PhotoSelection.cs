@@ -51,6 +51,14 @@ internal sealed class PhotoSelection
         return OpenLast();
     }
 
+    /// <summary> Chooses these ones and no others. The result is the same as the one of a click. </summary>
+    public string? Choose(IEnumerable<string> paths)
+    {
+        Clear();
+        _paths.UnionWith(paths);
+        return OpenLast();
+    }
+
     /// <summary> Only this one is open from now on. </summary>
     public void Open(string path)
     {

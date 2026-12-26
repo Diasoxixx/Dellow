@@ -1,3 +1,4 @@
+using Dellow.Services;
 using Dellow.Services.SnapshotManager;
 
 namespace Dellow.UI.Windows;
@@ -51,6 +52,29 @@ public partial class MainWindow
                 });
             }
         });
+    }
+
+    /// <summary> The button above the album while it only shows doubles. </summary>
+    private void DrawExtraLooksButton(IReadOnlyList<Snapshot> looks)
+    {
+        if (!AlbumUi.Button("Choose the extra ones", FontAwesomeIcon.CheckDouble,
+                "Chooses all but one of each, so that you can delete them together on the right. Nothing is deleted yet.\n"
+                + "The one that stays is a favorite, or one that a job, place, scene or kept outfit uses, or that has a note, or that you wore last.",
+                new Vector2(ImGui.GetContentRegionAvail().X, 0f)))
+            return;
+
+        OpenAlbumLook(_chosenLooks.Choose(looks.GroupBy(look => _doubles[look.FullName]).SelectMany(group => group
+            .OrderByDescending(look => IsFavorite(look.Name)).ThenByDescending(IsUsedElsewhere).ThenByDescending(look => look.Note.Length > 0)
+            .ThenByDescending(LookWearTimes.Get).ThenBy(look => look.CreatedUtc).Skip(1)).Select(look => look.FullName)));
+    }
+
+    /// <summary> Whether something would miss this look. </summary>
+    private bool IsUsedElsewhere(Snapshot look)
+    {
+        var configuration = _dellow.Configuration;
+        return configuration.JobLooks.Values.Any(names => JobLookNames.Contains(names, look.Name))
+               || configuration.GroupScenes.Exists(scene => scene.Entries.Exists(entry => entry.LookNames.Contains(look.Name, StringComparer.OrdinalIgnoreCase)))
+               || configuration.KeptOutfits.Exists(outfit => outfit.Uses(look.Name));
     }
 
     private void DrawDoublesFilter(float width)

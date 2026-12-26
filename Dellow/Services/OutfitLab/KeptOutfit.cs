@@ -40,6 +40,10 @@ public sealed class KeptOutfit
            && Pieces.All(piece => other.Pieces.Exists(item => item.Key == piece.Key
                                                               && string.Equals(item.Value, piece.Value, StringComparison.OrdinalIgnoreCase)));
 
+    /// <summary> Whether a look wears it or has a piece of it. </summary>
+    public bool Uses(string lookName)
+        => Pieces.Select(piece => piece.Value).Prepend(Character).Contains(lookName, StringComparer.OrdinalIgnoreCase);
+
     /// <summary> Follows a look that got another name. </summary>
     /// <returns> Whether it is in this outfit. </returns>
     public bool RenameLook(string oldName, string newName)

@@ -76,6 +76,8 @@ public partial class MainWindow
             return;
         }
 
+        if (_showsOnlyDoubles)
+            DrawExtraLooksButton(Array.ConvertAll(looks, item => item.Value));
         AlbumUi.DrawPhotoPages("Looks", looks.Length, ref _albumPhotoPage, 0f, (index, size) =>
         {
             var snapshot = looks[index].Value;
@@ -140,6 +142,16 @@ public partial class MainWindow
             _albumPhotoPage = 0;
         Im.Tooltip.OnHover(AlbumSearchTooltip);
         ImGui.Spacing();
+    }
+
+    /// <summary> Shows what fits to these words, no matter what was chosen above the album before. </summary>
+    private void SearchWholeAlbum(string words)
+    {
+        _albumFilter = words;
+        _showsOnlyFavorites = _showsOnlyDoubles = false;
+        _albumTag = null;
+        _albumWear = WearFilter.Any;
+        _albumPhotoPage = 0;
     }
 
     private bool IsShownInAlbum(IFileSystemData<Snapshot> item, string filter)

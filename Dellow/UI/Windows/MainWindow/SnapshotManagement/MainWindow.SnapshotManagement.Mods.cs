@@ -229,11 +229,7 @@ public partial class MainWindow
         ImGui.SameLine();
         if (UiHelpers.IconButton(FontAwesomeIcon.Images,
                 "Find your other looks with this mod in the album.\nOnly looks of your own character that were saved with the names of their mods."))
-        {
-            _albumFilter = mod.Name;
-            _showsOnlyFavorites = false;
-            _albumTag = null;
-        }
+            SearchWholeAlbum(mod.Name);
     }
 
     private static string GetPieceModTooltip(LookPiece piece, PieceMod mod)
