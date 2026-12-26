@@ -20,6 +20,9 @@ public sealed partial class ModelViewerWindow
     {
         public bool CanBeUsed
             => Look == null || Folder != null;
+
+        /// <summary> The version that is on it, if the look is in the album and has several of them. </summary>
+        public GlamourerHistoryEntry? Version { get; init; }
     }
 
     private NewPhoto? _photo;
@@ -54,8 +57,11 @@ public sealed partial class ModelViewerWindow
         try
         {
             var picture = DrawPhoto();
-            _photo = new NewPhoto(picture, look, look?.Name ?? $"{_labCharacter?.Name} outfit",
-                look == null ? null : _mainWindow.GetPhotoFolder(look));
+            var folder = look == null ? null : _mainWindow.GetPhotoFolder(look);
+            _photo = new NewPhoto(picture, look, look?.Name ?? $"{_labCharacter?.Name} outfit", folder)
+            {
+                Version = folder != null && folder == look?.FullName && _looks.Count > 1 ? _chosenLook ?? _looks[^1] : null
+            };
             ImGui.OpenPopup(PhotoPopupId);
         }
         catch (Exception ex)
@@ -114,6 +120,17 @@ public sealed partial class ModelViewerWindow
                 new Vector2(width, 38f * scale), AlbumButton.Primary, !isReady || !photo.CanBeUsed))
         {
             UsePhoto(photo);
+            ImGui.CloseCurrentPopup();
+        }
+
+        if (photo is { Version: { } version, Folder: { } versionFolder }
+            && AlbumUi.Button("Use for this version only", FontAwesomeIcon.History,
+                $"Shows it next to \"{GetName(version)}\" under Versions. The photo of the look stays.", new Vector2(width, 0f), disabled: !isReady))
+        {
+            _photo = null;
+            // This frame still draws the picture.
+            _dellow.QueueAction(() => _mainWindow.SaveSnapshotPreview(LookVersionPhotos.GetFolder(versionFolder, version),
+                LookVersionPhotos.SaveAsync(versionFolder, version, photo.Picture)));
             ImGui.CloseCurrentPopup();
         }
 

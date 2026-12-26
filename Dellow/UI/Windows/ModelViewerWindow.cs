@@ -40,6 +40,8 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     private SnapshotModelReader? _reader;
     // The newest look of the snapshot without one.
     private GlamourerHistoryEntry? _chosenLook;
+    // The version to begin with when the next look is opened.
+    private GlamourerHistoryEntry? _wantedLook;
     private IReadOnlyList<GlamourerHistoryEntry> _looks = [];
     private bool _isLoading;
     private string? _error;
@@ -119,6 +121,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         _opened = (new Snapshot(snapshotPath), _mainWindow.SelectedSnapshot?.FullName);
         // The files can be new, even if the path is not.
         _snapshotPath = null;
+        _wantedLook = null;
         if (IsOpen)
             BringToFront();
         else
@@ -199,6 +202,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         if (_snapshotPath != snapshot.FullName)
         {
             ForgetChanges();
+            (_chosenLook, _wantedLook) = (_wantedLook, null);
             OpenSnapshot(snapshot.FullName);
         }
 

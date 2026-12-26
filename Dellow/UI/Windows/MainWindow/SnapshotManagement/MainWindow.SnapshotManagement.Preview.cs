@@ -114,6 +114,16 @@ public partial class MainWindow
 
     private async Task SaveAutomaticPictureAsync(string snapshotPath, Task<IDalamudTextureWrap> picture)
     {
+        try
+        {
+            if (await LookVersionPhotos.SaveNewestAsync(snapshotPath, await picture.ConfigureAwait(false)).ConfigureAwait(false) is { } folder)
+                _dellow.QueueAction(() => _previewCache.Invalidate(folder));
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"Failed to save the picture of the new version of '{snapshotPath}': {ex}");
+        }
+
         if (!_dellow.Configuration.ReplacePictureWhenSaving
             && File.Exists(SnapshotPaths.From(snapshotPath).PreviewFile))
         {

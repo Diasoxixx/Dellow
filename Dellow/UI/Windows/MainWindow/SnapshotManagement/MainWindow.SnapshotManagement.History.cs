@@ -157,6 +157,9 @@ public partial class MainWindow
             : null;
         var selectedSnapshotPath = _selectedSnapshot == null ? null : Path.GetFullPath(_selectedSnapshot.FullName);
         var order = BuildHistoryOrder(entries);
+        var photoPath = typeof(T) == typeof(GlamourerHistoryEntry) && _selectedSnapshot is { } look && LookVersionPhotos.Any(look.FullName)
+            ? look.FullName
+            : null;
         using var clipper = new Im.ListClipper(totalEntries, rowHeight);
         foreach (var row in clipper)
         {
@@ -167,6 +170,12 @@ public partial class MainWindow
 
             var initialY = ImGui.GetCursorPosY();
             var frameHeight = ImGui.GetFrameHeight();
+            if (photoPath != null && entry is GlamourerHistoryEntry photographed)
+            {
+                DrawVersionPhoto(photoPath, photographed, rowHeight - ImGui.GetStyle().CellPadding.Y * 2f);
+                ImGui.SameLine();
+            }
+
             if (_historyEntryToRename == entry)
             {
                 ImGui.SetCursorPosY(initialY + (rowHeight - frameHeight) / 2f);
@@ -258,7 +267,7 @@ public partial class MainWindow
 
         if (entry is GlamourerHistoryEntry)
         {
-            if (UiHelpers.IconButton(FontAwesomeIcon.CaretDown, "Load only a part of this entry, or make it a look of its own", default))
+            if (UiHelpers.IconButton(FontAwesomeIcon.CaretDown, "Load only a part of this entry, make it a look of its own, or take its photo", default))
                 ImGui.OpenPopup(LoadPartPopupId);
             DrawLoadPartPopup(entry, loadDisabled);
             ImGui.SameLine();
@@ -378,6 +387,7 @@ public partial class MainWindow
         }
 
         Im.Tooltip.OnHover("Adds this version to your album as a new look, with only the files it needs.");
+        DrawVersionPhotoMenu(look, version);
     }
 
     // Glamourer entries have an additional button to load only a part of them, or to make a look of them.

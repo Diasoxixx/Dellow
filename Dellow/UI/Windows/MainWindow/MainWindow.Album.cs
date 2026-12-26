@@ -428,6 +428,7 @@ public partial class MainWindow
                 var result = await SnapshotMixer.SplitOffAsync(workingDirectory, path, version, name, progress).ConfigureAwait(false);
                 if (result.MissingFileCount > 0)
                     Notify.Warning($"{result.MissingFileCount} mod file(s) of this version were already missing.");
+                LookVersionPhotos.TryCopy(path, version, result.SnapshotPath);
                 return result.SnapshotPath;
             }
         });

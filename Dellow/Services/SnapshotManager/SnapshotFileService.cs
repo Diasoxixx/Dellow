@@ -821,6 +821,8 @@ public partial class SnapshotFileService : ISnapshotFileService
         if (!SaveSnapshotToDiskCore(snapshotPath, updatedSnapshotInfo, glamourerHistory, customizeHistory))
             return new HistoryEntryDeletionResult(false, ErrorMessage: "Could not save the changed look.");
 
+        if (deletedGlamourerEntry != null)
+            LookVersionPhotos.TryDelete(snapshotPath, deletedGlamourerEntry);
         if (!deleteUniqueGlamourerFiles || !cleanupPlanned)
             return new HistoryEntryDeletionResult(true, CleanupSkippedReason: cleanupSkippedReason);
 

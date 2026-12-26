@@ -12,9 +12,18 @@ public sealed partial class ModelViewerWindow
     // Something is wrong with a look that is not there after this time.
     private const long LongestPhotoWait = 60_000;
 
-    private sealed class PhotoRound(IReadOnlyList<string> paths)
+    /// <param name="Version"> The version to take the photo of, or null for the photo of the look, which shows the newest one. </param>
+    private sealed record PhotoTarget(string Path, GlamourerHistoryEntry? Version)
     {
-        public IReadOnlyList<string> Paths { get; } = paths;
+        /// <summary> Where the photo belongs. </summary>
+        public string Folder { get; } = Version == null ? Path : LookVersionPhotos.GetFolder(Path, Version);
+
+        public string Name { get; } = Version == null ? System.IO.Path.GetFileName(Path) : GetName(Version);
+    }
+
+    private sealed class PhotoRound(IReadOnlyList<PhotoTarget> targets)
+    {
+        public IReadOnlyList<PhotoTarget> Targets { get; } = targets;
 
         /// <summary> The number of the current look, from 0. </summary>
         public int Index { get; set; } = -1;
@@ -38,13 +47,20 @@ public sealed partial class ModelViewerWindow
 
     /// <summary> Shows the looks and takes their photos. Those that have a photo by then keep it. </summary>
     internal void TakePhotosOf(IReadOnlyList<string> paths)
+        => TakePhotosOf(paths.Select(path => new PhotoTarget(path, null)).ToArray());
+
+    /// <summary> The same for single versions of a look. </summary>
+    internal void TakePhotosOf(string path, IReadOnlyList<GlamourerHistoryEntry> versions)
+        => TakePhotosOf(versions.Select(version => new PhotoTarget(path, version)).ToArray());
+
+    private void TakePhotosOf(PhotoTarget[] targets)
     {
-        if (paths.Count == 0)
+        if (targets.Length == 0)
             return;
 
         _photoRound = null;
         _showsCharacter = true;
-        var round = new PhotoRound(paths);
+        var round = new PhotoRound(targets);
         ShowNextForPhoto(round);
         _photoRound = round;
     }
@@ -56,9 +72,10 @@ public sealed partial class ModelViewerWindow
         round.ReadySince = null;
         round.StartedAt = Environment.TickCount64;
         round.LastFrame = ImGui.GetFrameCount();
-        if (round.Index < round.Paths.Count)
+        if (round.Index < round.Targets.Count)
         {
-            Show(round.Paths[round.Index]);
+            Show(round.Targets[round.Index].Path);
+            _wantedLook = round.Targets[round.Index].Version;
             return;
         }
 
@@ -93,8 +110,9 @@ public sealed partial class ModelViewerWindow
         ImGui.AlignTextToFramePadding();
         const string stopText = "Stop";
         var stopWidth = AlbumUi.GetButtonWidth(stopText, null) + ImGui.GetStyle().ItemSpacing.X;
-        var path = round.Paths[round.Index];
-        ImGui.TextUnformatted(AlbumUi.Shorten($"Taking photo {round.Index + 1} of {round.Paths.Count}: {Path.GetFileName(path)}",
+        var target = round.Targets[round.Index];
+        var path = target.Path;
+        ImGui.TextUnformatted(AlbumUi.Shorten($"Taking photo {round.Index + 1} of {round.Targets.Count}: {target.Name}",
             ImGui.GetContentRegionAvail().X - stopWidth));
         ImGui.SameLine();
         // Another look was chosen in the album, so someone wants to do something else.
@@ -114,12 +132,12 @@ public sealed partial class ModelViewerWindow
         var hasFailed = _error != null && !_isLoading && _snapshotPath == path;
         if (hasFailed || now - round.StartedAt > LongestPhotoWait)
         {
-            round.Problems.Add($"{Path.GetFileName(path)}: {_error ?? "It took too long."}");
+            round.Problems.Add($"{target.Name}: {_error ?? "It took too long."}");
             ShowNextForPhoto(round);
             return false;
         }
 
-        if (!IsShownCompletely(path))
+        if (!IsShownCompletely(path) || (target.Version != null && (_chosenLook ?? _looks.LastOrDefault())?.Timestamp != target.Version.Timestamp))
         {
             round.ReadySince = null;
             return false;
@@ -139,7 +157,7 @@ public sealed partial class ModelViewerWindow
         if (_photoRound is not { } round)
             return;
 
-        var path = round.Paths[round.Index];
+        var target = round.Targets[round.Index];
         round.IsSaving = true;
         Task<IDalamudTextureWrap> picture;
         try
@@ -155,12 +173,14 @@ public sealed partial class ModelViewerWindow
         _dellow.ExecuteBackgroundTask(async () =>
         {
             Exception? error = null;
-            var isNew = !File.Exists(SnapshotPaths.From(path).PreviewFile);
+            var isNew = !File.Exists(SnapshotPaths.From(target.Folder).PreviewFile);
             try
             {
                 // Someone can have added one while this look was loading.
-                if (isNew)
-                    await SnapshotPreviewService.SaveAsync(path, picture).ConfigureAwait(false);
+                if (isNew && target.Version != null)
+                    await LookVersionPhotos.SaveAsync(target.Path, target.Version, picture).ConfigureAwait(false);
+                else if (isNew)
+                    await SnapshotPreviewService.SaveAsync(target.Path, picture).ConfigureAwait(false);
                 else
                     SnapshotPreviewService.Discard(picture);
             }
@@ -178,12 +198,12 @@ public sealed partial class ModelViewerWindow
             if (error == null)
             {
                 round.SavedCount += isNew ? 1 : 0;
-                _mainWindow.ShowNewPicture(path);
+                _mainWindow.ShowNewPicture(target.Folder);
             }
             else
             {
-                PluginLog.Error($"[Viewer] The photo of '{path}' did not work: {error}");
-                round.Problems.Add($"{Path.GetFileName(path)}: {error.Message}");
+                PluginLog.Error($"[Viewer] The photo of '{target.Name}' did not work: {error}");
+                round.Problems.Add($"{target.Name}: {error.Message}");
             }
 
             // It can be over by now.
