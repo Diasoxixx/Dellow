@@ -127,7 +127,9 @@ public sealed partial class ModelViewerWindow
         var dropped = _adjustments.Bodies.Where(target => choices.FindPart(target.Slot)?.Find(target) == null).ToArray();
         if (dropped.Length > 0)
         {
-            Adjust(_adjustments with { Bodies = _adjustments.Bodies.Except(dropped).ToArray() });
+            // The user did not do this, so it is no step to undo.
+            ConvertAdjustments(adjustments => adjustments with { Bodies = adjustments.Bodies.Except(dropped).ToArray() });
+            _labChanged = true;
             _bodyNote = $"This outfit cannot get {string.Join(" or ", dropped.Select(DescribeTarget))}, so that is not chosen anymore.";
         }
 

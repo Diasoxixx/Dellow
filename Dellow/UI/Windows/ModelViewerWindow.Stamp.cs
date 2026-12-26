@@ -37,9 +37,6 @@ public partial class ModelViewerWindow
     private string? _stampError;
     // Why the user has to choose a place.
     private string? _placementNote;
-    // What the pictures were before each change, and what was undone.
-    private readonly List<IReadOnlyList<SkinStamp>> _stampUndo = [];
-    private readonly List<IReadOnlyList<SkinStamp>> _stampRedo = [];
     // Where the mouse is, while a picture is being placed.
     private SkinStamp? _hoveredStamp;
     // Dellow draws the pictures itself while they are edited. They are only in the textures for the graphics of the game.
@@ -69,7 +66,6 @@ public partial class ModelViewerWindow
             OpenKeptPictures();
         ImGui.SetNextWindowPos(ImGui.GetItemRectMin() with { Y = ImGui.GetItemRectMax().Y + 4f * ImGuiHelpers.GlobalScale }, ImGuiCond.Appearing);
         DrawKeptPictures(addProblem);
-        DrawStampUndo(problem);
         if (_stampError is { } error)
             DrawAdjustmentNote(error);
 
@@ -111,31 +107,6 @@ public partial class ModelViewerWindow
             DrawStampSettings(stamps, problem);
         if (stamps.Count > 0 && GetStampNote() is { } stampNote)
             DrawAdjustmentNote(stampNote);
-    }
-
-    private void DrawStampUndo(string? problem)
-    {
-        if (_stampUndo.Count == 0 && _stampRedo.Count == 0)
-            return;
-
-        ImGui.SameLine();
-        if (UiHelpers.IconButton(FontAwesomeIcon.Undo, problem ?? "Undo the last change of the pictures", disabled: problem != null || _stampUndo.Count == 0))
-            Step(_stampUndo, _stampRedo);
-        ImGui.SameLine();
-        if (UiHelpers.IconButton(FontAwesomeIcon.Redo, problem ?? "Do it again", disabled: problem != null || _stampRedo.Count == 0))
-            Step(_stampRedo, _stampUndo);
-        return;
-
-        void Step(List<IReadOnlyList<SkinStamp>> from, List<IReadOnlyList<SkinStamp>> to)
-        {
-            StopPlacingStamp();
-            (_editedStamp, _editedStampColor) = (null, null);
-            var stamps = from[^1];
-            from.RemoveAt(from.Count - 1);
-            to.Add(_adjustments.Stamps);
-            _chosenStamp = Math.Clamp(_chosenStamp, 0, Math.Max(0, stamps.Count - 1));
-            ShowStamps(stamps);
-        }
     }
 
     private void DrawStampSettings(IReadOnlyList<SkinStamp> stamps, string? problem)
@@ -302,8 +273,7 @@ public partial class ModelViewerWindow
     /// <summary> The look itself stays as it is, unless the game draws it. </summary>
     private void ChangeStamps(IReadOnlyList<SkinStamp> stamps)
     {
-        _stampUndo.Add(_adjustments.Stamps);
-        _stampRedo.Clear();
+        _adjustmentHistory.Add(_adjustments);
         ShowStamps(stamps);
     }
 
@@ -475,8 +445,7 @@ public partial class ModelViewerWindow
 
     private void ForgetStamps()
     {
-        _stampUndo.Clear();
-        _stampRedo.Clear();
+        _adjustmentHistory.Clear();
         StopPlacingStamp();
         (_picker, _editedStamp, _editedStampColor, _stampError, _isEditingStamp, _chosenStamp) = (null, null, null, null, false, 0);
     }

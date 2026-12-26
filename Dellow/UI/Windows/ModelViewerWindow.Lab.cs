@@ -33,7 +33,7 @@ public sealed partial class ModelViewerWindow
     private Snapshot? _labCharacter;
     // From the first to the last one that was picked.
     private List<OutfitLabChoice> _labChoices = [];
-    private readonly OutfitLabHistory _labHistory = new();
+    private readonly StepHistory<List<OutfitLabChoice>> _labHistory = new((first, second) => first.SequenceEqual(second));
     private IReadOnlyList<OutfitLabSource> _labSources = [];
     // The list of the main window that the sources were read for. It is replaced after every change to a snapshot.
     private IReadOnlyList<Luna.IFileSystemData<Snapshot>> _labSnapshots = [];
@@ -674,15 +674,15 @@ public sealed partial class ModelViewerWindow
         // It shows the outfit before the change.
         DiscardLabPhoto();
         // The height was measured for the shoes before.
-        if (choices.Find(IsShoes) != _labChoices.Find(IsShoes))
-            _adjustments = _adjustments with { HeelHeight = null };
-        // The dyes were tried on the pieces before.
-        if (_adjustments.Dyes.Count > 0)
-            _adjustments = _adjustments with
-            {
-                Dyes = [.. _adjustments.Dyes.Where(dye => SnapshotMixer.GetPart(dye.Slot) is var part
-                    && choices.Find(choice => choice.Part == part) == _labChoices.Find(choice => choice.Part == part))]
-            };
+        var hasOtherShoes = choices.Find(IsShoes) != _labChoices.Find(IsShoes);
+        var before = _labChoices;
+        ConvertAdjustments(adjustments => adjustments with
+        {
+            HeelHeight = hasOtherShoes ? null : adjustments.HeelHeight,
+            // The dyes were tried on the pieces before.
+            Dyes = [.. adjustments.Dyes.Where(dye => SnapshotMixer.GetPart(dye.Slot) is var part
+                && choices.Find(choice => choice.Part == part) == before.Find(choice => choice.Part == part))]
+        });
         _labChoices = choices;
         _labChanged = true;
         return;

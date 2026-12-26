@@ -14,6 +14,7 @@ public sealed partial class ModelViewerWindow
     // These belong to the shown snapshot, and go away with it.
     private LookAdjustments _adjustments = LookAdjustments.None;
     private AdjustedLook? _adjustmentNotes;
+    private readonly StepHistory<LookAdjustments> _adjustmentHistory = new((first, second) => first == second);
     // While the slider moves, in centimeters.
     private float _heelHeight;
     private bool _isMeasuringHeels;
@@ -98,6 +99,7 @@ public sealed partial class ModelViewerWindow
         DrawDyes(problem ?? (_isMeasuringHeels ? "The shoes are being measured..." : null));
         DrawHeading("Pictures on skin and gear");
         DrawStamps(problem);
+        DrawAdjustmentHistory(problem ?? (_isSavingLab ? "The look is being saved..." : null));
         if (_adjustments == LookAdjustments.None)
             return;
 
@@ -137,8 +139,47 @@ public sealed partial class ModelViewerWindow
         ImGui.TextWrapped(text);
     }
 
+    private void DrawAdjustmentHistory(string? problem)
+    {
+        if (!_adjustmentHistory.CanUndo && !_adjustmentHistory.CanRedo)
+            return;
+
+        ImGui.Spacing();
+        if (AlbumUi.Button("Undo", FontAwesomeIcon.Undo, problem ?? "Takes back the last change of the body, hat, shoes, dyes or pictures.",
+                disabled: problem != null || !_adjustmentHistory.CanUndo) && _adjustmentHistory.TryUndo(_adjustments, out var before))
+            ShowAdjustments(before);
+        ImGui.SameLine();
+        if (AlbumUi.Button("Redo", FontAwesomeIcon.Redo, problem ?? "Does it again.",
+                disabled: problem != null || !_adjustmentHistory.CanRedo) && _adjustmentHistory.TryRedo(_adjustments, out var after))
+            ShowAdjustments(after);
+    }
+
+    private void ShowAdjustments(LookAdjustments adjustments)
+    {
+        StopPlacingStamp();
+        (_editedStamp, _editedStampColor, _bodyNote) = (null, null, null);
+        _chosenStamp = Math.Clamp(_chosenStamp, 0, Math.Max(0, adjustments.Stamps.Count - 1));
+        if (adjustments.HeelHeight is { } height)
+            _heelHeight = height * Centimeters;
+        // Pictures alone are shown without reading the look again.
+        var isOnlyPictures = adjustments.WithoutStamps() == _adjustments.WithoutStamps();
+        _adjustments = adjustments;
+        if (isOnlyPictures)
+            ShowStamps(adjustments.Stamps);
+        else
+            _labChanged = true;
+    }
+
+    /// <summary> Takes something out that does not work anymore, also from the steps to undo. </summary>
+    private void ConvertAdjustments(Func<LookAdjustments, LookAdjustments> convert)
+    {
+        _adjustments = convert(_adjustments);
+        _adjustmentHistory.Update(_adjustments, convert);
+    }
+
     private void Adjust(LookAdjustments adjustments)
     {
+        _adjustmentHistory.Add(_adjustments);
         _adjustments = adjustments;
         _labChanged = true;
     }

@@ -306,7 +306,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
 
             _chosenLook = _looks[i];
             // The shoes can be others.
-            _adjustments = _adjustments with { HeelHeight = null };
+            ConvertAdjustments(adjustments => adjustments with { HeelHeight = null });
             OpenSnapshot(snapshot.FullName);
         }
     }
