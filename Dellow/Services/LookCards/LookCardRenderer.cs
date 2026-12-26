@@ -31,11 +31,30 @@ internal sealed unsafe class LookCardRenderer : IDisposable
     private const float LineHeight = 1.33f;
     private const string FontName = "Segoe UI";
 
-    private static readonly Vector4 Background = FromHex(0x1A1319);
-    private static readonly Vector4 Line = FromHex(0x4D3644);
-    private static readonly Vector4 Text = FromHex(0xF8E9EF);
-    private static readonly Vector4 MutedText = FromHex(0xC3A3B1);
-    private static readonly Vector4 Accent = FromHex(0xF07FA8);
+    private static readonly Dictionary<LookCardStyle, Palette> Palettes = new()
+    {
+        [LookCardStyle.Night] = new Palette(0x1A1319, 0x4D3644, 0xF8E9EF, 0xC3A3B1, 0xF07FA8),
+        [LookCardStyle.Paper] = new Palette(0xFBF6F1, 0xE0D0C8, 0x33262B, 0x7A6269, 0xB83768),
+        [LookCardStyle.Ocean] = new Palette(0x0F1A26, 0x2B4259, 0xE8F2FA, 0x9DB6CB, 0x5FC3E8),
+        [LookCardStyle.Forest] = new Palette(0x141C16, 0x34493A, 0xEDF5EC, 0xA9BFAB, 0x8FCB7E)
+    };
+
+    private Vector4 Background
+        => FromHex(_palette.Background);
+
+    private Vector4 Line
+        => FromHex(_palette.Line);
+
+    private Vector4 Text
+        => FromHex(_palette.Text);
+
+    private Vector4 MutedText
+        => FromHex(_palette.MutedText);
+
+    private Vector4 Accent
+        => FromHex(_palette.Accent);
+
+    private readonly Palette _palette;
 
     private readonly LookCard _card;
     private ComPtr<IWICImagingFactory> _pictures;
@@ -47,6 +66,7 @@ internal sealed unsafe class LookCardRenderer : IDisposable
     private LookCardRenderer(LookCard card)
     {
         _card = card;
+        _palette = Palettes.GetValueOrDefault(card.Style, Palettes[LookCardStyle.Night]);
         try
         {
             var pictureClass = CLSID.CLSID_WICImagingFactory;
@@ -152,6 +172,9 @@ internal sealed unsafe class LookCardRenderer : IDisposable
 
         if (_card.Subtitle.Length > 0)
             y += DrawText(_card.Subtitle, 25f, MutedText, new Vector2(left, y + 2f), TextWidth) + 2f;
+
+        if (_card.Note.Length > 0)
+            y += DrawText(_card.Note, 25f, Accent, new Vector2(left, y + 4f), TextWidth) + 4f;
 
         if (_card.Pieces.Count > 0)
         {
@@ -366,6 +389,9 @@ internal sealed unsafe class LookCardRenderer : IDisposable
             PhotoRounding, PhotoRounding);
         _target->FillRoundedRectangle(&frame, (ID2D1Brush*)brush.Get());
     }
+
+    /// <summary> Colors with red, green and blue as one byte each. </summary>
+    private sealed record Palette(uint Background, uint Line, uint Text, uint MutedText, uint Accent);
 
     private static DXGI_RGBA ToColor(Vector4 color)
         => new(color.X, color.Y, color.Z, color.W);

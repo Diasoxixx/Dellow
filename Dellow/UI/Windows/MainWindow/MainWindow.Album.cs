@@ -332,13 +332,38 @@ public partial class MainWindow
 
     private void CopyLook(Snapshot snapshot)
     {
-        var (path, name) = (snapshot.FullName, GetFreeCopyName(snapshot.Name));
+        var (path, name) = (snapshot.FullName, GetFreeLookName($"{snapshot.Name} (copy)"));
+        MakeCopy(path, name, progress => _snapshotFileService.CopySnapshotAsync(path, name, progress));
+    }
+
+    /// <summary> Only the files of this version are copied, so the new look can be a lot smaller. </summary>
+    private void SplitOffVersion(Snapshot snapshot, GlamourerHistoryEntry version)
+    {
+        var label = DateTime.TryParse(version.Timestamp, CultureInfo.InvariantCulture, DateTimeStyles.None, out var time)
+            ? time.ToLocalTime().ToString("yyyy-MM-dd HH.mm", CultureInfo.InvariantCulture)
+            : "version";
+        var (path, name) = (snapshot.FullName, GetFreeLookName($"{snapshot.Name} {label}"));
+        var workingDirectory = _dellow.Configuration.WorkingDirectory;
+        MakeCopy(path, name, async progress =>
+        {
+            using (_snapshotFileService.BlockChanges())
+            {
+                var result = await SnapshotMixer.SplitOffAsync(workingDirectory, path, version, name, progress).ConfigureAwait(false);
+                if (result.MissingFileCount > 0)
+                    Notify.Warning($"{result.MissingFileCount} mod file(s) of this version were already missing.");
+                return result.SnapshotPath;
+            }
+        });
+    }
+
+    private void MakeCopy(string path, string name, Func<Action<float>, Task<string>> copyLook)
+    {
         _isCopyingLook = true;
         _dellow.ExecuteTrackedTask("Copying look", async task =>
         {
             try
             {
-                var copy = await _snapshotFileService.CopySnapshotAsync(path, name, task.Report).ConfigureAwait(false);
+                var copy = await copyLook(task.Report).ConfigureAwait(false);
                 Notify.Success($"Made '{name}'.");
                 _dellow.QueueAction(() =>
                 {
@@ -359,12 +384,12 @@ public partial class MainWindow
         });
     }
 
-    private string GetFreeCopyName(string name)
+    private string GetFreeLookName(string name)
     {
-        var copy = $"{name} (copy)";
-        for (var number = 2; IsSnapshotNameTaken(copy) || Directory.Exists(Path.Combine(_dellow.Configuration.WorkingDirectory, copy)); ++number)
-            copy = $"{name} (copy {number})";
-        return copy;
+        var free = name;
+        for (var number = 2; IsSnapshotNameTaken(free) || Directory.Exists(Path.Combine(_dellow.Configuration.WorkingDirectory, free)); ++number)
+            free = $"{name} {number}";
+        return free;
     }
 
     private string GetSelectedActorName()

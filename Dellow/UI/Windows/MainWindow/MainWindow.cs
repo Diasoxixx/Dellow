@@ -246,6 +246,6 @@ public partial class MainWindow : DellowWindow, IDisposable
                 break;
         }
 
-        MainWindowBottomBar.Draw(_dellow, _activeSnapshotManager, GetWearingText());
+        MainWindowBottomBar.Draw(_dellow, _activeSnapshotManager, GetWearingText(), GetWayBack());
     }
 }

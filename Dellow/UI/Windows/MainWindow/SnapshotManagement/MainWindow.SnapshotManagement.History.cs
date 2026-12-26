@@ -249,8 +249,7 @@ public partial class MainWindow
 
         if (entry is GlamourerHistoryEntry)
         {
-            if (UiHelpers.IconButton(FontAwesomeIcon.CaretDown, "Load only a part of this entry", default,
-                    loadDisabled))
+            if (UiHelpers.IconButton(FontAwesomeIcon.CaretDown, "Load only a part of this entry, or make it a look of its own", default))
                 ImGui.OpenPopup(LoadPartPopupId);
             DrawLoadPartPopup(entry, loadDisabled);
             ImGui.SameLine();
@@ -349,16 +348,30 @@ public partial class MainWindow
         if (!popup)
             return;
 
-        using var _ = ImRaii.Disabled(disabled);
-        foreach (var (label, tooltip, loadComponents, part) in LoadParts)
+        using (ImRaii.Disabled(disabled))
         {
-            if (ImGui.Selectable(label))
-                LoadHistoryEntryOntoSelectedActor(entry, loadComponents, part);
-            Im.Tooltip.OnHover(tooltip);
+            foreach (var (label, tooltip, loadComponents, part) in LoadParts)
+            {
+                if (ImGui.Selectable(label))
+                    LoadHistoryEntryOntoSelectedActor(entry, loadComponents, part);
+                Im.Tooltip.OnHover(tooltip);
+            }
         }
+
+        if (entry is not GlamourerHistoryEntry version || _selectedSnapshot is not { } look)
+            return;
+
+        ImGui.Separator();
+        using (ImRaii.Disabled(_isCopyingLook))
+        {
+            if (ImGui.Selectable("Make it a look of its own"))
+                SplitOffVersion(look, version);
+        }
+
+        Im.Tooltip.OnHover("Adds this version to your album as a new look, with only the files it needs.");
     }
 
-    // Glamourer entries have an additional button to load only a part of them.
+    // Glamourer entries have an additional button to load only a part of them, or to make a look of them.
     private static int GetHistoryButtonCount<T>()
         where T : HistoryEntryBase
         => typeof(T) == typeof(GlamourerHistoryEntry) ? 6 : 5;
@@ -374,14 +387,23 @@ public partial class MainWindow
     private void LoadSnapshotOnto(ICharacter actor, int objIdx, string snapshotPath, HistoryEntryBase? entry,
         SnapshotLoadComponents loadComponents, SnapshotLookPart part)
     {
+        var worn = GetWornLooks(actor, objIdx);
         _isSnapshotLoadInProgress = true;
         _dellow.ExecuteTrackedTask("Loading look", async _ =>
         {
             try
             {
-                await _snapshotApplicationService.LoadSnapshotAsync(actor, objIdx, snapshotPath,
+                var isLoaded = await _snapshotApplicationService.LoadSnapshotAsync(actor, objIdx, snapshotPath,
                     entry as GlamourerHistoryEntry, entry as CustomizeHistoryEntry, loadComponents, part)
                     .ConfigureAwait(false);
+                _dellow.QueueAction(() =>
+                {
+                    if (!isLoaded)
+                        return;
+
+                    worn.Looks.Add(new WornLook(snapshotPath, entry, loadComponents, part));
+                    RememberWornLook(actor, objIdx, worn);
+                });
             }
             catch (Exception ex)
             {

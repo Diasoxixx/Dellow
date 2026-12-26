@@ -52,6 +52,8 @@ public class Configuration
         set => field = new HashSet<string>(value ?? [], StringComparer.OrdinalIgnoreCase);
     } = new(StringComparer.OrdinalIgnoreCase);
     public List<GroupScene> GroupScenes { get; set; } = new();
+    /// <summary> The colors of the last look card. </summary>
+    public Services.LookCards.LookCardStyle LookCardStyle { get; set; }
     public bool SpawnMissingSceneActors { get; set; } = true;
     public bool SpreadOutSceneActors { get; set; } = true;
     public RaceConversionSettings RaceConversion { get; set; } = new();

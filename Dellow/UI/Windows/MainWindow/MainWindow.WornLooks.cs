@@ -1,0 +1,142 @@
+using Dellow.Services.SnapshotManager;
+
+namespace Dellow.UI.Windows;
+
+/// <summary> Goes back to what a character wore before, after another look was tried on. </summary>
+public partial class MainWindow
+{
+    private sealed record WornLook(string Path, HistoryEntryBase? Entry, SnapshotLoadComponents Components, SnapshotLookPart Part)
+    {
+        /// <summary> Whether nothing of what was worn before is left. </summary>
+        public bool IsWhole
+            => Components == SnapshotLoadComponents.All && Part == SnapshotLookPart.All;
+    }
+
+    /// <summary> What one character put on, with the newest one last. </summary>
+    private sealed class WornLooks
+    {
+        public List<WornLook> Looks { get; } = [];
+
+        /// <summary> Whether they wore nothing from Dellow before the first one. </summary>
+        public bool StartsWithOwnLook { get; init; }
+
+        /// <summary> What the character has since the last one. Something else there means that it was not put on here. </summary>
+        public (string?, string?) Active { get; set; }
+    }
+
+    private readonly Dictionary<int, WornLooks> _wornLooks = [];
+
+    private static (string?, string?) GetActive(ActiveSnapshot active)
+        => (active.GlamourerSnapshotPath, active.GlamourerHistoryTimestamp);
+
+    /// <summary> Has to be called before the look is put on. Only for the main thread. </summary>
+    private WornLooks GetWornLooks(ICharacter actor, int index)
+    {
+        var active = _activeSnapshotManager.GetSnapshotForCharacter(actor);
+        if (active != null && _wornLooks.TryGetValue(index, out var worn) && worn.Active == GetActive(active))
+            return worn;
+
+        // Taken off in the meantime, or changed by a scene.
+        return new WornLooks { StartsWithOwnLook = active == null };
+    }
+
+    private void RememberWornLook(ICharacter actor, int index, WornLooks worn)
+    {
+        // The memory of a character that left may not be read.
+        if (Svc.Objects[index]?.Address != actor.Address || _activeSnapshotManager.GetSnapshotForCharacter(actor) is not { } active)
+        {
+            _wornLooks.Remove(index);
+            return;
+        }
+
+        worn.Active = GetActive(active);
+        _wornLooks[index] = worn;
+    }
+
+    /// <summary> The looks to put on again, or none to take everything off. Null if there is no way back. </summary>
+    private WornLook[]? GetPreviousLooks(WornLooks worn)
+    {
+        if (worn.Looks.Count == 0)
+            return null;
+
+        var before = worn.Looks.SkipLast(1).ToList();
+        if (before.Count == 0)
+            return worn.StartsWithOwnLook ? [] : null;
+
+        // A part of a look depends on what was worn below it.
+        var start = before.FindLastIndex(look => look.IsWhole);
+        return start < 0 ? null : before.Skip(start).ToArray();
+    }
+
+    /// <summary> What the button in the bottom bar does, or null without a way back. </summary>
+    private (string Tooltip, Action Run)? GetWayBack()
+    {
+        if (_isSnapshotLoadInProgress || !_isActorModifiable || _objIdxSelected is not { } index || !TryGetSelectedActor(out var actor))
+            return null;
+
+        var worn = GetWornLooks(actor, index);
+        if (GetPreviousLooks(worn) is not { } looks)
+            return null;
+
+        var name = GetSelectedActorName();
+        return looks.Length == 0
+            ? ($"Give {name} their own look back.", () =>
+            {
+                _wornLooks.Remove(index);
+                _activeSnapshotManager.RevertSnapshotForCharacter(actor);
+            })
+            : ($"Put '{Path.GetFileName(looks[^1].Path)}' on {name} again, as before the last look.", () => GoBack(actor, index, worn, looks));
+    }
+
+    private void GoBack(ICharacter actor, int index, WornLooks worn, WornLook[] looks)
+    {
+        _isSnapshotLoadInProgress = true;
+        _dellow.ExecuteTrackedTask("Loading look", async _ =>
+        {
+            var isBack = false;
+            try
+            {
+                foreach (var look in looks)
+                    if (!await _snapshotApplicationService.LoadSnapshotAsync(actor, index, look.Path, look.Entry as GlamourerHistoryEntry,
+                            look.Entry as CustomizeHistoryEntry, look.Components, look.Part, false).ConfigureAwait(false))
+                        return;
+
+                isBack = true;
+                Notify.Success($"Went back to '{Path.GetFileName(looks[^1].Path)}'.");
+            }
+            catch (Exception ex)
+            {
+                Notify.Error($"Could not go back: {ex.Message}");
+                PluginLog.Error($"Could not go back to '{looks[^1].Path}': {ex}");
+            }
+            finally
+            {
+                _dellow.QueueAction(() =>
+                {
+                    _isSnapshotLoadInProgress = false;
+                    if (isBack)
+                    {
+                        worn.Looks.RemoveAt(worn.Looks.Count - 1);
+                        RememberWornLook(actor, index, worn);
+                    }
+                    else
+                    {
+                        _wornLooks.Remove(index);
+                    }
+                });
+            }
+        });
+    }
+
+    private void RenameWornLooks(string oldPath, string newPath)
+    {
+        foreach (var worn in _wornLooks.Values)
+        {
+            if (string.Equals(worn.Active.Item1, oldPath, StringComparison.OrdinalIgnoreCase))
+                worn.Active = (newPath, worn.Active.Item2);
+            for (var i = 0; i < worn.Looks.Count; ++i)
+                if (string.Equals(worn.Looks[i].Path, oldPath, StringComparison.OrdinalIgnoreCase))
+                    worn.Looks[i] = worn.Looks[i] with { Path = newPath };
+        }
+    }
+}

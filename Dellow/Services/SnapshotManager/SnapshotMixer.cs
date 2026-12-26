@@ -77,6 +77,16 @@ public static partial class SnapshotMixer
             mix.CustomizePlus, [outfit.Paths, character.Paths], newFiles, progress);
     }
 
+    /// <summary> Creates a snapshot from a single version of another one. </summary>
+    public static async Task<SnapshotMixResult> SplitOffAsync(string workingDirectory, string snapshotPath, GlamourerHistoryEntry entry,
+        string name, Action<float>? progress = null)
+    {
+        var look = await ReadLookAsync(snapshotPath, entry).ConfigureAwait(false);
+        var description = string.IsNullOrWhiteSpace(entry.Description) ? $"From {Path.GetFileName(snapshotPath)}" : entry.Description;
+        return WriteSnapshot(workingDirectory, name, description, entry.GlamourerString, look.Files, look.Swaps, look.Manipulations,
+            look.CustomizePlus, [look.Paths], new NewFiles(), progress);
+    }
+
     /// <summary> Creates a snapshot from parts of others. </summary>
     /// <param name="files"> The content hash for each game path. Loses the ones that are in none of the sources. </param>
     /// <param name="newFiles"> Files that are in none of the sources, by their content hash. </param>

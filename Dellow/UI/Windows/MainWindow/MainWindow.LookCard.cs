@@ -19,7 +19,7 @@ public partial class MainWindow
 
     /// <summary> Everything that changes what is on the card. </summary>
     private sealed record CardContent(string SnapshotPath, string? Glamourer, ModSearchResult Mods, DateTime PhotoTime, string Title,
-        bool HasRace, bool HasGear, bool HasMods);
+        bool HasRace, bool HasGear, bool HasMods, string Note, LookCardStyle Style);
 
     private CardContent? _cardContent;
     private IDalamudTextureWrap? _cardPicture;
@@ -27,6 +27,8 @@ public partial class MainWindow
     private bool _isDrawingCard;
     private string _cardTitlePath = string.Empty;
     private string _cardTitle = string.Empty;
+    // Stays for the next cards, since it is often the same.
+    private string _cardNote = string.Empty;
     private bool _cardHasRace = true;
     private bool _cardHasGear = true;
     private bool _cardHasMods = true;
@@ -48,6 +50,11 @@ public partial class MainWindow
 
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
         ImGui.InputTextWithHint("##CardTitle", "Title of the card", ref _cardTitle, MaximumCardTitle);
+        var styleWidth = 110f * ImGuiHelpers.GlobalScale;
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - styleWidth - ImGui.GetStyle().ItemSpacing.X);
+        ImGui.InputTextWithHint("##CardNote", "Your own line of text", ref _cardNote, MaximumCardTitle);
+        ImGui.SameLine();
+        DrawCardStyle(styleWidth);
         ImGui.Checkbox("Race", ref _cardHasRace);
         ImGui.SameLine();
         ImGui.Checkbox("Gear and dyes", ref _cardHasGear);
@@ -63,7 +70,8 @@ public partial class MainWindow
 
         var title = _cardTitle.Trim();
         var content = new CardContent(snapshot.FullName, PmpSelectedGlamourerBase64, mods,
-            File.GetLastWriteTimeUtc(SnapshotPaths.From(snapshot.FullName).PreviewFile), title, _cardHasRace, _cardHasGear, _cardHasMods);
+            File.GetLastWriteTimeUtc(SnapshotPaths.From(snapshot.FullName).PreviewFile), title, _cardHasRace, _cardHasGear, _cardHasMods,
+            _cardNote.Trim(), _dellow.Configuration.LookCardStyle);
         // Not for every letter, only when the last one is finished.
         if (!_isDrawingCard && !IsSame(content, _cardContent))
             MakeCard(content);
@@ -112,6 +120,27 @@ public partial class MainWindow
 
         if (AlbumUi.Button("Open the folder", FontAwesomeIcon.FolderOpen, folder, new Vector2(area.X, height), disabled: !Directory.Exists(folder)))
             Util.OpenLink(folder);
+    }
+
+    private void DrawCardStyle(float width)
+    {
+        ImGui.SetNextItemWidth(width);
+        var current = _dellow.Configuration.LookCardStyle;
+        using var combo = ImRaii.Combo("##CardStyle", current.ToString());
+        if (!combo)
+        {
+            Im.Tooltip.OnHover("The colors of the card.");
+            return;
+        }
+
+        foreach (var style in Enum.GetValues<LookCardStyle>())
+        {
+            if (!ImGui.Selectable(style.ToString(), style == current) || style == current)
+                continue;
+
+            _dellow.Configuration.LookCardStyle = style;
+            _dellow.Configuration.Save();
+        }
     }
 
     /// <summary> The names of players do not belong on something that is made to be posted, unless somebody writes them there. </summary>
@@ -182,7 +211,7 @@ public partial class MainWindow
             ? GetRaceName(clan, female)
             : string.Empty;
         return new LookCard(content.Title, race, File.Exists(photo) ? photo : null, pieces,
-            content.HasMods ? LookCardReader.GetMods(content.Mods) : []);
+            content.HasMods ? LookCardReader.GetMods(content.Mods) : []) { Note = content.Note, Style = content.Style };
     }
 
     private static LookCardDye? FindDye(uint id)
