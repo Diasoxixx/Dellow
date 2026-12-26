@@ -155,6 +155,19 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
 
     private void DrawCaptureTab()
     {
+        var saveOwnLooks = _configuration.SaveOwnLooks;
+        if (Im.Checkbox("Save what I wear by itself", ref saveOwnLooks))
+        {
+            _configuration.SaveOwnLooks = saveOwnLooks;
+            _configuration.Save();
+        }
+
+        Im.Tooltip.OnHover(
+            "When your own character has worn something new for a minute, Dellow adds it to your look as a new version.\n"
+            + "What you wore before is not saved twice. Changes to mods alone are not noticed, so save those yourself.\n"
+            + "Looks that you put on with Dellow are left out, and it waits until a fight is over.");
+
+        ImGui.Spacing();
         DrawPictureSettings();
 
         ImGui.Spacing();

@@ -13,6 +13,8 @@ public class Configuration
     public bool DeleteUniqueFilesWithGlamourerHistoryEntry { get; set; }
     public bool TakePictureWhenSaving { get; set; } = true;
     public bool ReplacePictureWhenSaving { get; set; }
+    /// <summary> Whether what the own character wears is saved without a click. </summary>
+    public bool SaveOwnLooks { get; set; }
     public bool RebuildTogglesInPmp { get; set; } = true;
     public bool UseInstalledModsInPmp { get; set; } = true;
     public bool UseOtherSavesInPmp { get; set; } = true;

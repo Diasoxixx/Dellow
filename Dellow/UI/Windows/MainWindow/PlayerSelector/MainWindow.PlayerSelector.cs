@@ -156,12 +156,14 @@ public partial class MainWindow
                 ImGui.GetTextLineHeight(), _snapshotSaveTask.Progress);
     }
 
-    private void SaveLookOf(ICharacter charToSnap)
+    /// <param name="isAutomatic"> Whether nobody asked for it right now. </param>
+    private void SaveLookOf(ICharacter charToSnap, bool isAutomatic = false)
     {
         var isLocalPlayer = Player.Object != null && charToSnap.Address == Player.Object.Address;
         var actorDisplayName = GetActorDisplayName(charToSnap);
         var picture = StartAutomaticPicture(charToSnap);
-        Notify.Info($"Saving the look of {actorDisplayName} in the background...");
+        if (!isAutomatic)
+            Notify.Info($"Saving the look of {actorDisplayName} in the background...");
         _snapshotSaveTask = _dellow.ExecuteTrackedTask("Saving look", async task =>
         {
             try
