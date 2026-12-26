@@ -232,6 +232,7 @@ public partial class MainWindow
         {
             _albumFilter = mod.Name;
             _showsOnlyFavorites = false;
+            _albumTag = null;
         }
     }
 

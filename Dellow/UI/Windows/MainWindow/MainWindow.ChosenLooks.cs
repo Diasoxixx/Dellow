@@ -57,7 +57,9 @@ public partial class MainWindow
                 _openMixPopup = true;
         }
 
-        ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight() * 2f - spacing.X);
+        ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight() * 3f - spacing.X * 2f);
+        DrawChosenTags(looks);
+        ImGui.SameLine();
         if (AlbumUi.IconButton(FontAwesomeIcon.Trash, "Move all of them to the recycle bin..."))
             ImGui.OpenPopup(DeleteChosenPopupId);
         DrawDeleteChosenPopup(looks);

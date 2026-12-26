@@ -56,9 +56,12 @@ public partial class MainWindow
         {
             AlbumUi.DrawMessage(filter.Length > 0
                 ? AlbumSearch.IsReading ? ReadingMessage
+                : _albumTag != null
+                    ? $"No look with #{_albumTag} fits. Press the tag above to search all looks."
                 : _showsOnlyFavorites
                     ? "None of your favorites fits. Press the heart above to search all looks."
                     : "No look fits to these words."
+                : _albumTag != null ? $"None of your favorites has #{_albumTag}."
                 : "You have no favorites yet. Press the heart of a look to add it here.");
             return;
         }
@@ -96,10 +99,15 @@ public partial class MainWindow
     {
         DellowTheme.DrawTitle("My looks");
         var spacing = ImGui.GetStyle().ItemSpacing.X;
-        ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight() * 4f - spacing * 3f);
+        ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight() * 5f - spacing * 4f);
+        DrawTagFilter();
+        ImGui.SameLine();
         if (AlbumUi.IconButton(FontAwesomeIcon.Heart, _showsOnlyFavorites ? "Show all looks" : "Show only your favorites",
                 _showsOnlyFavorites ? AlbumButton.Primary : AlbumButton.Normal))
+        {
             _showsOnlyFavorites ^= true;
+            _albumPhotoPage = 0;
+        }
 
         ImGui.SameLine();
         var sortMode = UiHelpers.GetActiveSortMode(SnapshotSortModes, _dellow.Configuration.SnapshotSortMode);
@@ -125,7 +133,7 @@ public partial class MainWindow
     }
 
     private bool IsShownInAlbum(IFileSystemData<Snapshot> item, string filter)
-        => (!_showsOnlyFavorites || IsFavorite(item.Value.Name))
+        => (!_showsOnlyFavorites || IsFavorite(item.Value.Name)) && HasAlbumTag(item.Value)
            && (filter.Length == 0 || AlbumSearch.IsMatch(filter, item.Value.FullName, $"{item.Value.Name} {item.Value.Note}"));
 
     private bool IsFavorite(string name)
@@ -355,9 +363,10 @@ public partial class MainWindow
         ImGui.SetNextItemWidth(360f * ImGuiHelpers.GlobalScale);
         if (ImGui.IsWindowAppearing())
             ImGui.SetKeyboardFocusHere();
-        var isSaved = ImGui.InputTextWithHint("##LookNote", "Such as: raid, summer, needs another hat", ref _tempNote, LookNotes.MaximumLength,
+        var isSaved = ImGui.InputTextWithHint("##LookNote", "Such as: #raid #summer, needs another hat", ref _tempNote, LookNotes.MaximumLength,
             ImGuiInputTextFlags.EnterReturnsTrue);
-        ImGui.TextDisabled("The search of the album finds the words in it.");
+        ImGui.TextDisabled("The search of the album finds the words in it.\nWords with # are tags. The button with the tag above the album shows their looks.");
+        DrawNoteTags(360f * ImGuiHelpers.GlobalScale);
         isSaved |= Im.Button("Save");
         ImGui.SameLine();
         if (Im.Button("Cancel"))
