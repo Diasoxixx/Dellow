@@ -1,5 +1,6 @@
 using Dellow.Common;
 using Dellow.Features.Pmp.ChangedItems;
+using Dellow.Services.LookTools;
 using Dellow.Services.MaterialFixes;
 
 namespace Dellow.UI.Windows;
@@ -60,6 +61,7 @@ public partial class MainWindow
         var filesDirectory = _selectedSnapshot == null
             ? null
             : SnapshotPaths.From(_selectedSnapshot.FullName).FilesDirectory;
+        _exportableSkin = SkinModWriter.Find(gamePaths);
         _pmpIsBuilding = true;
         _pmpBuildError = null;
         _pmpChangedItems = null;

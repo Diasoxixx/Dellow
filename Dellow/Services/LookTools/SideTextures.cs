@@ -169,6 +169,68 @@ internal static partial class SideTextures
         return result;
     }
 
+    /// <summary>
+    /// Makes a texture for both sides out of one from <see cref="Widen"/> that was changed after that. What changed on either
+    /// side is on both of them then.
+    /// </summary>
+    /// <param name="data"> The changed texture. </param>
+    /// <param name="original"> The texture that it was made from. </param>
+    /// <returns> The texture, or null if nothing was changed, so that the original one can be used. </returns>
+    public static byte[]? Join(byte[] data, byte[] original)
+    {
+        var before = Widen(original);
+        if (data.AsSpan().SequenceEqual(before))
+            return null;
+
+        // Small textures were enlarged before they were changed.
+        if (data.Length != before.Length)
+            before = TextureEditor.Open(before)?.Data;
+        if (before == null || data.Length != before.Length || !data.AsSpan(4, 8).SequenceEqual(before.AsSpan(4, 8)))
+            throw new InvalidDataException("The texture does not fit the one from before the picture.");
+
+        var format = (TexFile.TextureFormat)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4));
+        var isCompressed = ((int)format >> 12) is 3 or 6;
+        var unit = isCompressed ? BlockSize : 1;
+        var unitSize = (1 << (((int)format >> 4) & 0xF)) * unit * unit / 8;
+        int width = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(8));
+        int height = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(10));
+        var content = new MemoryStream();
+        content.Write(data, 0, HeaderSize);
+        var offsets = new List<uint>();
+        var offset = HeaderSize;
+        for (var i = 0; i < Math.Max(1, data[14] & 0x7F); ++i)
+        {
+            var levelWidth = Math.Max(1, width >> i);
+            var (columns, rows) = ((levelWidth + unit - 1) / unit, (Math.Max(1, height >> i) + unit - 1) / unit);
+            var size = columns * rows * unitSize;
+            if (size > data.Length - offset || levelWidth / 2 % unit != 0 || levelWidth < 2)
+                break;
+
+            offsets.Add((uint)content.Position);
+            var half = columns / 2 * unitSize;
+            for (var row = 0; row < rows; ++row)
+            for (var place = offset + row * half * 2; place < offset + row * half * 2 + half; place += unitSize)
+            {
+                var isLeftUnchanged = data.AsSpan(place, unitSize).SequenceEqual(before.AsSpan(place, unitSize));
+                content.Write(data, isLeftUnchanged ? place + half : place, unitSize);
+            }
+
+            offset += size;
+        }
+
+        if (offsets.Count == 0)
+            throw new InvalidDataException("A texture has a size that cannot be joined.");
+
+        var result = content.ToArray();
+        BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(8), (ushort)(width / 2));
+        result[14] = (byte)(offsets.Count | (data[14] & 0x80));
+        for (var i = 0; i < 3; ++i)
+            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(16 + i * sizeof(uint)), (uint)Math.Min(i, offsets.Count - 1));
+        for (var i = 0; i < OffsetCount; ++i)
+            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(OffsetStart + i * sizeof(uint)), i < offsets.Count ? offsets[i] : 0);
+        return result;
+    }
+
     /// <summary> Gives each side of all meshes with a material its own half of the texture, and the material its new name. </summary>
     /// <returns> For each changed mesh, the points that its new ones at the end are copies of. </returns>
     public static IReadOnlyDictionary<int, IReadOnlyList<int>> Separate(MdlFile model, int materialIndex, string newName)

@@ -27,7 +27,7 @@ internal static partial class SkinStamper
     // In meters. What is this close to the middle of the body is on both sides.
     private const float MiddleWidth = 0.001f;
     // For textures that no other look uses.
-    private const string OwnFolder = "chara/dellow/";
+    internal const string OwnFolder = "chara/dellow/";
 
     /// <summary> What else on the character has the same part of the texture as the place below a picture. </summary>
     [Flags]

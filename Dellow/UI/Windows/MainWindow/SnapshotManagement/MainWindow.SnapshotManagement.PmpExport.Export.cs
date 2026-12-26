@@ -1,11 +1,28 @@
 using Dellow.Common;
 using Dellow.Features.Pmp;
+using Dellow.Services.LookTools;
 using Dellow.Services.MaterialFixes;
+using Dellow.Services.SnapshotManager;
 
 namespace Dellow.UI.Windows;
 
 public partial class MainWindow
 {
+    private SkinExport? _skinExport;
+    // Of the chosen version of the look.
+    private SkinModParts _exportableSkin;
+
+    private void DrawSkinExportButton()
+    {
+        if (_selectedSnapshot is not { } snapshot || _selectedSnapshotInfo == null || _pmpChangedItems == null)
+            return;
+
+        var entry = _pmpHistoryCombo.Selection;
+        _skinExport ??= new SkinExport(_dellow);
+        _skinExport.Draw(snapshot.Name, _exportableSkin, () => () => SnapshotMixer.ReadLookAsync(snapshot.FullName, entry),
+            size: new Vector2(0f, UiHelpers.GetLabeledIconButtonHeight()));
+    }
+
     private void DrawPmpExportButton()
     {
         if (_selectedSnapshot == null || _selectedSnapshotInfo == null || _pmpChangedItems == null)
@@ -19,8 +36,8 @@ public partial class MainWindow
                 ? "Select at least one item first."
                 : "Export a PMP containing only the selected items.";
 
-        // Full-width export action reads better than a short centered button in a wide panel.
-        if (UiHelpers.DrawStretchedIconButtonWithText(FontAwesomeIcon.BoxOpen, "Export Selected to PMP",
+        // It fills the rest of the line, which reads better than a short centered button in a wide panel.
+        if (UiHelpers.DrawStretchedIconButtonWithText(FontAwesomeIcon.BoxOpen, PmpExportText,
                 tooltip, exportDisabled))
         {
             var snapshotPath = _selectedSnapshot.FullName;
