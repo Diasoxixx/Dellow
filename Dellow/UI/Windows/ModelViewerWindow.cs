@@ -135,6 +135,20 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     private bool IsOpenedInstead(Snapshot snapshot)
         => _labCharacter == null && _opened != null && snapshot.FullName != _mainWindow.SelectedSnapshot?.FullName;
 
+    internal bool IsShowingSomebodyElse
+        => GetSnapshot() is { } snapshot && IsOpenedInstead(snapshot);
+
+    internal bool HasUnsavedChanges
+        => _adjustments != LookAdjustments.None || ShownClippingFix != null;
+
+    /// <summary> Something works on the look, or takes photos of one after the other. </summary>
+    internal bool IsBusy
+        => _isSavingLab || _round != null;
+
+    /// <summary> The version that was picked, or null for the newest one. </summary>
+    internal GlamourerHistoryEntry? ChosenVersion
+        => _chosenLook == null || _chosenLook == _looks.LastOrDefault() ? null : _chosenLook;
+
     private void DrawOpenedNote(Snapshot snapshot)
     {
         if (!IsOpenedInstead(snapshot))

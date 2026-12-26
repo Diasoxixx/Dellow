@@ -151,8 +151,65 @@ public partial class MainWindow
         }
 
         viewer.PrepareViewerPages();
-        AlbumUi.DrawBook(size, () => viewer.DrawSettingsPage(() => DrawLookCombo("Look in 3D", "##ViewerLook")),
+        AlbumUi.DrawBook(size, () => viewer.DrawSettingsPage(() => DrawViewerHeader(viewer)),
             viewer.DrawPicturePage);
+    }
+
+    /// <summary> The look of the 3D page, with what is done most often to one look after the other. </summary>
+    private void DrawViewerHeader(ModelViewerWindow viewer)
+    {
+        DellowTheme.DrawTitle("Look in 3D");
+        var spacing = ImGui.GetStyle().ItemSpacing.X;
+        ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight() * 5f - spacing * 4f);
+        // Everything here belongs to the look of the album, and somebody else can be shown instead.
+        var look = viewer.IsShowingSomebodyElse ? null : _selectedSnapshot;
+        const string noLook = "Choose a look first";
+        var isFavorite = look != null && IsFavorite(look.Name);
+        using (ImRaii.PushColor(ImGuiCol.Text, DellowTheme.Accent, isFavorite))
+            if (AlbumUi.IconButton(FontAwesomeIcon.Heart, look == null ? noLook : isFavorite ? "Remove from your favorites" : "Add to your favorites",
+                    disabled: look == null))
+                SetFavorite(look!.Name, !isFavorite);
+
+        ImGui.SameLine();
+        if (AlbumUi.IconButton(FontAwesomeIcon.StickyNote, look == null ? noLook : look.Note.Length == 0 ? "Add a note or #tags" : $"{look.Note}\nClick to change this note.",
+                disabled: look == null))
+            _openNotePopup = true;
+
+        ImGui.SameLine();
+        var version = viewer.ChosenVersion;
+        var problem = look == null ? noLook : GetWearProblem();
+        if (AlbumUi.IconButton(FontAwesomeIcon.Download, problem ?? $"Put {(version == null ? "this look" : "this version")} on {GetSelectedActorName()}."
+                    + (viewer.HasUnsavedChanges ? "\nYour changes here are not on it until you save them." : string.Empty), disabled: problem != null))
+            LoadLookOntoSelectedActor(version, SnapshotLoadComponents.All, SnapshotLookPart.All);
+
+        ImGui.SameLine();
+        DrawViewerNeighbor(viewer, FontAwesomeIcon.ArrowLeft, "Previous look of the album", false);
+        ImGui.SameLine();
+        DrawViewerNeighbor(viewer, FontAwesomeIcon.ArrowRight, "Next look of the album", true);
+
+        if (look != null)
+            DrawNotePopup(look);
+        _snapshotCombo.Draw("##ViewerLook", _selectedSnapshot?.Name ?? "Choose a look...", ImGui.GetContentRegionAvail().X);
+    }
+
+    private void DrawViewerNeighbor(ModelViewerWindow viewer, FontAwesomeIcon icon, string tooltip, bool isForward)
+    {
+        // One click too much would throw them away.
+        var problem = viewer.IsBusy ? "Dellow is still working on this look" : viewer.HasUnsavedChanges ? "Save or undo your changes first" : _snapshotList.Length == 0 ? "Your album is empty" : null;
+        if (!AlbumUi.IconButton(icon, problem ?? $"{tooltip}\nOnly those that the search, heart and tag of the album show.", disabled: problem != null))
+            return;
+
+        var filter = _albumFilter.Trim();
+        var looks = Array.FindAll(_snapshotList, item => IsShownInAlbum(item, filter));
+        if (LookNames.GetNeighbor(Array.ConvertAll(looks, item => item.Value.Name), _selectedSnapshot?.Name, isForward) is not { } name)
+        {
+            Notify.Info("The album shows no other look right now.");
+            return;
+        }
+
+        SelectAlbumLook(Array.Find(looks, item => item.Value.Name == name)!);
+        // The photo of it is not on the page that the album was on.
+        _albumShownPath = null;
     }
 
     private void DrawScenesPage()
