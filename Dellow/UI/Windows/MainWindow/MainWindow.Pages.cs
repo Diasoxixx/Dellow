@@ -39,6 +39,9 @@ public partial class MainWindow
         IsOpen = true;
     }
 
+    internal void ShowAlbumPage()
+        => _page = AlbumPage.Album;
+
     private void DrawNavigation()
     {
         var scale = ImGuiHelpers.GlobalScale;

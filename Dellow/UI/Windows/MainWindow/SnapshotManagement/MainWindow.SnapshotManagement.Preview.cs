@@ -37,6 +37,27 @@ public partial class MainWindow
 
         if (hasPreview && ImGui.Selectable("Remove Picture"))
             RemoveSnapshotPreview(snapshotPath);
+        if (hasPreview)
+            return;
+
+        if (ImGui.Selectable("Take a 3D Photo"))
+            _dellow.ModelViewerWindow.TakePhotosOf([snapshotPath]);
+        Im.Tooltip.OnHover("Shows the look on the 3D page and takes its photo there. Nobody has to wear it.");
+
+        ImGui.Separator();
+        if (ImGui.Selectable("Take 3D Photos of All Looks Without One"))
+            _dellow.ModelViewerWindow.TakePhotosOf(GetLooksWithoutPicture());
+        Im.Tooltip.OnHover("Shows one look after the other on the 3D page and takes their photos. This takes a few seconds for each.\n"
+                           + "The background, pose and photo tools that you chose there are used for all of them.");
+    }
+
+    private string[] GetLooksWithoutPicture()
+        => _snapshotList.Select(item => item.Value.FullName).Where(path => !File.Exists(SnapshotPaths.From(path).PreviewFile)).ToArray();
+
+    internal void ShowNewPicture(string snapshotPath)
+    {
+        _previewCache.Invalidate(snapshotPath);
+        _previewCache.AnyPreviews = true;
     }
 
     internal void SaveSnapshotPreview(string snapshotPath, Task save)

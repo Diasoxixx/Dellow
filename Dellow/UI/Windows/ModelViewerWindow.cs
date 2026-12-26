@@ -493,11 +493,12 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     {
         // Here, because the window and the pages of the album all show the picture with this.
         UpdateStamps();
-        DrawPicture();
+        DrawPicture(UpdatePhotoRound());
         DrawPhotoPopup();
     }
 
-    private void DrawPicture()
+    /// <param name="takesPhoto"> Whether this is the photo of a look without one. </param>
+    private void DrawPicture(bool takesPhoto)
     {
         var area = ImGui.GetContentRegionAvail();
         if (_bounds is not { } bounds || _renderer == null || area.X < 1f || area.Y < 1f)
@@ -542,6 +543,8 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         // Of what was in the last frame.
         if (_wantsPhoto && _showsGamePicture == showedGame)
             TakePhoto();
+        else if (takesPhoto && _showsGamePicture == showedGame)
+            TakePhotoOfRound();
 
         var camera = new ViewerCamera(_target + GetBackward() * GetDistance(area), _target, _brightness);
         var isNew = _showsGamePicture || showedGame || _photoSettingsChanged || _shownPicture.View == 0;
@@ -566,6 +569,10 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
 
         ImGui.GetWindowDrawList().AddImage(new ImTextureID(_shownPicture.View), topLeft, topLeft + area);
         FindHoveredStamp(topLeft, area, isHovered);
+        // Photos are taken by themselves now.
+        if (_photoRound != null)
+            return;
+
         DrawPhotoButton(corner, whole);
         DrawPhotoTools(corner, whole);
     }
@@ -914,6 +921,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
 
     private void Reset()
     {
+        StopPhotoRound();
         ++_version;
         StopPickingMaterial();
         StopClipping();
