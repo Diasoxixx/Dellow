@@ -17,20 +17,51 @@ public sealed record ViewerTexture(int Width, int Height, DXGI_FORMAT Format, IR
     public readonly record struct Level(ReadOnlyMemory<byte> Data, int RowSize);
 
     public static ViewerTexture Parse(byte[] data)
+        => Parse(data, data.Length, (offset, size) =>
+        {
+            var levels = data.AsMemory(offset, size);
+            // A copy of the smaller ones lets go of the large ones.
+            return offset == HeaderSize ? levels : levels.ToArray();
+        });
+
+    /// <summary> Only reads the part of a file that is used. The largest sizes are most of it. </summary>
+    public static ViewerTexture Read(string filePath)
+    {
+        using var file = File.OpenHandle(filePath);
+        var header = new byte[HeaderSize];
+        return Parse(header.AsSpan(0, Read(header, 0)), (int)Math.Min(RandomAccess.GetLength(file), Array.MaxLength), (offset, size) =>
+        {
+            var levels = GC.AllocateUninitializedArray<byte>(size);
+            return Read(levels, offset) == size ? levels : throw new EndOfStreamException("The texture is incomplete.");
+        });
+
+        int Read(byte[] target, long offset)
+        {
+            var count = 0;
+            while (count < target.Length && RandomAccess.Read(file, target.AsSpan(count), offset + count) is var read and > 0)
+                count += read;
+            return count;
+        }
+    }
+
+    /// <param name="data"> The start of the file. </param>
+    /// <param name="length"> The length of the whole file. </param>
+    /// <param name="read"> Gives the bytes from an offset on. </param>
+    private static ViewerTexture Parse(ReadOnlySpan<byte> data, int length, Func<int, int, ReadOnlyMemory<byte>> read)
     {
         if (data.Length < HeaderSize)
             throw new InvalidDataException("The texture is incomplete.");
 
-        var format = GetFormat((TexFile.TextureFormat)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4)));
+        var format = GetFormat((TexFile.TextureFormat)BinaryPrimitives.ReadUInt32LittleEndian(data[4..]));
         var (unitSize, isCompressed) = GetUnit(format);
-        int width = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(8));
-        int height = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(10));
+        int width = BinaryPrimitives.ReadUInt16LittleEndian(data[8..]);
+        int height = BinaryPrimitives.ReadUInt16LittleEndian(data[10..]);
         var levelCount = Math.Max(1, data[14] & 0x7F);
         if (width == 0 || height == 0)
             throw new InvalidDataException("The texture has no size.");
 
         // The sizes follow from the format. The offsets in the header are wrong in some mods.
-        var levels = new List<(int Width, int Height, Level Level)>();
+        var levels = new List<(int Width, int Height, int Offset, int Size, int RowSize)>();
         var offset = HeaderSize;
         for (var i = 0; i < levelCount; ++i)
         {
@@ -38,10 +69,10 @@ public sealed record ViewerTexture(int Width, int Height, DXGI_FORMAT Format, IR
             var rowSize = (isCompressed ? GetBlockCount(levelWidth) : levelWidth) * unitSize;
             // A damaged header can ask for more than fits into an int, which would look like a small size.
             var size = (long)rowSize * (isCompressed ? GetBlockCount(levelHeight) : levelHeight);
-            if (size > data.Length - offset)
+            if (size > length - offset)
                 break;
 
-            levels.Add((levelWidth, levelHeight, new Level(data.AsMemory(offset, (int)size), rowSize)));
+            levels.Add((levelWidth, levelHeight, offset, (int)size, rowSize));
             offset += (int)size;
             if (levelWidth == 1 && levelHeight == 1)
                 break;
@@ -55,10 +86,10 @@ public sealed record ViewerTexture(int Width, int Height, DXGI_FORMAT Format, IR
                                         && (!isCompressed || (levels[first + 1].Width % BlockSize == 0
                                                               && levels[first + 1].Height % BlockSize == 0)))
             ++first;
-        // A copy of the smaller ones lets go of the large ones.
+        var start = levels[first].Offset;
+        var used = read(start, offset - start);
         return new ViewerTexture(levels[first].Width, levels[first].Height, format,
-            levels.Skip(first).Select(item => first == 0 ? item.Level : item.Level with { Data = item.Level.Data.ToArray() })
-                .ToArray());
+            levels.Skip(first).Select(item => new Level(used.Slice(item.Offset - start, item.Size), item.RowSize)).ToArray());
     }
 
     private static int GetBlockCount(int size)

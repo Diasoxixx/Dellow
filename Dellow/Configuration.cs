@@ -92,6 +92,8 @@ public class Configuration
     public UI.FileDialogPreferences FileDialogs { get; set; } = new();
     /// <summary> Only turned off after the game went down while it read a pose for the viewer. </summary>
     public bool ViewerStartsWithAnimation { get; set; } = true;
+    /// <summary> Whether the viewer shows what appears around the character in some emotes. </summary>
+    public bool ViewerShowsEffects { get; set; } = true;
     /// <summary> Still set at the next start if the game went down in the meantime. </summary>
     public bool ViewerIsReadingPose { get; set; }
     /// <summary> Whether the game itself draws the character in the viewer, where that works. </summary>

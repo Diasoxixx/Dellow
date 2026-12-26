@@ -4,7 +4,12 @@ namespace Dellow.Services.SnapshotManager;
 
 public interface ISnapshotFileService
 {
-    Task<string?> UpdateSnapshotAsync(ICharacter character, bool isLocalPlayer, Action<float>? progress = null);
+    /// <param name="request"> Also gets to know what is missing. </param>
+    Task<string?> UpdateSnapshotAsync(ICharacter character, bool isLocalPlayer, Action<float>? progress = null, LookSaveRequest? request = null);
+
+    /// <summary> Adds files that a sync plugin has downloaded after a look was saved. </summary>
+    /// <returns> What is still missing, or null if the look was changed or deleted in the meantime. </returns>
+    Task<MissingLookFiles?> AddMissingFilesAsync(MissingLookFiles missing);
 
     /// <summary>
     /// Prepares the current look of a character to be shown, without saving it. The folder only gets the list of its files.

@@ -19,7 +19,8 @@ internal sealed partial class SyncedLookPhotographer(Dellow dellow, SyncedLookSt
     // Large enough for the details of a look, and small enough for a list with hundreds of them.
     private const int PictureSize = 1024;
     // The game has the graphics card for itself in between.
-    private const int PauseMs = 1_000;
+    private const int PauseMs = 300;
+    private const int PeaceCheckMs = 1_000;
 
     /// <param name="Replaces"> Whether the player asked for it, also if there is a photo already. </param>
     /// <param name="NeedsAllFiles"> Leaves out looks that would have holes. </param>
@@ -490,7 +491,7 @@ internal sealed partial class SyncedLookPhotographer(Dellow dellow, SyncedLookSt
                        || Svc.Condition[ConditionFlag.BetweenAreas51]).ConfigureAwait(false))
         {
             ThrowIfDisposed();
-            await Task.Delay(PauseMs).ConfigureAwait(false);
+            await Task.Delay(PeaceCheckMs).ConfigureAwait(false);
         }
 
         ThrowIfDisposed();

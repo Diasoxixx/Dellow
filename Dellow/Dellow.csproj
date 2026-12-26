@@ -3,7 +3,7 @@
   <!-- Plugin manifest -->
   <PropertyGroup>
     <Name>Dellow</Name>
-    <Version>0.53.87.0</Version>
+    <Version>0.53.89.0</Version>
     <Author>Diasoxixx, Eqbot, Vivi, astrodoobs, BeSlightly</Author>
     <RepoUrl>https://github.com/Diasoxixx/Dellow</RepoUrl>
     <IconUrl>https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png</IconUrl>
@@ -37,6 +37,7 @@
     <EmbeddedResource Include="Services\ModelViewer\Scenery.hlsl" LogicalName="Scenery.hlsl" />
     <EmbeddedResource Include="Services\GameView\GameView.hlsl" LogicalName="GameView.hlsl" />
     <EmbeddedResource Include="Services\ModelViewer\Post.hlsl" LogicalName="Post.hlsl" />
+    <EmbeddedResource Include="Services\ModelViewer\Effects.hlsl" LogicalName="Effects.hlsl" />
     <EmbeddedResource Include="Services\ModelViewer\PhotoEffects.hlsl" LogicalName="PhotoEffects.hlsl" />
   </ItemGroup>
 

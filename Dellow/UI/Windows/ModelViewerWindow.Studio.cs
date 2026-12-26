@@ -132,7 +132,7 @@ public sealed partial class ModelViewerWindow
                     new PhotoSettings { Blur = settings.Blur, SharpArea = settings.SharpArea });
             try
             {
-                picture = DrawGamePicture(size, background);
+                picture = DrawGamePicture(size, background, camera);
             }
             catch (Exception ex)
             {

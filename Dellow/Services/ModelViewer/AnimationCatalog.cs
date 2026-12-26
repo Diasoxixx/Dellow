@@ -80,6 +80,12 @@ internal static partial class AnimationCatalog
         }
     }
 
+    /// <summary> The file that says what happens at which time of an animation, or null for one that has none. </summary>
+    public static string? GetTimelinePath(string papPath)
+        => PapRegex().Match(papPath) is { Success: true } match
+            ? $"chara/action/{(match.Groups["key"].Value is var key && key.Equals(ResidentIdleKey, StringComparison.OrdinalIgnoreCase) ? IdleKey : key)}.tmb"
+            : null;
+
     /// <summary>
     /// The movement that the game plays for a file. Most files only have one, but the one for standing also has others, such
     /// as for being hit, in no order that can be relied on. The timeline of the game names the right one.
@@ -93,7 +99,7 @@ internal static partial class AnimationCatalog
 
         var key = match.Groups["key"].Value;
         var isIdle = key.Equals(ResidentIdleKey, StringComparison.OrdinalIgnoreCase);
-        if (read($"chara/action/{(isIdle ? IdleKey : key)}.tmb") is { } timeline)
+        if (read(GetTimelinePath(papPath)!) is { } timeline)
         {
             var named = names.Select(name => (Name: name, Place: FindName(timeline, name))).Where(name => name.Place >= 0)
                 .OrderBy(name => name.Place).Select(name => name.Name).FirstOrDefault();

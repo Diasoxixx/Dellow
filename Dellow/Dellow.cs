@@ -104,6 +104,11 @@ public sealed partial class Dellow : IDalamudPlugin
             return Task.CompletedTask;
         });
         ReshapedGear.Load(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "ReshapedGear.json"));
+        ExecuteBackgroundTask(() =>
+        {
+            FileHashes.Load(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "FileHashes.bin"));
+            return Task.CompletedTask;
+        });
         ShaderCache.Folder = Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "Shaders");
         ExecuteBackgroundTask(() =>
         {

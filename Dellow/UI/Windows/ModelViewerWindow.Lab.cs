@@ -879,7 +879,7 @@ public sealed partial class ModelViewerWindow
             try
             {
                 lock (reader)
-                    animator = CharacterAnimator.Open(reader);
+                    animator = CharacterAnimator.Open(reader, true);
                 animations = Sort(animator.Animations);
                 next = animation == null ? null : FindAnimation(animations, animation);
                 await (filePath != null ? animator.LoadPoseAsync(filePath) : animator.PlayAsync(next)).ConfigureAwait(false);

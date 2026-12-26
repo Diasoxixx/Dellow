@@ -47,7 +47,7 @@ public partial class SnapshotFileService : ISnapshotFileService
     }
 
     public async Task<string?> UpdateSnapshotAsync(ICharacter character, bool isLocalPlayer,
-        Action<float>? progress = null)
+        Action<float>? progress = null, LookSaveRequest? request = null)
     {
         var capture = await Svc.Framework.RunOnFrameworkThread(() =>
             CaptureSnapshotState(character, isLocalPlayer)).ConfigureAwait(false);
@@ -60,8 +60,13 @@ public partial class SnapshotFileService : ISnapshotFileService
             return await Task.Run(async () =>
             {
                 // Only looked up now, because the look may have been renamed while this was waiting.
-                var snapshotPath = await FindSnapshotPathAsync(capture).ConfigureAwait(false);
-                return await UpdateSnapshotFromCaptureAsync(capture with { SnapshotPath = snapshotPath }, progress)
+                var snapshotPath = request?.NewName is { } name
+                    ? Path.CombineSafely(_configuration.WorkingDirectory, name)
+                    : await FindSnapshotPathAsync(capture).ConfigureAwait(false);
+                if (request?.NewName != null && Directory.Exists(snapshotPath))
+                    throw new IOException("You already have a look with that name.");
+
+                return await UpdateSnapshotFromCaptureAsync(capture with { SnapshotPath = snapshotPath, Request = request }, progress)
                     .ConfigureAwait(false);
             }).ConfigureAwait(false);
         }
@@ -144,7 +149,7 @@ public partial class SnapshotFileService : ISnapshotFileService
 
         var penumbraPaths = CapturePenumbraPaths(objectIndex, useLiveData, useResourcePaths);
         // Without the collection, the look would be saved without any mods.
-        useResourcePaths |= useLiveData && penumbraPaths.CollectionFiles.Count == 0;
+        useResourcePaths |= useLiveData && penumbraPaths.CollectionFileList == null;
 
         return new SnapshotCapture(charaName, objectIndex, resolvedWorldId, resolvedWorldName, string.Empty,
             useLiveData, useResourcePaths, !_configuration.UseLiveSnapshotData && !isLocalPlayer, liveState, mareData,
@@ -154,7 +159,7 @@ public partial class SnapshotFileService : ISnapshotFileService
     private PenumbraPathState CapturePenumbraPaths(int objectIndex, bool useLiveData, bool useResourcePaths)
     {
         var resourcePaths = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
-        var collectionFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        Lazy<Dictionary<string, string>>? collectionFiles = null;
 
         if (useLiveData && useResourcePaths)
         {
@@ -162,8 +167,8 @@ public partial class SnapshotFileService : ISnapshotFileService
         }
         else
         {
-            collectionFiles = _ipcManager.PenumbraGetCollectionResolvedFiles(objectIndex);
-            if (collectionFiles.Count == 0)
+            collectionFiles = _ipcManager.PenumbraStartCollectionResolvedFiles(objectIndex);
+            if (collectionFiles == null)
                 resourcePaths = _ipcManager.PenumbraGetGameObjectResourcePaths(objectIndex);
         }
 
@@ -171,6 +176,29 @@ public partial class SnapshotFileService : ISnapshotFileService
     }
 
     private async Task<string?> UpdateSnapshotFromCaptureAsync(SnapshotCapture capture, Action<float>? progress)
+    {
+        var isNew = !Directory.Exists(capture.SnapshotPath);
+        try
+        {
+            return await WriteSnapshotAsync(capture, progress).ConfigureAwait(false);
+        }
+        catch when (isNew && Directory.Exists(capture.SnapshotPath) && !File.Exists(SnapshotPaths.From(capture.SnapshotPath).SnapshotFile))
+        {
+            // Nobody would find what was copied so far, and it can be gigabytes.
+            try
+            {
+                AtomicFileUtil.DeleteDirectory(capture.SnapshotPath);
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Warning($"[Save] The rest of '{capture.SnapshotPath}' could not be deleted: {ex.Message}");
+            }
+
+            throw;
+        }
+    }
+
+    private async Task<string?> WriteSnapshotAsync(SnapshotCapture capture, Action<float>? progress)
     {
         var now = DateTime.UtcNow;
 
@@ -201,7 +229,7 @@ public partial class SnapshotFileService : ISnapshotFileService
                                new CustomizeHistory();
         NormalizeState(snapshotInfo, glamourerHistory, customizeHistory);
         if (isNewSnapshot)
-            snapshotInfo.IsRememberedLook = capture.IsRemembered;
+            snapshotInfo.IsRememberedLook = capture.IsRemembered || capture.Request?.NewName != null;
 
         // Backfill missing per-map manipulation data for older snapshots.
         BackfillManipulationStrings(snapshotInfo);
@@ -219,13 +247,23 @@ public partial class SnapshotFileService : ISnapshotFileService
         // Mare users often pause sounds/animations/emotes; those hashes stay in character data
         // but are absent from the local cache. Skip them instead of aborting the whole capture.
         var skippedMissingFiles = new List<string>();
+        var stillMissing = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         // Looking for each file on its own takes long when there are thousands. Empty files were not copied completely.
         var existingHashes = new DirectoryInfo(paths.FilesDirectory).EnumerateFiles().Where(file => file.Length > 0)
             .Select(file => Path.GetFileNameWithoutExtension(file.Name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (capture.IsRemembered)
+        var wanted = snapshotData.FileReplacements.Where(file => !existingHashes.Contains(file.Value))
+            .DistinctBy(file => file.Value, StringComparer.OrdinalIgnoreCase).ToDictionary(file => file.Value, file => file.Key, StringComparer.OrdinalIgnoreCase);
+        var sharedFiles = SharedLookFiles.AddTo(paths, wanted, snapshotData.ResolvedPaths, _configuration.WorkingDirectory);
+        existingHashes.UnionWith(sharedFiles);
+        PluginLog.Debug($"[Save] {wanted.Count} new files, {sharedFiles.Count} of them are shared with other looks.");
+        CheckFreeSpace(paths, wanted.Keys.Where(hash => !existingHashes.Contains(hash)).Select(hash => snapshotData.ResolvedPaths.GetValueOrDefault(hash)));
+
+        // The cache of a sync plugin is asked for each file instead.
+        var copiesAtOnce = !capture.UseMareFileCache;
+        if (copiesAtOnce)
             CopyFiles(snapshotData, paths, existingHashes, progress);
         foreach (var (gamePath, hash) in snapshotData.FileReplacements.ToList()
-                     .WithProgress(capture.IsRemembered ? null : progress, ReadProgressShare))
+                     .WithProgress(copiesAtOnce ? null : progress, ReadProgressShare))
         {
             if (existingHashes.Contains(hash))
                 continue;
@@ -246,6 +284,7 @@ public partial class SnapshotFileService : ISnapshotFileService
             }
 
             skippedMissingFiles.Add(gamePath);
+            stillMissing[gamePath] = hash;
             // Not being downloaded now is no reason to take away what was saved before.
             if (!capture.IsRemembered && resolvedCurrentMap.TryGetValue(gamePath, out var saved) && existingHashes.Contains(saved))
                 snapshotData.FileReplacements[gamePath] = saved;
@@ -261,6 +300,9 @@ public partial class SnapshotFileService : ISnapshotFileService
                 $"[Dellow] Skipped {skippedMissingFiles.Count} missing file(s) while capturing '{capture.CharacterName}'.");
         }
 
+        // They can have sounds, too.
+        if (AnimationEffects.AddFrom(capture.PenumbraPaths.CollectionFiles, snapshotData.FileReplacements, snapshotData.FileSwaps, paths) is > 0 and var count)
+            PluginLog.Debug($"[Dellow] Added {count} files of effects that the game had not loaded.");
         var sounds = new AnimationSounds(snapshotData.FileReplacements, snapshotData.FileSwaps, paths, Svc.Data.FileExists);
         sounds.AddFrom(capture.PenumbraPaths.CollectionFiles);
         // What is not in the own collection was turned off. Synced players have sounds that did not get here.
@@ -349,6 +391,10 @@ public partial class SnapshotFileService : ISnapshotFileService
         if (!SaveSnapshotToDiskCore(capture.SnapshotPath, snapshotInfo, glamourerHistory, customizeHistory))
             throw new IOException($"Failed to save all snapshot state files in '{capture.SnapshotPath}'.");
 
+        var isWaiting = capture is { Request: not null, UseMareFileCache: true } && stillMissing.Count > 0;
+        if (isWaiting)
+            capture.Request!.Missing = new MissingLookFiles(capture.SnapshotPath, snapshotInfo.CurrentFileMapId!, stillMissing);
+
         // Wearing it says that it worked.
         if (isNewSnapshot && !capture.IsUnlisted)
             Notify.Success($"New look for '{capture.CharacterName}' created successfully.");
@@ -373,13 +419,34 @@ public partial class SnapshotFileService : ISnapshotFileService
             Notify.Warning(capture.IsRemembered
                 ? $"{skippedMissingFiles.Count} file(s) of this look are not in the folders of your sync plugins anymore: {parts}. The rest is there."
                 : $"The look of '{capture.CharacterName}' was saved, but {skippedMissingFiles.Count} file(s) are not downloaded yet: {parts}. "
-                  + "Wait until the sync plugin has loaded everything, then save again. Sounds and animations can also be paused there.");
+                  + (isWaiting ? "Dellow adds them by itself as soon as the sync plugin has them." : "Wait until the sync plugin has loaded everything, then save again.")
+                  + " Sounds and animations can also be paused there.");
         }
 
         return capture.SnapshotPath;
     }
 
-    /// <summary> An interrupted copy must not look like a complete file to the next save. </summary>
+    /// <summary> Says that a disk is too full before anything is copied, and not after minutes. </summary>
+    private static void CheckFreeSpace(SnapshotPaths paths, IEnumerable<string?> sources)
+    {
+        const long reserve = 100L << 20;
+        long free;
+        try
+        {
+            free = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(paths.RootPath))!).AvailableFreeSpace;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+        {
+            // Not every place has a letter, for example in a network.
+            return;
+        }
+
+        var needed = sources.Sum(source => !string.IsNullOrEmpty(source) && new FileInfo(source) is { Exists: true } file ? file.Length : 0L);
+        if (needed > 0 && needed + reserve > free)
+            throw new IOException($"The disk is too full. The look needs {LookSizes.Describe(needed)}, and only {LookSizes.Describe(free)} are free on "
+                                  + $"{Path.GetPathRoot(Path.GetFullPath(paths.RootPath))}");
+    }
+
     /// <summary> Copies several files at once, because most of the time goes to opening hundreds of small ones. </summary>
     /// <param name="existingHashes"> The files that are there already. The copied ones are added. </param>
     private static void CopyFiles(SnapshotData data, SnapshotPaths paths, HashSet<string> existingHashes, Action<float>? progress)
@@ -406,6 +473,7 @@ public partial class SnapshotFileService : ISnapshotFileService
         existingHashes.UnionWith(files.Select(file => file.Hash));
     }
 
+    /// <summary> An interrupted copy must not look like a complete file to the next save. </summary>
     private static void CopyFile(string sourcePath, string targetPath)
     {
         var temporaryPath = AtomicFileUtil.CreateTemporaryOutputPath(targetPath);
@@ -724,13 +792,16 @@ public partial class SnapshotFileService : ISnapshotFileService
             try
             {
                 var files = new DirectoryInfo(snapshotPath).GetFiles("*", SearchOption.AllDirectories);
+                var modFiles = Path.GetFullPath(SnapshotPaths.From(snapshotPath).FilesDirectory) + Path.DirectorySeparatorChar;
                 var totalBytes = Math.Max(1L, files.Sum(file => file.Length));
                 var copiedBytes = 0L;
                 foreach (var file in files)
                 {
                     var target = Path.Combine(stagingPath, Path.GetRelativePath(snapshotPath, file.FullName));
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                    AtomicFileUtil.CopyWritable(file.FullName, target);
+                    // Pictures and lists can change later, and the mod files cannot.
+                    if (!file.FullName.StartsWith(modFiles, StringComparison.OrdinalIgnoreCase) || !SharedLookFiles.TryShare(file.FullName, target))
+                        AtomicFileUtil.CopyWritable(file.FullName, target);
                     copiedBytes += file.Length;
                     progress?.Invoke(copiedBytes / (float)totalBytes);
                 }
@@ -1183,6 +1254,8 @@ public partial class SnapshotFileService : ISnapshotFileService
     {
         /// <summary> Whether it is only made to be worn, and does not get into the album. </summary>
         public bool IsUnlisted { get; init; }
+
+        public LookSaveRequest? Request { get; init; }
     }
 
 }

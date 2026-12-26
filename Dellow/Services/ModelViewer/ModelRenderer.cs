@@ -210,6 +210,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         public ComPtr<ID3D11ShaderResourceView> BoneView;
         public BackgroundResources Background;
         public PostResources Post;
+        public EffectResources Effects;
     }
 
     // Pinned, because Direct3D gets the address of these fields, and the garbage collector could move them in the meantime.
@@ -399,6 +400,8 @@ public sealed unsafe partial class ModelRenderer : IDisposable
                 DrawShadowMap(context, Own.FloorDepth.Get(), FloorSize, Own.HeightVertexShader.Get(), null);
 
             PrepareBackground(context, camera, constants, width, height);
+            if (ShowsModel)
+                PrepareEffects(camera);
             for (var top = 0; top < height; top += targets.Canvas.Height)
             for (var left = 0; left < width; left += targets.Canvas.Width)
             {
@@ -521,6 +524,9 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         foreach (var mesh in _meshes.Where(mesh => ShowsModel && mesh.Material.IsTransparent).OrderBy(mesh => mesh.Material.Layer)
                      .ThenByDescending(mesh => Vector3.DistanceSquared(mesh.Center, position)))
             DrawMesh(context, mesh);
+        // Without the model, they are drawn over the picture that has it.
+        if (ShowsModel)
+            DrawEffects(context, Own.Effects.PixelShader.Get());
 
         // The canvas is read next.
         context->OMSetRenderTargets(0, null, null);
@@ -529,10 +535,13 @@ public sealed unsafe partial class ModelRenderer : IDisposable
     public void Dispose()
     {
         ClearMeshes();
+        ClearEffectShapes();
         ClearBackground();
         ReleaseUnusedTextures();
         ReleaseTargets();
+        ReleaseOverlay();
         ReleasePostPasses();
+        Own.Effects.Dispose();
         Own.Post.Dispose();
         Own.Background.Dispose();
         Own.FloorView.Dispose();
@@ -1044,6 +1053,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
 
     private void ReleaseShaders()
     {
+        Own.Effects.ReleaseShaders();
         Release(ref Own.InputLayout);
         Release(ref Own.FloorShader);
         Release(ref Own.FloorVertexShader);
@@ -1117,7 +1127,8 @@ public sealed unsafe partial class ModelRenderer : IDisposable
             byte[][] sources =
             [
                 GetSource(true, "ModelViewer.hlsl"), GetSource(true, "ModelViewer.hlsl", "Scenery.hlsl"),
-                GetSource(true, "ModelViewer.hlsl", "Scenery.hlsl", "Post.hlsl")
+                GetSource(true, "ModelViewer.hlsl", "Scenery.hlsl", "Post.hlsl"), GetSource(true, "ModelViewer.hlsl", "Effects.hlsl"),
+                GetSource(false, "ModelViewer.hlsl", "Effects.hlsl")
             ];
             // The rest of the game needs some of the processor, too.
             var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) };
@@ -1137,7 +1148,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
 
     private static Task? _preparation;
 
-    /// <summary> Everything that is in use with the full range of light. The numbers are how many of the files it needs, less one. </summary>
+    /// <summary> Everything that is in use with the full range of light. The numbers are the list of files above that it needs. </summary>
     private static readonly (int Source, string EntryPoint, string Target)[] Shaders =
     [
         (0, "SolidMain", "ps_5_0"), (0, "TransparentMain", "ps_5_0"), (0, "ShadowMain", "ps_5_0"), (0, "FloorMain", "ps_5_0"),
@@ -1147,7 +1158,9 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         (1, "PlaceShadowVertexMain", "vs_5_0"), (1, "PlaceVertexMain", "vs_5_0"),
         (2, "ResolveMain", "ps_5_0"), (2, "OcclusionMain", "ps_5_0"), (2, "SmoothOcclusionMain", "ps_5_0"), (2, "GlowMain", "ps_5_0"),
         (2, "ShrinkMain", "ps_5_0"), (2, "SpreadMain", "ps_5_0"), (2, "JoinGlowMain", "ps_5_0"), (2, "CombineMain", "ps_5_0"),
-        (2, "ToneMapMain", "ps_5_0"), (2, "PictureOutMain", "ps_5_0")
+        (2, "ToneMapMain", "ps_5_0"), (2, "PictureOutMain", "ps_5_0"),
+        (3, "EffectVertexMain", "vs_5_0"), (3, "EffectMain", "ps_5_0"), (4, "EffectMain", "ps_5_0"), (4, "EffectCopyVertexMain", "vs_5_0"),
+        (4, "EffectCopyMain", "ps_5_0")
     ];
 
     private void CreateStates()

@@ -118,6 +118,9 @@ internal sealed unsafe partial class GameViewComposer : IDisposable
     public nint Picture
         => (nint)_view.Get();
 
+    /// <summary> Changes whenever there is a new picture, and not only the last one again. </summary>
+    public int PictureNumber { get; private set; }
+
     public bool HasPicture(int width, int height)
         => _size == (width, height) && _view.Get() != null;
 
@@ -193,6 +196,7 @@ internal sealed unsafe partial class GameViewComposer : IDisposable
         }
 
         Execute(context);
+        ++PictureNumber;
         if (measures)
             _measuredLens = lens;
         return;

@@ -228,10 +228,15 @@ public sealed partial class ModelViewerWindow
     }
 
     /// <summary> Puts the picture of the game in front of the background. </summary>
-    private nint DrawGamePicture((int Width, int Height) size, nint background)
+    private nint DrawGamePicture((int Width, int Height) size, nint background, in ViewerCamera camera)
     {
         _gameComposer ??= new GameViewComposer(Svc.PluginInterface.UiBuilder.DeviceHandle);
-        return _gameComposer.Compose(GameView, size, background, _gameCamera, _brightness);
+        var number = _gameComposer.PictureNumber;
+        var picture = _gameComposer.Compose(GameView, size, background, _gameCamera, _brightness);
+        // The game does not draw effects here. The last picture has them already if it is shown once more.
+        if (number != _gameComposer.PictureNumber)
+            _renderer?.DrawEffectsOver(picture, size.Width, size.Height, camera);
+        return picture;
     }
 
     private string GetGraphicsReport()

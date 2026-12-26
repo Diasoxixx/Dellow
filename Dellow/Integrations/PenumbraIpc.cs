@@ -1,4 +1,4 @@
-using System.Collections;
+using System.Collections.Concurrent;
 using System.Reflection;
 using ECommons.Reflection;
 using Penumbra.Api.Enums;
@@ -81,29 +81,29 @@ public sealed class PenumbraIpc : IpcSubscriber
 
     public Dictionary<string, string> GetCollectionResolvedFiles(int objIdx)
     {
-        if (Svc.Framework.IsInFrameworkUpdateThread)
-            return GetCollectionResolvedFilesOnFrameworkThread(objIdx);
-
-        return Svc.Framework.RunOnFrameworkThread(() => GetCollectionResolvedFilesOnFrameworkThread(objIdx))
-            .GetAwaiter().GetResult();
+        var files = Svc.Framework.IsInFrameworkUpdateThread
+            ? StartCollectionResolvedFiles(objIdx)
+            : Svc.Framework.RunOnFrameworkThread(() => StartCollectionResolvedFiles(objIdx)).GetAwaiter().GetResult();
+        return files?.Value ?? new Dictionary<string, string>();
     }
 
-    private Dictionary<string, string> GetCollectionResolvedFilesOnFrameworkThread(int objIdx)
+    /// <summary>
+    /// Notes which files a collection has right now. Only this has to be on the main thread. Making a list of them can take a while,
+    /// and happens where the value is asked for.
+    /// </summary>
+    /// <returns> Null if the collection cannot be read or has no files. </returns>
+    public Lazy<Dictionary<string, string>>? StartCollectionResolvedFiles(int objIdx)
     {
-        if (!IsReady()) return new Dictionary<string, string>();
+        if (!IsReady()) return null;
 
         try
         {
-            var resolvedFiles = TryGetResolvedFilesForObject(objIdx);
-            if (resolvedFiles == null)
-                return new Dictionary<string, string>();
-
-            return ConvertResolvedFiles(resolvedFiles);
+            return TryGetResolvedFilesForObject(objIdx) is { } resolvedFiles ? StartConvertingResolvedFiles(resolvedFiles) : null;
         }
         catch (Exception e)
         {
             PluginLog.Error($"Error getting Penumbra collection cache for object index {objIdx}:\n{e}");
-            return new Dictionary<string, string>();
+            return null;
         }
     }
 
@@ -226,9 +226,6 @@ public sealed class PenumbraIpc : IpcSubscriber
                 PluginLog.Error($"Failed to create temporary collection: {result}");
                 return false;
             }
-
-            foreach (var m in mods)
-                PluginLog.Verbose(m.Key + " => " + m.Value);
 
             var addModResult = _addTempMod.Invoke(TemporaryModTag, collection, mods, manips, 0);
             PluginLog.Verbose("Set temp mods result: " + addModResult);
@@ -443,32 +440,43 @@ public sealed class PenumbraIpc : IpcSubscriber
         return false;
     }
 
-    private static Dictionary<string, string> ConvertResolvedFiles(object resolvedFiles)
+    /// <summary>
+    /// Reads the collection in the types of Penumbra, which Dellow only knows while it runs. There can be tens of thousands of files,
+    /// so asking for each property on its own would take too long.
+    /// </summary>
+    private static Lazy<Dictionary<string, string>>? StartConvertingResolvedFiles(object resolvedFiles)
     {
-        var results = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (resolvedFiles is not IEnumerable entries)
-            return results;
+        var types = resolvedFiles.GetType().GetInterfaces()
+            .Where(type => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IEnumerable<>)).Select(type => type.GetGenericArguments()[0])
+            .First(type => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(KeyValuePair<,>)).GetGenericArguments();
+        var getPath = types[1].GetProperty("Path")?.GetMethod ?? throw new MissingMemberException(types[1].FullName, "Path");
+        return (Lazy<Dictionary<string, string>>?)typeof(PenumbraIpc).GetMethod(nameof(StartConverting), BindingFlags.Static | BindingFlags.NonPublic)!
+            .MakeGenericMethod(types[0], types[1], getPath.ReturnType).Invoke(null, [resolvedFiles, getPath]);
+    }
 
-        foreach (var entry in entries)
-        {
-            var entryType = entry.GetType();
-            var key = entryType.GetProperty("Key")?.GetValue(entry);
-            var value = entryType.GetProperty("Value")?.GetValue(entry);
-            if (key == null || value == null)
-                continue;
+    private delegate TValue Getter<TOwner, out TValue>(ref TOwner owner)
+        where TOwner : struct;
 
-            var gamePath = key.ToString();
-            if (string.IsNullOrEmpty(gamePath))
-                continue;
+    private static Lazy<Dictionary<string, string>>? StartConverting<TKey, TFile, TPath>(IEnumerable<KeyValuePair<TKey, TFile>> resolvedFiles, MethodInfo pathGetter)
+        where TKey : notnull
+        where TFile : struct
+    {
+        var getPath = pathGetter.CreateDelegate<Getter<TFile, TPath>>();
+        // Everything in the copy stays as it is, also if Penumbra changes the collection in the meantime.
+        var files = resolvedFiles is ConcurrentDictionary<TKey, TFile> dictionary ? dictionary.ToArray() : resolvedFiles.ToArray();
+        return files.Length == 0
+            ? null
+            : new Lazy<Dictionary<string, string>>(() =>
+            {
+                var result = new Dictionary<string, string>(files.Length, StringComparer.OrdinalIgnoreCase);
+                foreach (var (key, value) in files)
+                {
+                    var file = value;
+                    if (key.ToString() is { Length: > 0 } gamePath && getPath(ref file)?.ToString() is { Length: > 0 } filePath)
+                        result[gamePath] = filePath;
+                }
 
-            var pathObj = value.GetType().GetProperty("Path")?.GetValue(value) ?? value.GetFoP("Path");
-            var resolvedPath = pathObj?.ToString();
-            if (string.IsNullOrEmpty(resolvedPath))
-                continue;
-
-            results[gamePath] = resolvedPath;
-        }
-
-        return results;
+                return result;
+            });
     }
 }
