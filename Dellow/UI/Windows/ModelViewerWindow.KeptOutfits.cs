@@ -30,7 +30,7 @@ public sealed partial class ModelViewerWindow
         using var wrap = ImRaii.TextWrapPos(ImGui.GetCursorPosX() + width);
         if (outfits.Count == 0)
             ImGui.TextDisabled("You do not keep any outfits yet.");
-        else if (DrawOutfitList(outfits, width) is { } chosen)
+        else if ((DrawOutfitList(outfits, width) ?? DrawRandomOutfit(outfits, width)) is { } chosen)
         {
             WearKeptOutfit(chosen);
             ImGui.CloseCurrentPopup();
@@ -95,6 +95,19 @@ public sealed partial class ModelViewerWindow
         }
 
         return clicked;
+    }
+
+    /// <returns> A random one if the button was pressed, or null. </returns>
+    private KeptOutfit? DrawRandomOutfit(List<KeptOutfit> outfits, float width)
+    {
+        // The list is empty after the last one was removed.
+        if (outfits.Count < 2 || !AlbumUi.Button("Surprise me", FontAwesomeIcon.Dice, "Puts on a random one of them.", new Vector2(width, 0f)))
+            return null;
+
+        // Not the one that is on already.
+        var current = _labCharacter == null ? null : KeptOutfit.Create(string.Empty, _labCharacter.FullName, _labChoices);
+        var others = outfits.Where(outfit => current?.HasSamePieces(outfit) != true).ToArray();
+        return others.Length == 0 ? null : others[Random.Shared.Next(others.Length)];
     }
 
     private static string DescribeOutfit(KeptOutfit outfit)

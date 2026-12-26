@@ -174,8 +174,11 @@ public sealed class PhotoPreferences
 
     public const float LongestClip = 15f;
 
-    /// <summary> Whether the camera goes around once in a clip. </summary>
+    /// <summary> Whether the camera moves in a clip. </summary>
     public bool ClipTurns { get; set; } = true;
+
+    /// <summary> Whether it goes to both sides and back, and not around once. </summary>
+    public bool ClipSwings { get; set; }
 
     public float ClipSeconds { get; set; } = 4f;
     public ClipSize ClipSize { get; set; } = ClipSize.Medium;

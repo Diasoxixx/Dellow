@@ -12,6 +12,8 @@ namespace Dellow.UI.Windows;
 public sealed partial class ModelViewerWindow
 {
     private const string ClipButtonText = "Clip";
+    // To each side. The front stays visible.
+    private const float SwingAngle = MathF.PI * 0.3f;
     private const string ClipPopupId = "New clip##ModelViewer";
     // Moving pictures only know hundredths of a second. This is about 17 pictures in a second.
     private const int HundredthsPerPicture = 6;
@@ -22,8 +24,9 @@ public sealed partial class ModelViewerWindow
     private const int MaximumWaiting = 12;
 
     /// <summary> A clip that is being recorded. </summary>
-    /// <param name="turns"> Whether the camera goes around once. </param>
-    private sealed class ClipRecording(string? path, bool turns, float yaw, int count, int width, int height, ClipWriter writer)
+    /// <param name="turns"> Whether the camera moves. </param>
+    /// <param name="swings"> Whether it goes to both sides and back, and not around once. </param>
+    private sealed class ClipRecording(string? path, bool turns, bool swings, float yaw, int count, int width, int height, ClipWriter writer)
     {
         public string? Path { get; } = path;
         public bool Turns { get; } = turns;
@@ -39,6 +42,16 @@ public sealed partial class ModelViewerWindow
         public Stopwatch Time { get; } = Stopwatch.StartNew();
         public long FirstPicture { get; set; }
         public long LastPicture { get; set; }
+
+        /// <summary> Where the camera is for the next picture. The last one leads to the first one again. </summary>
+        public float NextYaw
+        {
+            get
+            {
+                var way = MathF.PI * 2f * Taken / Count;
+                return (Yaw + (swings ? MathF.Sin(way) * SwingAngle : way)) % (MathF.PI * 2f);
+            }
+        }
 
         /// <summary> A movement ends on time, also if the game was too slow for all pictures. </summary>
         public float Progress
@@ -74,9 +87,12 @@ public sealed partial class ModelViewerWindow
         var preferences = _dellow.Configuration.Photo;
         var width = 260f * ImGuiHelpers.GlobalScale;
         var hasChanged = false;
-        if (ImGui.RadioButton("Turn around once", preferences.ClipTurns))
-            (preferences.ClipTurns, hasChanged) = (true, true);
+        if (ImGui.RadioButton("Turn around once", preferences is { ClipTurns: true, ClipSwings: false }))
+            (preferences.ClipTurns, preferences.ClipSwings, hasChanged) = (true, false, true);
         Im.Tooltip.OnHover("The camera goes around, so that every side can be seen.\nPause the movement for a clip that repeats without a jump.");
+        if (ImGui.RadioButton("Swing to both sides", preferences is { ClipTurns: true, ClipSwings: true }))
+            (preferences.ClipTurns, preferences.ClipSwings, hasChanged) = (true, true, true);
+        Im.Tooltip.OnHover("The camera goes a bit to the left and right and back, so the side that you see now stays in view.\nPause the movement for a clip that repeats without a jump.");
         if (ImGui.RadioButton("Only the movement", !preferences.ClipTurns))
             (preferences.ClipTurns, hasChanged) = (false, true);
         Im.Tooltip.OnHover("The camera stays, for example for a dance.");
@@ -139,7 +155,7 @@ public sealed partial class ModelViewerWindow
         try
         {
             var writer = new ClipWriter(PhotoFiles.GetFolder(preferences), name ?? "Clip", size.Width, size.Height);
-            _clip = new ClipRecording(_snapshotPath, preferences.ClipTurns, _yaw, count, size.Width, size.Height, writer);
+            _clip = new ClipRecording(_snapshotPath, preferences.ClipTurns, preferences.ClipSwings, _yaw, count, size.Width, size.Height, writer);
         }
         catch (Exception ex)
         {
@@ -194,7 +210,7 @@ public sealed partial class ModelViewerWindow
         ++clip.Taken;
         if (clip.Turns)
         {
-            _yaw = (clip.Yaw + MathF.PI * 2f * clip.Taken / clip.Count) % (MathF.PI * 2f);
+            _yaw = clip.NextYaw;
             _needsDrawing = true;
         }
 
@@ -226,7 +242,7 @@ public sealed partial class ModelViewerWindow
             return;
 
         _clip = null;
-        if (clip.Turns && _snapshotPath == clip.Path)
+        if (clip.Turns)
         {
             _yaw = clip.Yaw;
             _needsDrawing = true;
