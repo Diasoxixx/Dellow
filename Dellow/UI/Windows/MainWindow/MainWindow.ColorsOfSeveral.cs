@@ -14,6 +14,9 @@ public partial class MainWindow
     private ColorSetList? _colorSetList;
     private ColorSet? _chosenColorSet;
     private PictureColorPicker? _pictureColors;
+    private LookColorPicker? _lookColors;
+    // The ones of another look, which are not kept.
+    private ColorSet? _otherLookColors;
     // Whether to use the colors of the picture instead of a set that is kept.
     private bool _usesPictureColors;
 
@@ -28,6 +31,10 @@ public partial class MainWindow
             ImGui.OpenPopup(DyeChosenPopupId);
         }
 
+        _lookColors ??= new LookColorPicker(_dellow, _snapshotChangedItemService, () => this);
+        if (_lookColors.TakeNew() is { } lookColors)
+            (_otherLookColors, _chosenColorSet, _usesPictureColors) = (lookColors, lookColors, false);
+
         // Also when it opens again after the picture was chosen. The mouse can be anywhere then.
         ImGui.SetNextWindowPos(ImGui.GetItemRectMin() - new Vector2(0f, 4f * ImGuiHelpers.GlobalScale), ImGuiCond.Appearing, Vector2.UnitY);
         using var popup = ImRaii.Popup(DyeChosenPopupId);
@@ -38,7 +45,7 @@ public partial class MainWindow
         DellowTheme.DrawTitle($"Color {looks.Length} looks");
         using var wrap = ImRaii.TextWrapPos(ImGui.GetCursorPosX() + width);
         var sets = _dellow.Configuration.ColorSets;
-        if (_chosenColorSet != null && !sets.Contains(_chosenColorSet))
+        if (_chosenColorSet != null && _chosenColorSet != _otherLookColors && !sets.Contains(_chosenColorSet))
             _chosenColorSet = null;
         if (sets.Count == 0)
             ImGui.TextDisabled("You do not keep any colors yet. To keep some, open a look on the 3D page, and press \"Color sets...\" below its dyes.");
@@ -46,6 +53,15 @@ public partial class MainWindow
             (_chosenColorSet, _usesPictureColors) = (clicked, false);
 
         ImGui.Separator();
+        _lookColors.Draw("Dyes each piece of them like the same piece of another look.");
+        if (_otherLookColors is { } other)
+        {
+            var usesOther = !_usesPictureColors && _chosenColorSet == other;
+            if (ImGui.RadioButton(AlbumUi.Shorten($"Colors of {other.ShownName}", width - ImGui.GetFrameHeightWithSpacing()), usesOther))
+                (_chosenColorSet, _usesPictureColors) = (other, false);
+            Im.Tooltip.OnHover(ColorSetList.Describe(other, _dellow.ModelViewerWindow.GameDyes));
+        }
+
         if (_pictureColors.Draw("Dyes all of them in the main colors of a picture, such as a drawing, a flower or a photo.\nWhat is in the middle of it counts more than its edge."))
             _usesPictureColors = true;
         // For every piece that a look can have, so that all of them get the same colors in the same places.

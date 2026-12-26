@@ -30,6 +30,10 @@ public sealed partial class ModelViewerWindow
     private RaceConversionParts _mixPart = RaceConversionParts.Outfit;
     private int _mixPhotoPage;
     private string _mixFilter = string.Empty;
+    private bool _mixShowsOnlyFavorites;
+    private object? _mixSnapshots;
+    // The folders of the looks. The notes of a look belong to the album and not to the pieces.
+    private Dictionary<string, Snapshot> _mixLooks = [];
 
     /// <summary> Frees the graphics card, but keeps the outfit for the next time. </summary>
     internal void LeavePage()
@@ -199,7 +203,7 @@ public sealed partial class ModelViewerWindow
         DellowTheme.DrawTitle("Mix an outfit");
         var buttonWidth = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X;
         ImGui.SameLine(ImGui.GetContentRegionMax().X - buttonWidth * 5f + ImGui.GetStyle().ItemSpacing.X);
-        DrawLabHistory(_mixPart);
+        DrawLabHistory(_mixPart, true);
         ImGui.SameLine();
         drawExtraButton();
         ImGui.SameLine();
@@ -232,18 +236,41 @@ public sealed partial class ModelViewerWindow
     private void DrawMixSearch()
     {
         var name = MixParts.First(item => item.Part == _mixPart).Name.ToLowerInvariant();
-        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - ImGui.GetFrameHeight() - ImGui.GetStyle().ItemSpacing.X);
         if (Im.Input.Text("##MixFilter", ref _mixFilter, _mixPart == RaceConversionParts.Outfit
-                ? "Search looks by name..."
-                : $"Search {name} by name, mod or look..."))
+                ? "Search looks by name, clothes or #tag..."
+                : $"Search {name} by name, mod, look or #tag..."))
             _mixPhotoPage = 0;
+        Im.Tooltip.OnHover("Also finds your notes. The dice only picks from what is found."u8);
+        ImGui.SameLine();
+        if (!AlbumUi.IconButton(FontAwesomeIcon.Heart, _mixShowsOnlyFavorites
+                    ? "Show all looks"
+                    : "Show only pieces of your favorites. The dice only picks from them, too.",
+                _mixShowsOnlyFavorites ? AlbumButton.Primary : AlbumButton.Normal))
+            return;
+
+        _mixShowsOnlyFavorites ^= true;
+        _mixPhotoPage = 0;
     }
 
     private bool IsFoundInMix(OutfitLabSource offer)
-        => offer.Name.Contains(_mixFilter, StringComparison.OrdinalIgnoreCase)
-           || (_mixPart != RaceConversionParts.Outfit
-               && (offer.Pieces.GetValueOrDefault(_mixPart)?.Contains(_mixFilter, StringComparison.OrdinalIgnoreCase) == true
-                   || offer.Mods.GetValueOrDefault(_mixPart)?.Contains(_mixFilter, StringComparison.OrdinalIgnoreCase) == true));
+        => (!_mixShowsOnlyFavorites || _mainWindow.IsFavorite(offer.Name))
+           && (_mixFilter.Length == 0 || IsInMixSearch(offer, _mixPart, _mixFilter));
+
+    /// <summary> Whether every word is in the name or the note of a look, or in what it has for a part. </summary>
+    private bool IsInMixSearch(OutfitLabSource offer, RaceConversionParts part, string search)
+    {
+        if (!ReferenceEquals(_mixSnapshots, _mainWindow.Snapshots))
+        {
+            _mixSnapshots = _mainWindow.Snapshots;
+            _mixLooks = new Dictionary<string, Snapshot>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in _mainWindow.Snapshots)
+                _mixLooks[item.Value.FullName] = item.Value;
+        }
+
+        var words = GetLabParts(part).SelectMany(item => new[] { offer.Pieces.GetValueOrDefault(item), offer.Mods.GetValueOrDefault(item) });
+        return LookSearch.HasAllWords($"{offer.Name}\n{_mixLooks.GetValueOrDefault(offer.Path)?.Note}\n{string.Join('\n', words)}", search);
+    }
 
     private void DrawMixCharacterCombo()
     {
@@ -362,7 +389,9 @@ public sealed partial class ModelViewerWindow
         var extraCount = _mixFilter.Length > 0 ? 0 : CanBeEmpty(part) ? 2 : 1;
         if (offers.Count + extraCount == 0)
         {
-            AlbumUi.DrawMessage("Nothing has this name.");
+            AlbumUi.DrawMessage(_mixShowsOnlyFavorites
+                ? "None of your favorites fits. Press the heart above to search all looks."
+                : "Nothing fits to these words.");
             return;
         }
 
@@ -388,7 +417,7 @@ public sealed partial class ModelViewerWindow
             var offer = offers[index - extraCount];
             var isSelected = string.Equals(choice?.SnapshotPath, offer.Path, StringComparison.OrdinalIgnoreCase);
             if (AlbumUi.Photo(offer.Path, offer.Name, _mainWindow.PreviewCache.Get(offer.Path), size, isSelected,
-                    note: isOutfit ? string.Empty : offer.Pieces.GetValueOrDefault(part) ?? string.Empty))
+                    _mainWindow.IsFavorite(offer.Name), isOutfit ? string.Empty : offer.Pieces.GetValueOrDefault(part) ?? string.Empty))
                 SetLabPart(part, offer.Path, false);
             var match = GetBodyMatch(offer.Path, part);
             if (match != null)

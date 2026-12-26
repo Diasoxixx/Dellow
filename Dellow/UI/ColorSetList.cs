@@ -101,6 +101,6 @@ internal sealed class ColorSetList(Configuration configuration)
         return ImGui.MenuItem("Do not keep it anymore");
     }
 
-    private static string Describe(ColorSet set, IReadOnlyList<GameDye> dyes)
+    public static string Describe(ColorSet set, IReadOnlyList<GameDye> dyes)
         => string.Join(", ", set.Colors.Select(dye => dyes.FirstOrDefault(item => item.Id == dye)?.Name ?? $"Dye {dye}"));
 }

@@ -11,6 +11,7 @@ public sealed partial class ModelViewerWindow
 
     private ColorSetList? _colorSetList;
     private PictureColorPicker? _pictureColors;
+    private LookColorPicker? _lookColors;
 
     /// <summary> All dyes of the game. Empty if they could not be read. </summary>
     internal IReadOnlyList<GameDye> GameDyes
@@ -34,7 +35,7 @@ public sealed partial class ModelViewerWindow
 
     private void DrawColorSets(JObject design, EquipSlot[] slots, string? problem)
     {
-        if (AlbumUi.Button("Color sets...", FontAwesomeIcon.Palette, "Keep the dyes of this look, or use the ones that you kept or the colors of a picture."))
+        if (AlbumUi.Button("Color sets...", FontAwesomeIcon.Palette, "Keep the dyes of this look, or use the ones that you kept, or the colors of another look or a picture."))
             ImGui.OpenPopup(ColorSetsPopupId);
         var below = ImGui.GetItemRectMin() with { Y = ImGui.GetItemRectMax().Y + 4f * ImGuiHelpers.GlobalScale };
         _pictureColors ??= new PictureColorPicker(_dellow, () => GameDyes);
@@ -43,6 +44,10 @@ public sealed partial class ModelViewerWindow
             UsePictureColors();
             ImGui.OpenPopup(ColorSetsPopupId);
         }
+
+        _lookColors ??= new LookColorPicker(_dellow, _changedItemService, () => _mainWindow);
+        if (problem == null && _lookColors.TakeNew() is { } lookColors)
+            UseColorSet(lookColors, design, slots);
 
         _colorSetList ??= new ColorSetList(_dellow.Configuration);
         _colorSetList.Update();
@@ -60,6 +65,7 @@ public sealed partial class ModelViewerWindow
             UseColorSet(chosen, design, slots);
 
         ImGui.Separator();
+        _lookColors.Draw("Dyes each piece like the same piece of another look of your album.", _snapshotPath, problem);
         if (_pictureColors.Draw("Dyes this look in the main colors of a picture, such as a drawing, a flower or a photo.\nWhat is in the middle of it counts more than its edge.", problem))
             UsePictureColors();
         ImGui.Separator();

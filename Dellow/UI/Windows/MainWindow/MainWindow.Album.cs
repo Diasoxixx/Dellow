@@ -136,7 +136,7 @@ public partial class MainWindow
         => (!_showsOnlyFavorites || IsFavorite(item.Value.Name)) && HasAlbumTag(item.Value)
            && (filter.Length == 0 || AlbumSearch.IsMatch(filter, item.Value.FullName, $"{item.Value.Name} {item.Value.Note}"));
 
-    private bool IsFavorite(string name)
+    internal bool IsFavorite(string name)
         => _dellow.Configuration.FavoriteSnapshots.Contains(name);
 
     private void SetFavorite(string name, bool isFavorite)

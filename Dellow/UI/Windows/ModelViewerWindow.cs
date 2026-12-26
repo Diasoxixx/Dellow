@@ -226,6 +226,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         _looks = [];
         ForgetStamps();
         _pictureColors?.Forget();
+        _lookColors?.Forget();
         _adjustments = LookAdjustments.None;
     }
 
@@ -959,6 +960,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         ForgetGameView();
         ForgetStamps();
         _pictureColors?.Forget();
+        _lookColors?.Forget();
         // Its window is closed now, too.
         DiscardPhoto();
         _isLoading = false;

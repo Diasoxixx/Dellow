@@ -25,6 +25,11 @@ internal sealed class LookSearch(Dellow dellow, Func<string, Task<string>> descr
         return true;
     }
 
+    /// <summary> Whether a text has every word of a search, in any order. </summary>
+    public static bool HasAllWords(string text, string search)
+        => Array.TrueForAll(search.Split(' ', StringSplitOptions.RemoveEmptyEntries),
+            word => text.Contains(word, StringComparison.OrdinalIgnoreCase));
+
     /// <summary> Reads the looks that are new or have changed. Has to be called on the main thread. </summary>
     public void Read<T>(IEnumerable<T> looks, Func<T, (string Key, DateTime Changed)> identify, Func<T, Task<string?>> getDesign,
         Func<T, Task<string>>? getOtherWords = null)

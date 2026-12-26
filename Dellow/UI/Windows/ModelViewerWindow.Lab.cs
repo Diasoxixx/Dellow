@@ -233,7 +233,7 @@ public sealed partial class ModelViewerWindow
 
         var scale = ImGuiHelpers.GlobalScale;
         ImGui.SetNextItemWidth(360f * scale);
-        ImGui.InputTextWithHint("##Filter", "Search for a piece or a look...", ref _labFilter, 64);
+        ImGui.InputTextWithHint("##Filter", "Search for a piece, a look or a #tag...", ref _labFilter, 64);
         using var list = ImRaii.Child("##Offers", new Vector2(360f, 320f) * scale, false);
         if (!list)
             return;
@@ -250,8 +250,7 @@ public sealed partial class ModelViewerWindow
         foreach (var (index, offer) in offers.Index())
         {
             var piece = part == RaceConversionParts.Outfit ? null : offer.Pieces.GetValueOrDefault(part);
-            if (!offer.Name.Contains(_labFilter, StringComparison.OrdinalIgnoreCase)
-                && piece?.Contains(_labFilter, StringComparison.OrdinalIgnoreCase) != true)
+            if (_labFilter.Length > 0 && !IsInMixSearch(offer, part, _labFilter))
                 continue;
 
             using var id = ImRaii.PushId(index);
@@ -629,7 +628,8 @@ public sealed partial class ModelViewerWindow
 
     /// <summary> The buttons to go back and forth between the changes, and to pick something by chance. </summary>
     /// <param name="randomParts"> One of the parts, or the outfit for all pieces of it. </param>
-    private void DrawLabHistory(RaceConversionParts randomParts)
+    /// <param name="followsSearch"> Whether the dice only picks what the search of the Mix page finds. </param>
+    private void DrawLabHistory(RaceConversionParts randomParts, bool followsSearch = false)
     {
         if (AlbumUi.IconButton(FontAwesomeIcon.Undo, "Undo the last change of the outfit", disabled: _labCharacter == null || !_labHistory.CanUndo)
             && _labHistory.TryUndo(_labChoices, out var before))
@@ -642,12 +642,16 @@ public sealed partial class ModelViewerWindow
         if (AlbumUi.IconButton(FontAwesomeIcon.Dice, randomParts == RaceConversionParts.Outfit
                     ? "Surprise me: pick every piece of the outfit from a random look.\nWeapons, hair and face stay as they are."
                     : "Surprise me: pick a random one for this place.",
-                disabled: GetLabOffers(randomParts).Count == 0))
-            PickRandomPieces(randomParts);
+                disabled: !GetOffers(randomParts).Any()))
+            PickRandomPieces(randomParts, GetOffers);
+        return;
+
+        IEnumerable<OutfitLabSource> GetOffers(RaceConversionParts part)
+            => followsSearch ? GetLabOffers(part).Where(IsFoundInMix) : GetLabOffers(part);
     }
 
     /// <summary> Leaves out what is known not to fit the body, as long as there is something else. </summary>
-    private void PickRandomPieces(RaceConversionParts parts)
+    private void PickRandomPieces(RaceConversionParts parts, Func<RaceConversionParts, IEnumerable<OutfitLabSource>> getOffers)
     {
         var changed = GetLabParts(parts)
             .Where(part => parts != RaceConversionParts.Outfit || part != RaceConversionParts.Weapons).ToArray();
@@ -655,7 +659,7 @@ public sealed partial class ModelViewerWindow
         foreach (var part in changed)
         {
             var current = GetLabChoice(part);
-            var offers = GetLabOffers(part).Where(offer => offer.Path != current?.SnapshotPath).ToList();
+            var offers = getOffers(part).Where(offer => offer.Path != current?.SnapshotPath).ToList();
             var fitting = offers.Where(offer => GetBodyMatch(offer.Path, part)?.Fitness != BodyFitness.WontFit).ToList();
             if (fitting.Count > 0)
                 offers = fitting;
