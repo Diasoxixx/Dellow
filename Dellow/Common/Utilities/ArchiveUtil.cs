@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.IO.Compression;
 
 namespace Dellow.Common.Utilities;
@@ -7,7 +8,9 @@ public static class ArchiveUtil
     private const int CopyBufferSize = 81920;
     private const int MaxJsonLength = 64 * 1024 * 1024;
 
-    private static readonly uint[] ChecksumTable = CreateChecksumTable();
+    // One table for each of the bytes that are read at once.
+    private const int ChecksumStep = sizeof(ulong);
+    private static readonly uint[][] ChecksumTables = CreateChecksumTables();
 
     public static ZipArchiveEntry? FindEntry(ZipArchive archive, string entryName)
     {
@@ -77,15 +80,25 @@ public static class ArchiveUtil
     /// <summary> Starts with <see cref="uint.MaxValue"/>, and all bits have to be flipped at the end. </summary>
     public static uint UpdateChecksum(uint checksum, ReadOnlySpan<byte> bytes)
     {
+        var tables = ChecksumTables;
+        while (bytes.Length >= ChecksumStep)
+        {
+            var next = BinaryPrimitives.ReadUInt64LittleEndian(bytes) ^ checksum;
+            checksum = tables[7][(byte)next] ^ tables[6][(byte)(next >> 8)] ^ tables[5][(byte)(next >> 16)] ^ tables[4][(byte)(next >> 24)]
+                       ^ tables[3][(byte)(next >> 32)] ^ tables[2][(byte)(next >> 40)] ^ tables[1][(byte)(next >> 48)] ^ tables[0][next >> 56];
+            bytes = bytes[ChecksumStep..];
+        }
+
         foreach (var value in bytes)
-            checksum = ChecksumTable[(byte)(checksum ^ value)] ^ (checksum >> 8);
+            checksum = tables[0][(byte)(checksum ^ value)] ^ (checksum >> 8);
         return checksum;
     }
 
     /// <summary> The CRC-32 that zip archives use. </summary>
-    private static uint[] CreateChecksumTable()
+    private static uint[][] CreateChecksumTables()
     {
-        var table = new uint[256];
+        var tables = Enumerable.Range(0, ChecksumStep).Select(_ => new uint[256]).ToArray();
+        var table = tables[0];
         for (var i = 0u; i < table.Length; ++i)
         {
             var value = i;
@@ -94,7 +107,10 @@ public static class ArchiveUtil
             table[i] = value;
         }
 
-        return table;
+        for (var step = 1; step < tables.Length; ++step)
+            for (var i = 0; i < table.Length; ++i)
+                tables[step][i] = table[(byte)tables[step - 1][i]] ^ (tables[step - 1][i] >> 8);
+        return tables;
     }
 
     public static void WriteJsonEntry(ZipWriter archive, string entryName, object data)

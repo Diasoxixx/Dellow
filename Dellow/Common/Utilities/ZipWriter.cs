@@ -10,8 +10,8 @@ namespace Dellow.Common.Utilities;
 public sealed class ZipWriter : IDisposable
 {
     // Larger files are compressed straight into the archive, so that they do not have to fit into the memory.
-    private const long LargestFileInMemory = 128L << 20;
-    private const long LargestPendingSize = 512L << 20;
+    private const long LargestFileInMemory = 64L << 20;
+    private const long LargestPendingSize = 256L << 20;
 
     // Larger ones need the ZIP64 format. This leaves room for files that get larger when they are compressed.
     private const long LargestSmallFile = 0xF0000000L;
