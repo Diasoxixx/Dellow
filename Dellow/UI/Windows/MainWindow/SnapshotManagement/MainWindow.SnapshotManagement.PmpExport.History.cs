@@ -108,6 +108,7 @@ public partial class MainWindow
     private void ApplyPmpChangedItems(SnapshotChangedItemSet items)
     {
         _pmpChangedItems = items;
+        _pmpSearch = string.Empty;
         _pmpItemSelection.Clear();
         foreach (var item in items.AllItems)
             _pmpItemSelection[item.Key] = false;

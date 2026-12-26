@@ -1,5 +1,6 @@
 using Dellow.Common;
 using Dellow.Services.OutfitLab;
+using Dellow.Services.RaceConversion;
 using Dellow.Services.SnapshotManager;
 
 namespace Dellow.UI.Windows;
@@ -11,6 +12,7 @@ public sealed partial class ModelViewerWindow
     private const int MaximumOutfitRows = 10;
 
     private string _outfitName = string.Empty;
+    private string? _lastPutOnOutfit;
 
     private void DrawKeptOutfits()
     {
@@ -69,6 +71,7 @@ public sealed partial class ModelViewerWindow
         var rowHeight = ImGui.GetFrameHeight();
         KeptOutfit? clicked = null;
         KeptOutfit? removed = null;
+        var wearer = _mainWindow.GetWearerName();
         using (var list = ImRaii.Child("##Outfits", new Vector2(width,
                    (rowHeight + ImGui.GetStyle().ItemSpacing.Y) * Math.Min(outfits.Count, MaximumOutfitRows)), false))
         {
@@ -81,6 +84,15 @@ public sealed partial class ModelViewerWindow
                 if (AlbumUi.IconButton(FontAwesomeIcon.Times, "Do not keep it anymore. Your looks stay as they are."))
                     removed = outfit;
                 ImGui.SameLine();
+                if (wearer != null)
+                {
+                    var problem = _isSavingLab ? "Another outfit is being prepared..." : _mainWindow.IsLoadingSnapshot ? "Another look is being loaded..." : null;
+                    if (AlbumUi.IconButton(FontAwesomeIcon.Download, problem ?? $"Put it on {wearer} right away. \"/dellow mix {outfit.Name}\" does the same.",
+                            disabled: problem != null))
+                        PutOnKeptOutfit(outfit);
+                    ImGui.SameLine();
+                }
+
                 ImGui.AlignTextToFramePadding();
                 if (ImGui.Selectable(AlbumUi.Shorten(outfit.Name, ImGui.GetContentRegionAvail().X), false, ImGuiSelectableFlags.DontClosePopups))
                     clicked = outfit;
@@ -118,8 +130,7 @@ public sealed partial class ModelViewerWindow
     private void WearKeptOutfit(KeptOutfit outfit)
     {
         var workingDirectory = _dellow.Configuration.WorkingDirectory;
-        var character = _mainWindow.Snapshots.Select(item => item.Value)
-            .FirstOrDefault(look => string.Equals(look.Name, outfit.Character, StringComparison.OrdinalIgnoreCase)) ?? _labCharacter;
+        var character = FindCharacter(outfit) ?? _labCharacter;
         if (character == null)
         {
             Notify.Error($"The look '{outfit.Character}' is not in your album anymore. Choose who wears the outfit first.");
@@ -128,7 +139,7 @@ public sealed partial class ModelViewerWindow
 
         var choices = outfit.GetChoices(workingDirectory, character.FullName, out var missing);
         if (missing.Count > 0)
-            Notify.Warning($"The pieces of these looks are left out, because they are not in your album anymore: {string.Join(", ", missing)}");
+            WarnOfMissingLooks(missing);
 
         if (_labCharacter?.FullName == character.FullName)
         {
@@ -144,6 +155,68 @@ public sealed partial class ModelViewerWindow
 
         _labName = GetFreeLabName(outfit.Name);
     }
+
+    /// <summary> Puts a kept outfit on without the window, for the chat. </summary>
+    /// <param name="name"> Its name or a part of that, or nothing for a random one. </param>
+    internal void PutOnKeptOutfit(string name)
+    {
+        var outfits = _dellow.Configuration.KeptOutfits;
+        if (outfits.Count == 0)
+        {
+            Notify.Error("You do not keep any outfits yet. The button with the bookmark on the Mix page does that.");
+            return;
+        }
+
+        if (name.Length == 0)
+        {
+            // Not the same one twice in a row, and none whose character is gone if there are others.
+            var others = outfits.Where(outfit => outfit.Name != _lastPutOnOutfit && FindCharacter(outfit) != null).ToArray();
+            PutOnKeptOutfit(others.Length > 0 ? others[Random.Shared.Next(others.Length)] : outfits.Find(outfit => FindCharacter(outfit) != null) ?? outfits[0]);
+            return;
+        }
+
+        var found = LookNames.Find(outfits.ConvertAll(outfit => outfit.Name), name);
+        if (found.Count == 1)
+            PutOnKeptOutfit(outfits.First(outfit => outfit.Name == found[0]));
+        else
+            Notify.Error(found.Count == 0 ? $"No outfit that you keep is called '{name}'."
+                : $"Several outfits fit to '{name}':\n{string.Join('\n', found.Take(MaximumOutfitRows))}");
+    }
+
+    private void PutOnKeptOutfit(KeptOutfit outfit)
+    {
+        if (_isSavingLab)
+        {
+            Notify.Warning("Another outfit is being prepared.");
+            return;
+        }
+
+        if (!_mainWindow.CanWearNow())
+            return;
+
+        var workingDirectory = _dellow.Configuration.WorkingDirectory;
+        if (FindCharacter(outfit) is not { } character)
+        {
+            Notify.Error($"The look '{outfit.Character}' is not in your album anymore. Open the outfit on the Mix page to choose who wears it.");
+            return;
+        }
+
+        var choices = outfit.GetChoices(workingDirectory, character.FullName, out var missing);
+        if (missing.Count > 0)
+            WarnOfMissingLooks(missing);
+        var skeletons = _dellow.CreateSkeletonLibrary();
+        _lastPutOnOutfit = outfit.Name;
+        // Not the composer of the page, which keeps the steps of the outfit that is shown there.
+        SpawnLab(() => new OutfitLabComposer(GameRaceData.FromGame, _changedItemService).ComposeAsync(character.FullName, null, choices, skeletons), true);
+    }
+
+    /// <summary> The look that wears it, or null if that is not in the album anymore. </summary>
+    private Snapshot? FindCharacter(KeptOutfit outfit)
+        => _mainWindow.Snapshots.Select(item => item.Value)
+            .FirstOrDefault(look => string.Equals(look.Name, outfit.Character, StringComparison.OrdinalIgnoreCase));
+
+    private static void WarnOfMissingLooks(IReadOnlyList<string> missing)
+        => Notify.Warning($"The pieces of these looks are left out, because they are not in your album anymore: {string.Join(", ", missing)}");
 
     internal void RenameKeptOutfits(string oldName, string newName)
     {

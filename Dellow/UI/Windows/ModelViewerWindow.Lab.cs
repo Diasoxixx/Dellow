@@ -54,6 +54,7 @@ public sealed partial class ModelViewerWindow
     // Uses the same lock, but nothing is saved to the album.
     private bool _isPreparingSpawn;
     private string? _labSpawnFolder;
+    private int _labSpawnCount;
 
     /// <param name="paused"> Set if the outfit was left for another page, to go on where it was. </param>
     private void OpenLab(Snapshot character, List<OutfitLabChoice>? choices = null, PausedLab? paused = null)
@@ -445,17 +446,23 @@ public sealed partial class ModelViewerWindow
     /// <param name="wears"> Whether the chosen character puts it on, instead of a new actor. </param>
     private void SpawnLab(OutfitLabLook look, bool wears = false)
     {
+        var addStamps = PrepareStamps();
+        SpawnLab(() => addStamps(look), wears);
+    }
+
+    private void SpawnLab(Func<Task<OutfitLabLook>> create, bool wears)
+    {
         var workingDirectory = _dellow.Configuration.WorkingDirectory;
         _isSavingLab = true;
         _isPreparingSpawn = true;
-        var addStamps = PrepareStamps();
         _dellow.ExecuteTrackedTask("Preparing the outfit", async task =>
         {
             try
             {
-                look = await addStamps(look).ConfigureAwait(false);
+                var look = await create().ConfigureAwait(false);
                 _labSpawnFolder ??= SnapshotStagingUtil.Create(workingDirectory);
-                var name = $"Outfit lab {DateTime.Now:HH-mm-ss}";
+                // The time is not enough, as two of them can be made in the same second.
+                var name = $"Outfit lab {DateTime.Now:HH-mm-ss} {++_labSpawnCount}";
                 var path = OutfitLabComposer.Save(look, _labSpawnFolder, name, task.Report).SnapshotPath;
                 _dellow.QueueAction(() =>
                 {

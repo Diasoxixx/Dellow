@@ -12,6 +12,7 @@ public partial class MainWindow
                                       + "random <words> (one of the looks that the search of the album finds)\n"
                                       + "next, previous (goes through your favorites, or all looks if there are none)\n"
                                       + "next <words>, previous <words> (goes through the looks that the search finds, such as next #raid)\n"
+                                      + "mix <name of an outfit that you keep on the Mix page>, mix (a random one of them)\n"
                                       + "scene <name of a scene>\n"
                                       + "auto, auto on, auto off (looks for jobs and places)\n"
                                       + "back (what was worn before)\noff (everyone's own look)\nsave (your look)";
@@ -41,6 +42,9 @@ public partial class MainWindow
             case "next":
             case "previous":
                 WearNeighbor(parts[0].Equals("next", StringComparison.OrdinalIgnoreCase), name);
+                return true;
+            case "mix":
+                _dellow.ModelViewerWindow.PutOnKeptOutfit(name);
                 return true;
             case "scene":
                 _dellow.SceneWindow.LoadSceneByName(name);
@@ -165,6 +169,10 @@ public partial class MainWindow
 
         return TryGetSelectedActor(out var selected) && selected.ObjectIndex >= ObjectIndex.GPosePlayer.Index ? GetActorDisplayName(selected) : "your character";
     }
+
+    /// <summary> Says what is wrong if nothing can be put on now. </summary>
+    internal bool CanWearNow()
+        => GetCommandActor() != null;
 
     /// <param name="path"> A look that is not in the album. </param>
     internal void WearUnsavedLook(string path)

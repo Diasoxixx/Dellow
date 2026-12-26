@@ -6,6 +6,10 @@ namespace Dellow.UI.Windows;
 
 public partial class MainWindow
 {
+    private const int MinimumSearchedPmpItems = 8;
+
+    private string _pmpSearch = string.Empty;
+
     private void DrawPmpSelectionToolbar()
     {
         var selectedCount = _pmpItemSelection.Count(kvp => kvp.Value);
@@ -13,10 +17,12 @@ public partial class MainWindow
 
         if (Im.Button("Select All"u8))
             SetAllPmpSelections(true);
+        Im.Tooltip.OnHover(_pmpSearch.Length > 0 ? "Selects everything that the search finds." : "Selects everything.");
 
         ImGui.SameLine();
         if (Im.Button("Clear"u8))
             SetAllPmpSelections(false);
+        Im.Tooltip.OnHover(_pmpSearch.Length > 0 ? "Deselects everything that the search finds." : "Deselects everything.");
 
         ImGui.SameLine();
         var countText = $"{selectedCount} / {totalCount} selected";
@@ -28,7 +34,22 @@ public partial class MainWindow
         ImGui.AlignTextToFramePadding();
         using (ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudGrey))
             Im.Text(countText);
+
+        // A few are seen at once anyway.
+        if (totalCount < MinimumSearchedPmpItems)
+        {
+            _pmpSearch = string.Empty;
+            return;
+        }
+
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
+        ImGui.InputTextWithHint("##PmpSearch", "Search for gear, an emote...", ref _pmpSearch, 100);
     }
+
+    /// <summary> The ones that the search finds, or all of them without a search. </summary>
+    private IReadOnlyList<SnapshotChangedItem> FindPmpItems(SnapshotChangedItemCategoryGroup category)
+        => string.IsNullOrWhiteSpace(_pmpSearch) ? category.Items
+            : category.Items.Where(item => LookSearch.HasAllWords($"{item.Name} {item.AdditionalData} {GetPmpCategoryName(category.Category)}", _pmpSearch)).ToArray();
 
     /// <summary> Selects or deselects everything of one kind, such as all emotes. </summary>
     private void DrawPmpCategorySelection()
@@ -39,11 +60,14 @@ public partial class MainWindow
         const int allSelected = 0b11;
         const int someSelected = 0b01;
         var isFirst = true;
-        foreach (var category in _pmpChangedItems.Categories.Where(category => category.Items.Count > 0))
+        foreach (var (category, items) in _pmpChangedItems.Categories.Select(category => (category, FindPmpItems(category))))
         {
+            if (items.Count == 0)
+                continue;
+
             var name = GetPmpCategoryName(category.Category);
-            var selectedCount = category.Items.Count(item => _pmpItemSelection.GetValueOrDefault(item.Key));
-            var label = $"{name} ({selectedCount}/{category.Items.Count})";
+            var selectedCount = items.Count(item => _pmpItemSelection.GetValueOrDefault(item.Key));
+            var label = $"{name} ({selectedCount}/{items.Count})";
 
             // Goes on in the next line when the window is too narrow.
             if (!isFirst)
@@ -55,9 +79,9 @@ public partial class MainWindow
             }
 
             isFirst = false;
-            var state = selectedCount == 0 ? 0 : selectedCount == category.Items.Count ? allSelected : someSelected;
+            var state = selectedCount == 0 ? 0 : selectedCount == items.Count ? allSelected : someSelected;
             if (ImGui.CheckboxFlags($"{label}###PmpSelectCategory_{category.Category}", ref state, allSelected))
-                foreach (var item in category.Items)
+                foreach (var item in items)
                     _pmpItemSelection[item.Key] = state == allSelected;
 
             Im.Tooltip.OnHover($"Select or deselect everything under {name}.");
@@ -81,23 +105,30 @@ public partial class MainWindow
         if (!tabBar)
             return;
 
+        var hasFound = false;
         foreach (var category in _pmpChangedItems.Categories)
         {
-            if (category.Items.Count == 0)
+            var items = FindPmpItems(category);
+            if (items.Count == 0)
                 continue;
+
+            hasFound = true;
 
             // Spaces reserve horizontal room for the overlaid category icon.
             var label = _pmpCategoryIcons.HasIcon(category.Category)
                 ? $"     ##PmpCategory_{category.Category}"
-                : BuildPmpCategoryLabel(category.Category, category.Items.Count);
+                : BuildPmpCategoryLabel(category.Category);
             using var tab = Im.TabBar.BeginItem(label);
-            _pmpCategoryIcons.DrawTabIcon(category.Category, category.Items.Count);
+            _pmpCategoryIcons.DrawTabIcon(category.Category, items.Count);
             if (tab)
             {
-                DrawPmpCategoryHeading(category.Category, category.Items.Count);
-                DrawPmpItemList(category.Category, category.Items);
+                DrawPmpCategoryHeading(category.Category, items.Count);
+                DrawPmpItemList(category.Category, items);
             }
         }
+
+        if (!hasFound)
+            ImGui.TextDisabled("Nothing is called like that.");
     }
 
     private static void DrawPmpCategoryHeading(ChangedItemIconFlag category, int count)
@@ -170,6 +201,7 @@ public partial class MainWindow
         }
     }
 
-    private static string BuildPmpCategoryLabel(ChangedItemIconFlag category, int count)
-        => $"{GetPmpCategoryName(category)} ({count})";
+    // The number is in the heading, since a tab with another name would be another tab.
+    private static string BuildPmpCategoryLabel(ChangedItemIconFlag category)
+        => GetPmpCategoryName(category);
 }
