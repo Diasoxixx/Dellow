@@ -11,7 +11,7 @@ namespace Dellow.Services.LookCards;
 /// Draws the card of a look with the parts of Windows for text and pictures. It does not need the game, so it can run on any
 /// thread.
 /// </summary>
-internal sealed unsafe class LookCardRenderer : IDisposable
+internal sealed unsafe partial class LookCardRenderer : IDisposable
 {
     private const float Margin = 48f;
     private const float Gap = 52f;
@@ -100,7 +100,7 @@ internal sealed unsafe class LookCardRenderer : IDisposable
     private LookCardPicture Draw()
     {
         var height = MathF.Ceiling(MathF.Max(MinimumHeight, DrawDetails(0f) + FooterHeight + Margin * 2f));
-        using var photo = OpenPhoto();
+        using var photo = OpenPhoto(_card.PhotoFile);
         uint photoWidth = 0, photoHeight = 0;
         if (photo.Get() != null)
             ThrowIfFailed(photo.Get()->GetSize(&photoWidth, &photoHeight));
@@ -111,7 +111,21 @@ internal sealed unsafe class LookCardRenderer : IDisposable
                 height - Margin * 2f);
         var left = area.X > 0f ? Margin + area.X + Gap : Margin;
         var width = left + TextWidth + Margin;
+        var photoSource = photo.Get();
+        var photoSize = new Vector2(photoWidth, photoHeight);
+        return Render((int)width, (int)height, () =>
+        {
+            if (area.X > 0f)
+                DrawPhoto(photoSource, photoSize, new Vector2(Margin), area);
+            DrawDetails(left);
+            DrawText("Made with Dellow", 20f, MutedText, new Vector2(left, height - Margin - 28f), TextWidth,
+                alignment: DWRITE_TEXT_ALIGNMENT.DWRITE_TEXT_ALIGNMENT_TRAILING);
+        });
+    }
 
+    /// <param name="draw"> Draws on the background of the card. </param>
+    private LookCardPicture Render(int width, int height, Action draw)
+    {
         using var bitmap = new ComPtr<IWICBitmap>();
         var format = GUID.GUID_WICPixelFormat32bppPBGRA;
         ThrowIfFailed(_pictures.Get()->CreateBitmap((uint)width, (uint)height, &format,
@@ -137,11 +151,7 @@ internal sealed unsafe class LookCardRenderer : IDisposable
             _target->BeginDraw();
             var background = ToColor(Background);
             _target->Clear(&background);
-            if (area.X > 0f)
-                DrawPhoto(photo.Get(), new Vector2(photoWidth, photoHeight), new Vector2(Margin), area);
-            DrawDetails(left);
-            DrawText("Made with Dellow", 20f, MutedText, new Vector2(left, height - Margin - 28f), TextWidth,
-                alignment: DWRITE_TEXT_ALIGNMENT.DWRITE_TEXT_ALIGNMENT_TRAILING);
+            draw();
             ThrowIfFailed(_target->EndDraw(null, null));
         }
         finally
@@ -149,10 +159,10 @@ internal sealed unsafe class LookCardRenderer : IDisposable
             _target = null;
         }
 
-        var pixels = new byte[(int)width * (int)height * 4];
+        var pixels = new byte[width * height * 4];
         fixed (byte* data = pixels)
             ThrowIfFailed(bitmap.Get()->CopyPixels(null, (uint)width * 4, (uint)pixels.Length, data));
-        return new LookCardPicture((int)width, (int)height, pixels);
+        return new LookCardPicture(width, height, pixels);
     }
 
     /// <summary> Writes everything about the look below each other. </summary>
@@ -335,23 +345,23 @@ internal sealed unsafe class LookCardRenderer : IDisposable
     }
 
     /// <summary> Empty without a photo, also if its file is damaged. </summary>
-    private ComPtr<IWICBitmapSource> OpenPhoto()
+    private ComPtr<IWICBitmapSource> OpenPhoto(string? file)
     {
         try
         {
-            return ReadPhoto();
+            return ReadPhoto(file);
         }
         catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException)
         {
-            PluginLog.Warning($"The photo '{_card.PhotoFile}' cannot be read, so the card is made without it: {ex.Message}");
+            PluginLog.Warning($"The photo '{file}' cannot be read, so the card is made without it: {ex.Message}");
             return default;
         }
     }
 
-    private ComPtr<IWICBitmapSource> ReadPhoto()
+    private ComPtr<IWICBitmapSource> ReadPhoto(string? file)
     {
         var result = new ComPtr<IWICBitmapSource>();
-        if (_card.PhotoFile is not { } file || !File.Exists(file))
+        if (file == null || !File.Exists(file))
             return result;
 
         using var decoder = new ComPtr<IWICBitmapDecoder>();

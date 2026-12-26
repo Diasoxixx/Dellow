@@ -118,9 +118,32 @@ public partial class MainWindow
                 $"The card was saved.\n{await PhotoFiles.SaveAsync(folder, name, Task.FromResult(card.CreateWrapSharingLowLevelResource())).ConfigureAwait(false)}");
         }
 
-        if (AlbumUi.Button("Open the folder", FontAwesomeIcon.FolderOpen, folder, new Vector2(area.X, height), disabled: !Directory.Exists(folder)))
+        if (AlbumUi.Button("Copy as text", FontAwesomeIcon.AlignLeft,
+                isSearching ? searching : "Copy what is on the card as text, with links to the pages of the mods.", half, disabled: isSearching))
+            CopyCardText(content);
+        ImGui.SameLine();
+        if (AlbumUi.Button("Open the folder", FontAwesomeIcon.FolderOpen, folder, half, disabled: !Directory.Exists(folder)))
             Util.OpenLink(folder);
     }
+
+    private void CopyCardText(CardContent content)
+        => _dellow.ExecuteBackgroundTask(async () =>
+        {
+            try
+            {
+                var text = LookCardText.Create(await ReadCardAsync(content).ConfigureAwait(false), content.Mods);
+                _dellow.QueueAction(() =>
+                {
+                    ImGui.SetClipboardText(text);
+                    Notify.Success("The text was copied. You can paste it now.");
+                });
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Error($"Could not write the card of '{content.SnapshotPath}' as text: {ex}");
+                Notify.Error($"Could not copy the text.\n{ex.Message}");
+            }
+        });
 
     private void DrawCardStyle(float width)
     {
@@ -145,12 +168,14 @@ public partial class MainWindow
 
     /// <summary> The names of players do not belong on something that is made to be posted, unless somebody writes them there. </summary>
     private string GetCardTitle(Snapshot snapshot)
+        => NamesPlayer(snapshot.Name, _selectedSnapshotInfo?.SourceActor) ? "My look" : snapshot.Name;
+
+    /// <param name="actor"> Who the look was saved from. </param>
+    private static bool NamesPlayer(string lookName, string? actor)
     {
-        var actor = _selectedSnapshotInfo?.SourceActor.Split('@')[0].Trim() ?? string.Empty;
-        return snapshot.Name.Contains('@') || (actor.Length > 0 && snapshot.Name.Contains(actor, StringComparison.OrdinalIgnoreCase))
-               || HasNamePart(snapshot.Name, actor)
-            ? "My look"
-            : snapshot.Name;
+        actor = actor?.Split('@')[0].Trim() ?? string.Empty;
+        return lookName.Contains('@') || (actor.Length > 0 && lookName.Contains(actor, StringComparison.OrdinalIgnoreCase))
+               || HasNamePart(lookName, actor);
     }
 
     /// <summary> Whether the first or the last name is in there as a word of its own. </summary>

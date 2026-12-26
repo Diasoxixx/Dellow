@@ -49,7 +49,7 @@ public partial class MainWindow
         if (looks.Length == 2)
         {
             const string mixText = "Mix them...";
-            ImGui.SameLine(ImGui.GetContentRegionMax().X - (ImGui.GetFrameHeight() + spacing.X) * 2f
+            ImGui.SameLine(ImGui.GetContentRegionMax().X - (ImGui.GetFrameHeight() + spacing.X) * 3f
                            - AlbumUi.GetButtonWidth(mixText, FontAwesomeIcon.Random));
             if (AlbumUi.Button(mixText, FontAwesomeIcon.Random,
                     _mixInProgress ? "Creating the new look..." : "Makes a new look from the outfit of one and the character of the other.",

@@ -1,3 +1,9 @@
+using Dalamud.Interface.Textures;
+using Dellow.Common;
+using Dellow.Services.LookCards;
+using Dellow.Services.ModelViewer;
+using Dellow.Services.SnapshotManager;
+
 namespace Dellow.UI.Windows;
 
 /// <summary> Saves all looks that are chosen in the album as files. </summary>
@@ -7,6 +13,7 @@ public partial class MainWindow
     private const int MaximumListedExportProblems = 6;
 
     private bool _isExportingLooks;
+    private bool _isMakingSheet;
 
     private void DrawExportChosenPopup(Snapshot[] looks)
     {
@@ -23,6 +30,52 @@ public partial class MainWindow
         if (ImGui.Selectable("A Penumbra character pack for each look (.pcp)"))
             AskWhereToExport(looks, ".pcp", _pcpManager.WritePcpAsync);
         Im.Tooltip.OnHover("The newest version of each look, to import in Penumbra.");
+        var hasTooMany = looks.Length > LookSheet.MaximumPhotos;
+        if (ImGui.Selectable("One picture with all photos (.png)", false,
+                hasTooMany || _isMakingSheet ? ImGuiSelectableFlags.Disabled : ImGuiSelectableFlags.None))
+            MakeSheet(looks);
+        Im.Tooltip.OnHover(hasTooMany ? $"Choose up to {LookSheet.MaximumPhotos} looks for this."
+            : "Puts their photos and names next to each other, copies the picture, and saves it with your other photos.\n"
+              + "Names of characters are left out. The colors are the ones that you chose for the look card.");
+    }
+
+    private void MakeSheet(Snapshot[] looks)
+    {
+        _isMakingSheet = true;
+        var title = _albumTag != null && looks.All(HasAlbumTag) ? $"#{_albumTag}" : string.Empty;
+        var style = _dellow.Configuration.LookCardStyle;
+        var folder = PhotoFiles.GetFolder(_dellow.Configuration.Photo);
+        _dellow.ExecuteTrackedTask("Making the picture", async _ =>
+        {
+            try
+            {
+                var photos = new List<LookSheetPhoto>();
+                foreach (var look in looks)
+                {
+                    var paths = SnapshotPaths.From(look.FullName);
+                    var info = await JsonUtil.DeserializeAsync<SnapshotInfo>(paths.SnapshotFile).ConfigureAwait(false);
+                    photos.Add(new LookSheetPhoto(NamesPlayer(look.Name, info?.SourceActor) ? string.Empty : look.Name,
+                        File.Exists(paths.PreviewFile) ? paths.PreviewFile : null));
+                }
+
+                var drawn = LookCardRenderer.Draw(new LookSheet(title, photos, style));
+                using var picture = await Svc.Texture.CreateFromRawAsync(RawImageSpecification.Bgra32(drawn.Width, drawn.Height), drawn.Pixels,
+                    "Dellow.LookSheet").ConfigureAwait(false);
+                var file = await PhotoFiles.SaveAsync(folder, "My looks", Task.FromResult(picture.CreateWrapSharingLowLevelResource()))
+                    .ConfigureAwait(false);
+                await Svc.TextureReadback.CopyToClipboardAsync(picture, "My looks", true).ConfigureAwait(false);
+                Notify.Success($"The picture was copied, and saved.\n{file}");
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Error($"Could not make a picture of {looks.Length} looks: {ex}");
+                Notify.Error($"Could not make the picture.\n{ex.Message}");
+            }
+            finally
+            {
+                _dellow.QueueAction(() => _isMakingSheet = false);
+            }
+        });
     }
 
     private void AskWhereToExport(Snapshot[] looks, string extension, Func<string, string, Action<float>, Task<string?>> write)
