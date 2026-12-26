@@ -166,6 +166,9 @@ public sealed class PhotoPreferences
     /// <summary> Where the camera is for photos that are taken by themselves. </summary>
     public PhotoView View { get; set; } = PhotoView.Default;
 
+    /// <summary> Whether looks of the album get photos from all sides by themselves. </summary>
+    public bool AddsSidesToAlbum { get; set; } = true;
+
     /// <summary> The views that the player saved, by name. </summary>
     public Dictionary<string, PhotoView> OwnViews { get; set; } = [];
 

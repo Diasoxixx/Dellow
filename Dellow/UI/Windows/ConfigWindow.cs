@@ -248,6 +248,19 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
                     "Takes a new picture on every update, also when you chose the current picture yourself.");
             }
         }
+
+        var photo = _configuration.Photo;
+        var addsSides = photo.AddsSidesToAlbum;
+        if (Im.Checkbox("Show looks in the album from all sides", ref addsSides))
+        {
+            photo.AddsSidesToAlbum = addsSides;
+            _configuration.Save();
+        }
+
+        Im.Tooltip.OnHover(
+            "When you open a look in the album, Dellow takes photos from all sides of it in 3D, in the background.\n"
+            + "Your own picture stays the first one. Scroll or drag on it to see the others.\n"
+            + "The settings of the Friends page say where the camera is and how many there are.");
     }
 
     private void DrawIntegrationsTab()

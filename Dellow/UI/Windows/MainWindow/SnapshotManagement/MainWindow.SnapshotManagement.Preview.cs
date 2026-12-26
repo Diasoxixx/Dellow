@@ -43,9 +43,20 @@ public partial class MainWindow
             _dellow.ModelViewerWindow.TakePhotosOf([snapshotPath], hasPreview);
         Im.Tooltip.OnHover("Shows the look on the 3D page and takes its photos there, from all sides. Nobody has to wear it.\n"
                            + "The settings of the Friends page and the photo tools of the 3D page say where the camera is and how many there are.");
-        if (LookSidePhotos.Find(snapshotPath).Length > 0 && ImGui.Selectable("Remove the Pictures of the Other Sides"))
+        var hasSides = LookSidePhotos.Find(snapshotPath).Length > 0;
+        if (hasPreview && _dellow.Configuration.Photo.View.GetValid().SideCount > 1
+            && ImGui.Selectable(hasSides ? "Take the Other Sides Again" : "Take Pictures of the Other Sides"))
         {
             LookSidePhotos.TryDelete(snapshotPath);
+            _dellow.QueueAction(() => ForgetPhotos(snapshotPath));
+            _dellow.SyncedLookPhotographer.AddSidesOfAlbum(snapshotPath, true);
+        }
+
+        if (hasPreview)
+            Im.Tooltip.OnHover("Your picture stays the first one. The others are taken in 3D, in the background.");
+        if (hasSides && ImGui.Selectable("Remove the Pictures of the Other Sides"))
+        {
+            LookSidePhotos.Decline(snapshotPath);
             _dellow.QueueAction(() => ForgetPhotos(snapshotPath));
         }
 
@@ -143,7 +154,7 @@ public partial class MainWindow
         {
             await SnapshotPreviewService.SaveAsync(snapshotPath, picture).ConfigureAwait(false);
             // They show what the character had on before.
-            LookSidePhotos.TryDelete(snapshotPath);
+            LookSidePhotos.TryDeleteOld(snapshotPath);
         }
         catch (Exception ex)
         {

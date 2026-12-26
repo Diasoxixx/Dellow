@@ -24,6 +24,7 @@ public partial class MainWindow
     private LookPhotoView? _friendPhotoView;
     // The ones whose files are missing are not tried in every frame.
     private readonly HashSet<string> _friendSidesTried = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<(string Path, string Version)> _albumSidesTried = [];
 
     private void DrawPhotoViewSettings()
     {

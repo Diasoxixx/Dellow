@@ -321,6 +321,10 @@ public partial class MainWindow
                 _previewSaveInProgress ? "Saving the picture..." : hasPicture ? "Click to change or remove the picture." : "Click to add a picture.")
             && !_previewSaveInProgress)
             ImGui.OpenPopup(PreviewPopupId);
+        // Every version is tried once, so that one that does not work is not read again and again.
+        if (hasPicture && _dellow.Configuration.Photo.AddsSidesToAlbum && _glamourerHistory.Entries.LastOrDefault() is { } newest
+            && _albumSidesTried.Add((snapshot.FullName, newest.Timestamp)))
+            _dellow.SyncedLookPhotographer.AddSidesOfAlbum(snapshot.FullName);
         DrawSnapshotPreviewPopup(snapshot, hasPicture);
     }
 
