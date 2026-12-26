@@ -28,6 +28,9 @@ public sealed class SyncedLook
     /// <summary> The hashes of the compressed copies that the sync plugin downloaded instead, by the hash of the original. </summary>
     public Dictionary<string, string> Substitutes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary> Since when too many of its files are missing, or null. </summary>
+    public DateTime? IncompleteSinceUtc { get; set; }
+
     [JsonIgnore]
     public string FullName
         => GetFullName(Person, WorldName);
@@ -89,6 +92,12 @@ public sealed class SyncedLook
            || gamePath.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase)
            || (gamePath.EndsWith(".tex", StringComparison.OrdinalIgnoreCase)
                && gamePath.StartsWith("chara/", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary> The hashes of the missing files that can be seen. </summary>
+    /// <param name="found"> The files that are there, by their hash. </param>
+    public IReadOnlyCollection<string> GetMissingWornFiles(IReadOnlyDictionary<string, SyncedFile> found)
+        => Files.Where(file => IsWorn(file.Key) && !found.ContainsKey(file.Value)).Select(file => file.Value)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     private static bool IsWeapon(string gamePath)
         => gamePath.StartsWith("chara/weapon/", StringComparison.OrdinalIgnoreCase);
@@ -153,4 +162,9 @@ public sealed record SavedSyncedLook(SyncedLookEntry Entry, SyncedLook Look, boo
 /// <summary> What has to be known about a look to show it in a list. </summary>
 /// <param name="Folder"> Has the list of files, and the picture if there is one. </param>
 public sealed record SyncedLookEntry(string Folder, string FullName, DateTime FirstSeenUtc, DateTime LastSeenUtc,
-    int FileCount, string Glamourer);
+    int FileCount, string Glamourer, DateTime? IncompleteSinceUtc = null)
+{
+    /// <summary> The last two folders, which stay the same if the settings of the game are moved. </summary>
+    public string Key
+        => $"{Path.GetFileName(Path.GetDirectoryName(Folder))}/{Path.GetFileName(Folder)}";
+}

@@ -50,6 +50,10 @@ internal sealed class SyncedLookRecorder : IDisposable
     /// <summary> Someone who is synced, but whose look the sync plugin does not tell. </summary>
     public string? Unreadable { get; private set; }
 
+    /// <summary> Whether someone near has a look on. Only on the main thread. </summary>
+    public bool IsWorn(string folder)
+        => _watches.Values.Any(watch => string.Equals(watch.WornFolder, folder, StringComparison.OrdinalIgnoreCase));
+
     public void Dispose()
         => Svc.Framework.Update -= OnUpdate;
 

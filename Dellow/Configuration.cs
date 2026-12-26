@@ -31,6 +31,12 @@ public class Configuration
         get;
         set => field = new HashSet<string>(value ?? [], StringComparer.OrdinalIgnoreCase);
     } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary> Whether looks of friends are forgotten when their files do not come. </summary>
+    public bool ForgetIncompleteSyncedLooks { get; set; }
+    public DateTime ForgetIncompleteSyncedLooksSinceUtc { get; set; }
+    public int ForgetIncompleteSyncedLooksMinutes { get; set; } = 60;
+    /// <summary> From how many missing files on a look is forgotten. Only files that can be seen count. </summary>
+    public int ForgetIncompleteSyncedLooksFiles { get; set; } = 5;
     /// <summary> The looks of friends with a heart, by the name of the person and of the folder of the look. </summary>
     public HashSet<string> FavoriteSyncedLooks
     {

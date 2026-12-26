@@ -108,7 +108,7 @@ public partial class MainWindow
                 ImGui.SameLine();
             if (AlbumUi.Photo($"##ChosenFriend{index}", GetOwnName(look) ?? look.FullName.Split('@')[0], _previewCache.Get(look.Folder),
                     new Vector2(width, width * ChosenPhotoHeight), false, IsFavorite(look),
-                    GetFilesNote(GetFriendFiles(look)) ?? GetFriendLookName(look)))
+                    GetFilesNote(GetFriendFiles(look), look) ?? GetFriendLookName(look)))
                 _friendLookFolder = _chosenFriendLooks.Toggle(look.Folder) ?? _friendLookFolder;
             Im.Tooltip.OnHover("Click to take it out.");
         }

@@ -85,7 +85,7 @@ public partial class MainWindow
             var ownName = GetOwnName(look);
             if (AlbumUi.Photo(look.Folder, ownName ?? person, _previewCache.Get(look.Folder), size,
                     _chosenFriendLooks.Count > 0 ? _chosenFriendLooks.Contains(look.Folder) : look.Folder == _friendLookFolder,
-                    IsFavorite(look), GetFilesNote(GetFriendFiles(look)) ?? (ownName == null ? GetFriendLookName(look) : person)))
+                    IsFavorite(look), GetFilesNote(GetFriendFiles(look), look) ?? (ownName == null ? GetFriendLookName(look) : person)))
             {
                 ClickFriendPhoto(looks, index);
                 _showsFriendSettings = false;
@@ -250,6 +250,8 @@ public partial class MainWindow
             ImGui.TextWrapped(files.FileCount == 0 ? "This look has no mods." : $"All {files.FileCount} files are there.");
         }
 
+        if (GetForgetTime(look) is { } time)
+            AlbumUi.DrawMessage(time);
         if (files is { ReducedCount: > 0 })
             AlbumUi.DrawMessage($"{files.ReducedCount} of them are only there in a smaller version that the sync plugin made, so they can look simpler.");
 
@@ -356,9 +358,8 @@ public partial class MainWindow
     private string? GetOwnName(SyncedLookEntry look)
         => _dellow.Configuration.SyncedLookNames.GetValueOrDefault(GetFriendLookKey(look));
 
-    /// <summary> The last two folders, which stay the same if the settings of the game are moved. </summary>
     private static string GetFriendLookKey(SyncedLookEntry look)
-        => $"{Path.GetFileName(Path.GetDirectoryName(look.Folder))}/{Path.GetFileName(look.Folder)}";
+        => look.Key;
 
     private void DrawFriendSettings()
     {
@@ -392,6 +393,9 @@ public partial class MainWindow
                 OnSyncFoldersChanged();
             });
 
+        ImGui.Spacing();
+        ImGui.Spacing();
+        DrawForgetSettings();
         ImGui.Spacing();
         ImGui.Spacing();
         DellowTheme.DrawTitle("Who is remembered");
@@ -435,8 +439,9 @@ public partial class MainWindow
     }
 
     /// <summary> What is wrong with the files of a look, or null. </summary>
-    private static string? GetFilesNote(FriendLookFiles? files)
+    private string? GetFilesNote(FriendLookFiles? files, SyncedLookEntry look)
         => files is null or { MissingWornCount: 0 } ? null
+            : GetForgetEnd(look) is { } end ? $"{files.MissingWornCount} missing, {FormatTimeLeft(end)} left"
             : files.MissingCount == files.FileCount ? "Files are gone"
             : $"{files.MissingWornCount} files missing";
 
@@ -459,8 +464,7 @@ public partial class MainWindow
                 files = files with
                 {
                     MissingCount = look.FileCount - found.Count,
-                    MissingWornCount = list.Files.Where(file => SyncedLook.IsWorn(file.Key) && !found.ContainsKey(file.Value))
-                        .Select(file => file.Value).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+                    MissingWornCount = list.GetMissingWornFiles(found).Count,
                     ReducedCount = found.Values.Count(file => file.IsReduced)
                 };
                 _dellow.SyncedLooks.SaveFiles(look.Folder, found);

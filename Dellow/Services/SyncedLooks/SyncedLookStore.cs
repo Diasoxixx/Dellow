@@ -209,6 +209,27 @@ public sealed class SyncedLookStore(string rootPath)
         }
     }
 
+    /// <summary> Writes down since when too many files of a look are missing, or that they are there. </summary>
+    public void SetIncomplete(string folder, DateTime? sinceUtc)
+    {
+        lock (_lock)
+        {
+            var file = Path.Combine(folder, LookFileName);
+            if (!File.Exists(file))
+                return;
+
+            var look = ReadCore(folder);
+            if (look.IncompleteSinceUtc == sinceUtc)
+                return;
+
+            var lastSeen = File.GetLastWriteTimeUtc(file);
+            look.IncompleteSinceUtc = sinceUtc;
+            Write(file, look);
+            File.SetLastWriteTimeUtc(file, lastSeen);
+            SetEntries(_entries.Select(entry => IsIn(entry, folder) ? entry with { IncompleteSinceUtc = sinceUtc } : entry));
+        }
+    }
+
     /// <summary> Forgets a look. The files that it lists are not touched. </summary>
     public void Delete(string folder)
     {
@@ -237,7 +258,7 @@ public sealed class SyncedLookStore(string rootPath)
 
     private static SyncedLookEntry CreateEntry(string folder, SyncedLook look)
         => new(folder, look.FullName, look.FirstSeenUtc, File.GetLastWriteTimeUtc(Path.Combine(folder, LookFileName)),
-            look.Files.Values.Distinct(StringComparer.OrdinalIgnoreCase).Count(), look.Glamourer);
+            look.Files.Values.Distinct(StringComparer.OrdinalIgnoreCase).Count(), look.Glamourer, look.IncompleteSinceUtc);
 
     private static SyncedLook ReadCore(string folder)
     {

@@ -32,6 +32,16 @@ internal sealed class SyncedLookWatch
     private bool _isReading;
     private WornLook? _worn;
 
+    /// <summary> The folder of the look that the person has on, or null. </summary>
+    public string? WornFolder
+    {
+        get
+        {
+            lock (_lock)
+                return _worn?.Folder;
+        }
+    }
+
     /// <summary> The person is near. </summary>
     /// <param name="hasLook"> Whether the sync plugin has a look for them. </param>
     /// <returns> For how long there was no look. </returns>

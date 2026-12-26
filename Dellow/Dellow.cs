@@ -112,6 +112,11 @@ public sealed partial class Dellow : IDalamudPlugin
         });
         SyncedLookPhotographer = new SyncedLookPhotographer(this, SyncedLooks, SyncedFiles);
         SyncedLookRecorder = new SyncedLookRecorder(this, SyncedLooks, SyncedFiles, SyncedLookPhotographer);
+        SyncedLookForgetter = new SyncedLookForgetter(SyncedLooks, SyncedFiles,
+            () => Svc.Framework.RunOnFrameworkThread(() => MainWindow.CanCheckFriendLooks() ? MainWindow.GetForgetSettings() : null),
+            entries => Svc.Framework.RunOnFrameworkThread(() => MainWindow.GetForgettableFriendLooks(entries)),
+            entries => QueueAction(() => MainWindow.OnFriendLooksForgotten(entries)));
+        ExecuteBackgroundTask(SyncedLookForgetter.RunAsync);
         SceneWindow = new SceneWindow(this, MainWindow, ActorService, ActiveSnapshotManager, GroupSceneService,
             actorSpreader, SnapshotIndexService, IpcManager);
         WindowSystem.AddWindow(MainWindow);
@@ -200,6 +205,7 @@ public sealed partial class Dellow : IDalamudPlugin
     internal SyncedFileFinder SyncedFiles { get; }
     internal SyncedLookRecorder SyncedLookRecorder { get; }
     internal SyncedLookPhotographer SyncedLookPhotographer { get; }
+    internal SyncedLookForgetter SyncedLookForgetter { get; }
     internal LookBodies LookBodies { get; }
     internal ConfigWindow ConfigWindow { get; }
     internal MainWindow MainWindow { get; }
@@ -234,6 +240,7 @@ public sealed partial class Dellow : IDalamudPlugin
         StopSelfTest();
         SyncedLookRecorder.Dispose();
         SyncedLookPhotographer.Dispose();
+        SyncedLookForgetter.Dispose();
         WindowSystem.RemoveAllWindows();
         Svc.Commands.RemoveHandler(CommandName);
         Svc.Commands.RemoveHandler(ShortCommandName);
