@@ -493,14 +493,7 @@ public sealed partial class ModelViewerWindow
         var width = ImGui.GetContentRegionAvail().X;
         if (inGpose && wearer != null)
             width = (width - spacing.X) / 2f;
-        if (wearer != null)
-        {
-            var wearProblem = problem ?? (_mainWindow.IsLoadingSnapshot ? "Another look is being loaded..." : null);
-            if (AlbumUi.Button("Wear it", FontAwesomeIcon.Download, wearProblem ?? $"Put this on {wearer} without saving it. \"Go back\" below takes it off again.",
-                    new Vector2(width, 0f), disabled: wearProblem != null))
-                SpawnLab(ShownLabLook!, true);
-        }
-
+        DrawWearButton(problem, () => ShownLabLook!, new Vector2(width, 0f));
         if (!inGpose)
             return;
 

@@ -57,9 +57,11 @@ public partial class MainWindow
     internal GroupSceneEntry? GetWornAsSceneEntry(ICharacter actor, int index)
     {
         var worn = GetWornLooks(actor, index);
-        return WornParts.Combine(worn.Looks.Select((look, i) => new WornPart(Path.GetFileName(look.Path),
-            // A version that is saved later would be another look.
-            look.Entry?.Timestamp ?? (i == worn.Looks.Count - 1 ? worn.Active.Item2 : null), look.Components, look.Part)));
+        // Something from the Mix page that was put on without saving it is gone after the game was closed.
+        return WornParts.Combine(worn.Looks.Index().Where(item => _dellow.SceneWindow.IsInWorkingDirectory(item.Item.Path))
+            .Select(item => new WornPart(Path.GetFileName(item.Item.Path),
+                // A version that is saved later would be another look.
+                item.Item.Entry?.Timestamp ?? (item.Index == worn.Looks.Count - 1 ? worn.Active.Item2 : null), item.Item.Components, item.Item.Part)));
     }
 
     /// <summary> Scenes put looks on by themselves. Only for the main thread. </summary>

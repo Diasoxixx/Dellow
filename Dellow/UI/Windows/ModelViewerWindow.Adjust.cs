@@ -130,6 +130,7 @@ public sealed partial class ModelViewerWindow
         }
 
         DrawSavePopup(AdjustSavePopupId, problem, ShownLabLook, DescribeAdjustments());
+        DrawWearButton(problem, () => ShownLabLook!);
     }
 
     private static void DrawAdjustmentNote(string text)

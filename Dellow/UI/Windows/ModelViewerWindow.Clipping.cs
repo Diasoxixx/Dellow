@@ -249,12 +249,14 @@ public sealed partial class ModelViewerWindow
             ImGui.OpenPopup(ClippingSavePopupId);
         }
 
+        var wearProblem = problem;
         DrawSavePopup(ClippingSavePopupId, problem, fix.Look, DescribeAdjustments(true));
         ImGui.SameLine();
         problem = _isSavingLab ? _isPreparingSpawn ? "The look is being prepared for GPose..." : "The look is being saved..." : _isChoosingClipping ? "The gear is being changed..." : _isMeasuringHeels ? "The shoes are being measured..." : GetSpawnProblem();
         if (UiHelpers.ButtonEx("Spawn in GPose", problem ?? "Spawn a new actor with Brio that wears the fixed gear, without saving it.",
                 default, problem != null))
             SpawnLab(fix.Look);
+        DrawWearButton(wearProblem, () => fix.Look);
     }
 
     private static string FormatArea(float area)

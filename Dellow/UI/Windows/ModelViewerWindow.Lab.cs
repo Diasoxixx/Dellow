@@ -324,6 +324,7 @@ public sealed partial class ModelViewerWindow
 
         DrawSavePopup(LabSavePopupId, problem, ShownLabLook, "Outfit lab");
 
+        DrawWearButton(problem, () => ShownLabLook!, width);
         var spawnProblem = problem ?? GetSpawnProblem();
         if (UiHelpers.ButtonEx("Spawn in GPose", spawnProblem ?? "Spawn a new actor with Brio that wears this, without saving it.",
                 width, spawnProblem != null))
@@ -345,6 +346,20 @@ public sealed partial class ModelViewerWindow
             : !_dellow.IpcManager.CanSpawnBrioActors() ? "Brio is not loaded, or it is too old to spawn actors for Dellow."
             : _mainWindow.IsLoadingSnapshot ? "Another look is being loaded..."
             : null;
+
+    /// <summary> Puts something on that is not saved. Draws nothing if nobody can wear looks right now. </summary>
+    /// <returns> Whether the button is there. </returns>
+    private bool DrawWearButton(string? problem, Func<OutfitLabLook> getLook, Vector2 size = default)
+    {
+        if (_mainWindow.GetWearerName() is not { } wearer)
+            return false;
+
+        problem ??= _mainWindow.IsLoadingSnapshot ? "Another look is being loaded..." : null;
+        if (AlbumUi.Button("Wear it", FontAwesomeIcon.Download, problem ?? $"Put this on {wearer} without saving it. \"Go back\" at the bottom of the album takes it off again.",
+                size, disabled: problem != null))
+            SpawnLab(getLook(), true);
+        return true;
+    }
 
     /// <param name="source"> What made the look, for the description of the snapshot. </param>
     private void DrawSavePopup(string popupId, string? problem, OutfitLabLook? look, string source)

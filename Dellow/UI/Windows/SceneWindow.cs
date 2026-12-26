@@ -29,6 +29,8 @@ public sealed partial class SceneWindow : DellowWindow
 
     private readonly List<GroupSceneActor> _actors = [];
     private readonly List<(int ActorIndex, GroupSceneEntry Entry)> _currentLooks = [];
+    // Those with an outfit that is not in the album.
+    private readonly List<string> _unsavedWearers = [];
     private long _nextCharacterRefreshTick;
     private bool _inGpose;
     private bool _canSpawn;
@@ -92,6 +94,7 @@ public sealed partial class SceneWindow : DellowWindow
         _canSpawn = _ipcManager.CanSpawnBrioActors();
         _actors.Clear();
         _currentLooks.Clear();
+        _unsavedWearers.Clear();
         foreach (var character in _actorService.GetSelectableActors())
         {
             // Spawned actors do not always have a name.
@@ -109,10 +112,14 @@ public sealed partial class SceneWindow : DellowWindow
                             ?? new GroupSceneEntry { SnapshotName = Path.GetFileName(path), LookTimestamp = active.GlamourerHistoryTimestamp };
                 _currentLooks.Add((character.ObjectIndex, entry with { CharacterName = name }));
             }
+            else if (active?.GlamourerSnapshotPath != null)
+            {
+                _unsavedWearers.Add(name);
+            }
         }
     }
 
-    private bool IsInWorkingDirectory(string snapshotPath)
+    internal bool IsInWorkingDirectory(string snapshotPath)
         => _dellow.Configuration.IsValid()
            && string.Equals(Path.GetDirectoryName(snapshotPath),
                Path.TrimEndingDirectorySeparator(Path.GetFullPath(_dellow.Configuration.WorkingDirectory)),
@@ -130,9 +137,11 @@ public sealed partial class SceneWindow : DellowWindow
 
         ImGui.SameLine();
         if (UiHelpers.ButtonEx("Save Current Looks",
-                _currentLooks.Count == 0
+                (_currentLooks.Count == 0
                     ? "Load a look onto at least one character first."
-                    : $"Make a scene from the looks that are loaded right now ({_currentLooks.Count} character(s)).",
+                    : $"Make a scene from the looks that are loaded right now ({_currentLooks.Count} character(s)).")
+                + (_unsavedWearers.Count == 0 ? string.Empty
+                    : $"\nLeft out: {string.Join(", ", _unsavedWearers)}. A scene can only remember looks of your album, so save the outfit as a new look first."),
                 default, _currentLooks.Count == 0))
         {
             RefreshCharacters();
