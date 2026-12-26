@@ -1,3 +1,4 @@
+using Dellow.Common;
 using Dellow.Services.LookTools;
 using Dellow.Services.OutfitLab;
 
@@ -45,9 +46,9 @@ public sealed class BackedUpChoices
         var missing = GetMissing(configuration);
         configuration.ColorSets.AddRange(missing.ColorSets);
         configuration.GroupScenes.AddRange(missing.Scenes);
-        configuration.GroupScenes.Sort((first, second) => string.Compare(first.Name, second.Name, StringComparison.OrdinalIgnoreCase));
+        configuration.GroupScenes.Sort((first, second) => NaturalComparer.Instance.Compare(first.Name, second.Name));
         configuration.KeptOutfits.AddRange(missing.Outfits);
-        configuration.KeptOutfits.Sort((first, second) => string.Compare(first.Name, second.Name, StringComparison.CurrentCultureIgnoreCase));
+        configuration.KeptOutfits.Sort((first, second) => NaturalComparer.Instance.Compare(first.Name, second.Name));
         foreach (var (key, looks) in missing.JobLooks)
             configuration.JobLooks[key] = looks;
     }

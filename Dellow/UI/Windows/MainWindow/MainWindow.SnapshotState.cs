@@ -149,34 +149,34 @@ public partial class MainWindow
         => _dellow.Configuration.SnapshotSortMode switch
         {
             SnapshotSortMode.NameDescending => snapshots
-                .OrderByDescending(s => s.Value.Name, StringComparer.OrdinalIgnoreCase)
+                .OrderByDescending(s => s.Value.Name, NaturalComparer.Instance)
                 .ToArray(),
             SnapshotSortMode.DateNewestFirst => snapshots
                 .OrderByDescending(s => s.Value.CreatedUtc)
-                .ThenBy(s => s.Value.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(s => s.Value.Name, NaturalComparer.Instance)
                 .ToArray(),
             SnapshotSortMode.DateOldestFirst => snapshots
                 .OrderBy(s => s.Value.CreatedUtc)
-                .ThenBy(s => s.Value.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(s => s.Value.Name, NaturalComparer.Instance)
                 .ToArray(),
             SnapshotSortMode.ModifiedNewestFirst => snapshots
                 .OrderByDescending(s => s.Value.ModifiedUtc)
-                .ThenBy(s => s.Value.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(s => s.Value.Name, NaturalComparer.Instance)
                 .ToArray(),
             SnapshotSortMode.ModifiedOldestFirst => snapshots
                 .OrderBy(s => s.Value.ModifiedUtc)
-                .ThenBy(s => s.Value.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(s => s.Value.Name, NaturalComparer.Instance)
                 .ToArray(),
             SnapshotSortMode.WornNewestFirst => snapshots
                 .OrderByDescending(s => LookWearTimes.Get(s.Value))
-                .ThenBy(s => s.Value.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(s => s.Value.Name, NaturalComparer.Instance)
                 .ToArray(),
             SnapshotSortMode.WornOldestFirst => snapshots
                 .OrderBy(s => LookWearTimes.Get(s.Value))
-                .ThenBy(s => s.Value.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(s => s.Value.Name, NaturalComparer.Instance)
                 .ToArray(),
             _ => snapshots
-                .OrderBy(s => s.Value.Name, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(s => s.Value.Name, NaturalComparer.Instance)
                 .ToArray()
         };
 

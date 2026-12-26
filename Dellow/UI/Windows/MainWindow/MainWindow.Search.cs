@@ -8,9 +8,10 @@ namespace Dellow.UI.Windows;
 /// <summary> The search in the album and on the Friends page. </summary>
 public partial class MainWindow
 {
-    private const string SearchTooltip = "Also finds clothes, dyes and races, such as \"red dress\" or \"miqo'te\".\nClothes are found by the name of the item of the game, not of the mod.";
+    private const string WithoutTooltip = "Put a minus in front of a word to leave it out, such as \"dress -red\".";
+    private const string SearchTooltip = "Also finds clothes, dyes and races, such as \"red dress\" or \"miqo'te\".\nClothes are found by the name of the item of the game, not of the mod.\n" + WithoutTooltip;
     private const string AlbumSearchTooltip = "Also finds clothes, dyes, races, your notes, and the mods with their creators, such as \"red dress\" or \"miqo'te\".\n"
-                                              + "Clothes are found by the name of the item of the game. Mods are only known for looks of your own character.";
+                                              + "Clothes are found by the name of the item of the game. Mods are only known for looks of your own character.\n" + WithoutTooltip;
     private const string ReadingMessage = "Nothing yet. Dellow is still reading what your looks wear...";
 
     private LookSearch? _albumSearch;

@@ -1,3 +1,4 @@
+using Dellow.Common;
 using Dalamud.Interface.Colors;
 using Dellow.Services.SnapshotManager;
 
@@ -102,8 +103,7 @@ public partial class MainWindow
     private static int CompareDescriptions<T>(List<T> entries, int a, int b)
         where T : HistoryEntryBase
     {
-        var result = string.Compare(entries[a].Description, entries[b].Description,
-            StringComparison.OrdinalIgnoreCase);
+        var result = NaturalComparer.Instance.Compare(entries[a].Description, entries[b].Description);
         return result != 0 ? result : CompareTimestamps(entries, a, b);
     }
 

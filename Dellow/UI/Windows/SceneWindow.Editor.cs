@@ -297,7 +297,7 @@ public sealed partial class SceneWindow
             OutfitName = row.OutfitName,
             OutfitTimestamp = row.OutfitTimestamp
         }).ToList();
-        Scenes.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+        Scenes.Sort((a, b) => NaturalComparer.Instance.Compare(a.Name, b.Name));
         _dellow.Configuration.Save();
         _draft = null;
         return scene;

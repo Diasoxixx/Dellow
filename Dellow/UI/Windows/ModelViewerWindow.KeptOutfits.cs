@@ -1,3 +1,4 @@
+using Dellow.Common;
 using Dellow.Services.OutfitLab;
 using Dellow.Services.SnapshotManager;
 
@@ -55,7 +56,7 @@ public sealed partial class ModelViewerWindow
                 outfits[sameName] = current!;
             else
                 outfits.Add(current!);
-            outfits.Sort((first, second) => string.Compare(first.Name, second.Name, StringComparison.CurrentCultureIgnoreCase));
+            outfits.Sort((first, second) => NaturalComparer.Instance.Compare(first.Name, second.Name));
             _dellow.Configuration.Save();
         }
 

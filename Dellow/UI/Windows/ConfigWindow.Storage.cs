@@ -10,6 +10,10 @@ public sealed partial class ConfigWindow
     internal const string DefaultBackupDirectoryName = ".dellow_backups";
 
     private const float RecycledPhotoSize = 220f;
+    // With fewer looks, the search would only be in the way.
+    private const int MinimumRecycledForSearch = 6;
+
+    private string _recycledSearch = string.Empty;
 
     private IReadOnlyList<RecycledSnapshot>? _recycledSnapshots;
     private RunningTask? _storageTask;
@@ -404,6 +408,18 @@ public sealed partial class ConfigWindow
         {
             Im.Text("The recycle bin is empty."u8);
             return;
+        }
+
+        if (entries.Count >= MinimumRecycledForSearch)
+        {
+            ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
+            ImGui.InputTextWithHint("##RecycledSearch", $"Search {entries.Count} deleted looks...", ref _recycledSearch, 100);
+            entries = [.. entries.Where(entry => LookSearch.HasAllWords(entry.Name, _recycledSearch))];
+            if (entries.Count == 0)
+            {
+                ImGui.TextDisabled("No deleted look has this name.");
+                return;
+            }
         }
 
         using var table = ImRaii.Table("DellowRecycleBin", 3,

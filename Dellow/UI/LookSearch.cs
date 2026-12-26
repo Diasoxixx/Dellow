@@ -19,16 +19,16 @@ internal sealed class LookSearch(Dellow dellow, Func<string, Task<string>> descr
             return true;
 
         var words = _words.GetValueOrDefault(key).Words ?? string.Empty;
-        foreach (var word in search.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-            if (!name.Contains(word, StringComparison.OrdinalIgnoreCase) && !words.Contains(word, StringComparison.OrdinalIgnoreCase))
-                return false;
-        return true;
+        return HasAllWords($"{name}\n{words}", search);
     }
 
-    /// <summary> Whether a text has every word of a search, in any order. </summary>
+    /// <summary> Whether a text has every word of a search, in any order, and none of those with a minus in front. </summary>
     public static bool HasAllWords(string text, string search)
         => Array.TrueForAll(search.Split(' ', StringSplitOptions.RemoveEmptyEntries),
-            word => text.Contains(word, StringComparison.OrdinalIgnoreCase));
+            word => word[0] == '-'
+                // Only the minus is there until the word is typed.
+                ? word.Length == 1 || !text.Contains(word[1..], StringComparison.OrdinalIgnoreCase)
+                : text.Contains(word, StringComparison.OrdinalIgnoreCase));
 
     /// <summary> Reads the looks that are new or have changed. Has to be called on the main thread. </summary>
     public void Read<T>(IEnumerable<T> looks, Func<T, (string Key, DateTime Changed)> identify, Func<T, Task<string?>> getDesign,
