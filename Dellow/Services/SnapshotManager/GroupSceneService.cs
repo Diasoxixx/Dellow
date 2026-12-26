@@ -65,18 +65,19 @@ public sealed class GroupSceneService(
     {
         var entries = configuration.GroupScenes
             .SelectMany(scene => scene.Entries)
-            .Where(entry => string.Equals(entry.SnapshotName, oldName, StringComparison.OrdinalIgnoreCase))
+            .Where(entry => new[] { entry.SnapshotName, entry.OutfitName }.Contains(oldName, StringComparer.OrdinalIgnoreCase))
             .ToArray();
         if (entries.Length == 0)
             return;
 
         foreach (var entry in entries)
-            entry.SnapshotName = newName;
+            entry.Rename(oldName, newName);
         configuration.Save();
     }
 
+    /// <param name="onLoaded"> Called for every actor that got its look, from any thread. </param>
     public async Task LoadAsync(string sceneName, IReadOnlyList<GroupSceneTarget> targets,
-        IReadOnlyList<string> unusedSnapshots, Action<float> progress)
+        IReadOnlyList<string> unusedSnapshots, Action<float> progress, Action<GroupSceneActor, IReadOnlyList<LoadedPart>>? onLoaded = null)
     {
         var workingDirectory = configuration.WorkingDirectory;
         var problems = new List<string>();
@@ -110,12 +111,14 @@ public sealed class GroupSceneService(
 
                 if (isSpawned)
                     spawnedPlaces.Add(target.Actor.ObjectIndex);
+                var parts = new List<LoadedPart>();
                 var problem = !isSpawned && spawnedPlaces.Contains(target.Actor.ObjectIndex)
                     ? ActorGone
-                    : await LoadTargetAsync(workingDirectory, target.Entry, target.Actor).ConfigureAwait(false);
+                    : await LoadTargetAsync(workingDirectory, target.Entry, target.Actor, parts).ConfigureAwait(false);
                 if (problem == null)
                 {
                     loaded++;
+                    onLoaded?.Invoke(target.Actor, parts);
                     if (target.Entry.Place is { } place)
                         placed.Add((target.Actor, place));
                 }
@@ -208,31 +211,42 @@ public sealed class GroupSceneService(
         => Svc.Objects[actor.ObjectIndex]?.Address == actor.Character.Address && actor.Character.IsValid();
 
     /// <summary> Returns what went wrong, or null if the look was loaded. </summary>
-    private async Task<string?> LoadTargetAsync(string workingDirectory, GroupSceneEntry entry,
-        GroupSceneActor actor)
+    /// <param name="parts"> Gets what was put on. </param>
+    private async Task<string?> LoadTargetAsync(string workingDirectory, GroupSceneEntry entry, GroupSceneActor actor,
+        List<LoadedPart> parts)
     {
-        var paths = SnapshotPaths.From(Path.Combine(workingDirectory, entry.SnapshotName));
-        if (entry.SnapshotName.Length == 0 || !File.Exists(paths.SnapshotFile))
-            return $"The look '{entry.SnapshotName}' does not exist anymore.";
-
-        GlamourerHistoryEntry? look = null;
-        if (entry.LookTimestamp != null)
+        // Everything is looked up first, so that nobody ends up with half of a look.
+        foreach (var part in WornParts.Split(entry))
         {
-            var history = await JsonUtil.DeserializeStateAsync<GlamourerHistory>(paths.GlamourerHistoryFile)
-                .ConfigureAwait(false);
-            look = history?.Entries.Find(item => item.Timestamp == entry.LookTimestamp);
-            if (look == null)
-                return $"The chosen look was deleted from '{entry.SnapshotName}'.";
+            var paths = SnapshotPaths.From(Path.Combine(workingDirectory, part.Name));
+            if (part.Name.Length == 0 || !File.Exists(paths.SnapshotFile))
+                return $"The look '{part.Name}' does not exist anymore.";
+
+            GlamourerHistoryEntry? look = null;
+            if (part.Timestamp != null)
+            {
+                var history = await JsonUtil.DeserializeStateAsync<GlamourerHistory>(paths.GlamourerHistoryFile)
+                    .ConfigureAwait(false);
+                look = history?.Entries.Find(item => item.Timestamp == part.Timestamp);
+                if (look == null)
+                    return $"The chosen look was deleted from '{part.Name}'.";
+            }
+
+            parts.Add(new LoadedPart(paths.RootPath, look, part));
         }
 
-        // The actors were matched before the first look was loaded. Since then, another one can have taken this place.
-        if (!await Svc.Framework.RunOnFrameworkThread(() =>
-                IsInPlace(actor) && actorService.GetDisplayName(actor.Character) == actor.Name).ConfigureAwait(false))
-            return ActorGone;
+        foreach (var (path, look, part) in parts)
+        {
+            // The actors were matched before the first look was loaded. Since then, another one can have taken this place.
+            if (!await Svc.Framework.RunOnFrameworkThread(() =>
+                    IsInPlace(actor) && actorService.GetDisplayName(actor.Character) == actor.Name).ConfigureAwait(false))
+                return ActorGone;
 
-        return await snapshotApplicationService.LoadSnapshotAsync(actor.Character, actor.ObjectIndex,
-            paths.RootPath, look, notifySuccess: false).ConfigureAwait(false)
-            ? null
-            : "The look could not be loaded.";
+            if (!await snapshotApplicationService.LoadSnapshotAsync(actor.Character, actor.ObjectIndex, path, look,
+                    loadComponents: part.Components, part: part.Part, notifySuccess: false).ConfigureAwait(false))
+                return part.Name == entry.SnapshotName ? "The look could not be loaded." : $"The outfit of '{part.Name}' could not be loaded.";
+        }
+
+        return null;
     }
 }

@@ -53,6 +53,23 @@ public partial class MainWindow
         _wornLooks[index] = worn;
     }
 
+    /// <summary> What a character wears as a row of a scene, or null if it is nothing that was put on here. </summary>
+    internal GroupSceneEntry? GetWornAsSceneEntry(ICharacter actor, int index)
+    {
+        var worn = GetWornLooks(actor, index);
+        return WornParts.Combine(worn.Looks.Select((look, i) => new WornPart(Path.GetFileName(look.Path),
+            // A version that is saved later would be another look.
+            look.Entry?.Timestamp ?? (i == worn.Looks.Count - 1 ? worn.Active.Item2 : null), look.Components, look.Part)));
+    }
+
+    /// <summary> Scenes put looks on by themselves. Only for the main thread. </summary>
+    internal void RememberSceneLook(ICharacter actor, int index, IReadOnlyList<LoadedPart> parts)
+    {
+        var worn = new WornLooks();
+        worn.Looks.AddRange(parts.Select(part => new WornLook(part.Path, part.Version, part.Part.Components, part.Part.Part)));
+        RememberWornLook(actor, index, worn);
+    }
+
     /// <summary> The looks to put on again, or none to take everything off. Null if there is no way back. </summary>
     private WornLook[]? GetPreviousLooks(WornLooks worn)
     {

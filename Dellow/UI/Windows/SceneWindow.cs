@@ -98,12 +98,12 @@ public sealed partial class SceneWindow : DellowWindow
 
             var active = _activeSnapshotManager.GetSnapshotForCharacter(character);
             if (active?.GlamourerSnapshotPath is { } path && IsInWorkingDirectory(path))
-                _currentLooks.Add((character.ObjectIndex, new GroupSceneEntry
-                {
-                    CharacterName = name,
-                    SnapshotName = Path.GetFileName(path),
-                    LookTimestamp = active.GlamourerHistoryTimestamp
-                }));
+            {
+                // Two looks can be mixed on one character. Dellow does not know that anymore after a restart.
+                var entry = _mainWindow.GetWornAsSceneEntry(character, character.ObjectIndex)
+                            ?? new GroupSceneEntry { SnapshotName = Path.GetFileName(path), LookTimestamp = active.GlamourerHistoryTimestamp };
+                _currentLooks.Add((character.ObjectIndex, entry with { CharacterName = name }));
+            }
         }
     }
 
@@ -226,11 +226,11 @@ public sealed partial class SceneWindow : DellowWindow
         Im.Text(_inGpose
             ? $"{presentCount} of {scene.Entries.Count} looks have an actor"
             : $"{scene.Entries.Count} look(s)");
-        var missingCount = scene.Entries.Count(entry => FindSnapshot(entry.SnapshotName) == null);
-        Im.Tooltip.OnHover(string.Join('\n', scene.Entries.Select((entry, i) => FindSnapshot(entry.SnapshotName) == null
-            ? $"{entry.SnapshotName}: this look is not in your album anymore"
-            : !_inGpose ? entry.SnapshotName
-            : $"{entry.SnapshotName}: {(matches[i] is { } index ? _actors[index].Label : SpawnsMissingActors ? "will be spawned" : "no actor left")}")));
+        var missingCount = scene.Entries.Count(entry => GetMissingLook(entry) != null);
+        Im.Tooltip.OnHover(string.Join('\n', scene.Entries.Select((entry, i) => GetMissingLook(entry) is { } missing
+            ? $"{missing}: this look is not in your album anymore"
+            : !_inGpose ? DescribeEntry(entry)
+            : $"{DescribeEntry(entry)}: {(matches[i] is { } index ? _actors[index].Label : SpawnsMissingActors ? "will be spawned" : "no actor left")}")));
         if (missingCount > 0)
         {
             ImGui.SameLine();
@@ -283,6 +283,17 @@ public sealed partial class SceneWindow : DellowWindow
         if (Im.Button("Cancel"))
             ImGui.CloseCurrentPopup();
     }
+
+    private string? GetMissingLook(GroupSceneEntry entry)
+        => entry.LookNames.FirstOrDefault(name => FindSnapshot(name) == null);
+
+    private static string DescribeEntry(GroupSceneEntry entry)
+        => entry.Part switch
+        {
+            SnapshotLookPart.Outfit => $"{entry.SnapshotName} (only the outfit)",
+            SnapshotLookPart.Character => $"{entry.SnapshotName} (only the character)",
+            _ => string.IsNullOrEmpty(entry.OutfitName) ? entry.SnapshotName : $"{entry.SnapshotName} in the outfit of {entry.OutfitName}"
+        };
 
     private Dictionary<int, ScenePlace> GetPlaces()
         => _inGpose ? _actorSpreader.GetPlaces(_actors.Select(actor => actor.Character)) : [];
@@ -411,7 +422,8 @@ public sealed partial class SceneWindow : DellowWindow
         {
             try
             {
-                await _sceneService.LoadAsync(sceneName, targets, unusedSnapshots, task.Report).ConfigureAwait(false);
+                await _sceneService.LoadAsync(sceneName, targets, unusedSnapshots, task.Report, (actor, parts) =>
+                    _dellow.QueueAction(() => _mainWindow.RememberSceneLook(actor.Character, actor.ObjectIndex, parts))).ConfigureAwait(false);
             }
             finally
             {
