@@ -54,8 +54,11 @@ public partial class MainWindow
     private void ApplySelectableSelection(ICharacter selectablePlayer, string label, int objIdx, bool isSelected)
     {
         var isClicked = Im.Selectable(label, isSelected);
-        if (ImGui.IsItemHovered() && ImGui.CalcTextSize(label).X > ImGui.GetContentRegionAvail().X)
-            Im.Tooltip.OnHover(label);
+        if (ImGui.IsItemHovered())
+            Im.Tooltip.OnHover((ImGui.CalcTextSize(label).X > ImGui.GetContentRegionAvail().X ? $"{label}\n" : string.Empty)
+                               + "Click with the right mouse button to see what you can do with them.");
+        if (ImGui.IsItemClicked(ImGuiMouseButton.Right))
+            OpenPersonMenu(selectablePlayer, objIdx);
         if (!isClicked)
             return;
 
@@ -102,6 +105,7 @@ public partial class MainWindow
             }
         }
 
+        DrawPersonMenu();
         DrawSaveButton(new Vector2(ImGui.GetContentRegionAvail().X, saveHeight));
         DrawViewPersonButton();
         DrawLockButton();

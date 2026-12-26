@@ -279,7 +279,14 @@ public partial class MainWindow
         if (!AlbumUi.Button(showsOnlyThem ? "Show all friends again" : $"Show all {count} looks of this friend", FontAwesomeIcon.User))
             return;
 
-        _friendFilter = showsOnlyThem ? string.Empty : look.FullName;
+        ShowLooksOfFriend(showsOnlyThem ? string.Empty : look.FullName);
+    }
+
+    /// <param name="fullName"> Who that is, or nothing for everyone. </param>
+    private void ShowLooksOfFriend(string fullName)
+    {
+        _page = AlbumPage.Friends;
+        _friendFilter = fullName;
         _friendPhotoPage = 0;
         _showsOnlyFriendFavorites = false;
     }
