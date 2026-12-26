@@ -56,6 +56,8 @@ public class Configuration
     public List<GroupScene> GroupScenes { get; set; } = new();
     /// <summary> The names of the looks that the own characters put on with a job, see <see cref="Services.JobLookNames"/>. </summary>
     public Dictionary<string, string> JobLooks { get; set; } = [];
+    /// <summary> The dyes that the user keeps for other looks. </summary>
+    public List<Services.LookTools.ColorSet> ColorSets { get; set => field = value ?? []; } = [];
     /// <summary> The colors of the last look card. </summary>
     public Services.LookCards.LookCardStyle LookCardStyle { get; set; }
     public bool SpawnMissingSceneActors { get; set; } = true;

@@ -7,7 +7,8 @@ namespace Dellow.UI.Windows;
 public partial class MainWindow
 {
     private const string DeleteChosenPopupId = "DeleteChosenLooks";
-    private const string FilesText = "Save as files...";
+    private const string FilesText = "Files...";
+    private const string ColorsText = "Colors...";
     private const int ChosenPhotosPerRow = 3;
     private const float ChosenPhotoHeight = 1.3f;
 
@@ -108,20 +109,25 @@ public partial class MainWindow
                 spawnProblem ?? "Spawns a new actor for each of them with Brio, next to each other.", half, disabled: spawnProblem != null))
             scenes.SpawnLooks(names);
 
-        var third = new Vector2((area.X - spacing.X * 2f) / 3f, height);
+        var quarter = new Vector2((area.X - spacing.X * 3f) / 4f, height);
         // The texts matter more in a small window.
-        var showsIcons = AlbumUi.GetButtonWidth(FilesText, FontAwesomeIcon.FileExport) <= third.X;
-        if (AlbumUi.Button("Race...", showsIcons ? FontAwesomeIcon.PeopleArrows : null, "Makes a new look of each for another race.", third))
+        var showsIcons = AlbumUi.GetButtonWidth(ColorsText, FontAwesomeIcon.PaintBrush) <= quarter.X;
+        if (AlbumUi.Button("Race...", showsIcons ? FontAwesomeIcon.PeopleArrows : null, "Makes a new look of each for another race.", quarter))
             _page = AlbumPage.Race;
         ImGui.SameLine();
         if (AlbumUi.Button("Body...", showsIcons ? FontAwesomeIcon.Child : null,
-                _isFittingLooks ? "Looks are being reshaped..." : "Reshapes the gear of all of them for the same body, such as the one of your character.", third,
+                _isFittingLooks ? "Looks are being reshaped..." : "Reshapes the gear of all of them for the same body, such as the one of your character.", quarter,
                 disabled: _isFittingLooks))
             OpenFitChosenPopup();
         DrawFitChosenPopup(looks);
         ImGui.SameLine();
+        if (AlbumUi.Button(ColorsText, showsIcons ? FontAwesomeIcon.PaintBrush : null,
+                _isDyeingLooks ? "Looks are being dyed..." : "Dyes all of them with one of your color sets.", quarter, disabled: _isDyeingLooks))
+            ImGui.OpenPopup(DyeChosenPopupId);
+        DrawDyeChosenPopup(looks);
+        ImGui.SameLine();
         if (AlbumUi.Button(FilesText, showsIcons ? FontAwesomeIcon.FileExport : null, _isExportingLooks ? "Looks are being exported..."
-                : "One backup of all of them, or a file for each to share.", third, disabled: _isExportingLooks))
+                : "Save them as files: one backup of all of them, or a file for each to share.", quarter, disabled: _isExportingLooks))
             ImGui.OpenPopup(ExportChosenPopupId);
         DrawExportChosenPopup(looks);
     }

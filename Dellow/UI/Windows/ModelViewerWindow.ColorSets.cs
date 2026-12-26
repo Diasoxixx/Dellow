@@ -1,0 +1,71 @@
+using Dellow.Services.LookTools;
+using Newtonsoft.Json.Linq;
+using Penumbra.GameData.Enums;
+
+namespace Dellow.UI.Windows;
+
+/// <summary> The part of the viewer that keeps the dyes of a look for other ones. </summary>
+public sealed partial class ModelViewerWindow
+{
+    private const string ColorSetsPopupId = "ColorSets";
+
+    private ColorSetList? _colorSetList;
+
+    /// <summary> All dyes of the game. Empty if they could not be read. </summary>
+    internal IReadOnlyList<GameDye> GameDyes
+    {
+        get
+        {
+            if (_gameDyes != null)
+                return _gameDyes;
+
+            try
+            {
+                return _gameDyes = GameDye.ReadAll();
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Error($"[Dyes] The dyes of the game could not be read: {ex}");
+                return _gameDyes = [];
+            }
+        }
+    }
+
+    private void DrawColorSets(JObject design, EquipSlot[] slots, string? problem)
+    {
+        if (AlbumUi.Button("Color sets...", FontAwesomeIcon.Palette, "Keep the dyes of this look, or use the ones that you kept."))
+            ImGui.OpenPopup(ColorSetsPopupId);
+        _colorSetList ??= new ColorSetList(_dellow.Configuration);
+        _colorSetList.Update();
+        using var popup = ImRaii.Popup(ColorSetsPopupId);
+        if (!popup)
+            return;
+
+        var sets = _dellow.Configuration.ColorSets;
+        using var wrap = ImRaii.TextWrapPos(ImGui.GetCursorPosX() + ColorSetList.Width * ImGuiHelpers.GlobalScale);
+        ImGui.TextDisabled(sets.Count == 0
+            ? "You do not keep any colors yet. Keep the ones of this look, and use them on another one."
+            : problem ?? "Click to try the colors on this look.");
+        if (sets.Count > 0 && _colorSetList.Draw(GameDyes, problem: problem) is { } chosen)
+            UseColorSet(chosen, design, slots);
+
+        ImGui.Separator();
+        var current = ColorSet.Create(_snapshotPath is { } path ? Path.GetFileName(path) : string.Empty, LookDyer.Apply(design, _adjustments.Dyes), slots);
+        var keepProblem = current == null ? "Nothing on this look has a dye of the game."
+            : sets.FirstOrDefault(current.HasSameDyes) is { } same ? $"You keep these colors already: {same.ShownName}"
+            : null;
+        if (!AlbumUi.Button("Keep the colors of this look", FontAwesomeIcon.Plus,
+                keepProblem ?? "The dyes that you see now. Advanced dyes from Glamourer cannot be kept, because they only fit the same mod.",
+                disabled: keepProblem != null))
+            return;
+
+        sets.Add(current!);
+        _dellow.Configuration.Save();
+    }
+
+    private void UseColorSet(ColorSet set, JObject design, EquipSlot[] slots)
+        => Adjust(_adjustments with
+        {
+            Dyes = [.. _adjustments.Dyes.Where(dye => !set.Dyes.ContainsKey(dye.Slot)), .. set.GetChoices(design, slots)]
+        });
+}

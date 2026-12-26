@@ -1,3 +1,4 @@
+using Dellow.Features.Pmp;
 using Lumina.Excel.Sheets;
 using Newtonsoft.Json.Linq;
 using Penumbra.GameData.Enums;
@@ -34,6 +35,10 @@ public static class LookDyer
         EquipSlot.Head, EquipSlot.Body, EquipSlot.Hands, EquipSlot.Legs, EquipSlot.Feet, EquipSlot.Ears, EquipSlot.Neck, EquipSlot.Wrists,
         EquipSlot.RFinger, EquipSlot.LFinger, EquipSlot.MainHand, EquipSlot.OffHand
     ];
+
+    /// <summary> The slots with something that can be dyed. </summary>
+    internal static EquipSlot[] GetWornSlots(IReadOnlyDictionary<EquipSlot, WornItem> items)
+        => Slots.Where(slot => items.TryGetValue(slot, out var item) && item.Id.Id != 0).ToArray();
 
     public static byte GetDye(JObject design, EquipSlot slot, int channel)
         => (design["Equipment"] as JObject)?[slot.ToString()]?[Keys[channel]] is JValue { Type: JTokenType.Integer } value

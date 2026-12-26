@@ -39,17 +39,7 @@ public sealed partial class ModelViewerWindow
         if (!_showsDyes)
             return;
 
-        try
-        {
-            _gameDyes ??= GameDye.ReadAll();
-        }
-        catch (Exception ex)
-        {
-            PluginLog.Error($"[Dyes] The dyes of the game could not be read: {ex}");
-            _gameDyes = [];
-        }
-
-        var slots = LookDyer.Slots.Where(slot => reader.WornItems.TryGetValue(slot, out var item) && item.Id.Id != 0).ToArray();
+        var slots = LookDyer.GetWornSlots(reader.WornItems);
         if (slots.Length == 0)
         {
             ImGui.TextDisabled("This look wears nothing that can be dyed.");
@@ -57,6 +47,7 @@ public sealed partial class ModelViewerWindow
         }
 
         var design = reader.Files.Look.Design;
+        DrawColorSets(design, slots, problem);
         if (slots.Length > 1)
             DrawDyeRow("All pieces", slots, design, problem);
         foreach (var slot in slots)
@@ -84,7 +75,7 @@ public sealed partial class ModelViewerWindow
                 ImGui.SameLine();
             using var channelId = ImRaii.PushId(channel);
             var dyes = slots.Select(slot => GetShownDye(design, slot, channel)).Distinct().ToArray();
-            var dye = dyes.Length == 1 ? _gameDyes!.FirstOrDefault(item => item.Id == dyes[0]) : null;
+            var dye = dyes.Length == 1 ? GameDyes.FirstOrDefault(item => item.Id == dyes[0]) : null;
             using (ImRaii.Disabled(problem != null))
                 if (DrawDyeButton("##Dye", dye?.Color, size, dyes.Length > 1))
                 {
@@ -144,7 +135,7 @@ public sealed partial class ModelViewerWindow
         using var style = ImRaii.PushStyle(ImGuiStyleVar.ItemSpacing, new Vector2(spacing));
         int? shade = null;
         var column = 0;
-        foreach (var dye in _gameDyes!.Where(dye => dye.Name.Contains(_dyeFilter.Trim(), StringComparison.CurrentCultureIgnoreCase)))
+        foreach (var dye in GameDyes.Where(dye => dye.Name.Contains(_dyeFilter.Trim(), StringComparison.CurrentCultureIgnoreCase)))
         {
             // Each kind of color starts in a new row.
             column = shade == dye.Shade && column + 1 < DyesPerRow ? column + 1 : 0;

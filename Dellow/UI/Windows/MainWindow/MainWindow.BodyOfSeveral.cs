@@ -9,7 +9,7 @@ namespace Dellow.UI.Windows;
 public partial class MainWindow
 {
     private const string FitChosenPopupId = "FitChosenLooks";
-    private const int MaximumListedFitProblems = 6;
+    private const int MaximumListedProblems = 6;
     private const int ListedFitLooks = 8;
 
     private bool _isFittingLooks;
@@ -141,16 +141,16 @@ public partial class MainWindow
             _dellow.QueueAction(() => _isFittingLooks = false);
             if (changed > 0)
                 _dellow.InvokeSnapshotsUpdated();
-            NotifyFitted(changed, skipped, problems);
+            NotifyChanged($"Reshaped {changed} look(s)." + (skipped > 0 ? $" {skipped} fit already." : string.Empty), changed, problems);
         });
     }
 
-    private static void NotifyFitted(int changed, int skipped, IReadOnlyList<string> problems)
+    /// <summary> Says how it went after several looks were changed. </summary>
+    private static void NotifyChanged(string text, int changed, IReadOnlyList<string> problems)
     {
-        var text = $"Reshaped {changed} look(s)." + (skipped > 0 ? $" {skipped} fit already." : string.Empty);
         if (problems.Count > 0)
-            Notify.Warning($"{text}\n{string.Join('\n', problems.Take(MaximumListedFitProblems))}"
-                           + (problems.Count > MaximumListedFitProblems ? $"\nand {problems.Count - MaximumListedFitProblems} more" : string.Empty));
+            Notify.Warning($"{text}\n{string.Join('\n', problems.Take(MaximumListedProblems))}"
+                           + (problems.Count > MaximumListedProblems ? $"\nand {problems.Count - MaximumListedProblems} more" : string.Empty));
         else if (changed > 0)
             Notify.Success(text);
         else
