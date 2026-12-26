@@ -107,6 +107,11 @@ public class IpcManager : IIpcManager, IDisposable
         return !_isDisposed && _glamourer.ApplyState(base64, c);
     }
 
+    public bool ChangeGlamourerState(string base64, ICharacter c, uint key)
+    {
+        return !_isDisposed && _glamourer.ChangeState(base64, c, key);
+    }
+
     public Action? ApplyTemporaryGlamourerState(string base64, ICharacter c)
     {
         return _glamourer.ApplyTemporaryState(base64, c);
@@ -141,6 +146,11 @@ public class IpcManager : IIpcManager, IDisposable
     public Guid? SetCustomizePlusScale(IntPtr address, string scale)
     {
         return _isDisposed ? null : _customize.SetScale(address, scale);
+    }
+
+    public bool AddCustomizePlusProfileToPlayer(string profileJson, string name)
+    {
+        return _customize.AddProfileToPlayer(profileJson, name);
     }
 
     public void RevertCustomizePlusScale(Guid profileId)

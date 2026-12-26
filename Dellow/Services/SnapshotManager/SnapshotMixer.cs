@@ -191,6 +191,35 @@ public static partial class SnapshotMixer
         }
     }
 
+    /// <summary>
+    /// Glamourer keeps advanced dyes that a design does not mention when it is applied like a change of the user, so the
+    /// ones of the previous gear have to be taken back by the design.
+    /// </summary>
+    public static string RemoveOldDyes(string design, string currentDesign, out bool hasRemoved)
+    {
+        hasRemoved = false;
+        if (!GlamourerDesignUtil.TryDecodeDesignJson(design, out var result) || result == null
+            || !GlamourerDesignUtil.TryDecodeDesignJson(currentDesign, out var current)
+            || current?["Materials"] is not JObject oldDyes)
+            return design;
+
+        var dyes = result["Materials"] as JObject ?? [];
+        foreach (var (key, value) in oldDyes)
+        {
+            if (dyes.ContainsKey(key) || value is not JObject oldDye)
+                continue;
+
+            var removal = (JObject)oldDye.DeepClone();
+            removal["Enabled"] = true;
+            removal["Revert"] = true;
+            dyes[key] = removal;
+            hasRemoved = true;
+        }
+
+        result["Materials"] = dyes;
+        return hasRemoved && GlamourerDesignUtil.TryEncodeDesignJson(result, out var encoded) ? encoded : design;
+    }
+
     /// <param name="entry"> One of the looks that the snapshot has saved, or null for the newest one. </param>
     internal static async Task<Look> ReadLookAsync(string snapshotPath, GlamourerHistoryEntry? entry = null)
     {

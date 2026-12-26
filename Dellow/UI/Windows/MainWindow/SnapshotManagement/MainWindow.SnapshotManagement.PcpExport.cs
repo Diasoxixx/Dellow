@@ -93,10 +93,10 @@ public partial class MainWindow
                 DrawCopyEntryButton("Copy Customize+", profile,
                     "Copies the profile as a template. In Customize+, open Templates and add one from the clipboard to use it.",
                     "No Customize+ profile was saved with this look.");
-                DrawApplyEntryButton("Apply Customize+", FontAwesomeIcon.Child,
-                    string.IsNullOrEmpty(profile?.CustomizeData) ? null : profile,
-                    $"Puts only the Customize+ profile on {GetSelectedActorName()}.\nKeeps the current gear, appearance and mods.",
-                    "No Customize+ profile was saved with this look.", SnapshotLoadComponents.CustomizePlus, SnapshotLookPart.All);
+                DrawApplyToSelfButton("Apply Customize+", FontAwesomeIcon.Child,
+                    profile == null ? "No Customize+ profile was saved with this look." : null,
+                    "Makes a new profile in Customize+ and turns it on for your own character.\nIt gets a higher priority than your other profiles, which stay as they are.",
+                    lookName => _snapshotApplicationService.AddCustomizePlusProfileToSelfAsync(profile!, lookName));
             }
         }
 
@@ -156,22 +156,29 @@ public partial class MainWindow
 
     private void DrawApplyDesignButtons(GlamourerHistoryEntry? design)
     {
-        const string missingTooltip = "This look has no Glamourer design.";
-        DrawApplyEntryButton("Apply gear only", FontAwesomeIcon.Tshirt, design,
-            $"Puts only the gear, accessories, weapons and dyes of the design on {GetSelectedActorName()}.\nKeeps the current appearance, Customize+ and mods.",
-            missingTooltip, SnapshotLoadComponents.Glamourer, SnapshotLookPart.Outfit);
-        DrawApplyEntryButton("Apply customizations only", FontAwesomeIcon.User, design,
-            $"Puts only the face, hair, body and colors of the design on {GetSelectedActorName()}.\nKeeps the current gear, Customize+ and mods.",
-            missingTooltip, SnapshotLoadComponents.Glamourer, SnapshotLookPart.Character);
+        var missing = design == null ? "This look has no Glamourer design." : null;
+        DrawApplyToSelfButton("Apply gear only", FontAwesomeIcon.Tshirt, missing,
+            "Changes your own Glamourer look to the gear, accessories, weapons and dyes of the design, also outside of GPose.\nKeeps your appearance, Customize+ and mods.",
+            lookName => _snapshotApplicationService.ApplyDesignToSelfAsync(design!.GlamourerString, SnapshotLookPart.Outfit, lookName));
+        DrawApplyToSelfButton("Apply customizations only", FontAwesomeIcon.User, missing,
+            "Changes your own Glamourer look to the face, hair, body and colors of the design, also outside of GPose.\nKeeps your gear, Customize+ and mods.",
+            lookName => _snapshotApplicationService.ApplyDesignToSelfAsync(design!.GlamourerString, SnapshotLookPart.Character, lookName));
     }
 
-    private void DrawApplyEntryButton(string label, FontAwesomeIcon icon, HistoryEntryBase? entry, string tooltip,
-        string missingTooltip, SnapshotLoadComponents components, SnapshotLookPart part)
+    /// <summary> For the own character of the user, no matter who is chosen on the left. </summary>
+    private void DrawApplyToSelfButton(string label, FontAwesomeIcon icon, string? missing, string tooltip,
+        Func<string, Task<bool>> apply)
     {
-        var problem = entry == null ? missingTooltip : GetWearProblem();
-        if (AlbumUi.Button(label, icon, problem ?? tooltip, new Vector2(ImGui.GetContentRegionAvail().X, 0f),
-                disabled: problem != null))
-            LoadLookOntoSelectedActor(entry, components, part);
+        var problem = missing
+                      ?? (_isSnapshotLoadInProgress ? "Another look is being loaded..."
+                          : ECommons.GameHelpers.Player.Object == null ? "Log in with your character first."
+                          : null);
+        if (!AlbumUi.Button(label, icon, problem ?? tooltip, new Vector2(ImGui.GetContentRegionAvail().X, 0f),
+                disabled: problem != null) || _selectedSnapshot is not { } snapshot)
+            return;
+
+        var lookName = snapshot.Name;
+        _dellow.ExecuteTrackedTask(label, _ => apply(lookName));
     }
 
     private void DrawCharacterExportButtons()

@@ -72,9 +72,6 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
         // Do not toast about them — load success is enough (e.g. intentionally incomplete Mare captures).
         var loadedPart = part switch
         {
-            SnapshotLookPart.Outfit when loadComponents == SnapshotLoadComponents.Glamourer => "the gear of ",
-            SnapshotLookPart.Character when loadComponents == SnapshotLoadComponents.Glamourer => "the customizations of ",
-            _ when loadComponents == SnapshotLoadComponents.CustomizePlus => "the Customize+ profile of ",
             SnapshotLookPart.Outfit => "the outfit of ",
             SnapshotLookPart.Character => "the character of ",
             _ when loadComponents == SnapshotLoadComponents.Files => "the mods of ",
