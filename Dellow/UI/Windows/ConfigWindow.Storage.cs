@@ -9,6 +9,8 @@ public sealed partial class ConfigWindow
 {
     internal const string DefaultBackupDirectoryName = ".dellow_backups";
 
+    private const float RecycledPhotoSize = 220f;
+
     private IReadOnlyList<RecycledSnapshot>? _recycledSnapshots;
     private RunningTask? _storageTask;
     private bool _isDeletingPermanently;
@@ -425,7 +427,8 @@ public sealed partial class ConfigWindow
             ImGui.TableNextColumn();
             ImGui.AlignTextToFramePadding();
             Im.Text(entry.Name);
-            Im.Tooltip.OnHover($"{entry.Name}\nDeleted on {entry.DeletedUtc.ToLocalTime():g}");
+            if (ImGui.IsItemHovered())
+                DrawRecycledTooltip(entry);
 
             ImGui.TableNextColumn();
             ImGui.AlignTextToFramePadding();
@@ -435,20 +438,10 @@ public sealed partial class ConfigWindow
             ImGui.TableNextColumn();
             if (UiHelpers.IconButton(FontAwesomeIcon.Undo, "Restore this look.", default,
                     _isDeletingPermanently))
-                ChangeRecycleBin("restore the look", () =>
-                {
-                    var isFavorite = SnapshotRecycleBin.IsFavorite(entry);
-                    var restoredPath = SnapshotRecycleBin.Restore(_configuration.WorkingDirectory, entry);
-                    if (isFavorite)
-                    {
-                        _configuration.FavoriteSnapshots.Add(Path.GetFileName(restoredPath));
-                        _configuration.Save();
-                    }
-
-                    _activeSnapshotManager.OnSnapshotMoved(entry.SnapshotPath, restoredPath);
-                    Notify.Success($"Restored '{Path.GetFileName(restoredPath)}'.");
-                    _dellow.InvokeSnapshotsUpdated();
-                });
+            {
+                _dellow.MainWindow.RestoreLooks([entry]);
+                _recycledSnapshots = null;
+            }
 
             ImGui.SameLine();
             if (UiHelpers.IconButton(FontAwesomeIcon.Trash,
@@ -486,19 +479,17 @@ public sealed partial class ConfigWindow
         });
     }
 
-    private void ChangeRecycleBin(string description, Action action)
+    /// <summary> The photo helps when several looks have almost the same name. </summary>
+    private void DrawRecycledTooltip(RecycledSnapshot entry)
     {
-        try
-        {
-            action();
-        }
-        catch (Exception ex)
-        {
-            Notify.Error($"Could not {description}.\n{ex.Message}");
-            PluginLog.Error($"Could not {description}: {ex}");
-        }
+        using var tooltip = ImRaii.Tooltip();
+        Im.Text($"{entry.Name}\nDeleted on {entry.DeletedUtc.ToLocalTime():g}");
+        if (_dellow.MainWindow.PreviewCache.Get(entry.SnapshotPath) is not { } photo)
+            return;
 
-        _recycledSnapshots = null;
+        var size = photo.Size * (RecycledPhotoSize * ImGuiHelpers.GlobalScale / Math.Max(photo.Width, photo.Height));
+        AlbumUi.DrawPicture(photo, ImGui.GetCursorScreenPos(), size);
+        ImGui.Dummy(size);
     }
 
     private IReadOnlyList<RecycledSnapshot> LoadRecycledSnapshots()

@@ -34,6 +34,7 @@ public partial class MainWindow
     private void DrawAlbumPage()
     {
         DrawAlbumHeader();
+        DrawRestoreButton();
         // A drive that is not there, or a moved folder. The looks are not lost, so the album must not look new.
         if (_snapshotList.Length == 0 && !_dellow.Configuration.IsValid())
         {

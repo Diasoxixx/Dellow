@@ -243,16 +243,20 @@ public partial class MainWindow
         var items = looks.Select(look => (look.FullName, IsFavorite(look.Name))).ToArray();
         _dellow.ExecuteTrackedTask(items.Length == 1 ? "Deleting look" : "Deleting looks", task =>
         {
-            var names = new List<string>();
+            var moved = new List<RecycledSnapshot>();
             foreach (var (index, (path, isFavorite)) in items.Index())
             {
                 task.Report(index / (float)items.Length);
-                if (MoveToRecycleBin(path, isFavorite) is { } name)
-                    names.Add(name);
+                if (MoveToRecycleBin(path, isFavorite) is { } recycled)
+                    moved.Add(recycled);
             }
 
-            if (names.Count > 0)
-                Notify.Success(names.Count == 1 ? $"Look '{names[0]}' moved to the recycle bin." : $"Moved {names.Count} looks to the recycle bin.");
+            if (moved.Count > 0)
+            {
+                Notify.Success(moved.Count == 1 ? $"Look '{moved[0].Name}' moved to the recycle bin." : $"Moved {moved.Count} looks to the recycle bin.");
+                _dellow.QueueAction(() => OfferRestore([.. moved]));
+            }
+
             _dellow.QueueAction(_dellow.InvokeSnapshotsUpdated);
             return Task.CompletedTask;
         });
@@ -262,8 +266,8 @@ public partial class MainWindow
         ClearSnapshotSelection();
     }
 
-    /// <summary> Returns the name of the look, or null if it could not be moved. </summary>
-    private string? MoveToRecycleBin(string snapshotPath, bool isFavorite)
+    /// <summary> Returns where the look is now, or null if it could not be moved. </summary>
+    private RecycledSnapshot? MoveToRecycleBin(string snapshotPath, bool isFavorite)
     {
         try
         {
@@ -274,7 +278,7 @@ public partial class MainWindow
             if (isFavorite)
                 MoveFavoriteToBin(recycled);
             _dellow.QueueAction(() => _activeSnapshotManager.OnSnapshotMoved(snapshotPath, recycled.SnapshotPath));
-            return recycled.Name;
+            return recycled;
         }
         catch (Exception e)
         {
