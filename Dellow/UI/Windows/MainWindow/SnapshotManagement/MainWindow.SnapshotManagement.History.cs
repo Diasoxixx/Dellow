@@ -77,7 +77,8 @@ public partial class MainWindow
     {
         _historyOrder.Clear();
         for (var i = 0; i < entries.Count; ++i)
-            _historyOrder.Add(i);
+            if (IsVersionFound(entries[i]))
+                _historyOrder.Add(i);
 
         Comparison<int> comparison = _historySortMode switch
         {
@@ -117,6 +118,15 @@ public partial class MainWindow
             return;
         }
 
+        if (typeof(T) == typeof(GlamourerHistoryEntry))
+            DrawVersionSearch();
+        var order = BuildHistoryOrder(entries);
+        if (order.Count == 0)
+        {
+            AlbumUi.DrawMessage(VersionSearch.IsReading ? "Nothing yet. Dellow is still reading what the versions wear..." : "No version fits to your search.");
+            return;
+        }
+
         using var child = Im.Child.Begin(
             "HistoryList" + type,
             new Vector2(0, -1),
@@ -151,16 +161,14 @@ public partial class MainWindow
 
         // Comfortable row padding so entries don't feel stacked on top of each other.
         var rowHeight = ImGui.GetFrameHeight() + 16f * ImGuiHelpers.GlobalScale;
-        var totalEntries = entries.Count;
         var activeSnapshot = TryGetSelectedActor(out var selectedActor)
             ? _activeSnapshotManager.GetSnapshotForCharacter(selectedActor)
             : null;
         var selectedSnapshotPath = _selectedSnapshot == null ? null : Path.GetFullPath(_selectedSnapshot.FullName);
-        var order = BuildHistoryOrder(entries);
         var photoPath = typeof(T) == typeof(GlamourerHistoryEntry) && _selectedSnapshot is { } look && LookVersionPhotos.Any(look.FullName)
             ? look.FullName
             : null;
-        using var clipper = new Im.ListClipper(totalEntries, rowHeight);
+        using var clipper = new Im.ListClipper(order.Count, rowHeight);
         foreach (var row in clipper)
         {
             var i = order[row];

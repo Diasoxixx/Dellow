@@ -44,7 +44,7 @@ public partial class MainWindow
             return;
 
         var worn = _activeSnapshotManager.GetSnapshotForCharacter(own)?.GlamourerSnapshotPath;
-        if (!looks.TryGetValue(job, out var name))
+        if (!looks.TryGetValue(job, out var names))
         {
             if (_wornJobLook != null && string.Equals(worn, _wornJobLook, StringComparison.OrdinalIgnoreCase))
                 _activeSnapshotManager.RevertSnapshotForCharacter(own);
@@ -53,11 +53,14 @@ public partial class MainWindow
         }
 
         // It can be in the recycle bin, and comes back with its job then.
-        if (Array.Find(_snapshotList, item => string.Equals(item.Value.Name, name, StringComparison.OrdinalIgnoreCase)) is not { } look)
+        var found = Array.FindAll(_snapshotList, item => JobLookNames.Contains(names, item.Value.Name));
+        if (found.Length == 0)
         {
-            PluginLog.Information($"The look '{name}' for this job is not in the album.");
+            PluginLog.Information($"The looks '{names}' for this job are not in the album.");
             return;
         }
+
+        var look = found[Random.Shared.Next(found.Length)];
 
         _wornJobLook = look.Value.FullName;
         if (!string.Equals(worn, _wornJobLook, StringComparison.OrdinalIgnoreCase))
@@ -75,12 +78,12 @@ public partial class MainWindow
             _wornJobLook = Path.Combine(Path.GetDirectoryName(_wornJobLook)!, newName);
 
         var looks = _dellow.Configuration.JobLooks;
-        var jobs = looks.Where(look => string.Equals(look.Value, oldName, StringComparison.OrdinalIgnoreCase)).Select(look => look.Key).ToArray();
+        var jobs = looks.Where(look => JobLookNames.Contains(look.Value, oldName)).Select(look => look.Key).ToArray();
         if (jobs.Length == 0)
             return;
 
         foreach (var job in jobs)
-            looks[job] = newName;
+            looks[job] = JobLookNames.Rename(looks[job], oldName, newName);
         _dellow.Configuration.Save();
     }
 
@@ -139,17 +142,23 @@ public partial class MainWindow
                 ImGui.SameLine();
             var key = GetJobKey(own, job.Id);
             var current = configuration.JobLooks.GetValueOrDefault(key);
-            var isThis = string.Equals(current, snapshot.Name, StringComparison.OrdinalIgnoreCase);
+            var isThis = JobLookNames.Contains(current, snapshot.Name);
+            var others = JobLookNames.Read(JobLookNames.Remove(current, snapshot.Name));
+            var tooltip = others.Length == 0 ? job.Name
+                : isThis ? $"{job.Name}\nA random one of these: {string.Join(", ", others.Prepend(snapshot.Name))}."
+                : $"{job.Name}\nNow: {string.Join(", ", others)}. Click to wear this look instead.\nHold Ctrl to keep both. Each time, a random one is put on.";
             if (!AlbumUi.Button($"{job.ShortName}##Job{job.Id}", null,
-                    current == null || isThis ? job.Name : $"{job.Name}\nNow: {current}. Click to wear this look instead.", size,
+                    tooltip, size,
                     isThis ? AlbumButton.Primary : AlbumButton.Normal))
                 continue;
 
-            if (isThis)
+            if (isThis && JobLookNames.Remove(current, snapshot.Name) is { } left)
+                configuration.JobLooks[key] = left;
+            else if (isThis)
                 configuration.JobLooks.Remove(key);
             else
             {
-                configuration.JobLooks[key] = snapshot.Name;
+                configuration.JobLooks[key] = ImGui.GetIO().KeyCtrl ? JobLookNames.Add(current, snapshot.Name) : snapshot.Name;
                 if (job.Id == own.ClassJob.RowId)
                     _jobWatch.Forget();
             }

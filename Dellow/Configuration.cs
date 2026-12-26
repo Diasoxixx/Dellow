@@ -54,7 +54,7 @@ public class Configuration
         set => field = new HashSet<string>(value ?? [], StringComparer.OrdinalIgnoreCase);
     } = new(StringComparer.OrdinalIgnoreCase);
     public List<GroupScene> GroupScenes { get; set; } = new();
-    /// <summary> The names of the looks that the own characters put on with a job. </summary>
+    /// <summary> The names of the looks that the own characters put on with a job, see <see cref="Services.JobLookNames"/>. </summary>
     public Dictionary<string, string> JobLooks { get; set; } = [];
     /// <summary> The colors of the last look card. </summary>
     public Services.LookCards.LookCardStyle LookCardStyle { get; set; }

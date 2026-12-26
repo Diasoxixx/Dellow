@@ -15,12 +15,41 @@ public partial class MainWindow
 
     private LookSearch? _albumSearch;
     private LookSearch? _friendSearch;
+    private LookSearch? _versionSearch;
+    private string _versionFilter = string.Empty;
 
     private LookSearch AlbumSearch
         => _albumSearch ??= new LookSearch(_dellow, DescribeLookAsync);
 
     private LookSearch FriendSearch
         => _friendSearch ??= new LookSearch(_dellow, DescribeLookAsync);
+
+    private LookSearch VersionSearch
+        => _versionSearch ??= new LookSearch(_dellow, DescribeLookAsync);
+
+    /// <summary> The box above the versions of a look. Only there if a look has many of them. </summary>
+    private void DrawVersionSearch()
+    {
+        const int fewVersions = 5;
+        if (_glamourerHistory.Entries.Count <= fewVersions)
+        {
+            _versionFilter = string.Empty;
+            return;
+        }
+
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
+        ImGui.InputTextWithHint("##VersionSearch", $"Search {_glamourerHistory.Entries.Count} versions by name or clothes...", ref _versionFilter, 100);
+        Im.Tooltip.OnHover(SearchTooltip);
+        if (_versionFilter.Trim().Length > 0)
+            VersionSearch.Read(_glamourerHistory.Entries.ToArray(), entry => (GetVersionKey(entry), default), entry => Task.FromResult<string?>(entry.GlamourerString));
+    }
+
+    private bool IsVersionFound(HistoryEntryBase entry)
+        => entry is not GlamourerHistoryEntry version || _versionFilter.Trim() is not { Length: > 0 } filter
+           || VersionSearch.IsMatch(filter, GetVersionKey(version), version.Description ?? string.Empty);
+
+    private string GetVersionKey(GlamourerHistoryEntry version)
+        => $"{_selectedSnapshot?.FullName}|{version.Timestamp}";
 
     private void ReadAlbumForSearch()
         => AlbumSearch.Read(_snapshotList, (IFileSystemData<Snapshot> item) => (item.Value.FullName, item.Value.ModifiedUtc), async item =>

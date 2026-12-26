@@ -26,6 +26,7 @@ public partial class MainWindow
         {
             _isRenamingSnapshot = false;
             _lookPage = LookPage.Overview;
+            _versionFilter = string.Empty;
         }
 
         _selectedSnapshot = newSnapshot;

@@ -1,0 +1,26 @@
+namespace Dellow.Services;
+
+/// <summary> The looks for a job, in one text for the settings. With several of them, a random one is put on. </summary>
+public static class JobLookNames
+{
+    // Not allowed in the names of folders, and so not in the names of looks.
+    private const char Separator = '|';
+
+    public static string[] Read(string? text)
+        => (text ?? string.Empty).Split(Separator, StringSplitOptions.RemoveEmptyEntries);
+
+    public static bool Contains(string? text, string name)
+        => Read(text).Contains(name, StringComparer.OrdinalIgnoreCase);
+
+    public static string Add(string? text, string name)
+        => string.Join(Separator, Read(text).Append(name).Distinct(StringComparer.OrdinalIgnoreCase));
+
+    /// <returns> The looks that are left, or null without any. </returns>
+    public static string? Remove(string? text, string name)
+        => string.Join(Separator, Read(text).Where(other => !string.Equals(other, name, StringComparison.OrdinalIgnoreCase))) is { Length: > 0 } left
+            ? left
+            : null;
+
+    public static string Rename(string text, string oldName, string newName)
+        => string.Join(Separator, Read(text).Select(name => string.Equals(name, oldName, StringComparison.OrdinalIgnoreCase) ? newName : name));
+}
