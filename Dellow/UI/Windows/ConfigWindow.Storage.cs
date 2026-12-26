@@ -24,6 +24,9 @@ public sealed partial class ConfigWindow
     // Pictures for the skin that are in the open backup, but not here.
     private int _missingPictures;
     private bool _restoresPictures;
+    // The same for color sets, scenes and job looks.
+    private BackedUpChoices _missingChoices = new();
+    private bool _restoresChoices;
 
     /// <param name="IsThere"> Whether there is a look with this name already, which stays as it is. </param>
     private sealed record BackedUpLook(string Name, long Size, bool IsThere);
@@ -81,7 +84,8 @@ public sealed partial class ConfigWindow
             ChooseLooksToBackUp();
         Im.Tooltip.OnHover(
             "Saves all looks or only some of them, with their mod files and pictures, to one file.\n"
-            + "Another computer with Dellow can restore it too. Hearts are included, but not the recycle bin and Dellow's settings.");
+            + "Another computer with Dellow can restore it too. Hearts are included.\n"
+            + "With all looks, it also has your scenes, color sets, job looks and \"My pictures\". The recycle bin and other settings are not in it.");
 
         ImGui.SameLine();
         if (Im.Button("Restore a Backup...", buttonSize))
@@ -165,6 +169,7 @@ public sealed partial class ConfigWindow
         var backupDirectory = GetAutomaticBackupDirectory();
         var copies = _configuration.AutomaticBackupCopies;
         var favorites = _configuration.FavoriteSnapshots.ToArray();
+        var choices = BackedUpChoices.From(_configuration);
         RunStorageTask("Backing up", "make the weekly backup", task =>
         {
             if (!SnapshotBackupService.IsAutomaticBackupDue(workingDirectory, backupDirectory, now))
@@ -174,7 +179,8 @@ public sealed partial class ConfigWindow
             _nextAutomaticBackupCheckUtc = now + TimeSpan.FromDays(1);
             var count = SnapshotBackupService.Create(workingDirectory,
                 SnapshotBackupService.GetAutomaticBackupPath(backupDirectory, now),
-                _dellow.SnapshotFileService.BlockChanges, task.Report, _storageCancellation.Token, favorites: favorites, pictures: _dellow.KeptPictures);
+                _dellow.SnapshotFileService.BlockChanges, task.Report, _storageCancellation.Token, favorites: favorites,
+                pictures: _dellow.KeptPictures, choices: choices);
             SnapshotBackupService.DeleteOldAutomaticBackups(backupDirectory, copies, now);
             Notify.Success($"Weekly backup finished. Backed up {count} look(s).");
         });
@@ -190,8 +196,10 @@ public sealed partial class ConfigWindow
         });
     }
 
-    private void OpenBackupPopup(string? backup, BackedUpLook[] looks, int missingPictures = 0)
+    private void OpenBackupPopup(string? backup, BackedUpLook[] looks, int missingPictures = 0, BackedUpChoices? choices = null)
     {
+        _missingChoices = choices?.GetMissing(_configuration) ?? new BackedUpChoices();
+        _restoresChoices = !_missingChoices.IsEmpty;
         (_missingPictures, _restoresPictures) = (missingPictures, missingPictures > 0);
         (_openBackup, _openBackupLooks, _backupFilter, _opensBackupPopup) = (backup, looks, string.Empty, true);
         _chosenLooks.Clear();
@@ -214,12 +222,13 @@ public sealed partial class ConfigWindow
     {
         var workingDirectory = _configuration.WorkingDirectory;
         var favorites = _configuration.FavoriteSnapshots.ToArray();
+        // A few looks can be for somebody else, who has no use for these and the pictures.
+        var choices = names == null ? BackedUpChoices.From(_configuration) : null;
         RunStorageTask("Backing up", "create the backup", task =>
         {
             var count = SnapshotBackupService.Create(workingDirectory, path, _dellow.SnapshotFileService.BlockChanges,
                 task.Report, _storageCancellation.Token, names, favorites,
-                // A few looks can be for somebody else, who has no use for these pictures.
-                names == null ? _dellow.KeptPictures : null);
+                names == null ? _dellow.KeptPictures : null, choices);
             Notify.Success($"Backed up {count} look(s).");
         });
     }
@@ -233,7 +242,8 @@ public sealed partial class ConfigWindow
                 .Select(look => new BackedUpLook(look.Name, look.Size, Directory.Exists(Path.Combine(workingDirectory, look.Name))))
                 .OrderBy(look => look.IsThere).ToArray();
             var pictures = _dellow.KeptPictures.CountMissing(path);
-            _dellow.QueueAction(() => OpenBackupPopup(path, looks, pictures));
+            var choices = SnapshotBackupService.ReadChoices(path);
+            _dellow.QueueAction(() => OpenBackupPopup(path, looks, pictures, choices));
         });
     }
 
@@ -284,10 +294,16 @@ public sealed partial class ConfigWindow
         ImGui.TextDisabled($"{_chosenLooks.Count} chosen, {GetSizeText(_openBackupLooks.Where(look => _chosenLooks.Contains(look.Name)).Sum(look => look.Size))}");
         if (_missingPictures > 0)
             ImGui.Checkbox($"Also bring back {_missingPictures} picture(s) of \"My pictures\"", ref _restoresPictures);
+        if (!_missingChoices.IsEmpty)
+        {
+            ImGui.Checkbox($"Also bring back {_missingChoices}", ref _restoresChoices);
+            Im.Tooltip.OnHover("What you do not have now. Scenes and job looks also need the looks that they were made with.");
+        }
+
         ImGui.Separator();
 
         var buttonSize = new Vector2(120f * scale, 0f);
-        var problem = _chosenLooks.Count == 0 && !_restoresPictures ? "Choose at least one look first."
+        var problem = _chosenLooks.Count == 0 && !_restoresPictures && !_restoresChoices ? "Choose at least one look first."
             : _storageTask != null ? "Wait until Dellow is finished with the current backup, restore or check."
             : null;
         if (_openBackup == null)
@@ -301,7 +317,8 @@ public sealed partial class ConfigWindow
         }
         else if (UiHelpers.ButtonEx("Restore", problem ?? "Adds the chosen looks. Nothing that you have now is changed.", buttonSize, problem != null))
         {
-            RestoreBackup(_openBackup, _chosenLooks.ToHashSet(StringComparer.OrdinalIgnoreCase), _restoresPictures);
+            RestoreBackup(_openBackup, _chosenLooks.ToHashSet(StringComparer.OrdinalIgnoreCase), _restoresPictures,
+                _restoresChoices ? _missingChoices : null);
             ImGui.CloseCurrentPopup();
         }
 
@@ -313,16 +330,17 @@ public sealed partial class ConfigWindow
     private static string GetSizeText(long bytes)
         => bytes < 1L << 30 ? $"{bytes / (1024f * 1024f):0.#} MB" : $"{bytes / (1024f * 1024f * 1024f):0.##} GB";
 
-    private void RestoreBackup(string path, IReadOnlySet<string> names, bool restoresPictures)
+    private void RestoreBackup(string path, IReadOnlySet<string> names, bool restoresPictures, BackedUpChoices? choices)
     {
         var workingDirectory = _configuration.WorkingDirectory;
         RunStorageTask("Restoring", "restore the backup", task =>
         {
             var result = SnapshotBackupService.Restore(workingDirectory, path, names,
                 _dellow.SnapshotFileService.BlockChanges, task.Report, _storageCancellation.Token);
-            if (result.Favorites.Count > 0)
+            if (result.Favorites.Count > 0 || choices != null)
                 _dellow.QueueAction(() =>
                 {
+                    choices?.AddTo(_configuration);
                     _configuration.FavoriteSnapshots.UnionWith(result.Favorites);
                     _configuration.Save();
                 });
@@ -332,6 +350,7 @@ public sealed partial class ConfigWindow
 
             var pictures = restoresPictures ? _dellow.KeptPictures.Restore(path) : 0;
             Notify.Success($"Restored {result.RestoredCount} look(s){(pictures > 0 ? $" and {pictures} picture(s)" : string.Empty)}."
+                           + (choices != null ? $" Brought back {choices}." : string.Empty)
                            + (result.SkippedNames.Count > 0 ? $" Skipped {result.SkippedNames.Count} that you already have." : string.Empty));
             _dellow.InvokeSnapshotsUpdated();
         });

@@ -18,6 +18,7 @@ public static class SnapshotBackupService
     // Next to the folders of the looks. Older backups do not have it.
     private const string FavoritesFileName = "favorites.json";
     private const string ReshapedGearFileName = "reshaped-gear.json";
+    private const string ChoicesFileName = "choices.json";
     private const string TimestampFormat = "yyyy-MM-dd HHmmss'Z'";
     private static readonly TimeSpan AutomaticInterval = TimeSpan.FromDays(7);
 
@@ -28,9 +29,10 @@ public static class SnapshotBackupService
     /// <param name="names"> The ones to back up, or null for all. </param>
     /// <param name="favorites"> The names of the looks with a heart. </param>
     /// <param name="pictures"> The pictures for the skin that belong into the backup, if any. </param>
+    /// <param name="choices"> What else belongs into the backup, if anything. </param>
     public static int Create(string workingDirectory, string outputPath, Func<IDisposable> blockChanges,
         Action<float>? progress = null, CancellationToken cancellation = default, IReadOnlySet<string>? names = null,
-        IReadOnlyCollection<string>? favorites = null, KeptPictures? pictures = null)
+        IReadOnlyCollection<string>? favorites = null, KeptPictures? pictures = null, BackedUpChoices? choices = null)
     {
         var fullOutputPath = Path.GetFullPath(outputPath);
         var temporaryPath = AtomicFileUtil.CreateTemporaryOutputPath(fullOutputPath);
@@ -82,6 +84,8 @@ public static class SnapshotBackupService
                     archive.AddText(FavoritesFileName, JsonConvert.SerializeObject(savedFavorites));
                 if (reshaped.Count > 0)
                     archive.AddText(ReshapedGearFileName, JsonConvert.SerializeObject(reshaped));
+                if (choices is { IsEmpty: false })
+                    archive.AddText(ChoicesFileName, JsonConvert.SerializeObject(choices));
                 pictures?.WriteTo(archive);
 
                 archive.Complete();
@@ -202,6 +206,13 @@ public static class SnapshotBackupService
 
         bool Exists(string name)
             => Directory.Exists(Path.Combine(workingDirectory, name));
+    }
+
+    /// <summary> What the user made with the looks. Empty for older backups and the ones with only some looks. </summary>
+    public static BackedUpChoices ReadChoices(string backupPath)
+    {
+        using var archive = ZipFile.OpenRead(backupPath);
+        return ReadExtra<BackedUpChoices>(archive, ChoicesFileName) ?? new BackedUpChoices();
     }
 
     /// <summary> The looks are what counts, so a damaged list is only left out. </summary>
