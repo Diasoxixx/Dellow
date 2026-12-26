@@ -328,6 +328,7 @@ public partial class SnapshotFileService : ISnapshotFileService
                 b64Customize);
             glamourerHistory.Entries.Add(newEntry);
             PluginLog.Debug("Customize+ changed without Glamourer change. Added history entry to bind C+ state.");
+            addedGlamourerEntry = true;
         }
 
         if (!string.IsNullOrEmpty(b64Customize)
@@ -346,8 +347,10 @@ public partial class SnapshotFileService : ISnapshotFileService
 
         if (isNewSnapshot)
             Notify.Success($"New look for '{capture.CharacterName}' created successfully.");
+        else if (addedGlamourerEntry)
+            Notify.Success($"Look for '{capture.CharacterName}' updated: {versionName}.");
         else
-            Notify.Success($"Look for '{capture.CharacterName}' updated successfully.");
+            Notify.Info($"The look of '{capture.CharacterName}' is saved already. Nothing is new since then.");
 
         if (foundSounds > 0)
             Notify.Info($"{foundSounds} sound(s) of the dances of '{capture.CharacterName}' did not come from the sync plugin and were taken from your installed mods or other looks.");
@@ -701,6 +704,8 @@ public partial class SnapshotFileService : ISnapshotFileService
                     progress?.Invoke(copiedBytes / (float)totalBytes);
                 }
 
+                // Nobody wore the copy yet.
+                File.Delete(SnapshotPaths.From(stagingPath).WornFile);
                 var (info, glamourerHistory, customizeHistory) = await ReadStateAsync(stagingPath).ConfigureAwait(false);
                 // Otherwise it could be the copy that gets the next save of this character.
                 info.IsRememberedLook = true;

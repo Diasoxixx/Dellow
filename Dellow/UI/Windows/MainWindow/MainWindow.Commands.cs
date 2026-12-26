@@ -108,7 +108,7 @@ public partial class MainWindow
                 : usesFavorites ? "There is no other look among your favorites."
                 : "There is no other look in your album.");
         else
-            Wear(looks[Random.Shared.Next(looks.Length)].Name, SnapshotLoadComponents.All, SnapshotLookPart.All);
+            Wear(LookWearTimes.PickRandom(looks, Random.Shared).Name, SnapshotLoadComponents.All, SnapshotLookPart.All);
     }
 
     /// <summary> Says what is wrong if it finds nothing. </summary>

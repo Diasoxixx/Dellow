@@ -74,7 +74,8 @@ public partial class MainWindow
                     CreatedUtc = GetCreationTimeUtc(path),
                     ModifiedUtc = GetModifiedTimeUtc(path),
                     HasPreview = File.Exists(SnapshotPaths.From(path).PreviewFile),
-                    Note = LookNotes.Read(path)
+                    Note = LookNotes.Read(path),
+                    WornUtc = LookWearTimes.Read(path)
                 })
                 .ToArray();
         }
@@ -164,6 +165,14 @@ public partial class MainWindow
                 .ToArray(),
             SnapshotSortMode.ModifiedOldestFirst => snapshots
                 .OrderBy(s => s.Value.ModifiedUtc)
+                .ThenBy(s => s.Value.Name, StringComparer.OrdinalIgnoreCase)
+                .ToArray(),
+            SnapshotSortMode.WornNewestFirst => snapshots
+                .OrderByDescending(s => LookWearTimes.Get(s.Value))
+                .ThenBy(s => s.Value.Name, StringComparer.OrdinalIgnoreCase)
+                .ToArray(),
+            SnapshotSortMode.WornOldestFirst => snapshots
+                .OrderBy(s => LookWearTimes.Get(s.Value))
                 .ThenBy(s => s.Value.Name, StringComparer.OrdinalIgnoreCase)
                 .ToArray(),
             _ => snapshots

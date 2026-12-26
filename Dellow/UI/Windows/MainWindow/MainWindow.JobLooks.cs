@@ -61,8 +61,7 @@ public partial class MainWindow
             return;
         }
 
-        var look = found[Random.Shared.Next(found.Length)];
-        _wornJobLook = look.Value.FullName;
+        _wornJobLook = LookWearTimes.PickRandom(Array.ConvertAll(found, item => item.Value), Random.Shared).FullName;
         if (!string.Equals(worn, _wornJobLook, StringComparison.OrdinalIgnoreCase))
             LoadSnapshotOnto(own, own.ObjectIndex, _wornJobLook, null, SnapshotLoadComponents.All, SnapshotLookPart.All);
     }

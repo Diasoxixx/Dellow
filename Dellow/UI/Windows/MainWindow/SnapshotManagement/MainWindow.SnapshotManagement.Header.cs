@@ -9,7 +9,9 @@ public partial class MainWindow
         (SnapshotSortMode.DateNewestFirst, FontAwesomeIcon.SortAmountDown, "Created (newest first)"),
         (SnapshotSortMode.DateOldestFirst, FontAwesomeIcon.SortAmountUpAlt, "Created (oldest first)"),
         (SnapshotSortMode.ModifiedNewestFirst, FontAwesomeIcon.SortNumericDown, "Modified (newest first)"),
-        (SnapshotSortMode.ModifiedOldestFirst, FontAwesomeIcon.SortNumericUpAlt, "Modified (oldest first)")
+        (SnapshotSortMode.ModifiedOldestFirst, FontAwesomeIcon.SortNumericUpAlt, "Modified (oldest first)"),
+        (SnapshotSortMode.WornNewestFirst, FontAwesomeIcon.Tshirt, "Worn (latest first)"),
+        (SnapshotSortMode.WornOldestFirst, FontAwesomeIcon.Hourglass, "Not worn for the longest time")
     ];
 
     private void HandleSnapshotRename()

@@ -330,8 +330,10 @@ public partial class MainWindow
         }
 
         var versions = _glamourerHistory.Entries.Count;
+        var worn = LookWearTimes.Describe(LookWearTimes.Get(snapshot), DateTime.UtcNow);
         ImGui.TextDisabled($"Saved {snapshot.ModifiedUtc.ToLocalTime():d}"
-                           + (versions > 0 ? $", {versions} {(versions == 1 ? "version" : "versions")}" : string.Empty));
+                           + (versions > 0 ? $", {versions} {(versions == 1 ? "version" : "versions")}" : string.Empty)
+                           + (worn.Length > 0 ? $", {worn}" : string.Empty));
         if (snapshot.Note.Length > 0)
         {
             ImGui.SameLine();

@@ -67,6 +67,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
         if (!await ApplyLoadPlanAsync(characterApplyTo, objIdx, target, plan, "load the look").ConfigureAwait(false))
             return false;
 
+        LookWearTimes.Remember(path, DateTime.UtcNow);
         var snapshotName = Path.GetFileName(path);
         // Missing blobs are already omitted from the load plan and logged at Debug/Warning.
         // Do not toast about them — load success is enough (e.g. intentionally incomplete Mare captures).
