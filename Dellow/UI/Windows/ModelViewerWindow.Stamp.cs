@@ -35,6 +35,8 @@ public partial class ModelViewerWindow
     // While a color is being chosen.
     private Vector3? _editedStampColor;
     private string? _stampError;
+    // Why the user has to choose a place.
+    private string? _placementNote;
     // What the pictures were before each change, and what was undone.
     private readonly List<IReadOnlyList<SkinStamp>> _stampUndo = [];
     private readonly List<IReadOnlyList<SkinStamp>> _stampRedo = [];
@@ -62,12 +64,19 @@ public partial class ModelViewerWindow
                 addProblem ?? "Put a picture of your own on the skin or the gear, such as a tattoo or a logo.\nPictures with a transparent background work best.",
                 disabled: addProblem != null))
             OpenStampPicture();
+        ImGui.SameLine();
+        if (AlbumUi.Button("My pictures", FontAwesomeIcon.Images, "The pictures that you keep, to use them on other looks."))
+            OpenKeptPictures();
+        ImGui.SetNextWindowPos(ImGui.GetItemRectMin() with { Y = ImGui.GetItemRectMax().Y + 4f * ImGuiHelpers.GlobalScale }, ImGuiCond.Appearing);
+        DrawKeptPictures(addProblem);
         DrawStampUndo(problem);
         if (_stampError is { } error)
             DrawAdjustmentNote(error);
 
         if (IsPlacingStamp)
         {
+            if (_placementNote is { } note)
+                DrawAdjustmentNote(note);
             ImGui.TextWrapped("Move the mouse over the character to see the picture, then click to put it there. You can still turn the view.");
             if (AlbumUi.Button("Cancel", null))
                 StopPlacingStamp();
@@ -100,8 +109,8 @@ public partial class ModelViewerWindow
 
         if (_chosenStamp < stamps.Count)
             DrawStampSettings(stamps, problem);
-        if (stamps.Count > 0 && GetStampNote() is { } note)
-            DrawAdjustmentNote(note);
+        if (stamps.Count > 0 && GetStampNote() is { } stampNote)
+            DrawAdjustmentNote(stampNote);
     }
 
     private void DrawStampUndo(string? problem)
@@ -144,6 +153,11 @@ public partial class ModelViewerWindow
         DrawStampPictureSettings(stamp.Picture);
         if (DrawStampCopies(stamps, stamp))
             return;
+        if (AlbumUi.Button("Keep for other looks", FontAwesomeIcon.Heart,
+                _isReadingStamp ? "The picture is still loading..."
+                    : "Adds it to \"My pictures\", with its size, colors and place.\nDo this before you save the look, as the picture is a part of the skin after that.",
+                new Vector2(ImGui.GetContentRegionAvail().X, 0f), disabled: _isReadingStamp))
+            KeepPicture(stamp);
 
         if (hasChanged)
             _editedStamp = stamp with
@@ -449,6 +463,7 @@ public partial class ModelViewerWindow
     {
         _stampPlacement = placement;
         _stampPress = null;
+        _placementNote = null;
         _editedStamp = _hoveredStamp = null;
         // A single piece cannot be changed.
         if (!_showsCharacter && _reader is { } reader)
@@ -456,7 +471,7 @@ public partial class ModelViewerWindow
     }
 
     private void StopPlacingStamp()
-        => (_stampPlacement, _stampPress, _hoveredStamp) = (null, null, null);
+        => (_stampPlacement, _stampPress, _hoveredStamp, _placementNote) = (null, null, null, null);
 
     private void ForgetStamps()
     {

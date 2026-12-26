@@ -14,6 +14,8 @@ public sealed class SkinPicker(ViewerModel model)
 {
     // Thin clothes and the skin below them are nearly at the same place.
     private const float SmallestGap = 0.002f;
+    // How far the surface of another body can be away from a place, in meters.
+    private const float Reach = 0.08f;
 
     private readonly bool[] _isSkin = model.Meshes.Select(mesh => mesh.TakesSkinPictures).ToArray();
     private readonly bool[] _isGear = model.Meshes.Select(mesh => mesh.TakesGearPictures).ToArray();
@@ -73,6 +75,22 @@ public sealed class SkinPicker(ViewerModel model)
     /// <summary> The model of the gear that a place is on, or null for skin. </summary>
     public string? GetGear(SkinPoint point)
         => _isGear[point.Mesh] ? model.Meshes[point.Mesh].ModelPath : null;
+
+    /// <summary> Finds the same place on another character, whose body can have another shape. </summary>
+    /// <param name="gearPath"> The model of the gear that it is on, or null for skin. </param>
+    public SkinPoint? FindNear(Vector3 position, Vector3 normal, string? gearPath)
+    {
+        if (normal.LengthSquared() < 1e-8f)
+            return null;
+
+        normal = Vector3.Normalize(normal);
+        (SkinPoint Point, float Distance)? closest = null;
+        for (var i = 0; i < model.Meshes.Count; ++i)
+            if ((gearPath == null ? _isSkin[i] : _isGear[i] && string.Equals(model.Meshes[i].ModelPath, gearPath, StringComparison.OrdinalIgnoreCase))
+                && Find(i, position + normal * Reach, -normal, closest?.Distance ?? Reach * 2f, true) is { } hit)
+                closest = hit;
+        return closest?.Point;
+    }
 
     private bool IsFront(SkinPoint point, Vector3 direction)
     {

@@ -11,7 +11,10 @@ internal static class StampPictureReader
     private const int MaximumSize = 1024;
     private const byte SmallestOpacity = 4;
 
-    public static async Task<StampPicture> ReadAsync(string path, CancellationToken token = default)
+    public static Task<StampPicture> ReadAsync(string path, CancellationToken token = default)
+        => ReadAsync(path, Path.GetFileNameWithoutExtension(path), token);
+
+    public static async Task<StampPicture> ReadAsync(string path, string name, CancellationToken token = default)
     {
         var bytes = await File.ReadAllBytesAsync(path, token).ConfigureAwait(false);
         using var texture = await Svc.Texture.CreateFromImageAsync(bytes, "Dellow.Stamp", token).ConfigureAwait(false);
@@ -22,7 +25,7 @@ internal static class StampPictureReader
             NewWidth = Math.Max(1, (int)(texture.Width * scale)),
             NewHeight = Math.Max(1, (int)(texture.Height * scale))
         }, true, token).ConfigureAwait(false);
-        return Cut(Path.GetFileNameWithoutExtension(path), data, specification.Width, specification.Height, specification.Pitch);
+        return Cut(name, data, specification.Width, specification.Height, specification.Pitch);
     }
 
     /// <summary> Takes away what is empty around the picture, so that its size on the skin is the one that was asked for. </summary>

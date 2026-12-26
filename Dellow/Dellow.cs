@@ -15,6 +15,7 @@ using Dellow.Features.Pmp;
 using Dellow.Features.Pmp.ChangedItems;
 using Dellow.Services;
 using Dellow.Services.Bodies;
+using Dellow.Services.LookTools;
 using Dellow.Services.ModelViewer;
 using Dellow.Services.RaceConversion;
 using Dellow.Services.SnapshotManager;
@@ -93,6 +94,7 @@ public sealed partial class Dellow : IDalamudPlugin
         GroupSceneService = new GroupSceneService(Configuration, SnapshotApplicationService, actorSpreader,
             IpcManager, ActorService);
         SyncedLooks = new SyncedLookStore(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "SyncedLooks"));
+        KeptPictures = new KeptPictures(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "Pictures"));
         SyncedFiles = new SyncedFileFinder(() => Configuration.SyncFolders.ToArray(), IpcManager.GetMareFileCachePath,
             IpcManager.GetMareCompressedCopy);
         ExecuteBackgroundTask(() =>
@@ -191,6 +193,7 @@ public sealed partial class Dellow : IDalamudPlugin
         Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "Unknown";
 
     internal SyncedLookStore SyncedLooks { get; }
+    internal KeptPictures KeptPictures { get; }
     internal SyncedFileFinder SyncedFiles { get; }
     internal SyncedLookRecorder SyncedLookRecorder { get; }
     internal LookBodies LookBodies { get; }

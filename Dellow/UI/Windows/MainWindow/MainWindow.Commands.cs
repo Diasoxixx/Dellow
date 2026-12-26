@@ -103,13 +103,16 @@ public partial class MainWindow
             }
         }
 
+        var usesFavorites = false;
+        if (search.Length == 0 && Array.FindAll(known, look => IsFavorite(look.Name)) is { Length: > 0 } favorites)
+            (known, usesFavorites) = (favorites, true);
         // Not the one that is worn already, as nothing would seem to happen.
         var worn = _activeSnapshotManager.GetSnapshotForCharacter(actor)?.GlamourerSnapshotPath;
         var looks = Array.FindAll(known, look => !string.Equals(look.FullName, worn, StringComparison.OrdinalIgnoreCase));
-        if (search.Length == 0 && Array.FindAll(looks, look => IsFavorite(look.Name)) is { Length: > 0 } favorites)
-            looks = favorites;
         if (looks.Length == 0)
-            Notify.Info(search.Length > 0 ? $"No other look fits to '{search}'." : "There is no other look in your album.");
+            Notify.Info(search.Length > 0 ? $"No other look fits to '{search}'."
+                : usesFavorites ? "There is no other look among your favorites."
+                : "There is no other look in your album.");
         else
             Wear(looks[Random.Shared.Next(looks.Length)].Name, SnapshotLoadComponents.All, SnapshotLookPart.All);
     }
