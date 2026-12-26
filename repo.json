@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798307978,
-    "Changelog": "A tattoo or picture that you put on skin or gear in the 3D viewer is there just once now, only where you put it. Faces, some bodies and a lot of gear showed it on both sides before. If you want it on both sides, there is an option \"On both sides\" for it.",
+    "Changelog": "New: \"Export skin and tattoos...\" makes a Penumbra mod with only the skin of a look and the tattoos on it, without the gear and everything else. It is on the 3D page below the pictures, where it also works before you save, and on the Export page for every saved look.",
     "DownloadCount": 146
   }
 ]
