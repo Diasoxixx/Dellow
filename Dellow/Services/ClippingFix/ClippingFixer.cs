@@ -78,6 +78,9 @@ public sealed class ClippingFixer
     // and this share of what came through in it before.
     private const float AllowedShare = 0.02f;
     private const int RepairRounds = 8;
+    // If more than this share of the additional skin is still there after a round, the next one can reach twice as far.
+    private const float LargestStall = 0.8f;
+    private const float LargestRepairReach = 0.24f;
     // With a known body, the gear around a place moves along over at least this distance, and over more if it moves far.
     private const float SmallestWidth = 0.015f;
     private const float WidthForMove = 6f;
@@ -233,10 +236,10 @@ public sealed class ClippingFixer
             var (positions, contactsLeft) = Repair(original, kept, Measure(kept), CancellationToken.None);
             return CreateResult(positions, contactsLeft);
         }
-
-        static float GetArea(List<Contact>[] contacts)
-            => contacts.Sum(pose => pose.Sum(contact => contact.Area));
     }
+
+    private static float GetArea(List<Contact>[] contacts)
+        => contacts.Sum(pose => pose.Sum(contact => contact.Area));
 
     private static IEnumerable<int> FindWorsePoses(List<Contact>[] before, List<Contact>[] after)
         => Enumerable.Range(0, before.Length).Where(i =>
@@ -252,29 +255,51 @@ public sealed class ClippingFixer
     private (Vector3[] Positions, List<Contact>[] Contacts) Repair(List<Contact>[] original, Vector3[] shape, List<Contact>[] contacts,
         CancellationToken cancellation)
     {
+        var (positions, left, isDone) = RepairAround(original, shape, contacts, false, cancellation);
+        if (isDone)
+            return (positions, left);
+
+        var best = (Positions: (Vector3[])_scene.Positions.Clone(), Contacts: original);
+        if (_isGuided && UndoWorsePieces(original, left, positions))
+            Keep(positions, Measure(positions));
+        // What is farther away can be the reason too, such as another layer of the gear.
+        (positions, left, _) = RepairAround(original, shape, contacts, true, cancellation);
+        Keep(positions, left);
+        return best;
+
+        void Keep(Vector3[] nextPositions, List<Contact>[] next)
+        {
+            if (!FindWorsePoses(original, next).Any() && GetArea(next) < GetArea(best.Contacts))
+                best = (nextPositions, next);
+        }
+    }
+
+    /// <param name="isWide"> Whether to take back more around the places where that did not help. </param>
+    private (Vector3[] Positions, List<Contact>[] Contacts, bool IsDone) RepairAround(List<Contact>[] original, Vector3[] shape,
+        List<Contact>[] contacts, bool isWide, CancellationToken cancellation)
+    {
         var positions = (Vector3[])shape.Clone();
+        var reach = SpreadReach;
+        var previous = float.MaxValue;
         for (var i = 0; i <= RepairRounds; ++i)
         {
             cancellation.ThrowIfCancellationRequested();
             var worse = FindWorsePoses(original, contacts).ToArray();
             if (worse.Length == 0)
-                return (positions, contacts);
+                return (positions, contacts, true);
 
+            var excess = worse.Sum(pose => contacts[pose].Sum(contact => contact.Area) - original[pose].Sum(contact => contact.Area));
+            if (isWide && excess > previous * LargestStall)
+                reach = MathF.Min(reach * 2f, LargestRepairReach);
+            previous = excess;
             if (i == RepairRounds || !UndoWorse(Array.ConvertAll(worse, pose => original[pose]),
-                    Array.ConvertAll(worse, pose => contacts[pose]), _scene.Positions, positions))
+                    Array.ConvertAll(worse, pose => contacts[pose]), _scene.Positions, positions, null, reach))
                 break;
 
             contacts = Measure(positions);
         }
 
-        if (_isGuided && UndoWorsePieces(original, contacts, positions))
-        {
-            contacts = Measure(positions);
-            if (!FindWorsePoses(original, contacts).Any())
-                return (positions, contacts);
-        }
-
-        return ((Vector3[])_scene.Positions.Clone(), original);
+        return (positions, contacts, false);
     }
 
     /// <summary> Gives the connected parts of the gear that got worse in any pose their old shape back. </summary>
@@ -386,9 +411,10 @@ public sealed class ClippingFixer
     /// </summary>
     /// <param name="positions"> The shape to change. </param>
     /// <param name="trust"> Is made smaller where something is taken back, so that the gear moves less there next time. </param>
+    /// <param name="reach"> How far around these places something is taken back. </param>
     /// <returns> Whether anything was taken back. </returns>
     private bool UndoWorse(List<Contact>[] before, List<Contact>[] after, Vector3[] previous, Vector3[] positions,
-        float[]? trust = null)
+        float[]? trust = null, float reach = SpreadReach)
     {
         // Compared around each place, since gear that moves is not hit at the same points again.
         var changes = new Dictionary<(int, int, int), (float Change, Vector3 Sum, int Count)>();
@@ -398,12 +424,12 @@ public sealed class ClippingFixer
         if (worse.Length == 0)
             return false;
 
-        var grid = new PointGrid(worse, SpreadReach);
+        var grid = new PointGrid(worse, reach);
         var amounts = new float[positions.Length];
         Parallel.ForEach(_scene.ClothPoints, Threads, point =>
         {
             grid.Visit(_scene.Positions[point],
-                (_, distance) => amounts[point] = MathF.Max(amounts[point], 1f - distance / (SpreadReach * SpreadReach)));
+                (_, distance) => amounts[point] = MathF.Max(amounts[point], 1f - distance / (reach * reach)));
         });
         foreach (var piece in _rigidPieces)
         {
