@@ -1,5 +1,6 @@
 using Dellow.Common;
 using Dellow.Features.Mods;
+using Dellow.Services.BodySwap;
 using Dellow.Services.OutfitLab;
 using Dellow.Services.SnapshotManager;
 using Penumbra.Meta.Manipulations;
@@ -91,6 +92,8 @@ public static class LookVersionWriter
                     AtomicFileUtil.TryDelete(temporary);
                 }
             }
+
+        ReshapedGear.Remember(look.NewFiles.Bodies.Where(item => source.Files.Values.Contains(item.Key, StringComparer.OrdinalIgnoreCase)));
     }
 
     /// <summary> Changed files are still from the same mods. </summary>

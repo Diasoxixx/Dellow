@@ -7,6 +7,7 @@ namespace Dellow.UI.Windows;
 public partial class MainWindow
 {
     private const string DeleteChosenPopupId = "DeleteChosenLooks";
+    private const string FilesText = "Save as files...";
     private const int ChosenPhotosPerRow = 3;
     private const float ChosenPhotoHeight = 1.3f;
 
@@ -107,11 +108,20 @@ public partial class MainWindow
                 spawnProblem ?? "Spawns a new actor for each of them with Brio, next to each other.", half, disabled: spawnProblem != null))
             scenes.SpawnLooks(names);
 
-        if (AlbumUi.Button("Change race...", FontAwesomeIcon.PeopleArrows, "Makes a new look of each for another race.", half))
+        var third = new Vector2((area.X - spacing.X * 2f) / 3f, height);
+        // The texts matter more in a small window.
+        var showsIcons = AlbumUi.GetButtonWidth(FilesText, FontAwesomeIcon.FileExport) <= third.X;
+        if (AlbumUi.Button("Race...", showsIcons ? FontAwesomeIcon.PeopleArrows : null, "Makes a new look of each for another race.", third))
             _page = AlbumPage.Race;
         ImGui.SameLine();
-        if (AlbumUi.Button("Save as files...", FontAwesomeIcon.FileExport, _isExportingLooks ? "Looks are being exported..."
-                : "One backup of all of them, or a file for each to share.", half, disabled: _isExportingLooks))
+        if (AlbumUi.Button("Body...", showsIcons ? FontAwesomeIcon.Child : null,
+                _isFittingLooks ? "Looks are being reshaped..." : "Reshapes the gear of all of them for the same body, such as the one of your character.", third,
+                disabled: _isFittingLooks))
+            OpenFitChosenPopup();
+        DrawFitChosenPopup(looks);
+        ImGui.SameLine();
+        if (AlbumUi.Button(FilesText, showsIcons ? FontAwesomeIcon.FileExport : null, _isExportingLooks ? "Looks are being exported..."
+                : "One backup of all of them, or a file for each to share.", third, disabled: _isExportingLooks))
             ImGui.OpenPopup(ExportChosenPopupId);
         DrawExportChosenPopup(looks);
     }

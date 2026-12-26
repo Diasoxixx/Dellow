@@ -15,6 +15,7 @@ using Dellow.Features.Pmp;
 using Dellow.Features.Pmp.ChangedItems;
 using Dellow.Services;
 using Dellow.Services.Bodies;
+using Dellow.Services.BodySwap;
 using Dellow.Services.LookTools;
 using Dellow.Services.ModelViewer;
 using Dellow.Services.RaceConversion;
@@ -102,6 +103,7 @@ public sealed partial class Dellow : IDalamudPlugin
             SyncedLooks.Load();
             return Task.CompletedTask;
         });
+        ReshapedGear.Load(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "ReshapedGear.json"));
         ShaderCache.Folder = Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "Shaders");
         ExecuteBackgroundTask(() =>
         {

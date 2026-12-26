@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using Dellow.Services.Bodies;
 using Dellow.Services.BodySwap;
 using Dellow.Services.RaceConversion;
+using Dellow.Services.SnapshotManager;
 using Penumbra.GameData.Data;
 using Penumbra.GameData.Enums;
 using Penumbra.GameData.Files;
@@ -36,8 +37,27 @@ public sealed partial class SnapshotModelReader
         var points = ReadBodyPoints(model, material, piece.Slot, gearRace, target, _deformers);
         parts = parts.Concat(recognizer.Find(points, target)).GroupBy(part => part.Slot)
             .Select(group => group.MinBy(part => part.Distance)!).ToArray();
-        return new GearBody(piece.Slot, piece.Name, _race, isFemale, GetBodyKind(material), points.Count,
+        var kind = GetBodyKind(material);
+        if (FindReshapedBodies(piece.ModelPath) is { } reshaped)
+            parts = UseReshapedBodies(parts, reshaped, recognizer.Shapes.Where(shape => shape.Kind == kind && (shape.Race == target || shape.Race == gearRace)).ToArray());
+        return new GearBody(piece.Slot, piece.Name, _race, isFemale, kind, points.Count,
             parts.Count == 0 ? points : new Dictionary<uint, Vector3>(), parts);
+    }
+
+    /// <summary> The bodies that Dellow has reshaped a model for, or null if it did not. </summary>
+    private IReadOnlyList<BodyTarget>? FindReshapedBodies(string modelPath)
+        => !_files.Look.Files.TryGetValue(modelPath, out var hash) ? null
+            : _files.Look.NewFiles is NewFiles files ? files.FindBodies(hash)
+            : ReshapedGear.Find(hash);
+
+    /// <summary> The skin of reshaped gear still looks like the body that it had before, so what Dellow did counts more. </summary>
+    /// <param name="shapes"> Those that the piece can have. A body mod can be gone, and then there is only the skin to go by. </param>
+    private static IReadOnlyList<BodyPart> UseReshapedBodies(IReadOnlyList<BodyPart> found, IReadOnlyList<BodyTarget> reshaped,
+        IReadOnlyList<KnownBody> shapes)
+    {
+        var known = reshaped.Select(target => shapes.FirstOrDefault(target.Matches)).OfType<KnownBody>()
+            .Select(shape => new BodyPart(shape.Slot, [shape], 0f, 1f)).ToArray();
+        return [.. known, .. found.Where(part => known.All(own => own.Slot != part.Slot))];
     }
 
     /// <summary> Reads a body mod to recognize it in gear. </summary>

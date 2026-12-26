@@ -32,7 +32,7 @@ public partial class MainWindow
         if (_bodyWearerPath != null && !Array.Exists(_snapshotList, item => item.Value.FullName == _bodyWearerPath))
             _bodyWearerPath = null;
 
-        DrawBodyWearerCombo();
+        DrawBodyWearerCombo("Compare with");
         ImGui.Spacing();
         if (_dellow.LookBodies.GetProblem(snapshot.FullName) is { } problem)
         {
@@ -87,10 +87,10 @@ public partial class MainWindow
             _dellow.ModelViewerWindow.ShowBody(snapshot.FullName, wearer, name);
     }
 
-    private void DrawBodyWearerCombo()
+    private void DrawBodyWearerCombo(string label)
     {
         ImGui.AlignTextToFramePadding();
-        ImGui.TextDisabled("Compare with");
+        ImGui.TextDisabled(label);
         ImGui.SameLine();
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - ImGui.GetFrameHeight() - ImGui.GetStyle().ItemSpacing.X);
         using (var combo = ImRaii.Combo("##BodyWearer", _bodyWearerPath is { } path ? Path.GetFileName(path) : OwnBodyName,

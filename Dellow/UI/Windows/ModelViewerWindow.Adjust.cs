@@ -1,3 +1,4 @@
+using Dellow.Services.BodySwap;
 using Dellow.Services.LookTools;
 using Dellow.Services.ModelViewer;
 using Dellow.Services.OutfitLab;
@@ -192,11 +193,9 @@ public sealed partial class ModelViewerWindow
 
     private string DescribeAdjustments()
     {
-        var parts = _adjustments.Bodies.GroupBy(target => target.Name).Select(group =>
-        {
-            var sizes = string.Join(", ", group.Select(target => target.Size).Where(size => size.Length > 0).Distinct());
-            return sizes.Length > 0 ? $"gear for {group.Key} ({sizes})" : $"gear for {group.Key}";
-        }).ToList();
+        var parts = new List<string>();
+        if (_adjustments.Bodies.Count > 0)
+            parts.Add(LookBodyFitter.Describe(_adjustments.Bodies));
         if (_adjustments.FitsHair)
             parts.Add("hair under the hat");
         if (_adjustments.Dyes.Count > 0)

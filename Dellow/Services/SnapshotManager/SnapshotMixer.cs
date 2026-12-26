@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Dellow.Services.BodySwap;
 using Dellow.Services.MaterialFixes;
 using Dellow.Services.RaceConversion;
 using Newtonsoft.Json.Linq;
@@ -408,6 +409,7 @@ public static partial class SnapshotMixer
                 File.Copy(source, target.GetPreferredHashedFilePath(hash, gamePath));
         }
 
+        ReshapedGear.Remember(newFiles.Bodies.Where(item => written.Contains(item.Key)));
         return missing;
     }
 
