@@ -9,6 +9,8 @@ namespace Dellow.UI.Windows;
 public partial class MainWindow
 {
     private const string SearchTooltip = "Also finds clothes, dyes and races, such as \"red dress\" or \"miqo'te\".\nClothes are found by the name of the item of the game, not of the mod.";
+    private const string AlbumSearchTooltip = "Also finds clothes, dyes, races, your notes, and the mods with their creators, such as \"red dress\" or \"miqo'te\".\n"
+                                              + "Clothes are found by the name of the item of the game. Mods are only known for looks of your own character.";
     private const string ReadingMessage = "Nothing yet. Dellow is still reading what your looks wear...";
 
     private LookSearch? _albumSearch;
@@ -23,7 +25,9 @@ public partial class MainWindow
     private void ReadAlbumForSearch()
         => AlbumSearch.Read(_snapshotList, (IFileSystemData<Snapshot> item) => (item.Value.FullName, item.Value.ModifiedUtc), async item =>
             (await JsonUtil.DeserializeStateAsync<GlamourerHistory>(SnapshotPaths.From(item.Value.FullName).GlamourerHistoryFile).ConfigureAwait(false))
-            ?.Entries.LastOrDefault()?.GlamourerString);
+            ?.Entries.LastOrDefault()?.GlamourerString, async item =>
+            string.Join('\n', (await JsonUtil.DeserializeStateAsync<SnapshotInfo>(SnapshotPaths.From(item.Value.FullName).SnapshotFile).ConfigureAwait(false))
+                ?.SourceMods?.SelectMany(mod => new[] { mod.Name, mod.Author }).Distinct() ?? []));
 
     /// <summary> The clothes with their dyes and the race of a look. </summary>
     private async Task<string> DescribeLookAsync(string glamourer)

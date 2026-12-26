@@ -26,7 +26,8 @@ internal sealed class LookSearch(Dellow dellow, Func<string, Task<string>> descr
     }
 
     /// <summary> Reads the looks that are new or have changed. Has to be called on the main thread. </summary>
-    public void Read<T>(IEnumerable<T> looks, Func<T, (string Key, DateTime Changed)> identify, Func<T, Task<string?>> getDesign)
+    public void Read<T>(IEnumerable<T> looks, Func<T, (string Key, DateTime Changed)> identify, Func<T, Task<string?>> getDesign,
+        Func<T, Task<string>>? getOtherWords = null)
     {
         if (IsReading)
             return;
@@ -49,8 +50,11 @@ internal sealed class LookSearch(Dellow dellow, Func<string, Task<string>> descr
                         var words = string.Empty;
                         try
                         {
+                            // First, so that they are also known if something is wrong with the clothes.
+                            if (getOtherWords != null)
+                                words = await getOtherWords(look).ConfigureAwait(false);
                             if (await getDesign(look).ConfigureAwait(false) is { Length: > 0 } design)
-                                words = await describe(design).ConfigureAwait(false);
+                                words = $"{words}\n{await describe(design).ConfigureAwait(false)}";
                         }
                         catch (Exception ex)
                         {

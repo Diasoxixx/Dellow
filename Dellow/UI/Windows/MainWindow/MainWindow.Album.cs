@@ -17,12 +17,15 @@ public partial class MainWindow
     }
 
     private const string LookMenuPopupId = "LookMenu";
+    private const string NotePopupId = "LookNote";
 
     private LookPage _lookPage = LookPage.Overview;
     private string _albumFilter = string.Empty;
     private bool _showsOnlyFavorites;
     private int _albumPhotoPage;
     private bool _isCopyingLook;
+    private bool _openNotePopup;
+    private string _tempNote = string.Empty;
     // The page of the album turns to a look that was just selected, or made.
     private string? _albumShownPath;
 
@@ -109,15 +112,15 @@ public partial class MainWindow
             OpenImportDialog();
 
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
-        if (Im.Input.Text("##AlbumFilter", ref _albumFilter, $"Search {_snapshotList.Length} looks by name or clothes..."))
+        if (Im.Input.Text("##AlbumFilter", ref _albumFilter, $"Search {_snapshotList.Length} looks by name, clothes or mod..."))
             _albumPhotoPage = 0;
-        Im.Tooltip.OnHover(SearchTooltip);
+        Im.Tooltip.OnHover(AlbumSearchTooltip);
         ImGui.Spacing();
     }
 
     private bool IsShownInAlbum(IFileSystemData<Snapshot> item, string filter)
         => (!_showsOnlyFavorites || IsFavorite(item.Value.Name))
-           && (filter.Length == 0 || AlbumSearch.IsMatch(filter, item.Value.FullName, item.Value.Name));
+           && (filter.Length == 0 || AlbumSearch.IsMatch(filter, item.Value.FullName, $"{item.Value.Name} {item.Value.Note}"));
 
     private bool IsFavorite(string name)
         => _dellow.Configuration.FavoriteSnapshots.Contains(name);
@@ -307,6 +310,57 @@ public partial class MainWindow
         var versions = _glamourerHistory.Entries.Count;
         ImGui.TextDisabled($"Saved {snapshot.ModifiedUtc.ToLocalTime():d}"
                            + (versions > 0 ? $", {versions} {(versions == 1 ? "version" : "versions")}" : string.Empty));
+        if (snapshot.Note.Length > 0)
+        {
+            ImGui.SameLine();
+            var note = AlbumUi.Shorten(snapshot.Note, ImGui.GetContentRegionAvail().X);
+            Im.Text(note);
+            if (ImGui.IsItemClicked())
+                _openNotePopup = true;
+            Im.Tooltip.OnHover(note == snapshot.Note ? "Click to change this note." : $"{snapshot.Note}\nClick to change this note.");
+        }
+
+        DrawNotePopup(snapshot);
+    }
+
+    private void DrawNotePopup(Snapshot snapshot)
+    {
+        if (_openNotePopup)
+        {
+            _openNotePopup = false;
+            _tempNote = snapshot.Note;
+            ImGui.OpenPopup(NotePopupId);
+        }
+
+        using var popup = ImRaii.Popup(NotePopupId);
+        if (!popup)
+            return;
+
+        Im.Text($"Note for '{snapshot.Name}'");
+        ImGui.SetNextItemWidth(360f * ImGuiHelpers.GlobalScale);
+        if (ImGui.IsWindowAppearing())
+            ImGui.SetKeyboardFocusHere();
+        var isSaved = ImGui.InputTextWithHint("##LookNote", "Such as: raid, summer, needs another hat", ref _tempNote, LookNotes.MaximumLength,
+            ImGuiInputTextFlags.EnterReturnsTrue);
+        ImGui.TextDisabled("The search of the album finds the words in it.");
+        isSaved |= Im.Button("Save");
+        ImGui.SameLine();
+        if (Im.Button("Cancel"))
+            ImGui.CloseCurrentPopup();
+        if (!isSaved)
+            return;
+
+        ImGui.CloseCurrentPopup();
+        try
+        {
+            LookNotes.Write(snapshot.FullName, _tempNote);
+            _dellow.InvokeSnapshotsUpdated();
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Error($"Could not save the note of '{snapshot.FullName}': {ex}");
+            Notify.Error($"Could not save the note.\n{ex.Message}");
+        }
     }
 
     private void DrawLookMenu(Snapshot snapshot)
@@ -317,6 +371,8 @@ public partial class MainWindow
 
         if (ImGui.Selectable("Open its folder"))
             Util.OpenLink(snapshot.FullName);
+        if (ImGui.Selectable(snapshot.Note.Length > 0 ? "Change the note..." : "Add a note..."))
+            _openNotePopup = true;
         if (ImGui.Selectable("Change whose look it is...", false,
                 _selectedSnapshotInfo == null ? ImGuiSelectableFlags.Disabled : ImGuiSelectableFlags.None))
             _openRenameActorPopup = true;

@@ -1,4 +1,5 @@
 using ECommons.ExcelServices;
+using Dellow.Services.SnapshotManager;
 using Luna;
 using Dellow.Common;
 
@@ -71,7 +72,8 @@ public partial class MainWindow
                 {
                     CreatedUtc = GetCreationTimeUtc(path),
                     ModifiedUtc = GetModifiedTimeUtc(path),
-                    HasPreview = File.Exists(SnapshotPaths.From(path).PreviewFile)
+                    HasPreview = File.Exists(SnapshotPaths.From(path).PreviewFile),
+                    Note = LookNotes.Read(path)
                 })
                 .ToArray();
         }

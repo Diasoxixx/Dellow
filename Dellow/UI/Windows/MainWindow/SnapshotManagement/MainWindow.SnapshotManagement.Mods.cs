@@ -58,6 +58,15 @@ public partial class MainWindow
 
         Im.Tooltip.OnHover("Look through your installed mods again, for example after you installed another one.");
         ImGui.SameLine();
+        if (UiHelpers.ButtonEx("Copy List", "Copy the names, creators and links of all mods of this look as text, to send them to someone.", default,
+                _modSearchResult.Pieces.Count == 0))
+        {
+            // The name of the look can have the name of a player in it.
+            ImGui.SetClipboardText(ModListText.Create(GetCardTitle(_selectedSnapshot!), _modSearchResult));
+            Notify.Success("The list of mods was copied.");
+        }
+
+        ImGui.SameLine();
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
         Im.Input.Text("##ModFilter", ref _modFilter, "Filter by piece, mod or creator...");
 
