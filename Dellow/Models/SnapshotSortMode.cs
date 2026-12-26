@@ -9,5 +9,6 @@ public enum SnapshotSortMode
     ModifiedNewestFirst,
     ModifiedOldestFirst,
     WornNewestFirst,
-    WornOldestFirst
+    WornOldestFirst,
+    SizeLargestFirst
 }

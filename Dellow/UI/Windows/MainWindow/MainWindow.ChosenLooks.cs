@@ -46,6 +46,7 @@ public partial class MainWindow
         var scale = ImGuiHelpers.GlobalScale;
         var spacing = ImGui.GetStyle().ItemSpacing;
         DellowTheme.DrawTitle($"{looks.Length} looks");
+        Im.Tooltip.OnHover(GetSizeText(looks) is { Length: > 0 } size ? $"Together they need {size} on your disk." : "Reading how much space they need...");
         if (looks.Length == 2)
         {
             const string mixText = "Mix them...";

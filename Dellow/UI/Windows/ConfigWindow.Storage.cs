@@ -334,7 +334,7 @@ public sealed partial class ConfigWindow
     }
 
     private static string GetSizeText(long bytes)
-        => bytes < 1L << 30 ? $"{bytes / (1024f * 1024f):0.#} MB" : $"{bytes / (1024f * 1024f * 1024f):0.##} GB";
+        => LookSizes.Describe(bytes);
 
     private void RestoreBackup(string path, IReadOnlySet<string> names, bool restoresPictures, BackedUpChoices? choices)
     {

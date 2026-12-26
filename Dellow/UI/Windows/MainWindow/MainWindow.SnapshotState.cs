@@ -175,6 +175,10 @@ public partial class MainWindow
                 .OrderBy(s => LookWearTimes.Get(s.Value))
                 .ThenBy(s => s.Value.Name, NaturalComparer.Instance)
                 .ToArray(),
+            SnapshotSortMode.SizeLargestFirst => snapshots
+                .OrderByDescending(s => _lookSizes.GetValueOrDefault(s.Value.FullName))
+                .ThenBy(s => s.Value.Name, NaturalComparer.Instance)
+                .ToArray(),
             _ => snapshots
                 .OrderBy(s => s.Value.Name, NaturalComparer.Instance)
                 .ToArray()
@@ -188,6 +192,8 @@ public partial class MainWindow
         _dellow.Configuration.SnapshotSortMode = mode;
         _dellow.Configuration.Save();
         _snapshotList = SortSnapshots(_snapshotList);
+        // The first looks are why it was sorted.
+        _albumPhotoPage = 0;
     }
 
     private void ClearSnapshotSelection()

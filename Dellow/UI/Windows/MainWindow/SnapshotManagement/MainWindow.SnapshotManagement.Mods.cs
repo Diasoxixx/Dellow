@@ -78,7 +78,10 @@ public partial class MainWindow
         }
 
         DrawModSearchSummary();
-        DrawLookPieces();
+        if (_modSearchResult.Pieces.Count > 0 && !_modSearchResult.Pieces.Any(MatchesModFilter))
+            Im.TextWrapped("No piece of this look fits to these words.");
+        else
+            DrawLookPieces();
     }
 
     private void DrawModSearchSummary()
@@ -145,16 +148,14 @@ public partial class MainWindow
 
     private bool MatchesModFilter(LookPiece piece)
     {
-        var filter = _modFilter.Trim();
-        return filter.Length == 0 || Contains(piece.Name) || Contains(piece.Details)
-               || (piece.Probably != null && ContainsMod(piece.Probably))
-               || piece.Mods.Any(mod => ContainsMod(mod.Mod) || mod.Others.Any(ContainsMod));
+        if (string.IsNullOrWhiteSpace(_modFilter))
+            return true;
 
-        bool ContainsMod(ModInfo mod)
-            => Contains(mod.Name) || Contains(mod.Author);
-
-        bool Contains(string text)
-            => text.Contains(filter, StringComparison.OrdinalIgnoreCase);
+        var mods = piece.Mods.SelectMany(mod => mod.Others.Prepend(mod.Mod));
+        if (piece.Probably != null)
+            mods = mods.Prepend(piece.Probably);
+        return LookSearch.HasAllWords(string.Join('\n', mods.Select(mod => $"{mod.Name}\n{mod.Author}").Prepend($"{piece.Name}\n{piece.Details}")),
+            _modFilter);
     }
 
     private static void DrawPieceName(LookPiece piece)

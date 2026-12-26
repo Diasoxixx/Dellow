@@ -53,6 +53,7 @@ public partial class MainWindow
         if (filter.Length > 0)
             ReadAlbumForSearch();
         UpdateDoubles();
+        UpdateLookSizes();
         var looks = _snapshotList.Where(item => IsShownInAlbum(item, filter)).ToArray();
         // The same ones are next to each other, in the order of the album.
         if (_showsOnlyDoubles)
@@ -354,9 +355,12 @@ public partial class MainWindow
 
         var versions = _glamourerHistory.Entries.Count;
         var worn = LookWearTimes.Describe(LookWearTimes.Get(snapshot), DateTime.UtcNow);
+        var size = GetSizeText(snapshot);
         ImGui.TextDisabled($"Saved {snapshot.ModifiedUtc.ToLocalTime():d}"
                            + (versions > 0 ? $", {versions} {(versions == 1 ? "version" : "versions")}" : string.Empty)
-                           + (worn.Length > 0 ? $", {worn}" : string.Empty));
+                           + (worn.Length > 0 ? $", {worn}" : string.Empty)
+                           + (size.Length > 0 ? $", {size}" : string.Empty));
+        Im.Tooltip.OnHover("The size is what this look needs on your disk, with all of its versions and photos.");
         if (snapshot.Note.Length > 0)
         {
             ImGui.SameLine();
