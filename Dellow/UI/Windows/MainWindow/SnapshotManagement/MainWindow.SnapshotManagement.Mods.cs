@@ -114,7 +114,7 @@ public partial class MainWindow
         ImGui.TableSetupColumn("Mod", ImGuiTableColumnFlags.WidthStretch, 1.4f);
         ImGui.TableSetupColumn("Creator", ImGuiTableColumnFlags.WidthStretch, 0.8f);
         ImGui.TableSetupColumn("##Buttons", ImGuiTableColumnFlags.WidthFixed | ImGuiTableColumnFlags.NoResize,
-            ImGui.GetFrameHeight() * 2 + ImGui.GetStyle().ItemSpacing.X);
+            ImGui.GetFrameHeight() * 3 + ImGui.GetStyle().ItemSpacing.X * 2);
         ImGui.TableSetupScrollFreeze(0, 1);
         ImGui.TableHeadersRow();
 
@@ -225,6 +225,14 @@ public partial class MainWindow
                 link == null ? "The creator did not add a link to this mod." : $"Open the page of this mod:\n{link}",
                 default, link == null))
             Util.OpenLink(link!);
+
+        ImGui.SameLine();
+        if (UiHelpers.IconButton(FontAwesomeIcon.Images,
+                "Find your other looks with this mod in the album.\nOnly looks of your own character that were saved with the names of their mods."))
+        {
+            _albumFilter = mod.Name;
+            _showsOnlyFavorites = false;
+        }
     }
 
     private static string GetPieceModTooltip(LookPiece piece, PieceMod mod)

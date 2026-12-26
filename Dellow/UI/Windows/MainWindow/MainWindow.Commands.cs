@@ -9,6 +9,8 @@ public partial class MainWindow
 {
     public const string CommandHelp = "wear <name of a look>\noutfit <name of a look>\ncharacter <name of a look>\n"
                                       + "random (one of your favorites, or any look if there are none)\n"
+                                      + "random <words> (one of the looks that the search of the album finds)\n"
+                                      + "next, previous (goes through your favorites, or all looks if there are none)\n"
                                       + "back (what was worn before)\noff (everyone's own look)\nsave (your look)";
 
     private const int ListedLookCount = 5;
@@ -31,7 +33,11 @@ public partial class MainWindow
                 WearByCommand(name, SnapshotLoadComponents.All, SnapshotLookPart.Character);
                 return true;
             case "random":
-                WearRandomLook();
+                WearRandomLook(name);
+                return true;
+            case "next":
+            case "previous":
+                WearNeighbor(parts[0].Equals("next", StringComparison.OrdinalIgnoreCase));
                 return true;
             case "back":
                 if (GetCommandActor() is { } actor)
@@ -72,22 +78,52 @@ public partial class MainWindow
                   + (found.Count > ListedLookCount ? $"\nand {found.Count - ListedLookCount} more" : string.Empty));
     }
 
-    private void WearRandomLook()
+    /// <param name="search"> Words to choose the looks by, or nothing for the favorites. </param>
+    private void WearRandomLook(string search)
     {
         if (GetCommandActor() is not { } actor)
             return;
 
+        var known = Array.ConvertAll(_snapshotList, item => item.Value);
+        if (search.Length > 0)
+        {
+            ReadAlbumForSearch();
+            known = Array.FindAll(known, look => AlbumSearch.IsMatch(search, look.FullName, $"{look.Name} {look.Note}"));
+            if (known.Length == 0)
+            {
+                if (AlbumSearch.IsReading)
+                    Notify.Info("Dellow is still reading what your looks wear. Try it again in a moment.");
+                else
+                    Notify.Error($"No look fits to '{search}'.");
+                return;
+            }
+        }
+
         // Not the one that is worn already, as nothing would seem to happen.
         var worn = _activeSnapshotManager.GetSnapshotForCharacter(actor)?.GlamourerSnapshotPath;
-        var looks = _snapshotList.Select(item => item.Value)
-            .Where(look => !string.Equals(look.FullName, worn, StringComparison.OrdinalIgnoreCase)).ToArray();
-        var favorites = Array.FindAll(looks, look => IsFavorite(look.Name));
-        if (favorites.Length > 0)
+        var looks = Array.FindAll(known, look => !string.Equals(look.FullName, worn, StringComparison.OrdinalIgnoreCase));
+        if (search.Length == 0 && Array.FindAll(looks, look => IsFavorite(look.Name)) is { Length: > 0 } favorites)
             looks = favorites;
         if (looks.Length == 0)
-            Notify.Info("There is no other look in your album.");
+            Notify.Info(search.Length > 0 ? $"No other look fits to '{search}'." : "There is no other look in your album.");
         else
             Wear(looks[Random.Shared.Next(looks.Length)].Name, SnapshotLoadComponents.All, SnapshotLookPart.All);
+    }
+
+    /// <summary> Goes through the looks in the order of the album. </summary>
+    private void WearNeighbor(bool isForward)
+    {
+        if (GetCommandActor() is not { } actor)
+            return;
+
+        var looks = Array.ConvertAll(_snapshotList, item => item.Value);
+        if (Array.FindAll(looks, look => IsFavorite(look.Name)) is { Length: > 0 } favorites)
+            looks = favorites;
+        var worn = _activeSnapshotManager.GetSnapshotForCharacter(actor)?.GlamourerSnapshotPath;
+        if (LookNames.GetNeighbor(Array.ConvertAll(looks, look => look.Name), worn == null ? null : Path.GetFileName(worn), isForward) is { } name)
+            Wear(name, SnapshotLoadComponents.All, SnapshotLookPart.All);
+        else
+            Notify.Info("There is no other look to go to.");
     }
 
     private void Wear(string name, SnapshotLoadComponents components, SnapshotLookPart part)

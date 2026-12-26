@@ -24,6 +24,7 @@ public partial class MainWindow
     private bool _showsOnlyFavorites;
     private int _albumPhotoPage;
     private bool _isCopyingLook;
+    private bool _openLookMenu;
     private bool _openNotePopup;
     private string _tempNote = string.Empty;
     // The page of the album turns to a look that was just selected, or made.
@@ -57,7 +58,7 @@ public partial class MainWindow
                 ? AlbumSearch.IsReading ? ReadingMessage
                 : _showsOnlyFavorites
                     ? "None of your favorites fits. Press the heart above to search all looks."
-                    : "No look has this name or wears this."
+                    : "No look fits to these words."
                 : "You have no favorites yet. Press the heart of a look to add it here.");
             return;
         }
@@ -71,6 +72,15 @@ public partial class MainWindow
             {
                 _albumShownPath = snapshot.FullName;
                 _snapshotCombo.SetSelection(looks[index]);
+            }
+
+            if (ImGui.IsItemClicked(ImGuiMouseButton.Right))
+            {
+                _albumShownPath = snapshot.FullName;
+                _snapshotCombo.SetSelection(looks[index]);
+                _lookPage = LookPage.Overview;
+                _isRenamingSnapshot = false;
+                _openLookMenu = true;
             }
         }, GetAlbumJump(looks));
     }
@@ -302,8 +312,10 @@ public partial class MainWindow
                 _openDeleteSnapshotPopup = true;
 
             ImGui.SameLine(0f, spacing);
-            if (AlbumUi.IconButton(FontAwesomeIcon.EllipsisH, "More", AlbumButton.Plain))
+            if (AlbumUi.IconButton(FontAwesomeIcon.EllipsisH, "More\nYou can also click on a photo of the album with the right mouse button.", AlbumButton.Plain)
+                || _openLookMenu)
                 ImGui.OpenPopup(LookMenuPopupId);
+            _openLookMenu = false;
             DrawLookMenu(snapshot);
         }
 
@@ -369,6 +381,9 @@ public partial class MainWindow
         if (!popup)
             return;
 
+        var isFavorite = IsFavorite(snapshot.Name);
+        if (ImGui.Selectable(isFavorite ? "Remove from your favorites" : "Add to your favorites"))
+            SetFavorite(snapshot.Name, !isFavorite);
         if (ImGui.Selectable("Open its folder"))
             Util.OpenLink(snapshot.FullName);
         if (ImGui.Selectable(snapshot.Note.Length > 0 ? "Change the note..." : "Add a note..."))
