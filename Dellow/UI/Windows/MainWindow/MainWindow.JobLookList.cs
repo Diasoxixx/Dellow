@@ -8,6 +8,7 @@ public partial class MainWindow
 {
     private const float JobLookListWidth = 460f;
     private const int MaximumJobLookRows = 14;
+    private static readonly int[] JobLookTimes = [0, 5, 10, 15, 30, 60];
 
     // Whether the popup shows this list, and not the choices for one look.
     private bool _showsAllJobLooks;
@@ -21,6 +22,7 @@ public partial class MainWindow
             SetJobLooks(isOn);
         Im.Tooltip.OnHover("Turn this off to keep on what you wear now, without losing the list. '/dellow auto' does the same.");
 
+        DrawJobLookTime();
         var width = JobLookListWidth * ImGuiHelpers.GlobalScale;
         var keys = LookPlaces.Sort(configuration.JobLooks.Keys, Player.Name);
         if (keys.Count == 0)
@@ -32,6 +34,32 @@ public partial class MainWindow
         if (Im.Button("Back"))
             _showsAllJobLooks = false;
     }
+
+    /// <summary> How long one of several looks stays on. </summary>
+    private void DrawJobLookTime()
+    {
+        var configuration = _dellow.Configuration;
+        ImGui.SetNextItemWidth(220f * ImGuiHelpers.GlobalScale);
+        using (var combo = ImRaii.Combo("##JobLookTime", DescribeJobLookTime(configuration.JobLookMinutes)))
+            if (combo)
+                foreach (var minutes in JobLookTimes)
+                    if (ImGui.Selectable(DescribeJobLookTime(minutes), minutes == configuration.JobLookMinutes))
+                    {
+                        configuration.JobLookMinutes = minutes;
+                        configuration.Save();
+                    }
+
+        Im.Tooltip.OnHover("For jobs and places with several looks or a tag. Dellow then goes on to another one of them by itself.\n"
+                           + "It waits while you fight, watch a cutscene or are in GPose. What you put on yourself stays.");
+    }
+
+    private static string DescribeJobLookTime(int minutes)
+        => minutes switch
+        {
+            <= 0 => "Keep the same look on",
+            60 => "Another look every hour",
+            _ => $"Another look every {minutes} minutes"
+        };
 
     private void DrawJobLookRows(IReadOnlyList<LookPlaceKey> keys, float width)
     {

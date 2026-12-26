@@ -59,6 +59,8 @@ public class Configuration
     public Dictionary<string, string> JobLooks { get; set; } = [];
     /// <summary> Whether the looks for jobs and places are not put on for now. </summary>
     public bool PausesJobLooks { get; set; }
+    /// <summary> After how many minutes another look of the same job or place is put on, or zero to keep the first one. </summary>
+    public int JobLookMinutes { get; set; }
     /// <summary> The dyes that the user keeps for other looks. </summary>
     public List<Services.LookTools.ColorSet> ColorSets { get; set => field = value ?? []; } = [];
     /// <summary> Outfits of the Mix page that the user did not save as looks. </summary>

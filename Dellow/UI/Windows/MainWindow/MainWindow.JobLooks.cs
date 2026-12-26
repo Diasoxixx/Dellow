@@ -25,6 +25,9 @@ public partial class MainWindow
     private string? _wornJobLook;
     // The kept outfit that it was made from, if it is one.
     private string? _wornJobOutfit;
+    private long _jobLookSince;
+    // Whether the same job or place should get another look now.
+    private bool _changesJobLook;
     private bool _openJobPopup;
     // Whether the jobs are chosen for all looks with a tag, and not for a single one.
     private string? _jobTag;
@@ -50,6 +53,12 @@ public partial class MainWindow
         // Another zone or job only matters if it has a look.
         string[] keys = own == null || !own.IsValid() || own.ClassJob.RowId == 0 ? [] : [.. GetLookKeys(own).Where(looks.ContainsKey)];
         var current = own == null || !own.IsValid() || own.ClassJob.RowId == 0 ? null : keys.FirstOrDefault() ?? GetJobKey(own, own.ClassJob.RowId);
+        if (isReady && own != null && IsJobLookOver(own))
+        {
+            _changesJobLook = true;
+            _jobWatch.Forget();
+        }
+
         if (_jobWatch.Update(current, isReady, Environment.TickCount64) == null || own == null)
             return;
 
@@ -70,6 +79,11 @@ public partial class MainWindow
             return;
         }
 
+        if (_changesJobLook && wearsJobLook && found.Looks.Length + found.Outfits.Count > 1)
+            found = (Array.FindAll(found.Looks, item => !string.Equals(item.Value.FullName, worn, StringComparison.OrdinalIgnoreCase)),
+                found.Outfits.FindAll(outfit => outfit.Name != _wornJobOutfit));
+        _changesJobLook = false;
+        _jobLookSince = Environment.TickCount64;
         var index = Random.Shared.Next(found.Looks.Length + found.Outfits.Count);
         if (index < found.Outfits.Count)
         {
@@ -83,6 +97,18 @@ public partial class MainWindow
         _wornJobLook = LookWearTimes.PickRandom(Array.ConvertAll(found.Looks, item => item.Value), Random.Shared).FullName;
         if (!string.Equals(worn, _wornJobLook, StringComparison.OrdinalIgnoreCase))
             LoadSnapshotOnto(own, own.ObjectIndex, _wornJobLook, null, SnapshotLoadComponents.All, SnapshotLookPart.All);
+    }
+
+    /// <summary> Whether it was worn for as long as the user wants. Something else that was put on since then stays. </summary>
+    private bool IsJobLookOver(ICharacter own)
+    {
+        if (_dellow.Configuration.JobLookMinutes is not (> 0 and var minutes) || _wornJobLook == null
+            || Environment.TickCount64 - _jobLookSince < minutes * 60_000L)
+            return false;
+
+        // The next try is after the same time again.
+        _jobLookSince = Environment.TickCount64;
+        return string.Equals(_activeSnapshotManager.GetSnapshotForCharacter(own)?.GlamourerSnapshotPath, _wornJobLook, StringComparison.OrdinalIgnoreCase);
     }
 
     private bool CanChangeJobLook()
