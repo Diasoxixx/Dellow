@@ -202,5 +202,5 @@ internal sealed partial class OutfitFiles
     private static partial Regex GearMaterialRegex();
 
     [GeneratedRegex(@"^mt_c\d{4}b\d{4}_(?<suffix>.+)\.mtrl$", RegexOptions.IgnoreCase)]
-    private static partial Regex SkinMaterialNameRegex();
+    internal static partial Regex SkinMaterialNameRegex();
 }

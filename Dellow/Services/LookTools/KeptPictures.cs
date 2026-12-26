@@ -20,6 +20,7 @@ public sealed record KeptPicture
     public float Strength { get; init; } = 1f;
     public bool IsMirrored { get; init; }
     public string? GearPath { get; init; }
+    public bool IsOnBothSides { get; init; }
     public bool HasNoBackground { get; init; }
     public Vector3? Color { get; init; }
 
@@ -82,7 +83,7 @@ public sealed class KeptPictures(string rootPath)
         var entry = new KeptPicture
         {
             Name = picture.Name, Position = stamp.Position, Normal = stamp.Normal, Up = stamp.Up, Size = stamp.Size, Turn = stamp.Turn,
-            Strength = stamp.Strength, IsMirrored = stamp.IsMirrored, GearPath = stamp.GearPath, HasNoBackground = picture.Edit.HasNoBackground,
+            Strength = stamp.Strength, IsMirrored = stamp.IsMirrored, GearPath = stamp.GearPath, IsOnBothSides = stamp.IsOnBothSides, HasNoBackground = picture.Edit.HasNoBackground,
             Color = picture.Edit.Color
         };
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
@@ -225,6 +226,6 @@ public sealed class KeptPictures(string rootPath)
             file = Path.Combine(entry.Folder, ShownFileName);
         var picture = entry.Edit.Apply(await StampPictureReader.ReadAsync(file, entry.Name, token).ConfigureAwait(false));
         return new SkinStamp(picture, entry.Position, entry.Normal, entry.Up, Math.Max(entry.Size, SmallestSize), entry.Turn,
-            Math.Clamp(entry.Strength, 0f, 1f), entry.IsMirrored) { GearPath = entry.GearPath };
+            Math.Clamp(entry.Strength, 0f, 1f), entry.IsMirrored) { GearPath = entry.GearPath, IsOnBothSides = entry.IsOnBothSides };
     }
 }

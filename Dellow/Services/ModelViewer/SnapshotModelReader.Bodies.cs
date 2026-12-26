@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using Dellow.Services.Bodies;
 using Dellow.Services.BodySwap;
+using Dellow.Services.LookTools;
 using Dellow.Services.RaceConversion;
 using Dellow.Services.SnapshotManager;
 using Penumbra.GameData.Data;
@@ -113,8 +114,10 @@ public sealed partial class SnapshotModelReader
             var mesh = model.Meshes[index];
             var elements = model.VertexDeclarations[index].VertexElements;
             var kind = mesh.MaterialIndex < model.Materials.Length ? GetBodyKind(model.Materials[mesh.MaterialIndex]) : string.Empty;
-            return new GearMesh(index, RacialModelDeformer.ReadPositions(model, index, 0).Positions,
-                RacialModelDeformer.ReadUvs(model, mesh, elements, 0), ReadIndices(model, index, 0, [], ref hiddenPartCount),
+            var uvs = RacialModelDeformer.ReadUvs(model, mesh, elements, 0);
+            if (mesh.MaterialIndex < model.Materials.Length && SideTextures.IsSeparate(model.Materials[mesh.MaterialIndex]))
+                uvs = Array.ConvertAll(uvs, SideTextures.GetOriginalUv);
+            return new GearMesh(index, RacialModelDeformer.ReadPositions(model, index, 0).Positions, uvs, ReadIndices(model, index, 0, [], ref hiddenPartCount),
                 kind.Length > 0 && !BodyKinds.IsAddition(kind) ? kind : null,
                 Array.ConvertAll(RacialModelDeformer.ReadWeights(model, mesh, elements, 0), weights => weights.Count == 1 ? weights[0].Bone : null));
         }).ToArray();

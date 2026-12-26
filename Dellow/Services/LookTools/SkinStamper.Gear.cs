@@ -411,6 +411,5 @@ internal static partial class SkinStamper
         => stamps.Zip(arePlaced).Where(item => !item.Second).Select(item => item.First).FirstOrDefault() is { } missing
             ? missing.GearPath == null ? "A picture is not on any skin. Place it again." : "A picture is not on any gear. Place it again, or try another piece."
             : sharing.HasFlag(TextureSharing.Repeated) ? "The fabric of this gear repeats, so once it is saved, the picture is there several times."
-            : sharing.HasFlag(TextureSharing.OtherSide) ? "The texture there is the same for both sides, so the picture is on the other side as well."
             : null;
 }

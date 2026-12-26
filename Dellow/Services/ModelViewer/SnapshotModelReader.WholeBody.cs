@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using System.Text;
 using Dellow.Features.Pmp;
 using Dellow.Services.Bodies;
+using Dellow.Services.LookTools;
 using Dellow.Services.RaceConversion;
 using Penumbra.GameData.Data;
 using Penumbra.GameData.Enums;
@@ -107,6 +108,10 @@ public sealed partial class SnapshotModelReader
 
     /// <summary> What kind of body a material is for. Bodies of the same kind have the same texture. </summary>
     private static string GetBodyKind(string material)
+        => GetSkinName(SideTextures.GetOriginalName(material));
+
+    /// <summary> The end of the name of a skin material. </summary>
+    private static string GetSkinName(string material)
         => SkinMaterialNameRegex().Match(GamePathUtil.Normalize(material)).Groups["suffix"].Value.ToLowerInvariant();
 
     /// <summary> The model of the face, or null without one. </summary>
@@ -150,14 +155,14 @@ public sealed partial class SnapshotModelReader
         void Add(string kind)
         {
             // Without this kind of body, another one is found.
-            if (!result.ContainsKey(kind) && FindSkinMaterial(kind) is { } path && GetBodyKind(Path.GetFileName(path)) == kind.ToLowerInvariant())
+            if (!result.ContainsKey(kind) && FindSkinMaterial(kind) is { } path && GetSkinName(Path.GetFileName(path)) == kind.ToLowerInvariant())
                 result[kind] = path;
         }
     }
 
     /// <summary> The material for a kind of body, also if nothing that is worn has it. </summary>
     internal string? FindBodyMaterial(string kind)
-        => FindSkinMaterial(kind) is { } path && GetBodyKind(Path.GetFileName(path)) == kind.ToLowerInvariant() ? path : null;
+        => FindSkinMaterial(kind) is { } path && GetSkinName(Path.GetFileName(path)) == kind.ToLowerInvariant() ? path : null;
 
     [GeneratedRegex(@"mt_c\d{4}f\d{4}_(?<suffix>.+)\.mtrl$", RegexOptions.IgnoreCase)]
     private static partial Regex FaceMaterialNameRegex();
@@ -233,10 +238,11 @@ public sealed partial class SnapshotModelReader
                 continue;
 
             var path = $"chara/equipment/e0000/model/dellow/{Path.GetFileName(GamePaths.Mdl.Gear(default, _race, slot))}";
+            var offsets = candidate.Meshes.Zip(moves[slot]).ToDictionary(item => item.First.MeshIndex, item => item.Second);
+            var material = SeparateSides(candidate, offsets);
             _models[(path, false)] = _models[(path, true)] = candidate.Model;
             result[slot] = new WholeBody(new ViewerPiece("Body", new GearModel(default, slot), slot, new Variant(1), path, true),
-                candidate.Material, candidate.Meshes.Zip(moves[slot]).ToDictionary(item => item.First.MeshIndex, item => item.Second),
-                covers);
+                material, offsets, covers);
             PluginLog.Information($"[Viewer] The {GetPart(slot)} without gear is from {candidate.Stored.Source}, "
                                   + $"kind '{skins.Kind}', {(candidate.Description.Length > 0 ? candidate.Description : "without any skin to compare")}.");
         }
@@ -285,6 +291,28 @@ public sealed partial class SnapshotModelReader
             if (covers.Count == 0 && rules.IsHidden(slot.ToHumanSlot()))
                 covers.Add(ViewerPart.Body);
             return covers;
+        }
+    }
+
+    /// <summary> The look can have a skin with its own texture for each side. </summary>
+    /// <returns> The name of the material to show. </returns>
+    private string SeparateSides(BodyCandidate candidate, Dictionary<int, Vector3[]> offsets)
+    {
+        var name = SideTextures.GetName(candidate.Material);
+        if (FindBodyMaterial(GetSkinName(name)) == null)
+            return candidate.Material;
+
+        try
+        {
+            foreach (var (index, copies) in SideTextures.Separate(candidate.Model, Array.IndexOf(candidate.Model.Materials, candidate.Material), name))
+                if (offsets.TryGetValue(index, out var own))
+                    offsets[index] = [.. own, .. copies.Select(point => own[point])];
+            return name;
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"[Viewer] The body has the same skin on both sides: {ex.Message}");
+            return candidate.Material;
         }
     }
 
@@ -371,11 +399,21 @@ public sealed partial class SnapshotModelReader
         foreach (var index in GetMeshIndices(model))
             if (model.Meshes[index].MaterialIndex < model.Materials.Length && model.Materials[model.Meshes[index].MaterialIndex] == material
                 && model.Meshes[index].VertexCount > 0)
-                result.Add(new ViewerMesh(ReadVertices(model, index), ReadIndices(model, index, 0, [], ref hiddenPartCount), null!)
+                result.Add(new ViewerMesh(ReadPlaces(index), ReadIndices(model, index, 0, [], ref hiddenPartCount), null!)
                 {
                     MeshIndex = index
                 });
         return result;
+
+        // Bodies are recognized by their places on the texture that all of them have.
+        ViewerVertex[] ReadPlaces(int index)
+        {
+            var vertices = ReadVertices(model, index);
+            if (SideTextures.IsSeparate(material))
+                for (var i = 0; i < vertices.Length; ++i)
+                    vertices[i] = vertices[i] with { Uv = SideTextures.GetOriginalUv(vertices[i].Uv) };
+            return vertices;
+        }
     }
 
     /// <summary> The names of the bones are written in the skeletons as they are. </summary>
