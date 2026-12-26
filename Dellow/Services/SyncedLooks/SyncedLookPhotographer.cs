@@ -35,6 +35,12 @@ internal sealed partial class SyncedLookPhotographer(Dellow dellow, SyncedLookSt
         /// <summary> Whether many looks get theirs, so that the player can stop that. </summary>
         public bool IsOneOfMany { get; init; }
 
+        /// <summary> Whether the look was just saved. </summary>
+        public bool IsSaved { get; init; }
+
+        /// <summary> Whether a photo that someone chose is replaced as well. </summary>
+        public bool ReplacesOwnPhoto { get; init; }
+
         public bool IsInAlbum
             => AlbumPath != null;
 
@@ -75,6 +81,15 @@ internal sealed partial class SyncedLookPhotographer(Dellow dellow, SyncedLookSt
     /// <param name="isOneOfMany"> Whether it can wait until the others are done. </param>
     public void AddOfAlbum(string path, bool isAsked = false, bool isOneOfMany = false)
         => Add(new Request(path, isAsked, false, true) { AlbumPath = path, IsOneOfMany = isOneOfMany });
+
+    /// <summary> The same for a look that was just saved. The character can be gone or wear something else by now. </summary>
+    public void AddOfSaved(string path)
+        => Add(new Request(path, false, false, dellow.Configuration.Photo.AddsSidesToAlbum)
+        {
+            AlbumPath = path,
+            IsSaved = true,
+            ReplacesOwnPhoto = dellow.Configuration.ReplacePictureWhenSaving
+        });
 
     /// <summary> The same for one version. </summary>
     public void AddOfVersion(string path, GlamourerHistoryEntry version)
@@ -151,14 +166,15 @@ internal sealed partial class SyncedLookPhotographer(Dellow dellow, SyncedLookSt
             if (_isDisposed || request.IsDone)
                 return;
 
-            var index = _requests.FindIndex(other => IsFor(other, request.Folder));
+            // The one that is being worked on may show a look of the album as it was before.
+            var index = _requests.FindIndex(request.IsInAlbum && _isWorking && _requests.Count > 0 ? 1 : 0, other => IsFor(other, request.Folder));
             if (index >= 0)
             {
                 // Someone near can wear a look that is still waiting from the last time.
                 if (!request.IsInAlbum && (index > 0 || !_isWorking))
                     _requests[index] = new Request(request.Folder, request.Replaces || _requests[index].Replaces,
                         request.NeedsAllFiles && _requests[index].NeedsAllFiles, request.AddsSides || _requests[index].AddsSides);
-                if (request is not { IsInAlbum: true, IsOneOfMany: false } || (index == 0 && _isWorking) || (!_requests[index].IsOneOfMany && !request.Replaces))
+                if (request is not { IsInAlbum: true, IsOneOfMany: false } || (!_requests[index].IsOneOfMany && request is { Replaces: false, IsSaved: false }))
                     return;
 
                 // Goes to the front instead, since someone looks at it now.
@@ -272,29 +288,49 @@ internal sealed partial class SyncedLookPhotographer(Dellow dellow, SyncedLookSt
         }
     }
 
-    /// <summary>
-    /// A picture that someone chose stays. It can be from the game or of anything else, so the front is among the others as well.
-    /// </summary>
     private async Task TakeOfAlbumAsync(Request request, string path)
     {
-        var folder = request.Folder;
-        if (await ReadVersionAsync().ConfigureAwait(false) is not { } version || !IsNeeded())
+        var view = request.AddsSides ? View : View with { SideCount = 1 };
+        if (await ReadVersionAsync(request, path).ConfigureAwait(false) is not { } version || !IsNeeded(request, version, view))
             return;
 
         await WaitForPeaceAsync().ConfigureAwait(false);
         using var look = await PrepareAsync(path, version).ConfigureAwait(false);
         await WaitForPeaceAsync().ConfigureAwait(false);
         await RunWhileDrawingAsync(() => Show(look)).ConfigureAwait(false);
-        var photos = await DrawPhotosAsync(look, View, 0).ConfigureAwait(false);
+        await SaveOfAlbumAsync(request, path, version, view, await DrawPhotosAsync(look, view, 0).ConfigureAwait(false)).ConfigureAwait(false);
+    }
+
+    private static bool IsNeeded(Request request, GlamourerHistoryEntry version, PhotoView view)
+        => request.Replaces || request.ReplacesOwnPhoto || LookSidePhotos.AreNeeded(request.Folder, version.Timestamp, view.SideCount > 1);
+
+    /// <returns> The version of the look that the photos should show, or null if it is gone. </returns>
+    private static async Task<GlamourerHistoryEntry?> ReadVersionAsync(Request request, string path)
+    {
+        if (!Directory.Exists(path))
+            return null;
+
+        var history = await JsonUtil.DeserializeAsync<GlamourerHistory>(SnapshotPaths.From(path).GlamourerHistoryFile).ConfigureAwait(false);
+        return request.Version == null ? history?.Entries.LastOrDefault() : history?.Entries.FirstOrDefault(entry => entry.Timestamp == request.Version);
+    }
+
+    /// <summary>
+    /// A picture that someone chose stays, unless the settings say something else. It can be from the game or of anything else,
+    /// so the front is among the others as well.
+    /// </summary>
+    /// <param name="photos"> All of them, from the front. They are used up. </param>
+    private async Task SaveOfAlbumAsync(Request request, string path, GlamourerHistoryEntry version, PhotoView view, List<Task<IDalamudTextureWrap>> photos)
+    {
+        var folder = request.Folder;
         // Someone can have taken some, or saved the look again, while these were drawn.
-        if (!IsNeeded() || (await ReadVersionAsync().ConfigureAwait(false))?.Timestamp != version.Timestamp)
+        if (!IsNeeded(request, version, view) || (await ReadVersionAsync(request, path).ConfigureAwait(false))?.Timestamp != version.Timestamp)
         {
             foreach (var photo in photos)
                 SnapshotPreviewService.Discard(photo);
             return;
         }
 
-        var isOwn = LookSidePhotos.HasAutomaticPhoto(folder) || !File.Exists(SnapshotPaths.From(folder).PreviewFile);
+        var isOwn = request.ReplacesOwnPhoto || LookSidePhotos.HasAutomaticPhoto(folder) || !File.Exists(SnapshotPaths.From(folder).PreviewFile);
         if (isOwn)
         {
             var picture = photos[0];
@@ -312,20 +348,9 @@ internal sealed partial class SyncedLookPhotographer(Dellow dellow, SyncedLookSt
         }
 
         await LookSidePhotos.SaveAsync(folder, photos, version.Timestamp, isOwn).ConfigureAwait(false);
+        if (request.IsSaved && isOwn && LookVersionPhotos.TryAddFromLook(path, version))
+            ShowNewPicture(LookVersionPhotos.GetFolder(path, version));
         ShowNewPicture(folder);
-        return;
-
-        bool IsNeeded()
-            => request.Replaces || LookSidePhotos.AreNeeded(folder, version.Timestamp, View.SideCount > 1);
-
-        async Task<GlamourerHistoryEntry?> ReadVersionAsync()
-        {
-            if (!Directory.Exists(path))
-                return null;
-
-            var history = await JsonUtil.DeserializeAsync<GlamourerHistory>(SnapshotPaths.From(path).GlamourerHistoryFile).ConfigureAwait(false);
-            return request.Version == null ? history?.Entries.LastOrDefault() : history?.Entries.FirstOrDefault(entry => entry.Timestamp == request.Version);
-        }
     }
 
     /// <summary> With the graphics that the player chose, or with those of Dellow if the game cannot do it. </summary>

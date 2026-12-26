@@ -1,4 +1,3 @@
-using Dalamud.Interface.Textures.TextureWraps;
 using Dellow.Common;
 using Dellow.Services.SnapshotManager;
 
@@ -20,7 +19,7 @@ public partial class MainWindow
         var snapshotPath = snapshot.FullName;
         if (hasPreview && ImGui.Selectable("Show Large"))
             ShowLargePhoto(snapshotPath, snapshot.Name);
-        if (ImGui.Selectable("Take Picture"))
+        if (ImGui.Selectable("Take a Picture of the Screen"))
             SaveSnapshotPreview(snapshotPath, SnapshotPreviewService.SaveFromGameScreenAsync(snapshotPath));
         Im.Tooltip.OnHover(
             "Uses the square in the middle of the game screen.\nPlugin windows are left out, but the game's own UI is not.");
@@ -116,59 +115,6 @@ public partial class MainWindow
                 Notify.Success("Preview picture saved.");
             });
         });
-    }
-
-    /// <summary> Taken right away, because the character may look different once the snapshot is saved. </summary>
-    private Task<IDalamudTextureWrap>? StartAutomaticPicture(ICharacter character)
-    {
-        if (!_dellow.Configuration.TakePictureWhenSaving)
-            return null;
-
-        try
-        {
-            var picture = SnapshotPreviewService.TryCaptureCharacter(character);
-            if (picture == null)
-                PluginLog.Information("No preview picture was taken because the character is not on screen.");
-            return picture;
-        }
-        catch (Exception ex)
-        {
-            PluginLog.Warning($"Failed to take the preview picture: {ex}");
-            return null;
-        }
-    }
-
-    private async Task SaveAutomaticPictureAsync(string snapshotPath, Task<IDalamudTextureWrap> picture)
-    {
-        try
-        {
-            if (await LookVersionPhotos.SaveNewestAsync(snapshotPath, await picture.ConfigureAwait(false)).ConfigureAwait(false) is { } folder)
-                _dellow.QueueAction(() => _previewCache.Invalidate(folder));
-        }
-        catch (Exception ex)
-        {
-            PluginLog.Warning($"Failed to save the picture of the new version of '{snapshotPath}': {ex}");
-        }
-
-        if (!_dellow.Configuration.ReplacePictureWhenSaving
-            && File.Exists(SnapshotPaths.From(snapshotPath).PreviewFile))
-        {
-            SnapshotPreviewService.Discard(picture);
-            return;
-        }
-
-        try
-        {
-            await SnapshotPreviewService.SaveAsync(snapshotPath, picture).ConfigureAwait(false);
-            // They show what the character had on before.
-            LookSidePhotos.TryDeleteOld(snapshotPath);
-        }
-        catch (Exception ex)
-        {
-            // The snapshot itself was saved, so this must not look like a failed snapshot.
-            PluginLog.Error($"Failed to save the preview picture for '{snapshotPath}': {ex}");
-            Notify.Warning($"The look was saved, but its preview picture was not.\n{ex.Message}");
-        }
     }
 
     private void RemoveSnapshotPreview(string snapshotPath)

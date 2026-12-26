@@ -30,6 +30,24 @@ public partial class MainWindow
     private string? _friendGearFolder;
     private IReadOnlyList<LookCardPiece>? _friendGear;
 
+    private ((IReadOnlyList<SyncedLookEntry> All, string Filter, bool IsFavorite) Choice, SyncedLookEntry[] Looks, long Time) _shownFriendLooks;
+
+    /// <summary> The looks that fit to what was typed and chosen. </summary>
+    private SyncedLookEntry[] GetShownFriendLooks(IReadOnlyList<SyncedLookEntry> entries, string filter)
+    {
+        var now = Environment.TickCount64;
+        var choice = (entries, filter, _showsOnlyFriendFavorites);
+        if (_shownFriendLooks.Choice == choice && now - _shownFriendLooks.Time < ShownLooksLifetimeMs)
+            return _shownFriendLooks.Looks;
+
+        if (filter.Length > 0)
+            FriendSearch.Read(entries, entry => (entry.Folder, entry.LastSeenUtc), entry => Task.FromResult<string?>(entry.Glamourer));
+        var looks = entries.Where(entry => (!_showsOnlyFriendFavorites || IsFavorite(entry))
+                                           && (filter.Length == 0 || FriendSearch.IsMatch(filter, entry.Folder, $"{entry.FullName} {GetOwnName(entry)}"))).ToArray();
+        _shownFriendLooks = (choice, looks, now);
+        return looks;
+    }
+
     /// <summary> The left page: photos of all looks of all friends, with the last one first. </summary>
     private void DrawFriendsPage()
     {
@@ -65,10 +83,7 @@ public partial class MainWindow
         ImGui.Spacing();
 
         var filter = _friendFilter.Trim();
-        if (filter.Length > 0)
-            FriendSearch.Read(entries, entry => (entry.Folder, entry.LastSeenUtc), entry => Task.FromResult<string?>(entry.Glamourer));
-        var looks = entries.Where(entry => (!_showsOnlyFriendFavorites || IsFavorite(entry))
-                                           && (filter.Length == 0 || FriendSearch.IsMatch(filter, entry.Folder, $"{entry.FullName} {GetOwnName(entry)}"))).ToArray();
+        var looks = GetShownFriendLooks(entries, filter);
         if (looks.Length == 0)
         {
             AlbumUi.DrawMessage(filter.Length > 0 && FriendSearch.IsReading ? ReadingMessage

@@ -222,16 +222,16 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
     private void DrawPictureSettings()
     {
         var takePicture = _configuration.TakePictureWhenSaving;
-        if (Im.Checkbox("Take a preview picture when saving", ref takePicture))
+        if (Im.Checkbox("Take a 3D photo when saving", ref takePicture))
         {
             _configuration.TakePictureWhenSaving = takePicture;
             _configuration.Save();
         }
 
         Im.Tooltip.OnHover(
-            "Takes a picture of the character when you save a look that has no picture yet.\n"
-            + "Plugin windows are left out, but the game's own UI is not. The character has to be on screen.\n"
-            + "Looks on the Friends page get theirs in 3D instead, also after the friend left.");
+            "Takes the photo of a new look in 3D, in the background, like the 3D page does. Nothing is taken from your screen.\n"
+            + "The character can leave or change in the meantime. Looks on the Friends page get theirs like this, too.\n"
+            + "The settings of the Friends page say where the camera is.");
 
         using (Im.Indent())
         {
