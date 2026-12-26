@@ -3,6 +3,9 @@ namespace Dellow.Services.SnapshotManager;
 public interface IActiveSnapshotManager
 {
     bool HasActiveSnapshots { get; }
+
+    /// <summary> Set when the plugin closes. A look that is put on after that would stay on the character. </summary>
+    bool IsClosing { get; set; }
     void AddSnapshot(ActiveSnapshot snapshot);
     ActiveSnapshot? GetSnapshotForCharacter(ICharacter character);
     void RemoveAllSnapshotsForCharacter(ICharacter character);

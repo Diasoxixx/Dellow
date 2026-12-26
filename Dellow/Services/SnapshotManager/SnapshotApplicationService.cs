@@ -92,6 +92,9 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
     {
         var applied = await Svc.Framework.RunOnFrameworkThread(() =>
         {
+            if (_activeSnapshotManager.IsClosing)
+                return false;
+
             // The character may have left, or GPose may have ended, while the files were checked.
             if (FindLoadTarget(characterApplyTo, objIdx) is not { } current || current.Name != target.Name
                 || current.IsInGpose != target.IsInGpose)

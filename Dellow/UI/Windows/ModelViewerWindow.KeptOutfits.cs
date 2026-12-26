@@ -13,6 +13,7 @@ public sealed partial class ModelViewerWindow
     private const int MaximumOutfitRows = 10;
 
     private string _outfitName = string.Empty;
+    private string _outfitSearch = string.Empty;
     private string? _lastPutOnOutfit;
 
     private void DrawKeptOutfits()
@@ -44,18 +45,25 @@ public sealed partial class ModelViewerWindow
         var name = _outfitName.Trim();
         var sameName = outfits.FindIndex(outfit => string.Equals(outfit.Name, name, StringComparison.OrdinalIgnoreCase));
         var current = _labCharacter == null || _labChoices.Count == 0 ? null : KeptOutfit.Create(name, _labCharacter.FullName, _labChoices);
+        var same = current == null ? null : outfits.Find(current.HasSamePieces);
         var problem = current == null ? "Pick at least one piece first."
-            : outfits.Find(current.HasSamePieces) is { } same ? $"You keep this outfit already: {same.Name}"
+            : same != null && same.Name == name ? "You keep this outfit already. Type another name to rename it."
             : name.Length == 0 ? "Type a name first."
+            : same != null && sameName >= 0 && outfits[sameName] != same ? "Another outfit has this name."
             : null;
-        var text = sameName >= 0 ? "Replace" : "Keep";
+        var text = same != null ? "Rename" : sameName >= 0 ? "Replace" : "Keep";
         ImGui.SetNextItemWidth(width - AlbumUi.GetButtonWidth(text, null) - ImGui.GetStyle().ItemSpacing.X);
         ImGui.InputTextWithHint("##OutfitName", "Name of the outfit", ref _outfitName, 100);
         ImGui.SameLine();
-        if (AlbumUi.Button(text, null, problem ?? "Remembers which piece is from which look. This needs no space for files.",
+        if (AlbumUi.Button(text, null, problem ?? (same != null ? $"Gives '{same.Name}' this name." : "Remembers which piece is from which look. This needs no space for files."),
                 kind: AlbumButton.Primary, disabled: problem != null))
         {
-            if (sameName >= 0)
+            if (same != null)
+            {
+                _mainWindow.RenameOutfitJobs(same.Name, name);
+                same.Name = name;
+            }
+            else if (sameName >= 0)
                 outfits[sameName] = current!;
             else
                 outfits.Add(current!);
@@ -72,6 +80,19 @@ public sealed partial class ModelViewerWindow
         var rowHeight = ImGui.GetFrameHeight();
         KeptOutfit? clicked = null;
         KeptOutfit? removed = null;
+        if (outfits.Count > MaximumOutfitRows)
+        {
+            ImGui.SetNextItemWidth(width);
+            ImGui.InputTextWithHint("##OutfitSearch", "Search by name or look...", ref _outfitSearch, 100);
+        }
+        else
+        {
+            _outfitSearch = string.Empty;
+        }
+
+        var found = outfits.Index().Where(item => LookSearch.HasAllWords(DescribeOutfit(item.Item), _outfitSearch)).ToArray();
+        if (found.Length == 0)
+            ImGui.TextDisabled("No outfit fits to these words.");
         var wearer = _mainWindow.GetWearerName();
         using (var list = ImRaii.Child("##Outfits", new Vector2(width,
                    (rowHeight + ImGui.GetStyle().ItemSpacing.Y) * Math.Min(outfits.Count, MaximumOutfitRows)), false))
@@ -79,7 +100,7 @@ public sealed partial class ModelViewerWindow
             if (!list)
                 return null;
 
-            foreach (var (index, outfit) in outfits.Index())
+            foreach (var (index, outfit) in found)
             {
                 using var id = ImRaii.PushId(index);
                 if (AlbumUi.IconButton(FontAwesomeIcon.Times, "Do not keep it anymore. Your looks stay as they are."))
@@ -103,7 +124,13 @@ public sealed partial class ModelViewerWindow
                 ImGui.AlignTextToFramePadding();
                 if (ImGui.Selectable(AlbumUi.Shorten(outfit.Name, ImGui.GetContentRegionAvail().X), false, ImGuiSelectableFlags.DontClosePopups))
                     clicked = outfit;
-                Im.Tooltip.OnHover(DescribeOutfit(outfit));
+                if (!ImGui.IsItemHovered())
+                    continue;
+
+                if (FindCharacter(outfit) is { } character && _mainWindow.PreviewCache.Get(character.FullName) is { } picture)
+                    UiHelpers.DrawImageTooltip(picture, DescribeOutfit(outfit));
+                else
+                    Im.Tooltip.OnHover(DescribeOutfit(outfit));
             }
         }
 

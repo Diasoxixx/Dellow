@@ -213,6 +213,7 @@ public sealed partial class Dellow : IDalamudPlugin
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
 
+        ActiveSnapshotManager.IsClosing = true;
         // Revert while Penumbra/Glamourer/C+ IPC is still available. Otherwise
         // temp collections and locks would stick around after disable/update.
         try

@@ -36,6 +36,10 @@ public sealed partial class Dellow
 
     private void DrawUI()
     {
+        // The plugin can close between two frames. A look for a job would be put on again after everything was taken off.
+        if (System.Threading.Volatile.Read(ref _disposed) != 0)
+            return;
+
         // The last frame is on the screen by now.
         ShownPicture.ReleaseOld();
         while (_mainThreadActions.TryDequeue(out var action))

@@ -17,6 +17,8 @@ public class ActiveSnapshotManager : IActiveSnapshotManager
         _configuration = configuration;
     }
 
+    public bool IsClosing { get; set; }
+
     public bool HasActiveSnapshots => _activeSnapshots.Any();
 
     public void AddSnapshot(ActiveSnapshot snapshot)

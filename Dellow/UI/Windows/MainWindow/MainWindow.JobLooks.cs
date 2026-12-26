@@ -138,6 +138,17 @@ public partial class MainWindow
     private string GetZoneName(uint territory)
         => _zoneNames.TryGetValue(territory, out var known) ? known : _zoneNames[territory] = GetZone(territory)?.PlaceName.ValueNullable?.Name.ExtractText() is { Length: > 0 } name ? name : $"Zone {territory}";
 
+    /// <summary> Follows a kept outfit that got another name. The settings have to be saved after this. </summary>
+    internal void RenameOutfitJobs(string oldName, string newName)
+    {
+        if (_wornJobOutfit == oldName)
+            _wornJobOutfit = newName;
+        var looks = _dellow.Configuration.JobLooks;
+        var (from, to) = (JobLookNames.FromOutfit(oldName), JobLookNames.FromOutfit(newName));
+        foreach (var key in looks.Where(look => JobLookNames.Contains(look.Value, from)).Select(look => look.Key).ToArray())
+            looks[key] = JobLookNames.Rename(looks[key], from, to);
+    }
+
     private void RenameJobLooks(string oldName, string newName)
     {
         // Otherwise it would stay on with a job that has no look.
