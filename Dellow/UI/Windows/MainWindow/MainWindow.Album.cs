@@ -51,10 +51,18 @@ public partial class MainWindow
         var filter = _albumFilter.Trim();
         if (filter.Length > 0)
             ReadAlbumForSearch();
+        UpdateDoubles();
         var looks = _snapshotList.Where(item => IsShownInAlbum(item, filter)).ToArray();
+        // The same ones are next to each other, in the order of the album.
+        if (_showsOnlyDoubles)
+            looks = [.. looks.OrderBy(item => _doubles[item.Value.FullName])];
         if (looks.Length == 0)
         {
-            AlbumUi.DrawMessage(filter.Length > 0 && AlbumSearch.IsReading ? ReadingMessage
+            AlbumUi.DrawMessage((filter.Length > 0 && AlbumSearch.IsReading) || (_showsOnlyDoubles && _isReadingDoubles) ? ReadingMessage
+                : _showsOnlyDoubles
+                    ? _doubles.Count == 0
+                        ? "No look is in your album twice. Press the tag above to show all looks again."
+                        : "None of the looks that you have twice fits to your other choices. Press the tag above to change that."
                 : _albumWear != WearFilter.Any
                     ? $"No look fits to \"{GetWearText(_albumWear)}\" and your other choices. Press the tag above to change that."
                 : filter.Length > 0
@@ -135,7 +143,7 @@ public partial class MainWindow
     }
 
     private bool IsShownInAlbum(IFileSystemData<Snapshot> item, string filter)
-        => (!_showsOnlyFavorites || IsFavorite(item.Value.Name)) && HasAlbumTag(item.Value) && HasAlbumWear(item.Value)
+        => (!_showsOnlyFavorites || IsFavorite(item.Value.Name)) && HasAlbumTag(item.Value) && HasAlbumWear(item.Value) && IsShownAsDouble(item.Value)
            && (filter.Length == 0 || AlbumSearch.IsMatch(filter, item.Value.FullName, $"{item.Value.Name} {item.Value.Note}"));
 
     internal bool IsFavorite(string name)

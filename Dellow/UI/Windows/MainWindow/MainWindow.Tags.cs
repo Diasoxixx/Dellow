@@ -62,8 +62,9 @@ public partial class MainWindow
         if (_albumTag != null && !tags.Any(item => string.Equals(item.Tag, _albumTag, StringComparison.OrdinalIgnoreCase)))
             _albumTag = null;
 
-        var chosen = string.Join(", ", new[] { _albumTag == null ? null : $"#{_albumTag}", _albumWear == WearFilter.Any ? null : GetWearText(_albumWear) }.OfType<string>());
-        if (AlbumUi.IconButton(FontAwesomeIcon.Tag, chosen.Length == 0 ? "Show only looks with a tag, or those that you have not worn" : $"Showing only: {chosen}\nClick to change that.",
+        var chosen = string.Join(", ", new[] { _albumTag == null ? null : $"#{_albumTag}", _albumWear == WearFilter.Any ? null : GetWearText(_albumWear),
+            _showsOnlyDoubles ? DoublesText : null }.OfType<string>());
+        if (AlbumUi.IconButton(FontAwesomeIcon.Tag, chosen.Length == 0 ? "Show only looks with a tag, those that you have not worn, or those that you have twice" : $"Showing only: {chosen}\nClick to change that.",
                 chosen.Length == 0 ? AlbumButton.Normal : AlbumButton.Primary))
             ImGui.OpenPopup(TagFilterPopupId);
         using var popup = ImRaii.Popup(TagFilterPopupId);
@@ -79,6 +80,8 @@ public partial class MainWindow
                 Im.Tooltip.OnHover("Counts from when Dellow began to remember this, in version 0.53.45.0.");
         }
 
+        ImGui.Separator();
+        DrawDoublesFilter(width);
         ImGui.Separator();
         if (tags.Count == 0)
         {
