@@ -252,7 +252,7 @@ public sealed partial class ModelViewerWindow
         var skeletons = _dellow.CreateSkeletonLibrary();
         _lastPutOnOutfit = outfit.Name;
         // Not the composer of the page, which keeps the steps of the outfit that is shown there.
-        SpawnLab(() => new OutfitLabComposer(GameRaceData.FromGame, _changedItemService).ComposeAsync(character.FullName, null, choices, skeletons), path =>
+        SpawnLab(outfit.Name, () => new OutfitLabComposer(GameRaceData.FromGame, _changedItemService).ComposeAsync(character.FullName, null, choices, skeletons), path =>
         {
             _outfitFolders[path] = outfit;
             (wear ?? _mainWindow.WearUnsavedLook)(path);
@@ -291,7 +291,7 @@ public sealed partial class ModelViewerWindow
 
         var look = await new OutfitLabComposer(GameRaceData.FromGame, _changedItemService).ComposeAsync(character, null, choices, skeletons)
             .ConfigureAwait(false);
-        var path = SaveUnlistedLook(look, workingDirectory, _ => { });
+        var path = SaveUnlistedLook(look, workingDirectory, outfit.Name, _ => { });
         _outfitFolders[path] = outfit;
         return path;
     }

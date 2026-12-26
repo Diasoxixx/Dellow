@@ -195,6 +195,7 @@ public partial class MainWindow
     private void TryOnFriendLook(SyncedLookEntry entry)
     {
         var workingDirectory = _dellow.Configuration.WorkingDirectory;
+        var name = GetOwnName(entry) ?? $"Look of {entry.FullName}";
         _isUsingFriendLook = true;
         _dellow.ExecuteTrackedTask("Reading look", async task =>
         {
@@ -203,7 +204,7 @@ public partial class MainWindow
             {
                 var (look, files) = ReadFriendLook(entry);
                 path = await _snapshotFileService.SaveSyncedLookAsync(look, files, task.Report,
-                    unlistedPath: _dellow.ModelViewerWindow.GetUnlistedPath(workingDirectory)).ConfigureAwait(false);
+                    unlistedPath: _dellow.ModelViewerWindow.GetUnlistedPath(workingDirectory, name)).ConfigureAwait(false);
             }
             catch (Exception ex)
             {

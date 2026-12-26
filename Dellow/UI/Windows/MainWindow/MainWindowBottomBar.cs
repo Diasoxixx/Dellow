@@ -5,7 +5,7 @@ namespace Dellow.UI.Windows;
 internal static class MainWindowBottomBar
 {
     public static void Draw(Dellow dellow, IActiveSnapshotManager activeSnapshotManager, string wearingText,
-        (string Tooltip, Action Run)? wayBack)
+        (string Tooltip, Action Run)? wayBack, (string Tooltip, Action Run)? keep)
     {
         if (AlbumUi.IconButton(FontAwesomeIcon.FolderOpen,
                 $"Choose the folder of your looks\nNow: {dellow.Configuration.WorkingDirectory}"))
@@ -28,10 +28,12 @@ internal static class MainWindowBottomBar
         var revertX = ImGui.GetContentRegionMax().X - AlbumUi.GetButtonWidth(revertText, FontAwesomeIcon.Undo);
         const string backText = "Go back";
         var backX = wayBack == null ? revertX : revertX - AlbumUi.GetButtonWidth(backText, FontAwesomeIcon.StepBackward) - spacing;
+        const string keepText = "Keep it";
+        var keepX = keep == null ? backX : backX - AlbumUi.GetButtonWidth(keepText, FontAwesomeIcon.Save) - spacing;
         // Long names must not cover the button on the left, or what is running.
-        var room = backX - ImGui.GetCursorPosX() - spacing;
+        var room = keepX - ImGui.GetCursorPosX() - spacing;
         var shownText = AlbumUi.Shorten(wearingText, dellow.RunningTasks.Any(task => task.IsVisible) ? room / 2f : room);
-        var textX = backX - ImGui.CalcTextSize(shownText).X - spacing;
+        var textX = keepX - ImGui.CalcTextSize(shownText).X - spacing;
         DrawRunningTasks(dellow, ImGui.GetWindowPos().X + textX - spacing);
 
         if (wearingText.Length > 0)
@@ -41,6 +43,14 @@ internal static class MainWindowBottomBar
             ImGui.TextDisabled(shownText);
             if (shownText != wearingText)
                 Im.Tooltip.OnHover(wearingText);
+            ImGui.SameLine();
+        }
+
+        if (keep is { } keepLook)
+        {
+            ImGui.SetCursorPosX(keepX);
+            if (AlbumUi.Button(keepText, FontAwesomeIcon.Save, keepLook.Tooltip))
+                keepLook.Run();
             ImGui.SameLine();
         }
 

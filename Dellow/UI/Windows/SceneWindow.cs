@@ -124,7 +124,8 @@ public sealed partial class SceneWindow : DellowWindow
 
     /// <summary> How a scene writes what is in this folder, or null if a scene cannot remember it. </summary>
     internal string? GetSceneName(string path)
-        => IsInWorkingDirectory(path) ? Path.GetFileName(path) : _dellow.ModelViewerWindow.GetOutfitOfFolder(path);
+        => IsInWorkingDirectory(path) ? Path.GetFileName(path)
+            : _dellow.ModelViewerWindow.GetOutfitOfFolder(path) ?? Path.GetFileName(_mainWindow.GetKeptLook(path));
 
     private bool IsInWorkingDirectory(string snapshotPath)
         => _dellow.Configuration.IsValid()

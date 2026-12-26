@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Dellow.Services;
 using Dellow.Services.SnapshotManager;
 
@@ -26,6 +27,8 @@ public partial class MainWindow
     }
 
     private readonly Dictionary<int, WornLooks> _wornLooks = [];
+    // What was tried on first and then added to the album. Written by other threads.
+    private readonly ConcurrentDictionary<string, string> _keptLooks = new(StringComparer.OrdinalIgnoreCase);
 
     private static (string?, string?) GetActive(ActiveSnapshot active)
         => (active.GlamourerSnapshotPath, active.GlamourerHistoryTimestamp);
@@ -114,6 +117,26 @@ public partial class MainWindow
             : ($"Put '{Path.GetFileName(looks[^1].Path)}' on {name} again, as before the last look.", () => GoBack(actor, index, worn, looks));
     }
 
+    /// <summary> Adds what somebody only tried on to the album. Null if it is there already. </summary>
+    private (string Tooltip, Action Run)? GetWayToKeep()
+    {
+        if (_isCopyingLook || !_dellow.Configuration.IsValid() || !TryGetSelectedActor(out var actor)
+            || _activeSnapshotManager.GetSnapshotForCharacter(actor)?.GlamourerSnapshotPath is not { } path
+            || !_dellow.ModelViewerWindow.IsUnlisted(path) || GetKeptLook(path) != null)
+            return null;
+
+        return ($"'{Path.GetFileName(path)}' is not in your album. Adds it as a new look.", () =>
+        {
+            var name = GetFreeLookName(Path.GetFileName(path));
+            MakeCopy(path, name, async progress =>
+                _keptLooks[path] = await _snapshotFileService.CopySnapshotAsync(path, name, progress).ConfigureAwait(false));
+        });
+    }
+
+    /// <summary> The look of the album that was made of something that is only worn, or null. </summary>
+    internal string? GetKeptLook(string path)
+        => _keptLooks.TryGetValue(path, out var kept) && Directory.Exists(kept) ? kept : null;
+
     private void GoBack(ICharacter actor, int index, WornLooks worn, WornLook[] looks)
     {
         _isSnapshotLoadInProgress = true;
@@ -156,6 +179,8 @@ public partial class MainWindow
 
     private void RenameWornLooks(string oldPath, string newPath)
     {
+        foreach (var path in _keptLooks.Where(item => string.Equals(item.Value, oldPath, StringComparison.OrdinalIgnoreCase)).Select(item => item.Key))
+            _keptLooks[path] = newPath;
         foreach (var worn in _wornLooks.Values)
         {
             if (string.Equals(worn.Active.Item1, oldPath, StringComparison.OrdinalIgnoreCase))

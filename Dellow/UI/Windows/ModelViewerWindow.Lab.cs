@@ -55,6 +55,8 @@ public sealed partial class ModelViewerWindow
     // Uses the same lock, but nothing is saved to the album.
     private bool _isPreparingSpawn;
     private string? _labSpawnFolder;
+    // The files are deeper in the folders than those of the album.
+    private const int LongestUnlistedName = 60;
     private int _labSpawnCount;
     private readonly Lock _labSpawnLock = new();
 
@@ -464,11 +466,13 @@ public sealed partial class ModelViewerWindow
     private void SpawnLab(OutfitLabLook look, bool wears = false)
     {
         var addStamps = PrepareStamps();
-        SpawnLab(() => addStamps(look), wears ? _mainWindow.WearUnsavedLook : null);
+        // It is shown to the player, such as in the bar at the bottom.
+        var name = _labCharacter != null && _labName.Trim() is { Length: > 0 } own ? own : $"{Path.GetFileName(look.Look.Paths.RootPath)} (changed)";
+        SpawnLab(name, () => addStamps(look), wears ? _mainWindow.WearUnsavedLook : null);
     }
 
     /// <param name="wear"> Puts on the look in this folder, or null to spawn a new actor. </param>
-    private void SpawnLab(Func<Task<OutfitLabLook>> create, Action<string>? wear)
+    private void SpawnLab(string name, Func<Task<OutfitLabLook>> create, Action<string>? wear)
     {
         var workingDirectory = _dellow.Configuration.WorkingDirectory;
         _isSavingLab = true;
@@ -478,7 +482,7 @@ public sealed partial class ModelViewerWindow
             try
             {
                 var look = await create().ConfigureAwait(false);
-                var path = SaveUnlistedLook(look, workingDirectory, task.Report);
+                var path = SaveUnlistedLook(look, workingDirectory, name, task.Report);
                 _dellow.QueueAction(() =>
                 {
                     if (wear != null)
@@ -501,23 +505,30 @@ public sealed partial class ModelViewerWindow
 
     /// <summary> Can be called from any thread. </summary>
     /// <returns> The folder of the look. </returns>
-    private string SaveUnlistedLook(OutfitLabLook look, string workingDirectory, Action<float> report)
+    private string SaveUnlistedLook(OutfitLabLook look, string workingDirectory, string name, Action<float> report)
     {
-        var path = GetUnlistedPath(workingDirectory);
+        var path = GetUnlistedPath(workingDirectory, name);
         return OutfitLabComposer.Save(look, Path.GetDirectoryName(path)!, Path.GetFileName(path), report).SnapshotPath;
     }
 
     /// <summary> Where a look can be saved that is only worn and does not get into the album. Can be called from any thread. </summary>
-    internal string GetUnlistedPath(string workingDirectory)
+    /// <param name="name"> What the player sees while somebody wears it. </param>
+    internal string GetUnlistedPath(string workingDirectory, string name)
     {
         // Several can be made at the same time.
         lock (_labSpawnLock)
         {
             _labSpawnFolder ??= SnapshotStagingUtil.Create(workingDirectory);
-            // The time is not enough, as two of them can be made in the same second.
-            return Path.Combine(_labSpawnFolder, $"Outfit lab {DateTime.Now:HH-mm-ss} {++_labSpawnCount}");
+            // Several can have the same name.
+            var folder = Path.Combine(_labSpawnFolder, (++_labSpawnCount).ToString(CultureInfo.InvariantCulture));
+            Directory.CreateDirectory(folder);
+            return Path.Combine(folder, PathSanitizer.SanitizeFileSystemName(name.Length > LongestUnlistedName ? name[..LongestUnlistedName] : name, "Outfit"));
         }
     }
+
+    /// <summary> Whether a look is only worn and gets removed when the plugin closes. </summary>
+    internal bool IsUnlisted(string path)
+        => _labSpawnFolder is { } folder && path.StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
     private void DeleteLabSpawnFolder()
     {
