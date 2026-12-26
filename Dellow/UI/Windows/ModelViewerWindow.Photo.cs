@@ -117,16 +117,23 @@ public sealed partial class ModelViewerWindow
             ImGui.CloseCurrentPopup();
         }
 
-        var half = new Vector2((width - ImGui.GetStyle().ItemSpacing.X) / 2f, 0f);
+        var third = new Vector2((width - ImGui.GetStyle().ItemSpacing.X * 2f) / 3f, 0f);
+        if (AlbumUi.Button("Copy", FontAwesomeIcon.Copy, "Then you can paste it, for example in a chat.", third, disabled: !isReady))
+        {
+            CopyPhoto(photo);
+            ImGui.CloseCurrentPopup();
+        }
+
+        ImGui.SameLine();
         if (AlbumUi.Button("Save", FontAwesomeIcon.Save,
-                $"Keep it as a picture on your computer, in {PhotoFiles.GetFolder(_dellow.Configuration.Photo)}", half, disabled: !isReady))
+                $"Keep it as a picture on your computer, in {PhotoFiles.GetFolder(_dellow.Configuration.Photo)}", third, disabled: !isReady))
         {
             SavePhotoToFolder(photo);
             ImGui.CloseCurrentPopup();
         }
 
         ImGui.SameLine();
-        if (AlbumUi.Button("Save as...", null, "Choose where to keep it.", half, disabled: !isReady))
+        if (AlbumUi.Button("Save as...", null, "Choose where to keep it.", third, disabled: !isReady))
         {
             SavePhotoToFile(photo);
             ImGui.CloseCurrentPopup();
@@ -185,6 +192,25 @@ public sealed partial class ModelViewerWindow
                     Notify.Error($"Could not save the photo.\n{ex.Message}");
                 }
             });
+        });
+    }
+
+    private void CopyPhoto(NewPhoto photo)
+    {
+        _photo = null;
+        _dellow.ExecuteTrackedTask("Copying photo", async _ =>
+        {
+            try
+            {
+                using var picture = await photo.Picture.ConfigureAwait(false);
+                await Svc.TextureReadback.CopyToClipboardAsync(picture, photo.Name, true).ConfigureAwait(false);
+                Notify.Success("The photo was copied. You can paste it now.");
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Error($"[Viewer] Could not copy a photo: {ex}");
+                Notify.Error($"Could not copy the photo.\n{ex.Message}");
+            }
         });
     }
 

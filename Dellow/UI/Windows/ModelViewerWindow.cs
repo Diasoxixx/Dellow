@@ -493,6 +493,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     {
         // Here, because the window and the pages of the album all show the picture with this.
         UpdateStamps();
+        CheckClip();
         DrawPicture(UpdatePhotoRound());
         DrawPhotoPopup();
     }
@@ -522,7 +523,8 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         PickFocus(topLeft, area);
         HandleStamp(topLeft, area);
         var isHovered = ImGui.IsItemHovered();
-        HandleMouse(bounds, area);
+        if (_clip is not { Turns: true })
+            HandleMouse(bounds, area);
         LimitToGround(area);
 
         var size = (GetPictureSize(area.X), GetPictureSize(area.Y));
@@ -545,6 +547,8 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
             TakePhoto();
         else if (takesPhoto && _showsGamePicture == showedGame)
             TakePhotoOfRound();
+        else if (_showsGamePicture == showedGame)
+            UpdateClip();
 
         var camera = new ViewerCamera(_target + GetBackward() * GetDistance(area), _target, _brightness);
         var isNew = _showsGamePicture || showedGame || _photoSettingsChanged || _shownPicture.View == 0;
@@ -573,7 +577,14 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         if (_photoRound != null)
             return;
 
+        if (_clip != null)
+        {
+            DrawClipProgress(corner, whole);
+            return;
+        }
+
         DrawPhotoButton(corner, whole);
+        DrawClipButton(corner, whole);
         DrawPhotoTools(corner, whole);
     }
 
@@ -922,6 +933,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     private void Reset()
     {
         StopPhotoRound();
+        StopClip(false);
         ++_version;
         StopPickingMaterial();
         StopClipping();

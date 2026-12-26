@@ -7,6 +7,8 @@ namespace Dellow.UI.Windows;
 /// <summary> Everything that makes the picture a good photo: colors, blur, shape and size. </summary>
 public sealed partial class ModelViewerWindow
 {
+    private const string PhotoToolsText = "Photo tools";
+
     private PhotoPanel? _photoPanel;
     private PhotoSettings? _photoSettings;
     private bool _photoSettingsChanged;
@@ -30,17 +32,16 @@ public sealed partial class ModelViewerWindow
     /// <summary> The settings lie on the picture, so that every page has them at the same place. </summary>
     private void DrawPhotoTools(Vector2 topLeft, Vector2 area)
     {
-        const string text = "Photo tools";
         var scale = ImGuiHelpers.GlobalScale;
         var margin = 8f * scale;
-        var button = new Vector2(AlbumUi.GetButtonWidth(text, FontAwesomeIcon.SlidersH), ImGui.GetFrameHeight());
+        var button = new Vector2(AlbumUi.GetButtonWidth(PhotoToolsText, FontAwesomeIcon.SlidersH), ImGui.GetFrameHeight());
         // The other button is in the same row.
         var photoWidth = AlbumUi.GetButtonWidth(PhotoButtonText, FontAwesomeIcon.Camera);
         if (area.X < button.X + photoWidth + margin * 3f || area.Y < button.Y + margin * 2f)
             return;
 
         ImGui.SetCursorScreenPos(topLeft + new Vector2(area.X - photoWidth - button.X - margin * 2f, margin));
-        if (AlbumUi.Button(text, FontAwesomeIcon.SlidersH, "Blur, color filters, shape and size of the photo.", button,
+        if (AlbumUi.Button(PhotoToolsText, FontAwesomeIcon.SlidersH, "Blur, color filters, shape and size of the photo.", button,
                 _showsPhotoTools ? AlbumButton.Primary : AlbumButton.Normal))
             _showsPhotoTools = !_showsPhotoTools;
 
@@ -138,12 +139,6 @@ public sealed partial class ModelViewerWindow
     /// <summary> Draws what is in the window once more, in the size that was chosen for photos. </summary>
     private Task<IDalamudTextureWrap> DrawPhoto()
     {
-        if (_renderer is not { } renderer)
-            throw new InvalidOperationException("There is nothing to take a photo of.");
-
-        // The one in the window can be used up for the photo, also if it does not work.
-        _shownPicture.Set(0);
-        _needsDrawing = true;
         var size = PhotoSettings.GetPixels(_shownArea, PhotoTools.Size);
         var longSide = Math.Max(size.Width, size.Height);
         // The album shows photos larger than a small window does.
@@ -155,6 +150,17 @@ public sealed partial class ModelViewerWindow
 
         if (longSide > ModelRenderer.MaximumPhotoSize)
             size = PhotoSettings.GetPixels(_shownArea * ((float)ModelRenderer.MaximumPhotoSize / longSide), PhotoSize.Screen);
+        return DrawPhoto(size);
+    }
+
+    private Task<IDalamudTextureWrap> DrawPhoto((int Width, int Height) size)
+    {
+        if (_renderer is not { } renderer)
+            throw new InvalidOperationException("There is nothing to take a photo of.");
+
+        // The one in the window can be used up for the photo, also if it does not work.
+        _shownPicture.Set(0);
+        _needsDrawing = true;
         Task<IDalamudTextureWrap>? photo = null;
         renderer.DrawPhoto(size.Width, size.Height, _shownCamera, (picture, distances) =>
         {

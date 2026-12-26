@@ -21,6 +21,14 @@ public enum PhotoSize
     Huge
 }
 
+/// <summary> How many pixels the longer side of a clip has. </summary>
+public enum ClipSize
+{
+    Small = 400,
+    Medium = 600,
+    Large = 800
+}
+
 public enum PhotoFilter
 {
     None,
@@ -160,4 +168,23 @@ public sealed class PhotoPreferences
 
     /// <summary> The looks that the player saved, by name. </summary>
     public Dictionary<string, PhotoSettings> OwnPresets { get; set; } = [];
+
+    /// <summary> In seconds. Longer clips are too large to send. </summary>
+    public const float ShortestClip = 1f;
+
+    public const float LongestClip = 15f;
+
+    /// <summary> Whether the camera goes around once in a clip. </summary>
+    public bool ClipTurns { get; set; } = true;
+
+    public float ClipSeconds { get; set; } = 4f;
+    public ClipSize ClipSize { get; set; } = ClipSize.Medium;
+
+    /// <summary> Settings from a file can have any number. </summary>
+    public float GetClipSeconds()
+        => float.IsNaN(ClipSeconds) ? ShortestClip : Math.Clamp(ClipSeconds, ShortestClip, LongestClip);
+
+    /// <inheritdoc cref="GetClipSeconds"/>
+    public ClipSize GetClipSize()
+        => Enum.IsDefined(ClipSize) ? ClipSize : ClipSize.Medium;
 }

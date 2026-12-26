@@ -58,11 +58,11 @@ public static class PhotoFiles
         return $"{safeName} {time.ToString("yyyy-MM-dd HH.mm.ss", CultureInfo.InvariantCulture)}";
     }
 
-    internal static string MoveToFreeName(string source, string folder, string baseName)
+    internal static string MoveToFreeName(string source, string folder, string baseName, string extension = ".png")
     {
         for (var number = 1;; ++number)
         {
-            var path = Path.Combine(folder, number == 1 ? $"{baseName}.png" : $"{baseName} ({number}).png");
+            var path = Path.Combine(folder, number == 1 ? $"{baseName}{extension}" : $"{baseName} ({number}){extension}");
             try
             {
                 File.Move(source, path, false);
