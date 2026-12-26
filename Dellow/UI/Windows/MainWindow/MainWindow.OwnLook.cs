@@ -30,7 +30,7 @@ public partial class MainWindow
             || Svc.Condition[ConditionFlag.BetweenAreas51] || Player.Object is not IPlayerCharacter own || !own.IsValid())
             return;
 
-        var isReady = _snapshotSaveTask == null && !_isSnapshotLoadInProgress && !Svc.Condition[ConditionFlag.InCombat]
+        var isReady = _snapshotSaveTask == null && !_isSavingPeople && !_isSnapshotLoadInProgress && !Svc.Condition[ConditionFlag.InCombat]
                       && !Svc.Condition[ConditionFlag.OccupiedInCutSceneEvent] && !Svc.Condition[ConditionFlag.WatchingCutscene];
         // The looks of Dellow are in the album already.
         var glamourer = _activeSnapshotManager.GetSnapshotForCharacter(own) == null ? _ipcManager.GetGlamourerState(own) : null;

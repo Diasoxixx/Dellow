@@ -263,7 +263,7 @@ public static class LookFileChecker
             }).ToArray();
     }
 
-    private static bool HasContent(string path, string hash)
+    internal static bool HasContent(string path, string hash)
     {
         try
         {

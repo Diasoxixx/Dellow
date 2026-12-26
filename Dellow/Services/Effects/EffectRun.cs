@@ -138,7 +138,7 @@ internal sealed class EffectRun
     public EffectRun(EffectFile file, ScheduledEffect start, BindPoints points, int number, Random random)
     {
         (_file, _start, _points, Number, _random) = (file, start, points, number, random);
-        _root = Matrix4x4.CreateScale(start.Scale) * EffectMath.Turn(start.Turn, 0) * Matrix4x4.CreateTranslation(start.Place);
+        _root = file.Root * Matrix4x4.CreateScale(start.Scale) * EffectMath.Turn(start.Turn, 0) * Matrix4x4.CreateTranslation(start.Place);
         _clocks = file.Starts.Where(item => item.Timeline >= 0 && item.Timeline < file.Timelines.Count)
             .Select(item => new Clock(file.Timelines[item.Timeline], item.Start)).ToList();
         IsEndless = file.IsEndless;
@@ -448,7 +448,7 @@ internal sealed class EffectRun
         for (var i = sparks.Count - 1; i >= 0; --i)
         {
             var spark = sparks[i];
-            if (++spark.Age >= data.Life)
+            if (++spark.Age >= data.Life && data.Life >= 0)
             {
                 sparks.RemoveAt(i);
                 continue;
@@ -525,7 +525,7 @@ internal sealed class EffectRun
             data.Place.Get(time, emitter.PlaceRandom), data.PlaceOrder) * parent;
         emitter.World.Translation += emitter.Moved + emitter.Speed * (part + 1f);
         emitter.Color = data.Color.Get(time, emitter.ColorRandom)
-                        * (emitter is { Parent: { } maker, Source: { } tie } ? GetParentColor(tie, emitter.BirthColor, maker.Color) : _start.Color);
+                        * (emitter is { Parent: { } maker, Source: { } tie } ? GetParentColor(tie, emitter.BirthColor, maker.Color) : _start.Color * _file.RootColor);
     }
 
     private static void Place(Particle particle, float part)
@@ -568,8 +568,7 @@ internal sealed class EffectRun
                     AddPicture(picture, world, Vector3.UnitX, -Vector3.UnitZ);
                     break;
                 case ParticleKind.Blades:
-                    AddPicture(picture, world, Vector3.UnitX, Vector3.UnitY);
-                    AddPicture(picture, world, Vector3.UnitX, Vector3.UnitZ);
+                    AddQuarters(picture, world);
                     break;
                 case ParticleKind.Ring:
                     AddRing(picture, world, data.Ring!, data.Loop.GetTime(Math.Max(particle.Age - 1 + part, 0f)), particle.ColorRandom);
@@ -644,12 +643,27 @@ internal sealed class EffectRun
             CreateVertex(x - y, normal, new Vector2(1f, 1f), Vector4.One), CreateVertex(-x - y, normal, new Vector2(0f, 1f), Vector4.One));
     }
 
+    /// <summary> The same picture four times around the middle, with its last corner there. </summary>
+    private static void AddQuarters(EffectPicture picture, Matrix4x4 world)
+    {
+        world.Translation = Vector3.Zero;
+        var (x, y) = (Vector3.Transform(-Vector3.UnitX / 2f, world), Vector3.Transform(Vector3.UnitY / 2f, world));
+        var normal = EffectMath.Normalize(Vector3.Cross(y, x), Vector3.UnitZ);
+        for (var i = 0; i < 4; ++i)
+        {
+            picture.AddQuad(CreateVertex(x + y, normal, new Vector2(0f, 0f), Vector4.One), CreateVertex(y, normal, new Vector2(1f, 0f), Vector4.One),
+                CreateVertex(Vector3.Zero, normal, new Vector2(1f, 1f), Vector4.One), CreateVertex(x, normal, new Vector2(0f, 1f), Vector4.One));
+            (x, y) = (y, -x);
+        }
+    }
+
     private static void AddRing(EffectPicture picture, Matrix4x4 world, EffectRing ring, float time, Vector4 random)
     {
         world.Translation = Vector3.Zero;
         var angle = Math.Clamp(ring.Angle?.GetNumber(time) ?? MathF.Tau, 0f, MathF.Tau);
         var (width, radius) = (ring.Width?.GetNumber(time) ?? 1f, ring.Radius?.GetNumber(time) ?? 1f);
-        var (inner, outer) = (Math.Max(radius - width / 2f, 0f) / 2f, (radius + width / 2f) / 2f);
+        // The width goes from the edge to the middle.
+        var (inner, outer) = (Math.Max(radius - width, 0f), radius);
         var (inside, outside) = (ring.Inside.Get(time, random), ring.Outside.Get(time, random));
         var normal = EffectMath.Normalize(Vector3.TransformNormal(Vector3.UnitY, world), Vector3.UnitY);
         for (var i = 0; i < RingParts; ++i)
@@ -672,13 +686,15 @@ internal sealed class EffectRun
             new Vector3(view.M31, view.M32, view.M33));
         foreach (var spark in particle.Sparks!)
         {
-            var age = Math.Min(spark.Age + part, data.Life);
-            var amount = MathF.Pow(Math.Clamp(age / data.Life, 0f, 1f), data.SizeCurve);
-            var size = Vector2.Lerp(data.StartSize, data.EndSize, amount)
-                       * new Vector2(float.Lerp(data.RandomWidth.X, data.RandomWidth.Y, spark.Size), float.Lerp(data.RandomHeight.X, data.RandomHeight.Y, spark.Size))
-                       * new Vector2(scale.X, scale.Y) / 2f;
-            // The height also changes with the width, as pictures would get longer otherwise.
-            size.Y *= float.Lerp(data.RandomWidth.X, data.RandomWidth.Y, spark.Size);
+            // Without a life of their own they get smaller until the particle ends, and stay as they are if that has no end either.
+            var life = data.Life < 0 ? particle.Life : data.Life;
+            var age = life < 0f ? spark.Age + part : Math.Min(spark.Age + part, life);
+            var amount = life < 0f ? 0f : MathF.Pow(Math.Clamp(age / life, 0f, 1f), data.SizeCurve);
+            var random = new Vector2(float.Lerp(data.RandomWidth.X, data.RandomWidth.Y, spark.Size), float.Lerp(data.RandomHeight.X, data.RandomHeight.Y, spark.Size));
+            if (data.IsSizeLinked)
+                random = new Vector2(random.X * random.Y);
+            // Unlike a single picture, these reach from -1 to 1 before they get their size.
+            var size = Vector2.Lerp(data.StartSize, data.EndSize, amount) * random * new Vector2(scale.X, scale.Y);
             var color = GetSparkColor(data, age);
             if (color.W <= 0.002f)
                 continue;

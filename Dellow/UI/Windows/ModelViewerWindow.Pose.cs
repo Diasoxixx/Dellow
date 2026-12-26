@@ -171,7 +171,7 @@ public sealed partial class ModelViewerWindow
             ApplyPoseSettings();
         }
 
-        Im.Tooltip.OnHover("Shows the lights, sparks and props of emotes and dances.\nThose animations are shown with Dellow graphics.");
+        Im.Tooltip.OnHover("Shows the lights, sparks and props of emotes and dances.\nWith game graphics, Dellow adds them to the picture of the game.");
         if (_animator is not { } animator || GetEffectNote(animator) is not { Length: > 0 } note)
             return;
 
@@ -534,6 +534,9 @@ public sealed partial class ModelViewerWindow
                 if (_step < MinimumStep && !_needsPose)
                     return;
 
+                // The effects belong to the movement that can be seen.
+                if (_showsGamePicture && animator is { ShowsEffects: true, EffectCount: > 0 })
+                    animator.Follow(GameView.Time, GameView.Duration);
                 var hasMoved = animator.Update(Math.Min(_step, MaximumStep));
                 _step = 0f;
                 if (!hasMoved && !_needsPose)

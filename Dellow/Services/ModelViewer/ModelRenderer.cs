@@ -400,7 +400,8 @@ public sealed unsafe partial class ModelRenderer : IDisposable
                 DrawShadowMap(context, Own.FloorDepth.Get(), FloorSize, Own.HeightVertexShader.Get(), null);
 
             PrepareBackground(context, camera, constants, width, height);
-            PrepareEffects(camera);
+            if (ShowsModel)
+                PrepareEffects(camera);
             for (var top = 0; top < height; top += targets.Canvas.Height)
             for (var left = 0; left < width; left += targets.Canvas.Width)
             {
@@ -523,7 +524,9 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         foreach (var mesh in _meshes.Where(mesh => ShowsModel && mesh.Material.IsTransparent).OrderBy(mesh => mesh.Material.Layer)
                      .ThenByDescending(mesh => Vector3.DistanceSquared(mesh.Center, position)))
             DrawMesh(context, mesh);
-        DrawEffects(context);
+        // Without the model, they are drawn over the picture that has it.
+        if (ShowsModel)
+            DrawEffects(context, Own.Effects.PixelShader.Get());
 
         // The canvas is read next.
         context->OMSetRenderTargets(0, null, null);
@@ -536,6 +539,7 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         ClearBackground();
         ReleaseUnusedTextures();
         ReleaseTargets();
+        ReleaseOverlay();
         ReleasePostPasses();
         Own.Effects.Dispose();
         Own.Post.Dispose();
@@ -1123,7 +1127,8 @@ public sealed unsafe partial class ModelRenderer : IDisposable
             byte[][] sources =
             [
                 GetSource(true, "ModelViewer.hlsl"), GetSource(true, "ModelViewer.hlsl", "Scenery.hlsl"),
-                GetSource(true, "ModelViewer.hlsl", "Scenery.hlsl", "Post.hlsl"), GetSource(true, "ModelViewer.hlsl", "Effects.hlsl")
+                GetSource(true, "ModelViewer.hlsl", "Scenery.hlsl", "Post.hlsl"), GetSource(true, "ModelViewer.hlsl", "Effects.hlsl"),
+                GetSource(false, "ModelViewer.hlsl", "Effects.hlsl")
             ];
             // The rest of the game needs some of the processor, too.
             var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) };
@@ -1154,7 +1159,8 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         (2, "ResolveMain", "ps_5_0"), (2, "OcclusionMain", "ps_5_0"), (2, "SmoothOcclusionMain", "ps_5_0"), (2, "GlowMain", "ps_5_0"),
         (2, "ShrinkMain", "ps_5_0"), (2, "SpreadMain", "ps_5_0"), (2, "JoinGlowMain", "ps_5_0"), (2, "CombineMain", "ps_5_0"),
         (2, "ToneMapMain", "ps_5_0"), (2, "PictureOutMain", "ps_5_0"),
-        (3, "EffectVertexMain", "vs_5_0"), (3, "EffectMain", "ps_5_0")
+        (3, "EffectVertexMain", "vs_5_0"), (3, "EffectMain", "ps_5_0"), (4, "EffectMain", "ps_5_0"), (4, "EffectCopyVertexMain", "vs_5_0"),
+        (4, "EffectCopyMain", "ps_5_0")
     ];
 
     private void CreateStates()

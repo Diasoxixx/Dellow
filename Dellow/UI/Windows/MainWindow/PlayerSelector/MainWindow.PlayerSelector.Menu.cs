@@ -20,6 +20,7 @@ public partial class MainWindow
 
         _personMenuAddress = person.Address;
         _openPersonMenu = true;
+        FindSavablePeople();
     }
 
     private void DrawPersonMenu()
@@ -60,6 +61,8 @@ public partial class MainWindow
         ImGui.Separator();
         var (saveText, saveTooltip, cannotSave) = GetSnapshotButtonState();
         DrawPersonMenuItem(saveText, cannotSave ? saveTooltip : null, saveTooltip, () => SaveLookOf(person));
+        DrawPersonMenuItem("Save as a new look...", cannotSave ? saveTooltip : null, SaveAsNewTooltip, () => OpenSaveAsNew(person));
+        DrawSavePeopleMenuItem();
         DrawPersonMenuItem("See in 3D", GetViewPersonProblem(), "Shows how they look right now, without saving anything to your album.", () => ViewPerson(person));
 
         var fullName = GetActorDisplayNameWithWorld(person);

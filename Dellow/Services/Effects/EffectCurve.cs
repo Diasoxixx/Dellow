@@ -54,7 +54,7 @@ internal sealed class EffectCurve
         => parent.Find(name) is { Length: > 8 } data && new EffectCurve(EffectBlocks.Read(data)) is { _keys.Length: > 0 } curve ? curve : null;
 
     public float GetNumber(float time)
-        => GetColor(time).Z;
+        => Get(time, false).Z;
 
     /// <summary> How much a random number between -1 and 1 changes something. </summary>
     public float GetRandom(float time, float random)
@@ -66,6 +66,9 @@ internal sealed class EffectCurve
         };
 
     public Vector3 GetColor(float time)
+        => Get(time, true);
+
+    private Vector3 Get(float time, bool isColor)
     {
         var (first, last) = (_keys[0], _keys[^1]);
         var length = last.Time - first.Time;
@@ -91,6 +94,8 @@ internal sealed class EffectCurve
             amount = start.Step switch
             {
                 Step.Jump => 0f,
+                // Numbers say how slowly they start and stop with the two values that colors need for red and green.
+                Step.Smooth when !isColor => GetSmooth(amount, start.Value.X, start.Value.Y),
                 Step.Smooth => amount * amount * (3f - 2f * amount),
                 _ => amount
             };
@@ -98,6 +103,25 @@ internal sealed class EffectCurve
         }
 
         return last.Value + added;
+    }
+
+    /// <summary> A curve between 0 and 1 with a flat handle at each end. A length of 1 goes to the middle of the time. </summary>
+    private static float GetSmooth(float time, float startLength, float endLength)
+    {
+        var (first, second) = (Math.Clamp(startLength, 0f, 2f) / 2f, 1f - Math.Clamp(endLength, 0f, 2f) / 2f);
+        var (low, high) = (0f, 1f);
+        for (var i = 0; i < 14; ++i)
+        {
+            var middle = (low + high) / 2f;
+            var rest = 1f - middle;
+            if (3f * rest * rest * middle * first + 3f * rest * middle * middle * second + middle * middle * middle < time)
+                low = middle;
+            else
+                high = middle;
+        }
+
+        var place = (low + high) / 2f;
+        return place * place * (3f - 2f * place);
     }
 }
 

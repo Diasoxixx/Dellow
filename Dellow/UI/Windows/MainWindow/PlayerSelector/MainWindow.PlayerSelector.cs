@@ -106,7 +106,8 @@ public partial class MainWindow
         }
 
         DrawPersonMenu();
-        DrawSaveButton(new Vector2(ImGui.GetContentRegionAvail().X, saveHeight));
+        DrawSaveButtons(new Vector2(ImGui.GetContentRegionAvail().X, saveHeight));
+        DrawSaveAsNewPopup();
         DrawViewPersonButton();
         DrawLockButton();
     }
@@ -124,6 +125,23 @@ public partial class MainWindow
             _activeSnapshotManager.LockActorGlamourer(selectedActor);
     }
 
+    private void DrawSaveButtons(Vector2 size)
+    {
+        if (PluginUtil.IsInGpose())
+        {
+            DrawSaveButton(size);
+            return;
+        }
+
+        var newWidth = 34f * ImGuiHelpers.GlobalScale;
+        DrawSaveButton(size with { X = size.X - newWidth - ImGui.GetStyle().ItemSpacing.X });
+        ImGui.SameLine();
+        var (_, tooltip, isDisabled) = GetSnapshotButtonState();
+        if (AlbumUi.Button("##SaveAsNew", FontAwesomeIcon.Plus, isDisabled ? tooltip : SaveAsNewTooltip, size with { X = newWidth }, disabled: isDisabled)
+            && TryGetSelectedActor(out var person))
+            OpenSaveAsNew(person);
+    }
+
     /// <summary> Saves the look of the selected person. </summary>
     private void DrawSaveButton(Vector2 size)
     {
@@ -136,7 +154,8 @@ public partial class MainWindow
         else if (
             AlbumUi.Button(
                 $"{buttonText}##Save",
-                _snapshotSaveTask == null ? FontAwesomeIcon.Camera : null,
+                // The words are more important if there is no room for both.
+                _snapshotSaveTask == null && AlbumUi.GetButtonWidth(buttonText, FontAwesomeIcon.Camera) <= size.X ? FontAwesomeIcon.Camera : null,
                 tooltipText,
                 size,
                 AlbumButton.Primary,
@@ -161,26 +180,40 @@ public partial class MainWindow
     }
 
     /// <param name="isAutomatic"> Whether nobody asked for it right now. </param>
-    private void SaveLookOf(ICharacter charToSnap, bool isAutomatic = false)
+    /// <param name="onSaved"> Gets the path of the look on the main thread. </param>
+    /// <param name="note"> Written into the new look. </param>
+    private void SaveLookOf(ICharacter charToSnap, bool isAutomatic = false, LookSaveRequest? request = null, Action<string>? onSaved = null,
+        Action? onFailed = null, string? note = null)
     {
         var isLocalPlayer = Player.Object != null && charToSnap.Address == Player.Object.Address;
         var actorDisplayName = GetActorDisplayName(charToSnap);
         if (!isAutomatic)
             Notify.Info($"Saving the look of {actorDisplayName} in the background...");
+        request ??= new LookSaveRequest();
         _snapshotSaveTask = _dellow.ExecuteTrackedTask("Saving look", async task =>
         {
             try
             {
                 var updatedSnapshotPath = await _snapshotFileService.UpdateSnapshotAsync(charToSnap, isLocalPlayer,
-                    task.Report);
+                    task.Report, request);
+                if (updatedSnapshotPath != null && !string.IsNullOrWhiteSpace(note))
+                    WriteNoteOfSaved(updatedSnapshotPath, note);
+                if (request.Missing is { } missing)
+                    _ = _lateLookFiles.WaitForAsync(missing);
                 if (updatedSnapshotPath != null && _dellow.Configuration.TakePictureWhenSaving)
                     _dellow.SyncedLookPhotographer.AddOfSaved(updatedSnapshotPath);
 
                 _dellow.QueueAction(() =>
                 {
                     _snapshotSaveTask = null;
-                    if (updatedSnapshotPath != null)
-                        _dellow.InvokeSnapshotsUpdated();
+                    if (updatedSnapshotPath == null)
+                    {
+                        onFailed?.Invoke();
+                        return;
+                    }
+
+                    onSaved?.Invoke(updatedSnapshotPath);
+                    _dellow.InvokeSnapshotsUpdated();
                 });
             }
             catch (Exception ex)
@@ -189,9 +222,37 @@ public partial class MainWindow
                 _dellow.QueueAction(() =>
                 {
                     _snapshotSaveTask = null;
+                    onFailed?.Invoke();
                     Notify.Error($"Could not save the look of {actorDisplayName}.\n{ex.Message}");
                 });
             }
         });
     }
+
+    private static void WriteNoteOfSaved(string path, string note)
+    {
+        try
+        {
+            LookNotes.Write(path, note);
+        }
+        catch (Exception ex)
+        {
+            // The look itself is there.
+            PluginLog.Error($"Could not save the note of '{path}': {ex}");
+            Notify.Warning($"The look is saved, but not its note.\n{ex.Message}");
+        }
+    }
+
+    /// <summary> A friend's look has files now that were missing when it was saved. </summary>
+    private void OnLookCompleted(string path)
+        => _dellow.QueueAction(() =>
+        {
+            if (!Directory.Exists(path))
+                return;
+
+            Notify.Success($"The missing files of '{Path.GetFileName(path)}' have arrived. The look is complete now.");
+            if (_dellow.Configuration.TakePictureWhenSaving)
+                _dellow.SyncedLookPhotographer.AddOfSaved(path);
+            _dellow.InvokeSnapshotsUpdated();
+        });
 }

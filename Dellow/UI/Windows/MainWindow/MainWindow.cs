@@ -120,6 +120,7 @@ public partial class MainWindow : DellowWindow, IDisposable
         _snapshotChangedItemService = snapshotChangedItemService;
         _snapshotApplicationService = snapshotApplicationService;
         _snapshotFileService = snapshotFileService;
+        _lateLookFiles = new LateLookFiles(snapshotFileService, OnLookCompleted);
         _snapshotIndexService = snapshotIndexService;
         _ipcManager = ipcManager;
         _snapshotCombo = new SnapshotCombo(() => _snapshotList, _previewCache);
@@ -170,6 +171,7 @@ public partial class MainWindow : DellowWindow, IDisposable
     {
         Svc.Framework.Update -= OnFrameworkUpdate;
         CancelModSearch();
+        _lateLookFiles.Dispose();
         _pmpCategoryIcons.Dispose();
         _previewCache.Dispose();
         _photoViewPreview?.Dispose();

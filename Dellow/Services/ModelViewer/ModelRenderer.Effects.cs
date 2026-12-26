@@ -67,6 +67,9 @@ public sealed unsafe partial class ModelRenderer
     {
         public ComPtr<ID3D11VertexShader> VertexShader;
         public ComPtr<ID3D11PixelShader> PixelShader;
+        public ComPtr<ID3D11PixelShader> OverlayShader;
+        public ComPtr<ID3D11VertexShader> CopyVertexShader;
+        public ComPtr<ID3D11PixelShader> CopyShader;
         public ComPtr<ID3D11InputLayout> InputLayout;
         public ComPtr<ID3D11Buffer> Constants;
         public ComPtr<ID3D11Buffer> Vertices;
@@ -77,6 +80,9 @@ public sealed unsafe partial class ModelRenderer
         public void ReleaseShaders()
         {
             Release(ref InputLayout);
+            Release(ref CopyShader);
+            Release(ref CopyVertexShader);
+            Release(ref OverlayShader);
             Release(ref PixelShader);
             Release(ref VertexShader);
         }
@@ -259,7 +265,7 @@ public sealed unsafe partial class ModelRenderer
         }
     }
 
-    private void DrawEffects(ID3D11DeviceContext* context)
+    private void DrawEffects(ID3D11DeviceContext* context, ID3D11PixelShader* shader)
     {
         if (_effectPicture is not { } picture)
             return;
@@ -267,7 +273,7 @@ public sealed unsafe partial class ModelRenderer
         ref var own = ref Own.Effects;
         context->IASetInputLayout(own.InputLayout.Get());
         context->VSSetShader(own.VertexShader.Get(), null, 0);
-        context->PSSetShader(own.PixelShader.Get(), null, 0);
+        context->PSSetShader(shader, null, 0);
         context->RSSetState(Own.TwoSided.Get());
         var constantBuffer = own.Constants.Get();
         context->VSSetConstantBuffers(1, 1, &constantBuffer);
@@ -391,7 +397,8 @@ public sealed unsafe partial class ModelRenderer
 
         var (scale, scroll) = (uv.Scale.Get(age, random), uv.Scroll.Get(age, random));
         var (sine, cosine) = MathF.SinCos((uv.Turn?.GetNumber(age) ?? 0f) + (uv.RandomTurn?.GetRandom(age, random.Z) ?? 0f));
-        var (x, y) = (new Vector2(cosine * scale.X, -sine * scale.Y), new Vector2(sine * scale.X, cosine * scale.Y));
+        // The picture is turned first. Turning a scaled one would skew it.
+        var (x, y) = (new Vector2(cosine, -sine) * scale.X, new Vector2(sine, cosine) * scale.Y);
         return (new Vector4(x, 0.5f + scroll.X - (x.X + x.Y) / 2f, 0f), new Vector4(y, 0.5f + scroll.Y - (y.X + y.Y) / 2f, 0f));
     }
 }

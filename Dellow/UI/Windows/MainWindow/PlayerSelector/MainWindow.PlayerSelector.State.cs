@@ -274,14 +274,7 @@ public partial class MainWindow
         }
         else
         {
-            var isSelf = Player.Object != null && actor.Address == Player.Object.Address;
-            var isMarePaired = _ipcManager.IsMarePairedAddress(actor.Address);
-            var includeTempActors = _dellow.Configuration.UseLiveSnapshotData
-                                    && _dellow.Configuration.IncludeVisibleTempCollectionActors;
-            var hasTempCollection = includeTempActors &&
-                                    _ipcManager.PenumbraHasTemporaryCollection(actor.ObjectIndex);
-
-            _isActorSnapshottable = isSelf || isMarePaired || hasTempCollection;
+            _isActorSnapshottable = CanSave(actor);
         }
 
         // --- Update lock state ---
@@ -320,7 +313,8 @@ public partial class MainWindow
     private (string Text, string Tooltip, bool IsDisabled) GetSnapshotButtonState()
     {
         if (_snapshotSaveTask != null)
-            return ($"Saving {_snapshotSaveTask.Status}", "A look is already being saved.", true);
+            return ($"Saving {_snapshotSaveTask.Status}",
+                _peopleToSave.Count > 0 ? $"{_peopleToSave.Count} more are saved after this one." : "A look is already being saved.", true);
 
         if (!TryGetSelectedActor(out var actor))
             return ("Save look", "Choose whose look to save first.", true);

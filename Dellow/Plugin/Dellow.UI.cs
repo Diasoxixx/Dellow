@@ -58,6 +58,7 @@ public sealed partial class Dellow
         ConfigWindow.RunAutomaticBackupIfDue();
         MainWindow.UpdateJobLook();
         MainWindow.UpdateOwnLook();
+        MainWindow.UpdateSavingPeople();
         WindowSystem.Draw();
         SyncedLookPhotographer.Update();
         DellowTheme.Push();

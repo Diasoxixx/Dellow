@@ -24,6 +24,7 @@ public sealed class CharacterAnimator
 {
     // The last picture of a movement that does not repeat. At the exact end, it would already start again.
     private const float EndGap = 0.001f;
+    private const float DurationTolerance = 0.05f;
 
     /// <summary> What the character does. </summary>
     private sealed record Content(string? Name, AnimationClip? Clip, bool IsLoop, PoseFile? File, EffectPlayer? Effects = null)
@@ -51,6 +52,8 @@ public sealed class CharacterAnimator
     private readonly Dictionary<string, Matrix4x4> _attached = new(StringComparer.Ordinal);
     private float _time;
     private float _appliedTime;
+    // Where another player of the same animation is.
+    private float? _followedTime;
     private bool _isPlaying;
     private bool _hasChanged = true;
 
@@ -387,6 +390,11 @@ public sealed class CharacterAnimator
         _skeleton = SkeletonBuilder.Merge(parts[0], parts.Skip(1));
     }
 
+    /// <summary> Shows the same moment as another player of the animation with the next update. </summary>
+    /// <param name="duration"> How long the animation is there. It is not the same one if that is different. </param>
+    public void Follow(float time, float duration)
+        => _followedTime = IsPlaying && duration > 0f && Math.Abs(duration - _content.Duration) < DurationTolerance ? time : null;
+
     /// <summary> Moves on by some time. </summary>
     /// <returns> Whether anything is different now. </returns>
     public bool Update(float deltaSeconds)
@@ -395,8 +403,13 @@ public sealed class CharacterAnimator
             return false;
 
         var content = _content;
+        var followed = content == _appliedContent ? _followedTime : null;
+        _followedTime = null;
         if (content != _appliedContent && content != _timedContent)
             _time = 0f;
+        else if (followed is { } other)
+            // Behind the end for a moment if it started again, like without someone to follow.
+            _time = content.IsLoop && other < _appliedTime - content.Duration / 2f ? other + content.Duration : other;
         else if (content == _appliedContent && IsPlaying && content.Duration > 0f)
             _time += deltaSeconds * Speed;
 

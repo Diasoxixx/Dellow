@@ -173,3 +173,15 @@ ModelOutput EffectMain(EffectPixel input)
     output.Details.a = opacity;
     return output;
 }
+
+// For effects over a finished picture: puts that picture on the canvas.
+float4 EffectCopyVertexMain(uint number : SV_VertexID) : SV_Position
+{
+    float2 corner = float2((number << 1) & 2, number & 2);
+    return float4(corner * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+}
+
+float4 EffectCopyMain(float4 position : SV_Position) : SV_Target
+{
+    return EffectPictures[0].Load(int3(position.xy, 0));
+}

@@ -66,6 +66,8 @@ internal sealed record EffectLayer(int[] Pictures, int UvSet, int AddressU, int 
 internal sealed record EffectUv(EffectVector Scale, EffectVector Scroll, EffectCurve? Turn, EffectCurve? RandomTurn);
 
 /// <summary> The many small pictures of one particle. </summary>
+/// <param name="Life"> Less than zero for as long as the particle is there. </param>
+/// <param name="IsSizeLinked"> Whether both random sizes change the width and the height, so that a picture keeps its shape. </param>
 internal sealed record EffectSparks(
     int Count,
     Vector3 Area,
@@ -91,6 +93,7 @@ internal sealed record EffectSparks(
     int PictureInterval,
     int RandomPictures,
     int PictureRounds,
+    bool IsSizeLinked,
     int SourceModel,
     Vector4[] Colors,
     int[] Times);
@@ -226,6 +229,10 @@ internal sealed class EffectFile
     private const float DefaultUv = 0.5f;
 
     public required IReadOnlyList<(int Start, int Timeline)> Starts { get; init; }
+    /// <summary> The size, turn and place of the whole effect. </summary>
+    public required Matrix4x4 Root { get; init; }
+
+    public required Vector4 RootColor { get; init; }
     public required IReadOnlyList<EffectTimeline> Timelines { get; init; }
     public required IReadOnlyList<EffectEmitter> Emitters { get; init; }
     public required IReadOnlyList<EffectParticle> Particles { get; init; }
@@ -266,6 +273,8 @@ internal sealed class EffectFile
         {
             Starts = blocks.FindAll("Schd").Select(EffectBlocks.Read).Take(1).SelectMany(scheduler => scheduler.GetEntries("Item", "bEna"))
                 .Where(item => item.IsOn("bEna")).Select(item => (item.GetNumber("StTm"), item.GetNumber("TlNo", -1))).ToArray(),
+            Root = Matrix4x4.CreateScale(ReadVector("RvS", 1f)) * EffectMath.Turn(ReadVector("RvR", 0f), 0) * Matrix4x4.CreateTranslation(ReadVector("RvP", 0f)),
+            RootColor = new Vector4(blocks.GetDecimal("RvR", 1f), blocks.GetDecimal("RvG", 1f), blocks.GetDecimal("RvB", 1f), 1f),
             Timelines = Read("TmLn", ReadTimeline),
             Emitters = Read("Emit", ReadEmitter),
             Particles = Read("Ptcl", ReadParticle),
@@ -273,6 +282,9 @@ internal sealed class EffectFile
             Models = Read("Modl", ReadModel),
             Pictures = blocks.FindAll("Tex").Select(path => readPicture(ReadText(path.Span))).ToArray()
         };
+
+        Vector3 ReadVector(string name, float missing)
+            => new(blocks.GetDecimal($"{name}x", missing), blocks.GetDecimal($"{name}y", missing), blocks.GetDecimal($"{name}z", missing));
 
         T[] Read<T>(string name, Func<EffectBlocks, T> read)
             => blocks.FindAll(name).Select(part => read(EffectBlocks.Read(part))).ToArray();
@@ -452,8 +464,9 @@ internal sealed class EffectFile
             Read("CGX", "CGY", "CGZ"), Read2("SBX", "SBY"), Read2("SEX", "SEY"), Math.Max(blocks.GetDecimal("SC", 1f), 0.01f), Read2("SRX0", "SRX1"),
             Read2("SRY0", "SRY1"), blocks.GetDecimal("RIZ"), blocks.GetDecimal("RBZ"), blocks.GetDecimal("RVZ"),
             Math.Max(blocks.GetNumber("CrI"), 1), Math.Max(blocks.GetNumber("CrIR"), 0), Math.Max(blocks.GetNumber("CrIC"), 1),
-            Math.Max(blocks.GetNumber("CrIL", 30), 1), Math.Clamp(blocks.GetNumber("UvCU"), 1, 64), Math.Clamp(blocks.GetNumber("UvCV"), 1, 64),
-            blocks.GetNumber("UvIv"), blocks.GetNumber("UvNR"), blocks.GetNumber("UvLC"), blocks.GetNumber("IJMN", -1), readColors, readTimes);
+            blocks.GetNumber("CrIL", 30) is < 0 ? -1 : Math.Max(blocks.GetNumber("CrIL", 30), 1), Math.Clamp(blocks.GetNumber("UvCU"), 1, 64), Math.Clamp(blocks.GetNumber("UvCV"), 1, 64),
+            blocks.GetNumber("UvIv"), blocks.GetNumber("UvNR"), blocks.GetNumber("UvLC"), blocks.Find("bSRL") is not { Length: > 0 } linked || linked.Span[0] != 0,
+            blocks.GetNumber("IJMN", -1), readColors, readTimes);
 
         Vector3 Read(string x, string y, string z)
             => new(blocks.GetDecimal(x), blocks.GetDecimal(y), blocks.GetDecimal(z));
