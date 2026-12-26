@@ -57,6 +57,8 @@ public class Configuration
     /// <summary> The names of the looks that the own characters put on with a job or at a place, see <see cref="Services.JobLookNames"/>
     /// and <see cref="Services.LookPlaces"/>. </summary>
     public Dictionary<string, string> JobLooks { get; set; } = [];
+    /// <summary> Whether the looks for jobs and places are not put on for now. </summary>
+    public bool PausesJobLooks { get; set; }
     /// <summary> The dyes that the user keeps for other looks. </summary>
     public List<Services.LookTools.ColorSet> ColorSets { get; set => field = value ?? []; } = [];
     /// <summary> Outfits of the Mix page that the user did not save as looks. </summary>

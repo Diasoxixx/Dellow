@@ -13,6 +13,7 @@ public partial class MainWindow
                                       + "next, previous (goes through your favorites, or all looks if there are none)\n"
                                       + "next <words>, previous <words> (goes through the looks that the search finds, such as next #raid)\n"
                                       + "scene <name of a scene>\n"
+                                      + "auto, auto on, auto off (looks for jobs and places)\n"
                                       + "back (what was worn before)\noff (everyone's own look)\nsave (your look)";
 
     private const int ListedLookCount = 5;
@@ -43,6 +44,9 @@ public partial class MainWindow
                 return true;
             case "scene":
                 _dellow.SceneWindow.LoadSceneByName(name);
+                return true;
+            case "auto":
+                SetJobLooksByCommand(name);
                 return true;
             case "back":
                 if (GetCommandActor() is { } actor)

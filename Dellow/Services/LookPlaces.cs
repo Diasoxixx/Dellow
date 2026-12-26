@@ -5,6 +5,11 @@ namespace Dellow.Services;
 /// <param name="Uses"> What the game calls the purpose of its zones, see TerritoryIntendedUse in FFXIVClientStructs. </param>
 public sealed record LookPlaceKind(string Id, string Name, string Description, IReadOnlyList<uint> Uses);
 
+/// <summary> One key of <see cref="Configuration.JobLooks"/>. </summary>
+/// <param name="Character"> The name and the number of the world. </param>
+/// <param name="Id"> The number of a job, or a place. </param>
+public sealed record LookPlaceKey(string Text, string Character, string Id);
+
 /// <summary> The keys of the places in <see cref="Configuration.JobLooks"/>. The ones of jobs are only numbers. </summary>
 public static class LookPlaces
 {
@@ -28,6 +33,14 @@ public static class LookPlaces
            && uint.TryParse(id.AsSpan(ZonePrefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var territory)
             ? territory
             : null;
+
+    /// <summary> The jobs of a character come first, then the kinds of places and the zones. </summary>
+    /// <param name="ownName"> This character comes before the others. </param>
+    public static IReadOnlyList<LookPlaceKey> Sort(IEnumerable<string> keys, string? ownName)
+        => keys.Select(key => key.LastIndexOf('/') is var end and >= 0 ? new LookPlaceKey(key, key[..end], key[(end + 1)..]) : new LookPlaceKey(key, string.Empty, key))
+            .OrderByDescending(key => key.Character.Split('@')[0] == ownName).ThenBy(key => key.Character, StringComparer.CurrentCulture)
+            .ThenBy(key => ReadZone(key.Id) != null ? 2 : Kinds.Any(kind => kind.Id == key.Id) ? 1 : 0)
+            .ThenBy(key => ReadZone(key.Id) ?? (uint.TryParse(key.Id, NumberStyles.None, CultureInfo.InvariantCulture, out var job) ? job : 0)).ToArray();
 
     /// <summary> What can have a look at a place, with the most exact one first. </summary>
     public static IReadOnlyList<string> GetIds(uint territory, uint? use)

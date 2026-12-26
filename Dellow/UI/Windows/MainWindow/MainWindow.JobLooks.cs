@@ -35,7 +35,7 @@ public partial class MainWindow
     {
         var looks = _dellow.Configuration.JobLooks;
         // Without an album, it is not known yet which looks there are.
-        if (looks.Count == 0 || !CanWearOutsideGpose || _snapshotList.Length == 0)
+        if (looks.Count == 0 || _dellow.Configuration.PausesJobLooks || !CanWearOutsideGpose || _snapshotList.Length == 0)
             return;
 
         var isLoading = Svc.Condition[ConditionFlag.BetweenAreas] || Svc.Condition[ConditionFlag.BetweenAreas51];
@@ -144,6 +144,7 @@ public partial class MainWindow
         {
             _openJobPopup = false;
             _jobTag = null;
+            _showsAllJobLooks = false;
             ImGui.OpenPopup(JobPopupId);
         }
 
@@ -151,7 +152,18 @@ public partial class MainWindow
         if (!popup)
             return;
 
+        if (_showsAllJobLooks)
+        {
+            DrawAllJobLooks();
+            return;
+        }
+
+        ImGui.AlignTextToFramePadding();
         Im.Text($"Wear '{snapshot.Name}' with a job or at a place");
+        ImGui.SameLine();
+        if (Im.Button("Show all"))
+            _showsAllJobLooks = true;
+        Im.Tooltip.OnHover("Shows which looks your jobs and places have, for all of your characters.");
         var tags = LookTags.Read(snapshot.Note);
         if (tags.Count > 0)
         {
@@ -184,6 +196,15 @@ public partial class MainWindow
                 configuration.DisableAutomaticRevert = configuration.AllowOutsideGpose = true;
                 configuration.Save();
             }
+        }
+
+        if (_dellow.Configuration.PausesJobLooks)
+        {
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextDisabled("Looks for jobs and places are turned off right now.");
+            ImGui.SameLine();
+            if (Im.Button("Turn them on"))
+                SetJobLooks(true);
         }
 
         ImGui.Spacing();
