@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798299131,
-    "Changelog": "You can now save looks without any pictures: turn on \"Save my looks without pictures\" or \"Save friends' looks without pictures\" in Settings > Capture. When you save a look, its photo is taken in 3D in the background, never from your screen. Dellow also starts faster, and pages and pictures open faster.",
+    "Changelog": "Emotes and dances now show their effects in the 3D viewer, with Dellow graphics and with Game graphics. Saving is faster and needs less disk space, because looks share the same mod files, and \"Free Up Space\" in Settings > Storage does that for your old looks. Files that a sync plugin was still downloading are added later by themselves. New: the plus button saves a separate look with its own name, note and heart, and a right-click on a person has \"Save everyone here\".",
     "DownloadCount": 135
   }
 ]
