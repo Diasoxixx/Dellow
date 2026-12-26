@@ -403,9 +403,10 @@ public sealed partial class ModelViewerWindow
             if (index == 0 && extraCount > 0)
             {
                 var hasOwn = choice == null && (!isOutfit || _labChoices.Count == 0);
-                if (AlbumUi.Photo("##Own", OwnPieceName, _mainWindow.PreviewCache.Get(character.FullName), size, hasOwn,
+                if (AlbumUi.Photo("##Own", OwnPieceName, _mainWindow.PreviewCache.GetTurning(character.FullName), size, hasOwn,
                         note: isOutfit ? string.Empty : own?.Pieces.GetValueOrDefault(part) ?? "Nothing"))
                     SetLabPart(part, null, true);
+                _mainWindow.PreviewCache.TurnWhileHovered(character.FullName);
                 return;
             }
 
@@ -418,9 +419,10 @@ public sealed partial class ModelViewerWindow
 
             var offer = offers[index - extraCount];
             var isSelected = string.Equals(choice?.SnapshotPath, offer.Path, StringComparison.OrdinalIgnoreCase);
-            if (AlbumUi.Photo(offer.Path, offer.Name, _mainWindow.PreviewCache.Get(offer.Path), size, isSelected,
+            if (AlbumUi.Photo(offer.Path, offer.Name, _mainWindow.PreviewCache.GetTurning(offer.Path), size, isSelected,
                     _mainWindow.IsFavorite(offer.Name), isOutfit ? string.Empty : offer.Pieces.GetValueOrDefault(part) ?? string.Empty))
                 SetLabPart(part, offer.Path, false);
+            _mainWindow.PreviewCache.TurnWhileHovered(offer.Path);
             var match = GetBodyMatch(offer.Path, part);
             if (match != null)
                 BodyMatchUi.DrawBadge(match);

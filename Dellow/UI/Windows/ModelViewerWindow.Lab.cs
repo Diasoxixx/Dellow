@@ -266,10 +266,7 @@ public sealed partial class ModelViewerWindow
             {
                 var text = string.Join('\n', new[] { $"{offer.Name}{GetRaceNote(offer)}", BodyMatchUi.Describe(GetBodyMatch(offer.Path, part)) }
                     .Where(line => line.Length > 0));
-                if (_mainWindow.PreviewCache.Get(offer.Path) is { } picture)
-                    UiHelpers.DrawImageTooltip(picture, text);
-                else
-                    Im.Tooltip.OnHover(text);
+                _mainWindow.PreviewCache.DrawTooltip(offer.Path, text);
             }
 
             if (piece == null)

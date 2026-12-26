@@ -4,7 +4,6 @@ using System.Reflection;
 using System.Runtime.Loader;
 using System.Threading;
 using Dalamud.Game.Command;
-using Dalamud.Interface.ImGuiFileDialog;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
 using ECommons;
@@ -72,7 +71,7 @@ public sealed partial class Dellow : IDalamudPlugin
         SnapshotApplicationService = new SnapshotApplicationService(IpcManager, ActiveSnapshotManager,
             Configuration);
 
-        FileDialogManager = new FileDialogs(QueueAction);
+        FileDialogManager = new FileDialogs(this);
         McdfManager = new McdfManager(Configuration, SnapshotFileService, () => QueueAction(InvokeSnapshotsUpdated));
         PcpManager = new PcpManager(Configuration, SnapshotFileService, () => QueueAction(InvokeSnapshotsUpdated));
         SnapshotChangedItemService = new SnapshotChangedItemService(Log);

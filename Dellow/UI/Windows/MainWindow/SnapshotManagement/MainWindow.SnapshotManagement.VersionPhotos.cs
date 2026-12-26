@@ -6,21 +6,30 @@ namespace Dellow.UI.Windows;
 /// <summary> The photos next to the versions of a look. </summary>
 public partial class MainWindow
 {
-    private const float LargeVersionPhoto = 320f;
+    // Nobody wants photos of a version that the mouse only passed by.
+    private const long VersionPhotoRestMs = 500;
 
-    /// <summary> Draws the photo of a version at the start of its row. Pointing at it shows it larger. </summary>
+    private (string Folder, long Since, int Frame) _restedVersion;
+
+    /// <summary> Draws the photo of a version at the start of its row. Pointing at it shows it larger, from all sides. </summary>
     private void DrawVersionPhoto(string snapshotPath, GlamourerHistoryEntry version, float size)
     {
-        var photo = _previewCache.Get(LookVersionPhotos.GetFolder(snapshotPath, version));
-        AlbumUi.DrawPicture(photo, ImGui.GetCursorScreenPos(), new Vector2(size));
-        ImGui.Dummy(new Vector2(size));
-        if (photo == null || !ImGui.IsItemHovered())
+        var folder = LookVersionPhotos.GetFolder(snapshotPath, version);
+        var photo = _previewCache.Get(folder);
+        var topLeft = ImGui.GetCursorScreenPos();
+        if (ImGui.InvisibleButton($"##Photo{version.Timestamp}", new Vector2(size)) && photo != null)
+            ShowLargePhoto(folder, string.IsNullOrEmpty(version.Description) ? Path.GetFileName(snapshotPath) : version.Description);
+        AlbumUi.DrawPicture(photo, topLeft, new Vector2(size));
+        if (!ImGui.IsItemHovered())
             return;
 
-        var large = photo.Size * (LargeVersionPhoto * ImGuiHelpers.GlobalScale / Math.Max(photo.Width, photo.Height));
-        using var tooltip = ImRaii.Tooltip();
-        AlbumUi.DrawPicture(photo, ImGui.GetCursorScreenPos(), large);
-        ImGui.Dummy(large);
+        var isWaiting = _dellow.SyncedLookPhotographer.IsWaiting(folder);
+        _previewCache.DrawTooltip(folder, isWaiting ? "The photos of this version are being taken..." : photo != null ? "Click to see it large." : string.Empty);
+        var (frame, now) = (ImGui.GetFrameCount(), Environment.TickCount64);
+        var since = _restedVersion.Folder == folder && _restedVersion.Frame >= frame - 1 ? _restedVersion.Since : now;
+        _restedVersion = (folder, since, frame);
+        if (now - since >= VersionPhotoRestMs && _dellow.Configuration.Photo.AddsSidesToAlbum && _albumSidesTried.Add((folder, version.Timestamp)))
+            _dellow.SyncedLookPhotographer.AddOfVersion(snapshotPath, version);
     }
 
     private void DrawVersionPhotoMenu(Snapshot look, GlamourerHistoryEntry version)
@@ -34,8 +43,11 @@ public partial class MainWindow
                 // This frame may still draw it.
                 _dellow.QueueAction(() =>
                 {
+                    var folder = LookVersionPhotos.GetFolder(look.FullName, version);
                     LookVersionPhotos.TryDelete(look.FullName, version);
-                    _previewCache.Invalidate(LookVersionPhotos.GetFolder(look.FullName, version));
+                    // Otherwise, it would come back by itself.
+                    LookSidePhotos.Decline(folder);
+                    ForgetPhotos(folder);
                 });
             return;
         }

@@ -27,6 +27,8 @@ public partial class MainWindow
     private bool _isDrawingCard;
     private string _cardTitlePath = string.Empty;
     private string _cardTitle = string.Empty;
+    // Zero is the photo of the look, and the others are from around it.
+    private int _cardSide;
     // Stays for the next cards, since it is often the same.
     private string _cardNote = string.Empty;
     private bool _cardHasRace = true;
@@ -46,6 +48,7 @@ public partial class MainWindow
         {
             _cardTitlePath = snapshot.FullName;
             _cardTitle = GetCardTitle(snapshot);
+            _cardSide = 0;
         }
 
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
@@ -69,7 +72,14 @@ public partial class MainWindow
         }
 
         var title = _cardTitle.Trim();
-        var photo = GetCardPhoto(snapshot.FullName);
+        var photo = GetCardPhoto(snapshot.FullName, out var photoCount);
+        if (photoCount > 1)
+        {
+            ImGui.SameLine();
+            if (AlbumUi.Button($"Photo {_cardSide + 1} of {photoCount}###CardSide", FontAwesomeIcon.Sync, "Shows the look from another side on the card."))
+                _cardSide = (_cardSide + 1) % photoCount;
+        }
+
         var content = new CardContent(snapshot.FullName, PmpSelectedGlamourerBase64, mods,
             photo, File.GetLastWriteTimeUtc(photo), title, _cardHasRace, _cardHasGear, _cardHasMods,
             _cardNote.Trim(), _dellow.Configuration.LookCardStyle);
@@ -129,13 +139,17 @@ public partial class MainWindow
     }
 
     /// <summary> An older version has its own photo, if there is one. The photo of the look shows the newest version. </summary>
-    private string GetCardPhoto(string snapshotPath)
+    private string GetCardPhoto(string snapshotPath, out int count)
     {
         var photo = SnapshotPaths.From(snapshotPath).PreviewFile;
-        return _pmpHistoryCombo.Selection is { } version && (version != _glamourerHistory.Entries.LastOrDefault() || !File.Exists(photo))
+        var folder = _pmpHistoryCombo.Selection is { } version && (version != _glamourerHistory.Entries.LastOrDefault() || !File.Exists(photo))
                                                          && LookVersionPhotos.Exists(snapshotPath, version)
-            ? SnapshotPaths.From(LookVersionPhotos.GetFolder(snapshotPath, version)).PreviewFile
-            : photo;
+            ? LookVersionPhotos.GetFolder(snapshotPath, version)
+            : snapshotPath;
+        string[] folders = [folder, .. LookSidePhotos.Find(folder)];
+        count = folders.Length;
+        _cardSide = Math.Min(_cardSide, count - 1);
+        return SnapshotPaths.From(folders[_cardSide]).PreviewFile;
     }
 
     private void CopyCardText(CardContent content)

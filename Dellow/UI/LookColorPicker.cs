@@ -83,8 +83,7 @@ internal sealed class LookColorPicker(Dellow dellow, ISnapshotChangedItemService
                     _closes = true;
                 }
 
-                if (ImGui.IsItemHovered() && mainWindow.PreviewCache.Get(look.FullName) is { } picture)
-                    UiHelpers.DrawImageTooltip(picture);
+                mainWindow.PreviewCache.DrawTooltip(look.FullName);
             }
         }
 

@@ -13,7 +13,8 @@ public static class LookSidePhotos
     private const string FolderName = "_sides";
     private const int MaximumSize = 1024;
 
-    // Says which version of the look the photos show, if they were taken by themselves.
+    // Says which version of the look the photos show, if they were taken by themselves. If the photo of the look was as well,
+    // a second line has its time, so that one that someone chose after that is never replaced.
     private const string VersionFileName = "version.txt";
     // Instead of a version, if someone does not want any.
     private const string NoneWanted = "none";
@@ -35,14 +36,31 @@ public static class LookSidePhotos
             ? GetPossibleFolders(lookPath).Where(folder => File.Exists(SnapshotPaths.From(folder).PreviewFile)).ToArray()
             : [];
 
-    /// <summary> Whether a look has none yet, or automatic ones of an older version. Those that someone took stay. </summary>
-    public static bool AreNeeded(string lookPath, string version)
+    private static string[] ReadVersionFile(string lookPath)
+    {
+        var file = Path.Combine(GetParent(lookPath), VersionFileName);
+        return File.Exists(file) ? File.ReadAllLines(file) : [];
+    }
+
+    private static string GetPhotoTime(string lookPath)
+        => File.GetLastWriteTimeUtc(SnapshotPaths.From(lookPath).PreviewFile).Ticks.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary> Whether the photo of the look itself was taken like this, too. </summary>
+    public static bool HasAutomaticPhoto(string lookPath)
+        => ReadVersionFile(lookPath) is [_, var time, ..] && time == GetPhotoTime(lookPath);
+
+    /// <summary> Whether photos of a look are missing, or are automatic ones of an older version. Those that someone took stay. </summary>
+    /// <param name="hasSides"> Whether there should be more than the photo of the look. </param>
+    public static bool AreNeeded(string lookPath, string version, bool hasSides = true)
     {
         try
         {
-            var file = Path.Combine(GetParent(lookPath), VersionFileName);
-            var shown = File.Exists(file) ? File.ReadAllText(file) : null;
-            return shown == null ? Find(lookPath).Length == 0 : shown != NoneWanted && shown != version;
+            var shown = ReadVersionFile(lookPath).FirstOrDefault();
+            if (shown == NoneWanted)
+                return false;
+            if (!File.Exists(SnapshotPaths.From(lookPath).PreviewFile))
+                return true;
+            return shown == null ? hasSides && Find(lookPath).Length == 0 : shown != version;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -66,6 +84,20 @@ public static class LookSidePhotos
         }
     }
 
+    /// <summary> Photos can be taken by themselves again. </summary>
+    public static void TryForgetDecline(string lookPath)
+    {
+        try
+        {
+            if (ReadVersionFile(lookPath).FirstOrDefault() == NoneWanted)
+                TryDelete(lookPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            PluginLog.Warning($"Could not read whether '{lookPath}' should have photos from around it: {ex.Message}");
+        }
+    }
+
     /// <summary> Deletes the photos because they show what the character had on before. </summary>
     public static void TryDeleteOld(string lookPath)
     {
@@ -76,7 +108,9 @@ public static class LookSidePhotos
     /// <summary> Replaces the photos that are there already. The sources are used up. </summary>
     /// <param name="photos"> Without the first one. </param>
     /// <param name="version"> The version of the look, if nobody asked for them. </param>
-    public static async Task SaveAsync(string lookPath, IReadOnlyList<Task<IDalamudTextureWrap>> photos, string? version = null)
+    /// <param name="hasPhoto"> Whether the photo of the look, which has to be there already, is one of them. </param>
+    public static async Task SaveAsync(string lookPath, IReadOnlyList<Task<IDalamudTextureWrap>> photos, string? version = null,
+        bool hasPhoto = false)
     {
         var used = 0;
         try
@@ -85,7 +119,8 @@ public static class LookSidePhotos
             if (version != null && Directory.Exists(lookPath))
             {
                 Directory.CreateDirectory(GetParent(lookPath));
-                await File.WriteAllTextAsync(Path.Combine(GetParent(lookPath), VersionFileName), version).ConfigureAwait(false);
+                await File.WriteAllTextAsync(Path.Combine(GetParent(lookPath), VersionFileName),
+                    hasPhoto ? $"{version}\n{GetPhotoTime(lookPath)}" : version).ConfigureAwait(false);
             }
 
             foreach (var photo in photos)

@@ -84,7 +84,7 @@ public partial class MainWindow
             var look = looks[index];
             var person = look.FullName.Split('@')[0];
             var ownName = GetOwnName(look);
-            if (AlbumUi.Photo(look.Folder, ownName ?? person, _previewCache.Get(look.Folder), size,
+            if (AlbumUi.Photo(look.Folder, ownName ?? person, _previewCache.GetTurning(look.Folder), size,
                     _chosenFriendLooks.Count > 0 ? _chosenFriendLooks.Contains(look.Folder) : look.Folder == _friendLookFolder,
                     IsFavorite(look), GetFilesNote(GetFriendFiles(look), look) ?? (ownName == null ? GetFriendLookName(look) : person)))
             {
@@ -92,6 +92,7 @@ public partial class MainWindow
                 _showsFriendSettings = false;
             }
 
+            _previewCache.TurnWhileHovered(look.Folder);
             // Like in the album. The first click has selected it already.
             if (ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left) && !ImGui.GetIO().KeyCtrl && !ImGui.GetIO().KeyShift
                 && _friendLookFolder == look.Folder)

@@ -59,6 +59,7 @@ public sealed partial class Dellow
         MainWindow.UpdateJobLook();
         MainWindow.UpdateOwnLook();
         WindowSystem.Draw();
+        SyncedLookPhotographer.Update();
         DellowTheme.Push();
         FileDialogManager.Draw();
         DellowTheme.Pop();

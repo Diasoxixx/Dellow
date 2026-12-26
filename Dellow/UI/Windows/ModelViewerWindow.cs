@@ -520,6 +520,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
 
     private void DrawView()
     {
+        _lastShownFrame = ImGui.GetFrameCount();
         // Here, because the window and the pages of the album all show the picture with this.
         UpdateStamps();
         CheckClip();

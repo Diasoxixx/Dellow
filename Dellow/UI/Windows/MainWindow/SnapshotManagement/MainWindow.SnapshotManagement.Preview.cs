@@ -49,7 +49,7 @@ public partial class MainWindow
         {
             LookSidePhotos.TryDelete(snapshotPath);
             _dellow.QueueAction(() => ForgetPhotos(snapshotPath));
-            _dellow.SyncedLookPhotographer.AddSidesOfAlbum(snapshotPath, true);
+            _dellow.SyncedLookPhotographer.AddOfAlbum(snapshotPath, true);
         }
 
         if (hasPreview)
@@ -70,6 +70,9 @@ public partial class MainWindow
                            + "The background, pose and photo tools that you chose there are used for all of them.");
     }
 
+    internal string[] GetLookPaths()
+        => Array.ConvertAll(_snapshotList, item => item.Value.FullName);
+
     private string[] GetLooksWithoutPicture()
         => _snapshotList.Select(item => item.Value.FullName).Where(path => !File.Exists(SnapshotPaths.From(path).PreviewFile)).ToArray();
 
@@ -82,12 +85,16 @@ public partial class MainWindow
     internal void SaveSnapshotPreview(string snapshotPath, Task save)
     {
         _previewSaveInProgress = true;
+        // Without a picture before, the look may have been one that should have none.
+        var isFirst = !File.Exists(SnapshotPaths.From(snapshotPath).PreviewFile);
         _dellow.ExecuteTrackedTask("Saving picture", async _ =>
         {
             string? error = null;
             try
             {
                 await save.ConfigureAwait(false);
+                if (isFirst)
+                    LookSidePhotos.TryForgetDecline(snapshotPath);
             }
             catch (Exception ex)
             {
@@ -169,8 +176,10 @@ public partial class MainWindow
         try
         {
             SnapshotPreviewService.Delete(snapshotPath);
+            // Otherwise, a new one would be taken by itself.
+            LookSidePhotos.Decline(snapshotPath);
             // Queued because this frame may still draw the old picture.
-            _dellow.QueueAction(() => _previewCache.Invalidate(snapshotPath));
+            _dellow.QueueAction(() => ForgetPhotos(snapshotPath));
         }
         catch (Exception ex)
         {

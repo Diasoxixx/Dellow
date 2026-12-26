@@ -264,7 +264,7 @@ public sealed partial class SceneWindow : DellowWindow
             var look = FindPhotoOwner(entry.SnapshotName);
             AlbumUi.DrawPicture(look == null ? null : _mainWindow.PreviewCache.Get(look), ImGui.GetCursorScreenPos(), size);
             ImGui.Dummy(size);
-            Im.Tooltip.OnHover(entry.CharacterName.Length > 0 ? $"{entry.CharacterName}: {DescribeEntry(entry)}" : DescribeEntry(entry));
+            _mainWindow.PreviewCache.DrawTooltip(look, entry.CharacterName.Length > 0 ? $"{entry.CharacterName}: {DescribeEntry(entry)}" : DescribeEntry(entry));
         }
 
         if (count == scene.Entries.Count)
