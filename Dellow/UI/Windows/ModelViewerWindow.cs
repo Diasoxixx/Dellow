@@ -308,7 +308,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     }
 
     private static string GetName(GlamourerHistoryEntry look)
-        => string.IsNullOrWhiteSpace(look.Description) ? look.Timestamp : look.Description;
+        => HistoryEntryUtil.FormatEntryPreview(look);
 
     private void DrawPieceCombo()
     {

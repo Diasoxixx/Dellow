@@ -2,6 +2,7 @@ using ECommons.ExcelServices;
 using Luna;
 using Dellow.Common;
 using Dellow.Features.Mods;
+using Dellow.Services.LookCards;
 using Dellow.Services.MaterialFixes;
 using System.Threading;
 
@@ -290,14 +291,14 @@ public partial class SnapshotFileService : ISnapshotFileService
         var lastCustomizeData = lastGlamourerEntry?.CustomizeData ?? lastCustomizeEntry?.CustomizeData ?? string.Empty;
         var customizeChanged = !string.Equals(lastCustomizeData, b64Customize, StringComparison.Ordinal);
 
+        var hasNewMods = !IsSameMap(resolvedCurrentMap, snapshotInfo.FileReplacements) || !IsSameMap(resolvedCurrentFileSwaps, snapshotInfo.FileSwaps);
+        var versionName = LookVersionNames.Create(lastGlamourerEntry?.GlamourerString, snapshotData.Glamourer, hasNewMods, customizeChanged);
         var hasGlamourerData = !string.IsNullOrEmpty(snapshotData.Glamourer);
         var addedGlamourerEntry = false;
         if (hasGlamourerData &&
             (lastGlamourerEntry == null || lastGlamourerEntry.GlamourerString != snapshotData.Glamourer))
         {
-            var entryStamp = DateTime.UtcNow;
-            var newEntry = GlamourerHistoryEntry.Create(snapshotData.Glamourer,
-                $"Glamourer Update - {entryStamp:yyyy-MM-dd HH:mm:ss} UTC", snapshotInfo.CurrentFileMapId,
+            var newEntry = GlamourerHistoryEntry.Create(snapshotData.Glamourer, versionName, snapshotInfo.CurrentFileMapId,
                 b64Customize);
             glamourerHistory.Entries.Add(newEntry);
             PluginLog.Debug("New Glamourer version detected. Appending to history.");
@@ -310,9 +311,7 @@ public partial class SnapshotFileService : ISnapshotFileService
                 ? snapshotData.Glamourer
                 : lastGlamourerEntry?.GlamourerString ?? string.Empty;
             // Glamourer string unchanged but the active file map differs; record a new entry so users get the current file map.
-            var entryStamp = DateTime.UtcNow;
-            var newEntry = GlamourerHistoryEntry.Create(glamourerString,
-                $"Files Update - {entryStamp:yyyy-MM-dd HH:mm:ss} UTC", snapshotInfo.CurrentFileMapId,
+            var newEntry = GlamourerHistoryEntry.Create(glamourerString, versionName, snapshotInfo.CurrentFileMapId,
                 b64Customize);
             glamourerHistory.Entries.Add(newEntry);
             PluginLog.Debug("Active file map differs without Glamourer change. Added history entry to capture file map.");
@@ -325,9 +324,7 @@ public partial class SnapshotFileService : ISnapshotFileService
             var glamourerString = hasGlamourerData
                 ? snapshotData.Glamourer
                 : lastGlamourerEntry?.GlamourerString ?? string.Empty;
-            var entryStamp = DateTime.UtcNow;
-            var newEntry = GlamourerHistoryEntry.Create(glamourerString,
-                $"Customize+ Update - {entryStamp:yyyy-MM-dd HH:mm:ss} UTC", snapshotInfo.CurrentFileMapId,
+            var newEntry = GlamourerHistoryEntry.Create(glamourerString, versionName, snapshotInfo.CurrentFileMapId,
                 b64Customize);
             glamourerHistory.Entries.Add(newEntry);
             PluginLog.Debug("Customize+ changed without Glamourer change. Added history entry to bind C+ state.");
@@ -336,9 +333,8 @@ public partial class SnapshotFileService : ISnapshotFileService
         if (!string.IsNullOrEmpty(b64Customize)
             && !string.Equals(lastCustomizeEntry?.CustomizeData, b64Customize, StringComparison.Ordinal))
         {
-            var entryStamp = DateTime.UtcNow;
             var newEntry = CustomizeHistoryEntry.CreateFromBase64(b64Customize, snapshotData.Customize,
-                $"Customize+ Update - {entryStamp:yyyy-MM-dd HH:mm:ss} UTC");
+                lastCustomizeEntry == null ? "First profile" : "New profile");
             customizeHistory.Entries.Add(newEntry);
             PluginLog.Debug("New Customize+ version detected. Appending to history.");
         }
@@ -365,13 +361,11 @@ public partial class SnapshotFileService : ISnapshotFileService
 
         if (skippedMissingFiles.Count > 0)
         {
-            var example = skippedMissingFiles[0];
-            var more = skippedMissingFiles.Count > 1
-                ? $" (+{skippedMissingFiles.Count - 1} more)"
-                : string.Empty;
+            var parts = string.Join(", ", LookVersionComparer.GetKinds(skippedMissingFiles).Select(kind => $"{kind.Name} ({kind.Paths.Count})"));
             Notify.Warning(capture.IsRemembered
-                ? $"{skippedMissingFiles.Count} file(s) of this look are not in the folders of your sync plugins anymore, e.g. '{example}'{more}. The rest was added."
-                : $"Skipped {skippedMissingFiles.Count} missing file(s) (paused Mare downloads / not cached), e.g. '{example}'{more}. Look still saved.");
+                ? $"{skippedMissingFiles.Count} file(s) of this look are not in the folders of your sync plugins anymore: {parts}. The rest was added."
+                : $"The look of '{capture.CharacterName}' was saved, but {skippedMissingFiles.Count} file(s) are not downloaded yet: {parts}. "
+                  + "Wait until the sync plugin has loaded everything, then save again. Sounds and animations can also be paused there.");
         }
 
         return capture.SnapshotPath;
@@ -391,6 +385,10 @@ public partial class SnapshotFileService : ISnapshotFileService
             AtomicFileUtil.TryDelete(temporaryPath);
         }
     }
+
+    private static bool IsSameMap(IReadOnlyDictionary<string, string> left, IReadOnlyDictionary<string, string> right)
+        => left.Count == right.Count && left.All(file => right.TryGetValue(file.Key, out var other)
+                                                         && string.Equals(other, file.Value, StringComparison.OrdinalIgnoreCase));
 
     private static bool HasMods(SnapshotInfo snapshotInfo)
         => snapshotInfo.FileReplacements.Count > 0 || snapshotInfo.FileSwaps.Count > 0

@@ -1,4 +1,5 @@
 using Dellow.Common;
+using Dellow.Services.LookCards;
 using Dellow.Services.MaterialFixes;
 using Newtonsoft.Json.Linq;
 using Penumbra.GameData.Enums;
@@ -180,8 +181,7 @@ public sealed class SavedVersionOptions(PmpExportPlan plan, IReadOnlyDictionary<
         {
             var description = history?.Entries.LastOrDefault(entry
                 => string.Equals(entry.FileMapId, map.Id, StringComparison.OrdinalIgnoreCase))?.Description;
-            if (string.IsNullOrWhiteSpace(description) || !isExported
-                                                       || description.StartsWith("Glamourer Update", StringComparison.OrdinalIgnoreCase))
+            if (!isExported || LookVersionNames.IsAutomatic(description))
                 description = GetDateName(map.Timestamp);
             result.Add(new Save(description, paths, isExported, ReadFiles(paths, info, map.Id)));
         }

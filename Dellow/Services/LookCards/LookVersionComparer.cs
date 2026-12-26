@@ -92,6 +92,11 @@ public static partial class LookVersionComparer
     private static string GetReadableName(string name)
         => WordStartRegex().Replace(name.TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9'), " ").ToLowerInvariant();
 
+    /// <summary> Sorts files by what they change on a character. </summary>
+    public static IReadOnlyList<(string Name, IReadOnlyList<string> Paths)> GetKinds(IEnumerable<string> gamePaths)
+        => gamePaths.GroupBy(path => Array.FindIndex(ModKinds, kind => kind.Paths.IsMatch(path))).OrderBy(group => group.Key)
+            .Select(group => (ModKinds[group.Key].Name.ToLowerInvariant(), (IReadOnlyList<string>)group.ToArray())).ToArray();
+
     private static void AddMods(List<string> result, LookVersion before, LookVersion after)
     {
         var (old, current) = (GetAll(before), GetAll(after));
@@ -101,11 +106,10 @@ public static partial class LookVersionComparer
         if (changed.Length == 0)
             return;
 
-        var kinds = changed.GroupBy(path => Array.FindIndex(ModKinds, kind => kind.Paths.IsMatch(path))).OrderBy(group => group.Key)
-            .Select(group => $"{ModKinds[group.Key].Name.ToLowerInvariant()} ({GetKindOfChange(group.ToArray())})");
+        var kinds = GetKinds(changed).Select(kind => $"{kind.Name} ({GetKindOfChange(kind.Paths)})");
         result.Add($"Mods: {string.Join(", ", kinds)}.");
 
-        string GetKindOfChange(string[] paths)
+        string GetKindOfChange(IReadOnlyList<string> paths)
             => paths.All(path => !old.ContainsKey(path)) ? "new" : paths.All(path => !current.ContainsKey(path)) ? "gone" : "changed";
 
         static Dictionary<string, string> GetAll(LookVersion version)
