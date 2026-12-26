@@ -222,46 +222,52 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
     private void DrawPictureSettings()
     {
         var takePicture = _configuration.TakePictureWhenSaving;
-        if (Im.Checkbox("Take a 3D photo when saving", ref takePicture))
+        var hasNone = !takePicture;
+        if (Im.Checkbox("Save my looks without pictures", ref hasNone))
         {
+            takePicture = !hasNone;
+            // Friends had the same setting before, and stay as they are.
+            _configuration.TakePictureOfFriends = _configuration.TakesPicturesOfFriends();
             _configuration.TakePictureWhenSaving = takePicture;
             _configuration.Save();
+            if (!takePicture)
+                _dellow.SyncedLookPhotographer.StopAutomatic(true);
         }
 
         Im.Tooltip.OnHover(
-            "Takes the photo of a new look in 3D, in the background, like the 3D page does. Nothing is taken from your screen.\n"
-            + "The character can leave or change in the meantime. Looks on the Friends page get theirs like this, too.\n"
-            + "The settings of the Friends page say where the camera is.");
+            "New looks in the album get no picture, and none later either. You can still add one yourself.\n"
+            + "Pictures that are there already stay.\n"
+            + "Otherwise, Dellow takes the photo of a new look in 3D, in the background. Nothing is taken from your screen, and\n"
+            + "the character can leave or change in the meantime. The settings of the Friends page say where the camera is.");
 
-        using (Im.Indent())
+        using (var d = ImRaii.Disabled(!takePicture))
         {
-            using (var d = ImRaii.Disabled(!takePicture))
+            var replacePicture = _configuration.ReplacePictureWhenSaving;
+            if (Im.Checkbox("Replace existing pictures", ref replacePicture))
             {
-                var replacePicture = _configuration.ReplacePictureWhenSaving;
-                if (Im.Checkbox("Replace existing pictures", ref replacePicture))
-                {
-                    _configuration.ReplacePictureWhenSaving = replacePicture;
-                    _configuration.Save();
-                }
-
-                Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled,
-                    "Takes a new picture on every update, also when you chose the current picture yourself.");
+                _configuration.ReplacePictureWhenSaving = replacePicture;
+                _configuration.Save();
             }
+
+            Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled,
+                "Takes a new picture on every update, also when you chose the current picture yourself.");
+
+            var photo = _configuration.Photo;
+            var addsSides = photo.AddsSidesToAlbum;
+            if (Im.Checkbox("Show looks in the album from all sides", ref addsSides))
+            {
+                photo.AddsSidesToAlbum = addsSides;
+                _configuration.Save();
+            }
+
+            Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled,
+                "When you open a look in the album, Dellow takes photos from all sides of it in 3D, in the background.\n"
+                + "Your own picture stays the first one. Scroll or drag on it to see the others.\n"
+                + "Looks without a picture get one, and so do versions when you point at them. Remove a picture to have none.\n"
+                + "The settings of the Friends page say where the camera is and how many there are.");
         }
 
-        var photo = _configuration.Photo;
-        var addsSides = photo.AddsSidesToAlbum;
-        if (Im.Checkbox("Show looks in the album from all sides", ref addsSides))
-        {
-            photo.AddsSidesToAlbum = addsSides;
-            _configuration.Save();
-        }
-
-        Im.Tooltip.OnHover(
-            "When you open a look in the album, Dellow takes photos from all sides of it in 3D, in the background.\n"
-            + "Your own picture stays the first one. Scroll or drag on it to see the others.\n"
-            + "Looks without a picture get one, and so do versions when you point at them. Remove a picture to have none.\n"
-            + "The settings of the Friends page say where the camera is and how many there are.");
+        MainWindow.DrawFriendPhotoSwitch(_dellow);
         MainWindow.DrawGameGraphicsSwitch(_configuration);
         DrawAlbumPhotosButton();
     }

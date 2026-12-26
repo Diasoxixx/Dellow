@@ -117,6 +117,25 @@ public partial class MainWindow
         }
     }
 
+    /// <summary> Whether looks of friends get photos at all. </summary>
+    internal static void DrawFriendPhotoSwitch(Dellow dellow)
+    {
+        var hasNone = !dellow.Configuration.TakesPicturesOfFriends();
+        if (Im.Checkbox("Save friends' looks without pictures", ref hasNone))
+        {
+            dellow.Configuration.TakePictureOfFriends = !hasNone;
+            dellow.Configuration.Save();
+            if (!hasNone)
+                foreach (var entry in dellow.SyncedLooks.Entries)
+                    dellow.SyncedLookPhotographer.Add(entry.Folder, true);
+            else
+                dellow.SyncedLookPhotographer.StopAutomatic(false);
+        }
+
+        Im.Tooltip.OnHover("Dellow still remembers what your friends wear, but takes no pictures of it, not even later.\n"
+                           + "Pictures that are there already stay, and you can still take one yourself.");
+    }
+
     internal static void DrawGameGraphicsSwitch(Configuration configuration)
     {
         var usesGame = configuration.Photo.UsesGameGraphics;
@@ -204,7 +223,7 @@ public partial class MainWindow
                 hasPicture ? "Click to see it large." : string.Empty) && hasPicture)
             ShowLargePhoto(look.Folder, GetOwnName(look) ?? look.FullName.Split('@')[0]);
         // Looks from before there were such photos get them when someone looks at them.
-        if (_dellow.Configuration.TakePictureWhenSaving && hasPicture && GetFriendFiles(look) is { MissingWornCount: 0 }
+        if (_dellow.Configuration.TakesPicturesOfFriends() && hasPicture && GetFriendFiles(look) is { MissingWornCount: 0 }
             && _friendSidesTried.Add(look.Folder))
             _dellow.SyncedLookPhotographer.AddSides(look.Folder);
     }

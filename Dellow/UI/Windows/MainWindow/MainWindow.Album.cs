@@ -341,7 +341,7 @@ public partial class MainWindow
             && !_previewSaveInProgress)
             ImGui.OpenPopup(PreviewPopupId);
         // Every version is tried once, so that one that does not work is not read again and again.
-        if (_dellow.Configuration.Photo.AddsSidesToAlbum && _glamourerHistory.Entries.LastOrDefault() is { } newest
+        if (_dellow.Configuration.TakesSidesOfAlbum() && _glamourerHistory.Entries.LastOrDefault() is { } newest
             && _albumSidesTried.Add((snapshot.FullName, newest.Timestamp)))
             _dellow.SyncedLookPhotographer.AddOfAlbum(snapshot.FullName);
         DrawSnapshotPreviewPopup(snapshot, hasPicture);

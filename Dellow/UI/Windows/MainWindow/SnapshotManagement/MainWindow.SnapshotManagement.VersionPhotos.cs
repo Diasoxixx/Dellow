@@ -28,7 +28,7 @@ public partial class MainWindow
         var (frame, now) = (ImGui.GetFrameCount(), Environment.TickCount64);
         var since = _restedVersion.Folder == folder && _restedVersion.Frame >= frame - 1 ? _restedVersion.Since : now;
         _restedVersion = (folder, since, frame);
-        if (now - since >= VersionPhotoRestMs && _dellow.Configuration.Photo.AddsSidesToAlbum && _albumSidesTried.Add((folder, version.Timestamp)))
+        if (now - since >= VersionPhotoRestMs && _dellow.Configuration.TakesSidesOfAlbum() && _albumSidesTried.Add((folder, version.Timestamp)))
             _dellow.SyncedLookPhotographer.AddOfVersion(snapshotPath, version);
     }
 

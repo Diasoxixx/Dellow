@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798298596,
-    "Changelog": "When you save a look, its photo is now taken in 3D in the background, never from your screen, so the character can leave in the meantime. Dellow starts faster, pages open faster the first time, pictures load faster and stay loaded when the album changes, and searching a large album needs less of your processor.",
+    "Changelog": "You can now save looks without any pictures: turn on \"Save my looks without pictures\" or \"Save friends' looks without pictures\" in Settings > Capture. When you save a look, its photo is taken in 3D in the background, never from your screen. Dellow also starts faster, and pages and pictures open faster.",
     "DownloadCount": 135
   }
 ]

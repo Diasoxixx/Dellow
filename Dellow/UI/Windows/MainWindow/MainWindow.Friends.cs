@@ -383,6 +383,8 @@ public partial class MainWindow
 
     private void DrawFriendSettings()
     {
+        DrawFriendPhotoSwitch(_dellow);
+        ImGui.Spacing();
         // Without looks, the folders are what someone needs first.
         if (_dellow.SyncedLooks.Entries.Count > 0)
         {

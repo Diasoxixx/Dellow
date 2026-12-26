@@ -11,8 +11,17 @@ public class Configuration
     public bool UsePenumbraIpcResourcePaths { get; set; }
     public bool IncludeVisibleTempCollectionActors { get; set; }
     public bool DeleteUniqueFilesWithGlamourerHistoryEntry { get; set; }
+    /// <summary> Whether looks of the album get photos without a click. </summary>
     public bool TakePictureWhenSaving { get; set; } = true;
+    /// <summary> The same for looks of friends. Null if only one setting for both was ever chosen. </summary>
+    public bool? TakePictureOfFriends { get; set; }
     public bool ReplacePictureWhenSaving { get; set; }
+    public bool TakesPicturesOfFriends()
+        => TakePictureOfFriends ?? TakePictureWhenSaving;
+
+    public bool TakesSidesOfAlbum()
+        => TakePictureWhenSaving && Photo.AddsSidesToAlbum;
+
     /// <summary> Whether what the own character wears is saved without a click. </summary>
     public bool SaveOwnLooks { get; set; }
     public bool RebuildTogglesInPmp { get; set; } = true;
