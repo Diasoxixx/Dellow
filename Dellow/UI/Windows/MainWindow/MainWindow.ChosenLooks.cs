@@ -7,7 +7,7 @@ namespace Dellow.UI.Windows;
 public partial class MainWindow
 {
     private const string DeleteChosenPopupId = "DeleteChosenLooks";
-    private const string ClippingText = "Fix clipping";
+    private const string HatsAndShoesText = "Hats, shoes...";
     private const int ChosenPhotosPerRow = 3;
     private const float ChosenPhotoHeight = 1.3f;
 
@@ -110,33 +110,39 @@ public partial class MainWindow
 
         var third = new Vector2((area.X - spacing.X * 2f) / 3f, height);
         // The texts matter more in a small window.
-        var showsIcons = AlbumUi.GetButtonWidth(ClippingText, FontAwesomeIcon.Magic) <= third.X;
+        var showsIcons = AlbumUi.GetButtonWidth(HatsAndShoesText, FontAwesomeIcon.HatCowboy) <= third.X;
         if (AlbumUi.Button("Race...", showsIcons ? FontAwesomeIcon.PeopleArrows : null, "Makes a new look of each for another race.", third))
             _page = AlbumPage.Race;
         ImGui.SameLine();
         if (AlbumUi.Button("Body...", showsIcons ? FontAwesomeIcon.Child : null,
-                _isFittingLooks ? "Looks are being reshaped..." : "Reshapes the gear of all of them for the same body, such as the one of your character.", third,
-                disabled: _isFittingLooks))
+                _isChangingLooks ? ChangingLooksText : "Reshapes the gear of all of them for the same body, such as the one of your character.", third,
+                disabled: _isChangingLooks))
             OpenFitChosenPopup();
         DrawFitChosenPopup(looks);
         ImGui.SameLine();
-        if (AlbumUi.Button(ClippingText, showsIcons ? FontAwesomeIcon.Magic : null,
+        if (AlbumUi.Button("Fix clipping", showsIcons ? FontAwesomeIcon.Magic : null,
                 "Shows one look after the other on the 3D page and reshapes the gear where skin comes through it.\nThis can take a minute for each. "
                 + "They get a new version, and the old one stays in Versions.", third))
             _dellow.ModelViewerWindow.FixClippingOf(Array.ConvertAll(looks, look => look.FullName));
 
-        if (AlbumUi.Button("Colors...", FontAwesomeIcon.PaintBrush,
-                _isDyeingLooks ? "Looks are being dyed..." : "Dyes all of them with one of your color sets.", half, disabled: _isDyeingLooks))
+        if (AlbumUi.Button("Colors...", showsIcons ? FontAwesomeIcon.PaintBrush : null,
+                _isChangingLooks ? ChangingLooksText : "Dyes all of them with one of your color sets.", third, disabled: _isChangingLooks))
             ImGui.OpenPopup(DyeChosenPopupId);
         DrawDyeChosenPopup(looks);
         ImGui.SameLine();
-        if (AlbumUi.Button("Save as files...", FontAwesomeIcon.FileExport, _isExportingLooks ? "Looks are being exported..."
-                : "Save them as files: one backup of all of them, or a file for each to share.", half, disabled: _isExportingLooks))
+        if (AlbumUi.Button(HatsAndShoesText, showsIcons ? FontAwesomeIcon.HatCowboy : null,
+                _isChangingLooks ? ChangingLooksText : "Keeps the hair under the hats and sets the height of the shoes.", third, disabled: _isChangingLooks))
+            ImGui.OpenPopup(HatsAndShoesPopupId);
+        DrawHatsAndShoesPopup(looks);
+        ImGui.SameLine();
+        if (AlbumUi.Button("Files...", showsIcons ? FontAwesomeIcon.FileExport : null, _isExportingLooks ? "Looks are being exported..."
+                : "Save them as files: one backup of all of them, or a file for each to share.", third, disabled: _isExportingLooks))
             ImGui.OpenPopup(ExportChosenPopupId);
         DrawExportChosenPopup(looks);
     }
 
-    private void DrawChosenPhotos(Snapshot[] looks)
+    /// <param name="getNote"> A second line for the name of a look, if it needs one. </param>
+    private void DrawChosenPhotos(Snapshot[] looks, Func<Snapshot, string?>? getNote = null)
     {
         var spacing = ImGui.GetStyle().ItemSpacing.X;
         var perRow = Math.Min(looks.Length, ChosenPhotosPerRow);
@@ -148,7 +154,7 @@ public partial class MainWindow
             if (index % perRow > 0)
                 ImGui.SameLine();
             if (AlbumUi.Photo($"##Chosen{index}", look.Name, _previewCache.Get(look.FullName), new Vector2(width, height), false,
-                    IsFavorite(look.Name)))
+                    IsFavorite(look.Name), getNote?.Invoke(look) ?? string.Empty))
                 OpenAlbumLook(_chosenLooks.Toggle(look.FullName));
             Im.Tooltip.OnHover("Click to take it out.");
         }

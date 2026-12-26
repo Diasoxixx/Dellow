@@ -140,7 +140,8 @@ public static class LookAdjuster
         var result = HatHairFitter.Fit(shown, hats, path, GetKeptPoints(model));
         if (result == null || result.Coverage < SmallestCoverage && result.Before == 0f)
             return (look, wasBald ? "The hair is back under the hat." : "Nothing comes through this piece.");
-        if (result.Moves.Count > 0)
+        // Hair that is below the hat already would only get flatter each time.
+        if (result.Moves.Count > 0 && (result.Before > 0f || wasBald))
             look = GearReshaper.Apply(reader, result.Moves, look.Problems);
 
         var part = result.Before < 0.001f

@@ -13,7 +13,6 @@ public partial class MainWindow
 
     private ColorSetList? _colorSetList;
     private ColorSet? _chosenColorSet;
-    private bool _isDyeingLooks;
 
     private void DrawDyeChosenPopup(Snapshot[] looks)
     {
@@ -39,7 +38,7 @@ public partial class MainWindow
         if (_colorSetList.Draw(_dellow.ModelViewerWindow.GameDyes, _chosenColorSet) is { } clicked)
             _chosenColorSet = clicked;
         ImGui.TextDisabled("Each look gets a new version. The old one stays in Versions. Pieces that the colors were not made for stay the same.");
-        var problem = _isDyeingLooks ? "Other looks are being dyed..." : _chosenColorSet == null ? "Choose the colors first." : null;
+        var problem = _isChangingLooks ? ChangingLooksText : _chosenColorSet == null ? "Choose the colors first." : null;
         if (!AlbumUi.Button("Use them", FontAwesomeIcon.PaintBrush, problem ?? $"Dyes all {looks.Length} looks like this.",
                 new Vector2(width, 34f * ImGuiHelpers.GlobalScale), AlbumButton.Primary, problem != null))
             return;
@@ -48,45 +47,18 @@ public partial class MainWindow
         ImGui.CloseCurrentPopup();
     }
 
-    private void DyeLooks(Snapshot[] sources, ColorSet set)
+    private void DyeLooks(Snapshot[] looks, ColorSet set)
     {
-        var looks = Array.ConvertAll(sources, source => (source.FullName, source.Name));
         // The user can rename or change it in the meantime.
         var description = $"Colors: {set.ShownName}";
-        _isDyeingLooks = true;
-        _dellow.ExecuteTrackedTask($"Dyeing {looks.Length} looks", async task =>
+        ChangeLooks(looks, "Dyeing", "Dyed", async path =>
         {
-            var problems = new List<string>();
-            var (changed, skipped) = (0, 0);
-            foreach (var (index, (path, name)) in looks.Index())
-            {
-                task.Report((float)index / looks.Length);
-                try
-                {
-                    var reader = await SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), _snapshotChangedItemService, path).ConfigureAwait(false);
-                    var look = reader.Files.Look;
-                    var choices = set.GetChoices(look.Design, LookDyer.GetWornSlots(reader.WornItems));
-                    if (choices.Count == 0)
-                    {
-                        ++skipped;
-                        continue;
-                    }
-
-                    await LookVersionWriter.SaveAsync(_snapshotFileService,
-                        new OutfitLabLook(look with { Design = LookDyer.Apply(look.Design, choices) }, new NewFiles(), []), description).ConfigureAwait(false);
-                    ++changed;
-                }
-                catch (Exception ex)
-                {
-                    PluginLog.Error($"[Dyes] '{path}' could not be dyed: {ex}");
-                    problems.Add($"{name}: {ex.Message}");
-                }
-            }
-
-            _dellow.QueueAction(() => _isDyeingLooks = false);
-            if (changed > 0)
-                _dellow.InvokeSnapshotsUpdated();
-            NotifyChanged($"Dyed {changed} look(s)." + (skipped > 0 ? $" {skipped} had nothing to change." : string.Empty), changed, problems);
+            var reader = await SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), _snapshotChangedItemService, path).ConfigureAwait(false);
+            var look = reader.Files.Look;
+            var choices = set.GetChoices(look.Design, LookDyer.GetWornSlots(reader.WornItems));
+            return choices.Count == 0
+                ? ChangedLook.Unchanged
+                : new ChangedLook(new OutfitLabLook(look with { Design = LookDyer.Apply(look.Design, choices) }, new NewFiles(), []), description, []);
         });
     }
 }

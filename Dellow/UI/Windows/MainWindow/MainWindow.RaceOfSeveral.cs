@@ -12,6 +12,10 @@ public partial class MainWindow
     // Read once for every frame, since the whole album is searched for it.
     private Snapshot[] _raceLooks = [];
 
+    // The races of them. Read again when the list of looks was, since they can have new versions then.
+    private Dictionary<string, (SubRace Clan, bool Female)> _severalRaces = [];
+    private (string Paths, object? List) _severalRacesSource = (string.Empty, null);
+
     private bool ConvertsSeveral
         => _raceLooks.Length > 1;
 
@@ -32,19 +36,21 @@ public partial class MainWindow
 
     private void DrawSeveralRaceResults()
     {
+        ReadSeveralRaces();
         var area = ImGui.GetContentRegionAvail();
         var convertHeight = 42f * ImGuiHelpers.GlobalScale;
         var footer = convertHeight + ImGui.GetTextLineHeight() * 5f + ImGui.GetStyle().ItemSpacing.Y * 3f;
         using (var child = ImRaii.Child("RaceLooks", new Vector2(area.X, area.Y - footer), false))
         {
             if (child)
-                DrawChosenPhotos(_raceLooks);
+                DrawChosenPhotos(_raceLooks, GetRaceNote);
         }
 
         var problem = _raceConversionInProgress ? "Other looks are being converted..."
             : GetRaceParts() == RaceConversionParts.None ? "Select what to convert first."
             : _raceUseWearer && _raceWearerCombo.Selection == null ? "Select the look of the character first."
             : !_dellow.Configuration.IsValid() ? "Choose a folder for your looks in the settings first."
+            : Array.TrueForAll(_raceLooks, HasTargetRace) ? "All of these looks have this race and gender already."
             : null;
         if (AlbumUi.Button("Convert all", FontAwesomeIcon.PeopleArrows, problem ?? "Make a converted look of each. The originals stay as they are.",
                 new Vector2(area.X, convertHeight), AlbumButton.Primary, problem != null))
@@ -52,6 +58,46 @@ public partial class MainWindow
         AlbumUi.DrawMessage("The new looks are called like the old ones, with \"converted\" behind it. Looks that have this race and gender already are left out. "
                             + "Faces, horns and ears that are not part of a tail mod are not converted.");
     }
+
+    private void ReadSeveralRaces()
+    {
+        var paths = Array.ConvertAll(_raceLooks, look => look.FullName);
+        var source = (string.Join('|', paths), _snapshotList);
+        if (_severalRacesSource.Paths == source.Item1 && ReferenceEquals(_severalRacesSource.List, source._snapshotList))
+            return;
+
+        _severalRacesSource = source;
+        _dellow.ExecuteBackgroundTask(async () =>
+        {
+            var races = new Dictionary<string, (SubRace, bool)>();
+            foreach (var path in paths)
+                try
+                {
+                    if (await ReadRaceAsync(path).ConfigureAwait(false) is { } race)
+                        races[path] = race;
+                }
+                catch (Exception ex)
+                {
+                    PluginLog.Warning($"Could not read the race of '{path}': {ex.Message}");
+                }
+
+            _dellow.QueueAction(() =>
+            {
+                if (_severalRacesSource.Paths == source.Item1)
+                    _severalRaces = races;
+            });
+        });
+    }
+
+    private string? GetRaceNote(Snapshot look)
+        => !_severalRaces.TryGetValue(look.FullName, out var race) ? null
+            : HasTargetRace(look) ? "Stays as it is"
+            : $"{race.Clan.ToRace().ToName()}, {(race.Female ? "Female" : "Male")}";
+
+    /// <summary> Whether there is nothing to convert. False as long as that is not known. </summary>
+    private bool HasTargetRace(Snapshot look)
+        => (_raceUseWearer ? _raceWearer : (_raceClan, _raceFemale)) is { } target && _severalRaces.TryGetValue(look.FullName, out var race)
+           && SnapshotRaceConverter.GetGenderRace(race.Clan, race.Female) == SnapshotRaceConverter.GetGenderRace(target.Clan, target.Female);
 
     private void ConvertSeveral(IReadOnlyList<Snapshot> sources)
     {

@@ -1,6 +1,5 @@
 using Dellow.Services.Bodies;
 using Dellow.Services.BodySwap;
-using Dellow.Services.LookTools;
 using Dellow.Services.RaceConversion;
 
 namespace Dellow.UI.Windows;
@@ -9,10 +8,7 @@ namespace Dellow.UI.Windows;
 public partial class MainWindow
 {
     private const string FitChosenPopupId = "FitChosenLooks";
-    private const int MaximumListedProblems = 6;
     private const int ListedFitLooks = 8;
-
-    private bool _isFittingLooks;
 
     private void OpenFitChosenPopup()
     {
@@ -60,7 +56,7 @@ public partial class MainWindow
         ImGui.PushTextWrapPos(0f);
         ImGui.TextDisabled("Each look gets a new version. The old one stays in Versions. Loose skirts and thick armor can need Fix clipping on the 3D page after this.");
         ImGui.PopTextWrapPos();
-        var problem = _isFittingLooks ? "Other looks are being reshaped..."
+        var problem = _isChangingLooks ? ChangingLooksText
             : wearer == null ? "The body is not known yet."
             : !canChange ? "None of these looks can be changed for this body."
             : null;
@@ -102,58 +98,10 @@ public partial class MainWindow
         return !fits && problem == null;
     }
 
-    private void FitLooks(Snapshot[] sources, LookBody wearer)
+    private void FitLooks(Snapshot[] looks, LookBody wearer)
     {
-        var looks = Array.ConvertAll(sources, source => (source.FullName, source.Name));
         var shapes = _dellow.LookBodies.GetShapes();
-        _isFittingLooks = true;
-        _dellow.ExecuteTrackedTask($"Reshaping {looks.Length} looks", async task =>
-        {
-            var problems = new List<string>();
-            var (changed, skipped) = (0, 0);
-            foreach (var (index, (path, name)) in looks.Index())
-            {
-                task.Report((float)index / looks.Length);
-                try
-                {
-                    var result = await LookBodyFitter.CreateAsync(GameRaceData.FromGame(), _snapshotChangedItemService, path, wearer, shapes.Value)
-                        .ConfigureAwait(false);
-                    if (result.Look != null)
-                    {
-                        await LookVersionWriter.SaveAsync(_snapshotFileService, result.Look, result.Description).ConfigureAwait(false);
-                        ++changed;
-                    }
-                    else if (result.Problems.Count == 0)
-                    {
-                        ++skipped;
-                    }
-
-                    if (result.Problems.Count > 0)
-                        problems.Add($"{name}: {string.Join(' ', result.Problems)}");
-                }
-                catch (Exception ex)
-                {
-                    PluginLog.Error($"[Body] '{path}' could not be reshaped: {ex}");
-                    problems.Add($"{name}: {ex.Message}");
-                }
-            }
-
-            _dellow.QueueAction(() => _isFittingLooks = false);
-            if (changed > 0)
-                _dellow.InvokeSnapshotsUpdated();
-            NotifyChanged($"Reshaped {changed} look(s)." + (skipped > 0 ? $" {skipped} fit already." : string.Empty), changed, problems);
-        });
-    }
-
-    /// <summary> Says how it went after several looks were changed. </summary>
-    private static void NotifyChanged(string text, int changed, IReadOnlyList<string> problems)
-    {
-        if (problems.Count > 0)
-            Notify.Warning($"{text}\n{string.Join('\n', problems.Take(MaximumListedProblems))}"
-                           + (problems.Count > MaximumListedProblems ? $"\nand {problems.Count - MaximumListedProblems} more" : string.Empty));
-        else if (changed > 0)
-            Notify.Success(text);
-        else
-            Notify.Info(text);
+        ChangeLooks(looks, "Reshaping", "Reshaped", path
+            => LookBodyFitter.CreateAsync(GameRaceData.FromGame(), _snapshotChangedItemService, path, wearer, shapes.Value));
     }
 }
