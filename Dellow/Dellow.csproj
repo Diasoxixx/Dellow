@@ -3,7 +3,7 @@
   <!-- Plugin manifest -->
   <PropertyGroup>
     <Name>Dellow</Name>
-    <Version>0.53.19.0</Version>
+    <Version>0.53.20.0</Version>
     <Author>Diasoxixx, Eqbot, Vivi, astrodoobs, BeSlightly</Author>
     <RepoUrl>https://github.com/Diasoxixx/Dellow</RepoUrl>
     <IconUrl>https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png</IconUrl>

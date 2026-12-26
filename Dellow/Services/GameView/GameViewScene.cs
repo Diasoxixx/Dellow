@@ -529,7 +529,7 @@ internal sealed unsafe partial class GameViewScene : IDisposable
         => FirstObjectIndex + (int)place;
 
     /// <summary> Why the game could need the places itself, or cannot make pictures. </summary>
-    private static string? GetObstacle()
+    public static string? GetObstacle()
     {
         if (!Svc.ClientState.IsLoggedIn || Svc.Objects.LocalPlayer == null)
             return "The game view only works while logged in.";

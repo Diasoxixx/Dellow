@@ -142,7 +142,7 @@ public partial class MainWindow
                 if (Im.Button("Move to Recycle Bin", buttonSize with { X = 180f * ImGuiHelpers.GlobalScale }))
                 {
                     if (_selectedSnapshot != null)
-                        MoveToRecycleBin(_selectedSnapshot);
+                        MoveToRecycleBin([_selectedSnapshot]);
                     ImGui.CloseCurrentPopup();
                 }
 
@@ -206,40 +206,51 @@ public partial class MainWindow
         }
     }
 
-    private void MoveToRecycleBin(Snapshot snapshot)
+    private void MoveToRecycleBin(IReadOnlyList<Snapshot> looks)
     {
-        var snapshotPath = snapshot.FullName;
-        var isFavorite = IsFavorite(snapshot.Name);
-        _dellow.ExecuteTrackedTask("Deleting look", _ =>
+        var items = looks.Select(look => (look.FullName, IsFavorite(look.Name))).ToArray();
+        _dellow.ExecuteTrackedTask(items.Length == 1 ? "Deleting look" : "Deleting looks", task =>
         {
-            try
+            var names = new List<string>();
+            foreach (var (index, (path, isFavorite)) in items.Index())
             {
-                RecycledSnapshot recycled;
-                // A save that is still running would make the folder again, but only with a part of the files.
-                using (_snapshotFileService.BlockChanges())
-                    recycled = SnapshotRecycleBin.MoveToBin(snapshotPath, DateTime.UtcNow);
-                if (isFavorite)
-                    MoveFavoriteToBin(recycled);
-                _dellow.QueueAction(() =>
-                {
-                    _activeSnapshotManager.OnSnapshotMoved(snapshotPath, recycled.SnapshotPath);
-                    _dellow.InvokeSnapshotsUpdated();
-                });
-                Notify.Success($"Look '{recycled.Name}' moved to the recycle bin.");
-            }
-            catch (Exception e)
-            {
-                _dellow.QueueAction(() => _pathToSelect ??= snapshotPath);
-                _dellow.InvokeSnapshotsUpdated();
-                Notify.Error($"Could not move the look to the recycle bin.\n{e.Message}");
-                PluginLog.Error($"Could not move the snapshot to the recycle bin: {e}");
+                task.Report(index / (float)items.Length);
+                if (MoveToRecycleBin(path, isFavorite) is { } name)
+                    names.Add(name);
             }
 
+            if (names.Count > 0)
+                Notify.Success(names.Count == 1 ? $"Look '{names[0]}' moved to the recycle bin." : $"Moved {names.Count} looks to the recycle bin.");
+            _dellow.QueueAction(_dellow.InvokeSnapshotsUpdated);
             return Task.CompletedTask;
         });
 
-        // Nothing may read the files of the look while its folder is moved.
+        // Nothing may read the files of the looks while their folders are moved.
+        ForgetChosenLooks();
         ClearSnapshotSelection();
+    }
+
+    /// <summary> Returns the name of the look, or null if it could not be moved. </summary>
+    private string? MoveToRecycleBin(string snapshotPath, bool isFavorite)
+    {
+        try
+        {
+            RecycledSnapshot recycled;
+            // A save that is still running would make the folder again, but only with a part of the files.
+            using (_snapshotFileService.BlockChanges())
+                recycled = SnapshotRecycleBin.MoveToBin(snapshotPath, DateTime.UtcNow);
+            if (isFavorite)
+                MoveFavoriteToBin(recycled);
+            _dellow.QueueAction(() => _activeSnapshotManager.OnSnapshotMoved(snapshotPath, recycled.SnapshotPath));
+            return recycled.Name;
+        }
+        catch (Exception e)
+        {
+            _dellow.QueueAction(() => _pathToSelect ??= snapshotPath);
+            Notify.Error($"Could not move '{Path.GetFileName(snapshotPath)}' to the recycle bin.\n{e.Message}");
+            PluginLog.Error($"Could not move the snapshot to the recycle bin: {e}");
+            return null;
+        }
     }
 
     /// <summary> The heart goes along, and comes back if the look is restored. </summary>

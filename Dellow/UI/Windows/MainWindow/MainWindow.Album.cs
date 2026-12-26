@@ -66,18 +66,13 @@ public partial class MainWindow
         AlbumUi.DrawPhotoPages("Looks", looks.Length, ref _albumPhotoPage, 0f, (index, size) =>
         {
             var snapshot = looks[index].Value;
-            var isSelected = snapshot.FullName == _selectedSnapshot?.FullName;
-            if (AlbumUi.Photo(snapshot.FullName, snapshot.Name, _previewCache.Get(snapshot.FullName), size, isSelected,
+            if (AlbumUi.Photo(snapshot.FullName, snapshot.Name, _previewCache.Get(snapshot.FullName), size, IsShownAsSelected(snapshot.FullName),
                     IsFavorite(snapshot.Name)))
-            {
-                _albumShownPath = snapshot.FullName;
-                _snapshotCombo.SetSelection(looks[index]);
-            }
+                ClickAlbumPhoto(looks, index);
 
             if (ImGui.IsItemClicked(ImGuiMouseButton.Right))
             {
-                _albumShownPath = snapshot.FullName;
-                _snapshotCombo.SetSelection(looks[index]);
+                SelectAlbumLook(looks[index]);
                 _lookPage = LookPage.Overview;
                 _isRenamingSnapshot = false;
                 _openLookMenu = true;
@@ -93,6 +88,7 @@ public partial class MainWindow
             return -1;
 
         _albumShownPath = path;
+        ForgetChosenLooks();
         return Array.FindIndex(looks, item => item.Value.FullName == path);
     }
 
@@ -147,10 +143,16 @@ public partial class MainWindow
     /// <summary> The right page: everything about the selected look. </summary>
     private void DrawLookPage()
     {
+        if (GetChosenLooks() is { Length: > 1 } chosen)
+        {
+            DrawChosenLooksPage(chosen);
+            return;
+        }
+
         if (_selectedSnapshot is not { } snapshot)
         {
             if (_snapshotList.Length > 0)
-                AlbumUi.DrawMessage("Click a photo to see what you can do with this look.");
+                AlbumUi.DrawMessage("Click a photo to see what you can do with this look. Hold Ctrl or Shift to choose several.");
             return;
         }
 

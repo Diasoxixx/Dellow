@@ -385,7 +385,28 @@ public sealed partial class SceneWindow : DellowWindow
                 unusedSnapshots.Add(entry.SnapshotName);
         }
 
-        var sceneName = scene.Name;
+        Load(scene.Name, targets, unusedSnapshots);
+    }
+
+    internal bool IsEditing
+        => _draft != null;
+
+    /// <summary> Opens the editor for a new scene with these looks. </summary>
+    internal void StartScene(IEnumerable<string> lookNames)
+        => _draft = new SceneDraft(null, string.Empty, lookNames.Select(name => new GroupSceneEntry { SnapshotName = name }));
+
+    internal string? GetSpawnProblem()
+        => !PluginUtil.IsInGpose() ? "Enter GPose first."
+            : !_ipcManager.CanSpawnBrioActors() ? "Brio is not loaded, or it is too old to spawn actors for Dellow."
+            : _loadTask != null ? "A scene is already being loaded."
+            : null;
+
+    /// <summary> Everyone gets a new actor, no matter who is there. </summary>
+    internal void SpawnLooks(IEnumerable<string> lookNames)
+        => Load("Chosen looks", lookNames.Select(name => new GroupSceneTarget(new GroupSceneEntry { SnapshotName = name }, null)).ToList(), []);
+
+    private void Load(string sceneName, IReadOnlyList<GroupSceneTarget> targets, IReadOnlyList<string> unusedSnapshots)
+    {
         _loadTask = _dellow.ExecuteTrackedTask("Loading scene", async task =>
         {
             try

@@ -193,7 +193,7 @@ public sealed partial class ConfigWindow
         _chosenLooks.UnionWith(looks.Where(look => !look.IsThere).Select(look => look.Name));
     }
 
-    private void AskWhereToBackUp(IReadOnlySet<string>? names)
+    internal void AskWhereToBackUp(IReadOnlySet<string>? names)
         => _dellow.FileDialogManager.SaveFileDialog(
             "Back Up Looks",
             ".zip",
