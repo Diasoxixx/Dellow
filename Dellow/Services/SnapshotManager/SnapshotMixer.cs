@@ -51,11 +51,11 @@ public static partial class SnapshotMixer
             => NewFiles.ContainsKey(hash) || OtherPaths.Prepend(Paths).Any(paths => paths.FindAnyExistingHashedFilePath(hash) != null);
 
         public byte[]? ReadFile(string hash)
-            => NewFiles.GetValueOrDefault(hash)
-               ?? (OtherPaths.Prepend(Paths).Select(paths => paths.FindAnyExistingHashedFilePath(hash))
-                   .FirstOrDefault(path => path != null) is { } path
-                   ? File.ReadAllBytes(path)
-                   : null);
+            => NewFiles.GetValueOrDefault(hash) ?? (FindFile(hash) is { } path ? File.ReadAllBytes(path) : null);
+
+        /// <summary> Where a file of one of the snapshots is, or null. </summary>
+        public string? FindFile(string hash)
+            => OtherPaths.Prepend(Paths).Select(paths => paths.FindAnyExistingHashedFilePath(hash)).FirstOrDefault(path => path != null);
     }
 
     /// <param name="parts"> The pieces to take from the outfit. The character keeps their own for the others. </param>

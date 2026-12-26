@@ -186,6 +186,10 @@ public sealed class ViewerPose
         return result;
     }
 
+    /// <summary> The same, but compared to the parent of each bone. </summary>
+    public BoneTransform[] GetLocalTransforms()
+        => [.. _local];
+
     /// <summary> Where a bone is on the character. Follows a close bone if there is none with this name. </summary>
     public Matrix4x4 GetModelMatrix(string bone)
     {

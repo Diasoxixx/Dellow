@@ -56,7 +56,7 @@ public sealed partial class ModelViewerWindow
     {
         using var id = ImRaii.PushId("Pose");
         var spacing = ImGui.GetStyle().ItemSpacing.X;
-        var buttons = (ImGui.GetFrameHeight() + spacing) * 4f;
+        var buttons = (ImGui.GetFrameHeight() + spacing) * 5f;
         var width = Math.Max(ImGui.GetContentRegionAvail().X - buttons - spacing, 2f);
 
         ImGui.SetNextItemWidth(width * 0.55f);
@@ -66,6 +66,9 @@ public sealed partial class ModelViewerWindow
         if (UiHelpers.IconButton(FontAwesomeIcon.FolderOpen, "Open a pose file (.pose), for example from Anamnesis or Brio",
                 disabled: _animator == null))
             OpenPoseFile();
+
+        ImGui.SameLine();
+        DrawPoseExportButton();
 
         var animator = _animator;
         var duration = animator?.Duration ?? 0f;
