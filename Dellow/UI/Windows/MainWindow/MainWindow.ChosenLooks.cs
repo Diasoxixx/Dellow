@@ -48,7 +48,7 @@ public partial class MainWindow
         if (looks.Length == 2)
         {
             const string mixText = "Mix them...";
-            ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight() - spacing.X
+            ImGui.SameLine(ImGui.GetContentRegionMax().X - (ImGui.GetFrameHeight() + spacing.X) * 2f
                            - AlbumUi.GetButtonWidth(mixText, FontAwesomeIcon.Random));
             if (AlbumUi.Button(mixText, FontAwesomeIcon.Random,
                     _mixInProgress ? "Creating the new look..." : "Makes a new look from the outfit of one and the character of the other.",
@@ -56,7 +56,11 @@ public partial class MainWindow
                 _openMixPopup = true;
         }
 
-        ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight());
+        ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight() * 2f - spacing.X);
+        if (AlbumUi.IconButton(FontAwesomeIcon.Trash, "Move all of them to the recycle bin..."))
+            ImGui.OpenPopup(DeleteChosenPopupId);
+        DrawDeleteChosenPopup(looks);
+        ImGui.SameLine();
         if (AlbumUi.IconButton(FontAwesomeIcon.Times, "Choose only one look again"))
         {
             _chosenLooks.Clear();
@@ -103,12 +107,11 @@ public partial class MainWindow
                 spawnProblem ?? "Spawns a new actor for each of them with Brio, next to each other.", half, disabled: spawnProblem != null))
             scenes.SpawnLooks(names);
 
+        if (AlbumUi.Button("Change race...", FontAwesomeIcon.PeopleArrows, "Makes a new look of each for another race.", half))
+            _page = AlbumPage.Race;
+        ImGui.SameLine();
         if (AlbumUi.Button("Back up...", FontAwesomeIcon.Save, "Puts them into one zip file, for example to move them to another computer.", half))
             _dellow.ConfigWindow.AskWhereToBackUp(names.ToHashSet(StringComparer.OrdinalIgnoreCase));
-        ImGui.SameLine();
-        if (AlbumUi.Button("Delete...", FontAwesomeIcon.Trash, "Moves all of them to the recycle bin.", half))
-            ImGui.OpenPopup(DeleteChosenPopupId);
-        DrawDeleteChosenPopup(looks);
     }
 
     private void DrawChosenPhotos(Snapshot[] looks)
