@@ -73,7 +73,7 @@ public partial class MainWindow
                 {
                     CreatedUtc = GetCreationTimeUtc(path),
                     ModifiedUtc = GetModifiedTimeUtc(path),
-                    HasPreview = File.Exists(SnapshotPaths.From(path).PreviewFile),
+                    PreviewChangedUtc = GetPreviewTimeUtc(path),
                     Note = LookNotes.Read(path),
                     WornUtc = LookWearTimes.Read(path)
                 })
@@ -97,6 +97,12 @@ public partial class MainWindow
             PluginLog.Warning($"Failed to read the creation time of '{snapshotPath}': {ex.Message}");
             return DateTime.MinValue;
         }
+    }
+
+    private static DateTime? GetPreviewTimeUtc(string snapshotPath)
+    {
+        var file = new FileInfo(SnapshotPaths.From(snapshotPath).PreviewFile);
+        return file.Exists ? file.LastWriteTimeUtc : null;
     }
 
     private static DateTime GetModifiedTimeUtc(string snapshotPath)
@@ -129,8 +135,8 @@ public partial class MainWindow
         var selectedPath = _selectedSnapshot?.FullName ?? _pathToSelect;
         _pathToSelect = null;
 
-        _previewCache.Clear();
-        _previewCache.AnyPreviews = snapshots.Any(s => s.HasPreview);
+        _previewCache.InvalidateChanged(snapshots);
+        _previewCache.AnyPreviews = snapshots.Any(s => s.PreviewChangedUtc != null);
 
         foreach (var child in fs.Root.GetChildren(ISortMode.Lexicographical).ToList())
             fs.Delete(child);

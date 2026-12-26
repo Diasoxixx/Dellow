@@ -1,9 +1,5 @@
-using System.Runtime.InteropServices;
 using Dalamud.Interface.Textures;
 using Dalamud.Interface.Textures.TextureWraps;
-using Dellow.Common;
-using TerraFX.Interop.Windows;
-using static TerraFX.Interop.Windows.Windows;
 
 namespace Dellow.UI;
 
@@ -73,8 +69,8 @@ internal sealed class FileThumbnails : IDisposable
         {
             try
             {
-                var (pixels, width, height) = Read(path);
-                return await Svc.Texture.CreateFromRawAsync(RawImageSpecification.Bgra32(width, height), pixels, "Dellow.Thumbnail").ConfigureAwait(false);
+                var picture = SmallPicture.Read(await File.ReadAllBytesAsync(path).ConfigureAwait(false), Size, false);
+                return await Svc.Texture.CreateFromRawAsync(RawImageSpecification.Bgra32(picture.Width, picture.Height), picture.Pixels, "Dellow.Thumbnail").ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -82,40 +78,6 @@ internal sealed class FileThumbnails : IDisposable
                 return null;
             }
         });
-
-    /// <summary> Windows only unpacks as much of a photo as a small one needs, which is a lot faster than all of it. </summary>
-    internal static unsafe (byte[] Pixels, int Width, int Height) Read(string path)
-    {
-        using ComPtr<IWICImagingFactory> factory = default;
-        var classId = CLSID.CLSID_WICImagingFactory;
-        Marshal.ThrowExceptionForHR(CoCreateInstance(&classId, null, (uint)CLSCTX.CLSCTX_INPROC_SERVER, __uuidof<IWICImagingFactory>(),
-            (void**)factory.GetAddressOf()));
-        using ComPtr<IWICBitmapDecoder> decoder = default;
-        fixed (char* file = path)
-            Marshal.ThrowExceptionForHR(factory.Get()->CreateDecoderFromFilename(file, null, GENERIC_READ,
-                WICDecodeOptions.WICDecodeMetadataCacheOnDemand, decoder.GetAddressOf()));
-        using ComPtr<IWICBitmapFrameDecode> frame = default;
-        Marshal.ThrowExceptionForHR(decoder.Get()->GetFrame(0, frame.GetAddressOf()));
-        uint fullWidth, fullHeight;
-        Marshal.ThrowExceptionForHR(frame.Get()->GetSize(&fullWidth, &fullHeight));
-        var scale = Math.Min(1f, (float)Size / Math.Max(fullWidth, fullHeight));
-        var width = Math.Max(1, (int)MathF.Round(fullWidth * scale));
-        var height = Math.Max(1, (int)MathF.Round(fullHeight * scale));
-
-        using ComPtr<IWICBitmapScaler> scaler = default;
-        Marshal.ThrowExceptionForHR(factory.Get()->CreateBitmapScaler(scaler.GetAddressOf()));
-        Marshal.ThrowExceptionForHR(scaler.Get()->Initialize((IWICBitmapSource*)frame.Get(), (uint)width, (uint)height,
-            WICBitmapInterpolationMode.WICBitmapInterpolationModeFant));
-        using ComPtr<IWICFormatConverter> converter = default;
-        Marshal.ThrowExceptionForHR(factory.Get()->CreateFormatConverter(converter.GetAddressOf()));
-        var format = GUID.GUID_WICPixelFormat32bppBGRA;
-        Marshal.ThrowExceptionForHR(converter.Get()->Initialize((IWICBitmapSource*)scaler.Get(), &format,
-            WICBitmapDitherType.WICBitmapDitherTypeNone, null, 0, WICBitmapPaletteType.WICBitmapPaletteTypeCustom));
-        var pixels = new byte[width * height * 4];
-        fixed (byte* start = pixels)
-            Marshal.ThrowExceptionForHR(converter.Get()->CopyPixels(null, (uint)width * 4, (uint)pixels.Length, start));
-        return (pixels, width, height);
-    }
 
     public void Dispose()
     {

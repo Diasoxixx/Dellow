@@ -46,16 +46,25 @@ public static class LookVersionPhotos
         await SnapshotPreviewService.SaveAsync(folder, source, MaximumSize).ConfigureAwait(false);
     }
 
-    /// <summary> Adds the photo of the newest version, if it has none yet. </summary>
-    /// <returns> The folder of the new photo, or null. </returns>
-    public static async Task<string?> SaveNewestAsync(string snapshotPath, IDalamudTextureWrap picture)
+    /// <summary> Gives the photo of a look to the version that it shows, if that has none yet. </summary>
+    /// <returns> Whether it has a new photo. </returns>
+    public static bool TryAddFromLook(string snapshotPath, GlamourerHistoryEntry version)
     {
-        var history = await JsonUtil.DeserializeAsync<GlamourerHistory>(SnapshotPaths.From(snapshotPath).GlamourerHistoryFile).ConfigureAwait(false);
-        if (history?.Entries.LastOrDefault() is not { } newest || Exists(snapshotPath, newest))
-            return null;
+        try
+        {
+            if (Exists(snapshotPath, version))
+                return false;
 
-        await SaveAsync(snapshotPath, newest, Task.FromResult(picture.CreateWrapSharingLowLevelResource())).ConfigureAwait(false);
-        return GetFolder(snapshotPath, newest);
+            var folder = GetFolder(snapshotPath, version);
+            Directory.CreateDirectory(folder);
+            AtomicFileUtil.CopyWritable(SnapshotPaths.From(snapshotPath).PreviewFile, SnapshotPaths.From(folder).PreviewFile);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            PluginLog.Warning($"The photo of '{snapshotPath}' could not be copied to its version: {ex.Message}");
+            return false;
+        }
     }
 
     /// <summary> Without its version, nobody would ever see it again. </summary>

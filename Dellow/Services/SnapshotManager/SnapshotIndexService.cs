@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Dalamud.Game.ClientState.Objects.SubKinds;
 using ECommons.ExcelServices;
 using System.Threading;
@@ -88,7 +89,7 @@ public class SnapshotIndexService : ISnapshotIndexService
                     var length = file.Length;
                     if (!readFiles.TryGetValue(dir, out var read) || read.Changed != changed || read.Length != length)
                     {
-                        var snapshotInfo = JsonUtil
+                        var snapshotInfo = TryReadOwner(snapshotJsonPath) ?? JsonUtil
                             .DeserializeAsync<SnapshotInfo>(snapshotJsonPath, SnapshotIndexSettings)
                             .GetAwaiter()
                             .GetResult();
@@ -139,6 +140,52 @@ public class SnapshotIndexService : ISnapshotIndexService
         var totalEntries = snapshotIndex.Values.Sum(list => list.Count);
         PluginLog.Debug(
             $"Snapshot index refreshed. Found {totalEntries} snapshots across {snapshotIndex.Count} actor keys.");
+    }
+
+    /// <summary> Only reads whose look it is. The list of files is far longer, and making objects of it takes most of the time. </summary>
+    /// <returns> Null if it does not say that, or not in the way of this version. </returns>
+    private static SnapshotInfo? TryReadOwner(string file)
+    {
+        try
+        {
+            ReadOnlySpan<byte> content = File.ReadAllBytes(file);
+            if (content.StartsWith(Encoding.UTF8.Preamble))
+                content = content[Encoding.UTF8.Preamble.Length..];
+            var reader = new Utf8JsonReader(content);
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+                return null;
+
+            var info = new SnapshotInfo();
+            while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+            {
+                var name = reader.GetString();
+                reader.Read();
+                switch (name)
+                {
+                    case nameof(SnapshotInfo.SourceActor):
+                        info.SourceActor = reader.GetString() ?? string.Empty;
+                        break;
+                    case nameof(SnapshotInfo.SourceWorldId):
+                        info.SourceWorldId = reader.TokenType == JsonTokenType.Null ? null : reader.GetInt32();
+                        break;
+                    case nameof(SnapshotInfo.SourceWorldName):
+                        info.SourceWorldName = reader.GetString();
+                        break;
+                    case nameof(SnapshotInfo.IsRememberedLook):
+                        info.IsRememberedLook = reader.GetBoolean();
+                        break;
+                    default:
+                        reader.Skip();
+                        break;
+                }
+            }
+
+            return info.SourceActor.Length > 0 ? info : null;
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException or FormatException)
+        {
+            return null;
+        }
     }
 
     public string? FindSnapshotPathForActor(ICharacter character)

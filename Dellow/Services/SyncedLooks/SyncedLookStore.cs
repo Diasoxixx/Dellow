@@ -24,22 +24,25 @@ public sealed class SyncedLookStore(string rootPath)
     {
         lock (_lock)
         {
-            var entries = new List<SyncedLookEntry>();
+            var looks = new List<(SyncedLookEntry Entry, string Folder)>();
             if (Directory.Exists(rootPath))
                 foreach (var person in Directory.EnumerateDirectories(rootPath))
                 foreach (var folder in Directory.EnumerateDirectories(person))
                     try
                     {
                         if (File.Exists(Path.Combine(folder, LookFileName)))
-                            entries.Add(CreateEntry(folder, ReadCore(folder)));
+                        {
+                            var look = ReadCore(folder);
+                            looks.Add((CreateEntry(folder, look), GetFolder(look)));
+                        }
                     }
                     catch (Exception ex)
                     {
                         PluginLog.Warning($"Could not read the remembered look in '{folder}': {ex.Message}");
                     }
 
-            SetEntries(entries);
-            MergeSameLooks();
+            SetEntries(looks.Select(look => look.Entry));
+            MergeSameLooks(looks);
         }
     }
 
@@ -47,19 +50,9 @@ public sealed class SyncedLookStore(string rootPath)
     /// Versions before 0.53.2 took other weapons or a moved visor for another look. Puts such looks together, and gives the
     /// others the folder that they have now.
     /// </summary>
-    private void MergeSameLooks()
+    /// <param name="looks"> All looks with the folder that they should have. </param>
+    private void MergeSameLooks(IReadOnlyCollection<(SyncedLookEntry Entry, string Folder)> looks)
     {
-        var looks = new List<(SyncedLookEntry Entry, string Folder)>();
-        foreach (var entry in _entries)
-            try
-            {
-                looks.Add((entry, GetFolder(ReadCore(entry.Folder))));
-            }
-            catch (Exception ex)
-            {
-                PluginLog.Warning($"Could not read the remembered look in '{entry.Folder}': {ex.Message}");
-            }
-
         var groups = looks.GroupBy(item => item.Folder, StringComparer.OrdinalIgnoreCase).ToArray();
         // Putting looks together cannot be undone, so this must not happen without a copy.
         if (groups.Any(group => group.Count() > 1) && !TryBackUp())

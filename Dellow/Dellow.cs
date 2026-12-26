@@ -145,6 +145,7 @@ public sealed partial class Dellow : IDalamudPlugin
         Svc.PluginInterface.UiBuilder.DisableGposeUiHide = true;
         Svc.PluginInterface.UiBuilder.OpenMainUi += ToggleMainUI;
         Svc.ClientState.Logout += OnLogout;
+        _codePreparer = new CodePreparer("Dellow.UI");
     }
 
     /// <summary>
@@ -182,6 +183,7 @@ public sealed partial class Dellow : IDalamudPlugin
     public Configuration Configuration { get; }
     public WindowSystem WindowSystem { get; } = new("Dellow");
     internal FileDialogs FileDialogManager { get; }
+    private readonly CodePreparer _codePreparer;
 
     public IIpcManager IpcManager { get; }
     public IActorService ActorService { get; }
@@ -238,6 +240,7 @@ public sealed partial class Dellow : IDalamudPlugin
         }
 
         StopSelfTest();
+        _codePreparer.Dispose();
         FileDialogManager.Dispose();
         SyncedLookRecorder.Dispose();
         SyncedLookPhotographer.Dispose();

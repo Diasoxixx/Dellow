@@ -165,7 +165,6 @@ public partial class MainWindow
     {
         var isLocalPlayer = Player.Object != null && charToSnap.Address == Player.Object.Address;
         var actorDisplayName = GetActorDisplayName(charToSnap);
-        var picture = StartAutomaticPicture(charToSnap);
         if (!isAutomatic)
             Notify.Info($"Saving the look of {actorDisplayName} in the background...");
         _snapshotSaveTask = _dellow.ExecuteTrackedTask("Saving look", async task =>
@@ -174,11 +173,8 @@ public partial class MainWindow
             {
                 var updatedSnapshotPath = await _snapshotFileService.UpdateSnapshotAsync(charToSnap, isLocalPlayer,
                     task.Report);
-                if (picture != null && updatedSnapshotPath != null)
-                {
-                    await SaveAutomaticPictureAsync(updatedSnapshotPath, picture).ConfigureAwait(false);
-                    picture = null;
-                }
+                if (updatedSnapshotPath != null && _dellow.Configuration.TakePictureWhenSaving)
+                    _dellow.SyncedLookPhotographer.AddOfSaved(updatedSnapshotPath);
 
                 _dellow.QueueAction(() =>
                 {
@@ -195,11 +191,6 @@ public partial class MainWindow
                     _snapshotSaveTask = null;
                     Notify.Error($"Could not save the look of {actorDisplayName}.\n{ex.Message}");
                 });
-            }
-            finally
-            {
-                if (picture != null)
-                    SnapshotPreviewService.Discard(picture);
             }
         });
     }

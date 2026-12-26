@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798297342,
-    "Changelog": "Opening and saving files now uses a window of Dellow itself, with small pictures, a search and your own favorite folders. Looks in the album get photos from all sides by themselves, and so do versions when you point at them. Small photos turn while the mouse rests on them, on every page. The picture on the Race page can be turned, and you can choose which side is on a look card. Automatic photos can be taken with Game graphics: turn it on in Settings > Capture.",
+    "Changelog": "When you save a look, its photo is now taken in 3D in the background, never from your screen, so the character can leave in the meantime. Dellow starts faster, pages open faster the first time, pictures load faster and stay loaded when the album changes, and searching a large album needs less of your processor.",
     "DownloadCount": 133
   }
 ]

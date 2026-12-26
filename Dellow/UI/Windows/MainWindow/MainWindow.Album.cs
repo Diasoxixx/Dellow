@@ -29,6 +29,10 @@ public partial class MainWindow
     private string _tempNote = string.Empty;
     // The page of the album turns to a look that was just selected, or made.
     private string? _albumShownPath;
+    // A heart or a note can change what fits.
+    private const long ShownLooksLifetimeMs = 150;
+    private ((IFileSystemData<Snapshot>[] All, string Filter, bool IsFavorite, bool IsDouble, string? Tag, WearFilter Wear) Choice,
+        IFileSystemData<Snapshot>[] Looks, long Time) _albumLooks;
 
     /// <summary> The left page: photos of all looks. </summary>
     private void DrawAlbumPage()
@@ -54,10 +58,7 @@ public partial class MainWindow
             ReadAlbumForSearch();
         UpdateDoubles();
         UpdateLookSizes();
-        var looks = _snapshotList.Where(item => IsShownInAlbum(item, filter)).ToArray();
-        // The same ones are next to each other, in the order of the album.
-        if (_showsOnlyDoubles)
-            looks = [.. looks.OrderBy(item => _doubles[item.Value.FullName])];
+        var looks = GetAlbumLooks(filter);
         if (looks.Length == 0)
         {
             AlbumUi.DrawMessage((filter.Length > 0 && AlbumSearch.IsReading) || (_showsOnlyDoubles && _isReadingDoubles) ? ReadingMessage
@@ -176,6 +177,22 @@ public partial class MainWindow
         _albumShownPath = null;
         _isRenamingSnapshot = false;
         (_page, _lookPage) = (AlbumPage.Album, LookPage.Overview);
+    }
+
+    /// <summary> The looks that fit to what was typed and chosen. Going through a large album in every frame would take too long. </summary>
+    private IFileSystemData<Snapshot>[] GetAlbumLooks(string filter)
+    {
+        var now = Environment.TickCount64;
+        var choice = (_snapshotList, filter, _showsOnlyFavorites, _showsOnlyDoubles, _albumTag, _albumWear);
+        if (_albumLooks.Choice == choice && now - _albumLooks.Time < ShownLooksLifetimeMs)
+            return _albumLooks.Looks;
+
+        var looks = _snapshotList.Where(item => IsShownInAlbum(item, filter)).ToArray();
+        // The same ones are next to each other, in the order of the album.
+        if (_showsOnlyDoubles)
+            looks = [.. looks.OrderBy(item => _doubles[item.Value.FullName])];
+        _albumLooks = (choice, looks, now);
+        return looks;
     }
 
     private bool IsShownInAlbum(IFileSystemData<Snapshot> item, string filter)

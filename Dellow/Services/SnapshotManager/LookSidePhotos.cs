@@ -60,7 +60,7 @@ public static class LookSidePhotos
                 return false;
             if (!File.Exists(SnapshotPaths.From(lookPath).PreviewFile))
                 return true;
-            return shown == null ? hasSides && Find(lookPath).Length == 0 : shown != version;
+            return (shown != null && shown != version) || (hasSides && Find(lookPath).Length == 0);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
