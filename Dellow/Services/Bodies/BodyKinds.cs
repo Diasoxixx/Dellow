@@ -1,3 +1,5 @@
+using Dellow.Services.LookTools;
+
 namespace Dellow.Services.Bodies;
 
 /// <summary> The layouts of the skin texture, which most body mods share with others. They are at the end of the name of the skin material. </summary>
@@ -25,6 +27,8 @@ internal static class BodyKinds
             ("b", false) => "TBSE or HRBODY",
             ("d", true) => "Bibo+ (old)",
             ("e", _) => "Androfirm",
+            var (own, _) when own.EndsWith(SideTextures.Ending, StringComparison.Ordinal)
+                => $"{GetName(own[..^SideTextures.Ending.Length], isFemale)}, with a picture on one side",
             _ => $"\"{kind}\""
         };
 }

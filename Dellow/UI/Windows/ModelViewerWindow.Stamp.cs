@@ -121,6 +121,14 @@ public partial class ModelViewerWindow
         Slide("##Strength", ref strength, 5f, 100f, "Strength %.0f%%", ImGuiSliderFlags.None);
         if (ImGui.Checkbox("Mirror", ref isMirrored))
             hasChanged = isDone = true;
+        var isOnBothSides = stamp.IsOnBothSides;
+        if (_stampPlaces.Length == stamps.Count && _stampPlaces[_chosenStamp].Sharing.HasFlag(SkinStamper.TextureSharing.OtherSide))
+        {
+            if (ImGui.Checkbox("On both sides", ref isOnBothSides))
+                hasChanged = isDone = true;
+            Im.Tooltip.OnHover("Shows the picture on the left and the right side.\nWhen this is off, it is only where you put it.");
+        }
+
         DrawStampPictureSettings(stamp.Picture);
         if (DrawStampCopies(stamps, stamp))
             return;
@@ -134,7 +142,7 @@ public partial class ModelViewerWindow
             _editedStamp = stamp with
             {
                 Size = Math.Clamp(size, 1f, LargestStamp) / Centimeters, Turn = turn / Degrees,
-                Strength = Math.Clamp(strength / 100f, 0f, 1f), IsMirrored = isMirrored
+                Strength = Math.Clamp(strength / 100f, 0f, 1f), IsMirrored = isMirrored, IsOnBothSides = isOnBothSides
             };
         _isEditingStamp = isActive;
         if (!isDone || _editedStamp is not { } edited)
@@ -302,9 +310,8 @@ public partial class ModelViewerWindow
         var bodies = CreateBodyLibrary(_snapshotPath!);
         return async look =>
         {
-            var opened = await SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), _changedItemService, look.Look, reader.Looks, reader.ShownLook, bodies)
-                .ConfigureAwait(false);
-            var (result, note) = LookAdjuster.Stamp(look, stamps, opened);
+            var (result, note) = await LookAdjuster.StampAsync(look, stamps, changed => SnapshotModelReader.OpenAsync(GameRaceData.FromGame(),
+                _changedItemService, changed, reader.Looks, reader.ShownLook, bodies)).ConfigureAwait(false);
             if (note != null)
                 Notify.Warning(note);
             return result;
@@ -339,7 +346,7 @@ public partial class ModelViewerWindow
             shown[_chosenStamp] = edited;
 
         _needsDrawing |= renderer.SetStamps(shown.Select((stamp, i) => new ViewerStamp(stamp.Picture.Texture, stamp.GearPath, stamp.GetProjection(),
-            i < _stampPlaces.Length && i < stamps.Count && ReferenceEquals(stamp.Picture, stamps[i].Picture) && _stampPlaces[i].Sharing.HasFlag(SkinStamper.TextureSharing.OtherSide))));
+            stamp.IsOnBothSides && i < _stampPlaces.Length && i < stamps.Count && ReferenceEquals(stamp.Picture, stamps[i].Picture) && _stampPlaces[i].Sharing.HasFlag(SkinStamper.TextureSharing.OtherSide))));
     }
 
     /// <summary> Finds out what is below the pictures. Until then, they are shown as before. </summary>

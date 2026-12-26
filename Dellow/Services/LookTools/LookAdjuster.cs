@@ -77,20 +77,36 @@ public static class LookAdjuster
             (look, hairNote) = await FitHairAsync(look, open).ConfigureAwait(false);
         string? stampNote = null;
         if (adjustments.Stamps.Count > 0)
-            (look, stampNote) = Stamp(look, adjustments.Stamps, await open(look.Look).ConfigureAwait(false));
+            (look, stampNote) = await StampAsync(look, adjustments.Stamps, open).ConfigureAwait(false);
         return new AdjustedLook(look, hairNote, heelNote, stampNote) { BodyResult = bodyResult };
     }
 
     /// <returns> The changed look, and a note for the user or null. </returns>
-    internal static (OutfitLabLook Look, string? Note) Stamp(OutfitLabLook look, IReadOnlyList<SkinStamp> stamps, SnapshotModelReader reader)
+    /// <param name="open"> Creates a reader for a look. </param>
+    internal static async Task<(OutfitLabLook Look, string? Note)> StampAsync(OutfitLabLook look, IReadOnlyList<SkinStamp> stamps,
+        Func<SnapshotMixer.Look, Task<SnapshotModelReader>> open)
+    {
+        var reader = await open(look.Look).ConfigureAwait(false);
+        var newFiles = look.NewFiles.Clone();
+        string? sideNote = null;
+        if (SkinStamper.SeparateSides(reader, ReadBodies(reader), stamps, newFiles) is var (separated, placed, problem))
+        {
+            (stamps, sideNote) = (placed, problem);
+            reader = await open(separated).ConfigureAwait(false);
+        }
+
+        var (changed, note) = SkinStamper.Apply(reader, ReadBodies(reader), stamps, newFiles);
+        return (new OutfitLabLook(changed, newFiles, look.Problems), sideNote ?? note);
+    }
+
+    /// <summary> The character as it is, and without clothes. </summary>
+    private static ViewerModel[] ReadBodies(SnapshotModelReader reader)
     {
         var parts = reader.Parts.Where(part => part != ViewerPart.Weapons).ToHashSet();
         var dressed = reader.ReadCharacter(parts);
         parts.ExceptWith([ViewerPart.Body, ViewerPart.Hands, ViewerPart.Legs, ViewerPart.Feet]);
         var undressed = reader.ReadCharacter(parts);
-        var newFiles = look.NewFiles.Clone();
-        var (changed, note) = SkinStamper.Apply(reader, [dressed, undressed], stamps, newFiles);
-        return (new OutfitLabLook(changed, newFiles, look.Problems), note);
+        return [dressed, undressed];
     }
 
     private static (OutfitLabLook, string?) SetHeels(OutfitLabLook look, float height, SnapshotModelReader reader)

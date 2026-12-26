@@ -34,6 +34,7 @@ public static partial class SnapshotMixer
         RaceConversionParts parts, NewFiles newFiles)
     {
         parts &= RaceConversionParts.Outfit;
+        outfit = FitSkinSides(game, outfit, character, parts, newFiles);
         Look result;
         if (parts == RaceConversionParts.Outfit)
         {

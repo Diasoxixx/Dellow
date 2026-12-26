@@ -22,6 +22,8 @@ internal static partial class SkinStamper
     private const float Margin = 1.5f;
     // Below this, the pieces of the texture only touch.
     private const float SharedPart = 0.1f;
+    // A picture close to the middle can have only a small part of its other side below it.
+    private const float SharedSidePart = 0.02f;
     // In meters. What is this close to the middle of the body is on both sides.
     private const float MiddleWidth = 0.001f;
     // For textures that no other look uses.
@@ -451,8 +453,8 @@ internal static partial class SkinStamper
             });
         }
 
-        var limit = blocks.Values.Sum(points => points.Count(point => point.IsSet)) * SharedPart;
-        sharing = (mirrored > limit ? TextureSharing.OtherSide : TextureSharing.None) | (repeated > limit ? TextureSharing.Repeated : TextureSharing.None);
+        var count = blocks.Values.Sum(points => points.Count(point => point.IsSet));
+        sharing = (mirrored > count * SharedSidePart ? TextureSharing.OtherSide : TextureSharing.None) | (repeated > count * SharedPart ? TextureSharing.Repeated : TextureSharing.None);
         return blocks;
     }
 

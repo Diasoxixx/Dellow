@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798303830,
-    "Changelog": "Emotes and dances now show their effects in the 3D viewer, with Dellow graphics and with Game graphics. Saving is faster and needs less disk space, because looks share the same mod files, and \"Free Up Space\" in Settings > Storage does that for your old looks. Files that a sync plugin was still downloading are added later by themselves. New: the plus button saves a separate look with its own name, note and heart, and a right-click on a person has \"Save everyone here\".",
+    "Changelog": "A tattoo or picture that you put on skin or gear in the 3D viewer is there just once now, only where you put it. Faces, some bodies and a lot of gear showed it on both sides before. If you want it on both sides, there is an option \"On both sides\" for it.",
     "DownloadCount": 143
   }
 ]
