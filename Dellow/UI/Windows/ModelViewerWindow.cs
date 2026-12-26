@@ -514,6 +514,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         // Here, because the window and the pages of the album all show the picture with this.
         UpdateStamps();
         CheckClip();
+        CheckSides();
         DrawPicture(UpdateRound());
         DrawPhotoPopup();
     }
@@ -543,7 +544,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         PickFocus(topLeft, area);
         HandleStamp(topLeft, area);
         var isHovered = ImGui.IsItemHovered();
-        if (_clip is not { Turns: true })
+        if (_clip is not { Turns: true } && _sides == null)
             HandleMouse(bounds, area);
         LimitToGround(area);
 
@@ -568,7 +569,10 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         else if (takesPhoto && _showsGamePicture == showedGame)
             TakePhotoOfRound();
         else if (_showsGamePicture == showedGame)
+        {
             UpdateClip();
+            UpdateSides();
+        }
 
         var camera = new ViewerCamera(_target + GetBackward() * GetDistance(area), _target, _brightness);
         var isNew = _showsGamePicture || showedGame || _photoSettingsChanged || _shownPicture.View == 0;
@@ -594,7 +598,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         ImGui.GetWindowDrawList().AddImage(new ImTextureID(_shownPicture.View), topLeft, topLeft + area);
         FindHoveredStamp(topLeft, area, isHovered);
         // Photos are taken by themselves now.
-        if (_round != null)
+        if (_round != null || _sides != null)
             return;
 
         if (_clip != null)
@@ -605,6 +609,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
 
         DrawPhotoButton(corner, whole);
         DrawClipButton(corner, whole);
+        DrawSidesButton(corner, whole);
         DrawPhotoTools(corner, whole);
     }
 
@@ -954,6 +959,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     {
         StopRound();
         StopClip(false);
+        StopSides();
         ++_version;
         StopPickingMaterial();
         StopClipping();

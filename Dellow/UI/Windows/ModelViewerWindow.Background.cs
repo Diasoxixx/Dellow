@@ -199,8 +199,7 @@ public sealed partial class ModelViewerWindow
         foreach (var (index, entry) in entries.Index())
         {
             // Both can be searched, so that a region shows all of its places.
-            if (!getName(entry).Contains(_backgroundFilter, StringComparison.CurrentCultureIgnoreCase)
-                && !getGroup(entry).Contains(_backgroundFilter, StringComparison.CurrentCultureIgnoreCase))
+            if (!LookSearch.HasAllWords($"{getName(entry)}\n{getGroup(entry)}", _backgroundFilter))
                 continue;
 
             if (getGroup(entry) != group)

@@ -240,7 +240,7 @@ public sealed partial class ModelViewerWindow
         string? group = null;
         foreach (var (index, animation) in _animations.Index())
         {
-            if (!animation.Name.Contains(_animationFilter, StringComparison.OrdinalIgnoreCase))
+            if (!LookSearch.HasAllWords(animation.Name, _animationFilter))
                 continue;
 
             if (animation.Group != group)

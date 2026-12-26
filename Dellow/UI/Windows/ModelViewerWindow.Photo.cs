@@ -19,7 +19,10 @@ public sealed partial class ModelViewerWindow
     private sealed record NewPhoto(Task<IDalamudTextureWrap> Picture, Snapshot? Look, string Name, string? Folder)
     {
         public bool CanBeUsed
-            => Look == null || Folder != null;
+            => !HasAllSides && (Look == null || Folder != null);
+
+        /// <summary> Whether it is several photos next to each other, which would be too small in the album. </summary>
+        public bool HasAllSides { get; init; }
 
         /// <summary> The version that is on it, if the look is in the album and has several of them. </summary>
         public GlamourerHistoryEntry? Version { get; init; }
@@ -104,10 +107,12 @@ public sealed partial class ModelViewerWindow
         }
 
         ImGui.Spacing();
-        ImGui.TextUnformatted(AlbumUi.Shorten(!photo.CanBeUsed ? $"A photo of {photo.Name}"
+        ImGui.TextUnformatted(AlbumUi.Shorten(photo.HasAllSides ? photo.Name : !photo.CanBeUsed ? $"A photo of {photo.Name}"
             : photo.Look == null ? "Use this photo for the new look?"
             : $"Use this as the photo of {photo.Look.Name}?", width));
-        if (!photo.CanBeUsed)
+        if (photo.HasAllSides)
+            ImGui.TextDisabled("Copy it, or keep it as a picture.");
+        else if (!photo.CanBeUsed)
             ImGui.TextDisabled("They are not in your album.");
         else if (photo.Look == null)
             ImGui.TextDisabled("It is added when you save the new look.");
@@ -115,7 +120,7 @@ public sealed partial class ModelViewerWindow
             ImGui.TextDisabled("It replaces the photo that the look has now.");
 
         var isReady = photo.Picture.IsCompletedSuccessfully;
-        if (AlbumUi.Button("Use as photo", FontAwesomeIcon.Check,
+        if (!photo.HasAllSides && AlbumUi.Button("Use as photo", FontAwesomeIcon.Check,
                 photo.CanBeUsed ? string.Empty : "Save them to your album first, or keep this photo as a picture.",
                 new Vector2(width, 38f * scale), AlbumButton.Primary, !isReady || !photo.CanBeUsed))
         {
