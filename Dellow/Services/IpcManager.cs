@@ -28,6 +28,12 @@ public class IpcManager : IIpcManager, IDisposable
         PluginLog.Information("[IpcManager] Subscribed to plugin list change events");
     }
 
+    public bool TakePenumbraReload()
+        => _penumbra.TakeReload();
+
+    public bool TakeGlamourerReload()
+        => _glamourer.TakeReload();
+
     // Penumbra passthroughs
     public bool PenumbraRemoveTemporaryCollection(Guid collectionId)
     {

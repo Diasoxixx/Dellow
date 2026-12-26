@@ -54,6 +54,7 @@ public sealed partial class Dellow
             }
         }
 
+        ActiveSnapshotManager.RestoreAfterReload();
         ConfigWindow.RunAutomaticBackupIfDue();
         MainWindow.UpdateJobLook();
         MainWindow.UpdateOwnLook();

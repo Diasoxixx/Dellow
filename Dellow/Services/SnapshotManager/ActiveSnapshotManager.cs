@@ -131,7 +131,7 @@ public class ActiveSnapshotManager : IActiveSnapshotManager
             return;
         }
 
-        var updatedSnapshot = snapshot with { IsGlamourerLocked = true, HasGlamourerState = true };
+        var updatedSnapshot = snapshot with { IsGlamourerLocked = true, HasGlamourerState = true, GlamourerState = currentState };
         var index = _activeSnapshots.IndexOf(snapshot);
         _activeSnapshots[index] = updatedSnapshot;
 
@@ -161,6 +161,43 @@ public class ActiveSnapshotManager : IActiveSnapshotManager
         Notify.Success($"Unlocked {character.Name.TextValue}.");
         PluginLog.Debug(
             $"Actor {character.Name.TextValue} at index {character.ObjectIndex} Glamourer state has been unlocked.");
+    }
+
+    public void RestoreAfterReload()
+    {
+        // Both have to be asked, as each of them only says it once.
+        var (needsMods, needsGlamourer) = (_ipcManager.TakePenumbraReload(), _ipcManager.TakeGlamourerReload());
+        if ((!needsMods && !needsGlamourer) || !HasActiveSnapshots)
+            return;
+
+        var localPlayer = Player.Object;
+        var restored = new List<string>();
+        for (var i = 0; i < _activeSnapshots.Count; ++i)
+        {
+            var snapshot = _activeSnapshots[i];
+            if (ResolveSnapshotTarget(snapshot, localPlayer, logOnRetarget: false) is not ICharacter target)
+                continue;
+
+            var isRestored = false;
+            if (needsMods && snapshot.PenumbraCollectionId is { } oldId && _ipcManager.PenumbraRemoveTemporaryCollection(oldId))
+            {
+                isRestored = _ipcManager.PenumbraSetTempMods(target, target.ObjectIndex,
+                    new Dictionary<string, string>(snapshot.ModdedPaths, StringComparer.OrdinalIgnoreCase), snapshot.Manipulations, out var newId);
+                _activeSnapshots[i] = snapshot with { PenumbraCollectionId = isRestored ? newId : null };
+            }
+
+            // Without the lock, the look belongs to the user, who can have changed it since then.
+            if (needsGlamourer && snapshot is { IsGlamourerLocked: true, GlamourerState.Length: > 0 })
+                isRestored |= _ipcManager.ApplyGlamourerState(snapshot.GlamourerState, target);
+            if (!isRestored)
+                continue;
+
+            _ipcManager.PenumbraRedraw(target.ObjectIndex);
+            restored.Add(snapshot.CharacterName);
+        }
+
+        if (restored.Count > 0)
+            Notify.Info($"{(needsMods ? needsGlamourer ? "Penumbra and Glamourer were" : "Penumbra was" : "Glamourer was")} loaded again, so Dellow put the looks on again: {string.Join(", ", restored)}.");
     }
 
     public void OnSnapshotMoved(string oldPath, string newPath)
@@ -429,6 +466,9 @@ public record ActiveSnapshot(
     /// <summary> What the temporary collection has in it. </summary>
     public IReadOnlyDictionary<string, string> ModdedPaths { get; init; } = new Dictionary<string, string>();
     public string Manipulations { get; init; } = string.Empty;
+
+    /// <summary> What Glamourer was told to put on. </summary>
+    public string GlamourerState { get; init; } = string.Empty;
 
     public string? GlamourerSnapshotPath { get; init; }
     public string? GlamourerHistoryTimestamp { get; init; }

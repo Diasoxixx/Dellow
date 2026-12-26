@@ -239,6 +239,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
             Manipulations = plan.ApplyFiles
                 ? plan.ResolvedManipulations
                 : existingSnapshot?.Manipulations ?? string.Empty,
+            GlamourerState = appliedGlamourerState ? plan.GlamourerString : existingSnapshot?.GlamourerState ?? string.Empty,
             GlamourerSnapshotPath = changedLook
                 ? plan.AppliedGlamourerTimestamp != null ? plan.SnapshotPath : null
                 : existingSnapshot?.GlamourerSnapshotPath,

@@ -6,6 +6,8 @@ public interface IActiveSnapshotManager
 
     /// <summary> Set when the plugin closes. A look that is put on after that would stay on the character. </summary>
     bool IsClosing { get; set; }
+    /// <summary> Puts everything on again that was lost because Penumbra or Glamourer was loaded again. Has to be called often. </summary>
+    void RestoreAfterReload();
     void AddSnapshot(ActiveSnapshot snapshot);
     ActiveSnapshot? GetSnapshotForCharacter(ICharacter character);
     void RemoveAllSnapshotsForCharacter(ICharacter character);

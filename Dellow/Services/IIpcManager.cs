@@ -2,6 +2,12 @@ namespace Dellow.Services;
 
 public interface IIpcManager : IDisposable
 {
+    /// <summary> Returns true once after Penumbra was loaded again, which loses all temporary mods. </summary>
+    bool TakePenumbraReload();
+
+    /// <summary> Returns true once after Glamourer was loaded again, which loses the looks of all characters. </summary>
+    bool TakeGlamourerReload();
+
     bool PenumbraRemoveTemporaryCollection(Guid collectionId);
     void PenumbraRedraw(int objIdx);
     string PenumbraGetModDirectory();
