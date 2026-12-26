@@ -89,11 +89,16 @@ public static class SnapshotBackupService
                                && !string.Equals(file.FullName, temporaryPath, StringComparison.OrdinalIgnoreCase));
     }
 
-    /// <summary> Adds the snapshots from a backup. Snapshots whose name already exists are left alone. </summary>
-    public static SnapshotRestoreResult Restore(string workingDirectory, string backupPath,
-        Func<IDisposable> blockChanges, Action<float>? progress = null, CancellationToken cancellation = default)
+    /// <summary> The names and sizes of the looks in a backup. </summary>
+    public static IReadOnlyList<(string Name, long Size)> Read(string backupPath)
     {
         using var archive = ZipFile.OpenRead(backupPath);
+        return GetSnapshots(archive).Select(group => (group.Key, group.Sum(item => item.Entry.Length)))
+            .OrderBy(item => item.Key, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    private static IGrouping<string, (ZipArchiveEntry Entry, string[] Parts)>[] GetSnapshots(ZipArchive archive)
+    {
         var snapshots = archive.Entries
             .Select(entry => (Entry: entry, Parts: entry.FullName.Replace('\\', '/').Split('/')))
             .Where(item => item.Parts.Length > 1 && item.Entry.Name.Length > 0)
@@ -104,7 +109,16 @@ public static class SnapshotBackupService
             .ToArray();
         if (snapshots.Length == 0)
             throw new InvalidDataException("This file does not contain any looks.");
+        return snapshots;
+    }
 
+    /// <summary> Adds the snapshots from a backup. Snapshots whose name already exists are left alone. </summary>
+    /// <param name="names"> The ones to restore. </param>
+    public static SnapshotRestoreResult Restore(string workingDirectory, string backupPath, IReadOnlySet<string> names,
+        Func<IDisposable> blockChanges, Action<float>? progress = null, CancellationToken cancellation = default)
+    {
+        using var archive = ZipFile.OpenRead(backupPath);
+        var snapshots = GetSnapshots(archive).Where(group => names.Contains(group.Key)).ToArray();
         foreach (var part in snapshots.SelectMany(group => group).SelectMany(item => item.Parts))
             if (part != PathSanitizer.SanitizeFileSystemName(part, string.Empty))
                 throw new InvalidDataException($"The backup contains an invalid file name: '{part}'.");

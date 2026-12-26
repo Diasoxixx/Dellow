@@ -226,6 +226,10 @@ public sealed partial class SceneWindow : DellowWindow
             _draft = new SceneDraft(scene, scene.Name, scene.Entries);
 
         ImGui.SameLine();
+        if (UiHelpers.IconButton(FontAwesomeIcon.Clone, "Make a new scene that starts like this one"))
+            _draft = new SceneDraft(null, GetFreeName(scene.Name), scene.Entries);
+
+        ImGui.SameLine();
         if (UiHelpers.IconButton(FontAwesomeIcon.Trash, "Delete Scene"))
             ImGui.OpenPopup(DeletePopupId);
 
@@ -244,6 +248,14 @@ public sealed partial class SceneWindow : DellowWindow
         ImGui.SameLine();
         if (Im.Button("Cancel"))
             ImGui.CloseCurrentPopup();
+    }
+
+    private string GetFreeName(string name)
+    {
+        var copy = $"{name} (copy)";
+        for (var number = 2; Scenes.Exists(scene => string.Equals(scene.Name, copy, StringComparison.OrdinalIgnoreCase)); ++number)
+            copy = $"{name} (copy {number})";
+        return copy;
     }
 
     private IEnumerable<GroupSceneEntry> CreateNewEntries()

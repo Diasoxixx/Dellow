@@ -15,6 +15,9 @@ public partial class ModelViewerWindow
     // The mouse moves a bit with every click.
     private const float ClickDistance = 4f;
     private const float Degrees = 180f / MathF.PI;
+    // Closer to the middle of the body, both sides would be on top of each other. In meters.
+    private const float SmallestSideDistance = 0.01f;
+    private static readonly Vector3 NewStampColor = new(0.1f);
 
     /// <summary> What is put on the character with the next click. </summary>
     /// <param name="Number"> The one that is moved, or null for a new one. </param>
@@ -29,6 +32,8 @@ public partial class ModelViewerWindow
     private bool _isEditingStamp;
     private Vector2? _stampPress;
     private bool _isReadingStamp;
+    // While a color is being chosen.
+    private Vector3? _editedStampColor;
     private string? _stampError;
     // Where the mouse is, while a picture is being placed.
     private SkinStamp? _hoveredStamp;
@@ -71,7 +76,7 @@ public partial class ModelViewerWindow
             var width = ImGui.GetContentRegionAvail().X - buttons;
             ImGui.AlignTextToFramePadding();
             if (ImGui.Selectable(AlbumUi.Shorten(stamps[i].Picture.Name, width), _chosenStamp == i, ImGuiSelectableFlags.None, new Vector2(width, 0f)))
-                (_chosenStamp, _editedStamp) = (i, null);
+                (_chosenStamp, _editedStamp, _editedStampColor) = (i, null, null);
             ImGui.SameLine(ImGui.GetContentRegionMax().X - buttons + ImGui.GetStyle().ItemSpacing.X);
             if (UiHelpers.IconButton(FontAwesomeIcon.ArrowsAlt, problem ?? "Put it somewhere else", disabled: problem != null))
             {
@@ -107,6 +112,9 @@ public partial class ModelViewerWindow
         Slide("##Strength", ref strength, 5f, 100f, "Strength %.0f%%", ImGuiSliderFlags.None);
         if (ImGui.Checkbox("Mirror", ref isMirrored))
             hasChanged = isDone = true;
+        DrawStampPictureSettings(stamp.Picture);
+        if (DrawStampCopies(stamps, stamp))
+            return;
 
         if (hasChanged)
             _editedStamp = stamp with
@@ -129,6 +137,111 @@ public partial class ModelViewerWindow
             isActive |= ImGui.IsItemActive();
             isDone |= ImGui.IsItemDeactivatedAfterEdit();
         }
+    }
+
+    /// <summary> What is changed about the picture itself, no matter where it is. </summary>
+    private void DrawStampPictureSettings(StampPicture picture)
+    {
+        using var disabled = ImRaii.Disabled(_isReadingStamp);
+        var hasNoBackground = picture.Edit.HasNoBackground;
+        if (ImGui.Checkbox("Remove the background", ref hasNoBackground))
+            EditStampPicture(picture, picture.Edit with { HasNoBackground = hasNoBackground });
+        Im.Tooltip.OnHover("Everything in the color of the edge of the picture becomes see-through, such as the white paper of a drawing.");
+
+        var color = _editedStampColor ?? picture.Edit.Color;
+        var hasColor = color != null;
+        if (ImGui.Checkbox("One color", ref hasColor))
+        {
+            _editedStampColor = null;
+            EditStampPicture(picture, picture.Edit with { Color = hasColor ? NewStampColor : null });
+            return;
+        }
+
+        Im.Tooltip.OnHover("Paints the whole picture in one color, such as white or red ink. Works best without a background.");
+        if (color is not { } chosen)
+            return;
+
+        ImGui.SameLine();
+        if (ImGui.ColorEdit3("##StampColor", ref chosen, ImGuiColorEditFlags.NoInputs))
+            _editedStampColor = chosen;
+        // Every step of a large picture takes a moment, so only the color that the mouse stops at is used.
+        if (_editedStampColor is { } edited && !ImGui.IsMouseDown(ImGuiMouseButton.Left) && !_isReadingStamp)
+        {
+            _editedStampColor = null;
+            EditStampPicture(picture, picture.Edit with { Color = edited });
+        }
+    }
+
+    private void EditStampPicture(StampPicture picture, StampPictureEdit edit)
+    {
+        if (edit == picture.Edit)
+            return;
+
+        _isReadingStamp = true;
+        _stampError = null;
+        _dellow.ExecuteBackgroundTask(() =>
+        {
+            StampPicture? edited = null;
+            string? error = null;
+            try
+            {
+                edited = edit.Apply(picture.Original ?? picture);
+                // The window would stand still for a moment if this was done there.
+                _ = edited.Texture;
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Error($"[Stamp] The picture could not be changed: {ex}");
+                error = $"The picture could not be changed: {ex.Message}";
+            }
+
+            _dellow.QueueAction(() =>
+            {
+                _isReadingStamp = false;
+                _stampError = error;
+                if (edited == null)
+                    return;
+
+                // It can have been moved or taken off in the meantime. Only the chosen one changes, not its copies.
+                if (_editedStamp is { } moved && ReferenceEquals(moved.Picture, picture))
+                    _editedStamp = moved with { Picture = edited };
+                var stamps = _adjustments.Stamps.ToArray();
+                var number = _chosenStamp < stamps.Length && ReferenceEquals(stamps[_chosenStamp].Picture, picture)
+                    ? _chosenStamp
+                    : Array.FindIndex(stamps, stamp => ReferenceEquals(stamp.Picture, picture));
+                if (number < 0)
+                    return;
+
+                stamps[number] = stamps[number] with { Picture = edited };
+                ChangeStamps(stamps);
+            });
+            return Task.CompletedTask;
+        });
+    }
+
+    /// <returns> Whether there is one more now. </returns>
+    private bool DrawStampCopies(IReadOnlyList<SkinStamp> stamps, SkinStamp stamp)
+    {
+        var problem = stamps.Count >= MaximumStamps ? $"There can be {MaximumStamps} pictures at once. Save the look to add more."
+            : _isReadingStamp ? "The picture is still loading..."
+            : null;
+        var width = new Vector2((ImGui.GetContentRegionAvail().X - ImGui.GetStyle().ItemSpacing.X) / 2f, 0f);
+        if (AlbumUi.Button("Copy", FontAwesomeIcon.Clone, problem ?? "Puts the same picture somewhere else, with the same size and colors.", width,
+                disabled: problem != null))
+        {
+            PlaceStamp(new StampPlacement(stamp, null));
+            return true;
+        }
+
+        ImGui.SameLine();
+        var sideProblem = problem ?? (MathF.Abs(stamp.Position.X) < SmallestSideDistance ? "This picture is in the middle of the body." : null);
+        if (!AlbumUi.Button("Other side", FontAwesomeIcon.ArrowsAltH,
+                sideProblem ?? "Adds the same picture on the other arm, leg or side of the body, as in a mirror.\nTurn off \"Mirror\" for the new one if it has letters.",
+                width, disabled: sideProblem != null))
+            return false;
+
+        SetStamp(stamps.Count, stamp.GetOtherSide());
+        return true;
     }
 
     /// <param name="number"> The one to replace, or the number of stamps for a new one. </param>
@@ -312,7 +425,7 @@ public partial class ModelViewerWindow
     private void ForgetStamps()
     {
         StopPlacingStamp();
-        (_picker, _editedStamp, _stampError, _isEditingStamp, _chosenStamp) = (null, null, null, false, 0);
+        (_picker, _editedStamp, _editedStampColor, _stampError, _isEditingStamp, _chosenStamp) = (null, null, null, null, false, 0);
     }
 
     /// <summary> Puts the picture where the user clicks. Has to come right after the button of the view. </summary>

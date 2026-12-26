@@ -34,6 +34,11 @@ public sealed class StampPicture(string name, int width, int height, byte[] pixe
     public byte[] Pixels
         => pixels;
 
+    /// <summary> The picture as it was in the file, or null if this is that one. </summary>
+    public StampPicture? Original { get; init; }
+
+    public StampPictureEdit Edit { get; init; } = StampPictureEdit.None;
+
     /// <summary> Colors that are multiplied with the opacity already, so that they can be mixed. </summary>
     private sealed record Level(int Width, int Height, Vector4[] Pixels);
 
@@ -110,6 +115,15 @@ public sealed record SkinStamp(StampPicture Picture, Vector3 Position, Vector3 N
 
     /// <summary> The path of the model of the gear that it is on, or null for the skin. </summary>
     public string? GearPath { get; init; }
+
+    /// <summary> The same picture on the other side of the body, as in a mirror. The middle of the body is where X is zero. </summary>
+    public SkinStamp GetOtherSide()
+    {
+        return this with { Position = Flip(Position), Normal = Flip(Normal), Up = Flip(Up), Turn = 0f - Turn, IsMirrored = !IsMirrored };
+
+        static Vector3 Flip(Vector3 vector)
+            => vector with { X = -vector.X };
+    }
 
     public StampProjection GetProjection()
     {

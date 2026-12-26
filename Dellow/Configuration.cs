@@ -29,6 +29,18 @@ public class Configuration
         get;
         set => field = new HashSet<string>(value ?? [], StringComparer.OrdinalIgnoreCase);
     } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary> The looks of friends with a heart, by the name of the person and of the folder of the look. </summary>
+    public HashSet<string> FavoriteSyncedLooks
+    {
+        get;
+        set => field = new HashSet<string>(value ?? [], StringComparer.OrdinalIgnoreCase);
+    } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary> The names that the user gave to looks of friends, by the same key. </summary>
+    public Dictionary<string, string> SyncedLookNames
+    {
+        get;
+        set => field = new Dictionary<string, string>(value ?? [], StringComparer.OrdinalIgnoreCase);
+    } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary> Where the sync plugins keep their files, if they do not tell it themselves. </summary>
     public List<string> SyncFolders { get; set; } = [];
     public SnapshotSortMode SnapshotSortMode { get; set; } = SnapshotSortMode.NameAscending;

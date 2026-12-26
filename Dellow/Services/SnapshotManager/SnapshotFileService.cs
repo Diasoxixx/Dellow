@@ -679,6 +679,51 @@ public partial class SnapshotFileService : ISnapshotFileService
         }
     }
 
+    public async Task<string> CopySnapshotAsync(string snapshotPath, string newName, Action<float>? progress = null)
+    {
+        var newPath = Path.CombineSafely(_configuration.WorkingDirectory, newName);
+        await _snapshotMutationGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (Directory.Exists(newPath))
+                throw new IOException("You already have a look with that name.");
+
+            var stagingPath = SnapshotStagingUtil.Create(_configuration.WorkingDirectory);
+            try
+            {
+                var files = new DirectoryInfo(snapshotPath).GetFiles("*", SearchOption.AllDirectories);
+                var totalBytes = Math.Max(1L, files.Sum(file => file.Length));
+                var copiedBytes = 0L;
+                foreach (var file in files)
+                {
+                    var target = Path.Combine(stagingPath, Path.GetRelativePath(snapshotPath, file.FullName));
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    AtomicFileUtil.CopyWritable(file.FullName, target);
+                    copiedBytes += file.Length;
+                    progress?.Invoke(copiedBytes / (float)totalBytes);
+                }
+
+                var (info, glamourerHistory, customizeHistory) = await ReadStateAsync(stagingPath).ConfigureAwait(false);
+                // Otherwise it could be the copy that gets the next save of this character.
+                info.IsRememberedLook = true;
+                if (!SaveSnapshotToDiskCore(stagingPath, info, glamourerHistory, customizeHistory))
+                    throw new IOException("Could not save the copy.");
+                Directory.Move(stagingPath, newPath);
+            }
+            finally
+            {
+                if (Directory.Exists(stagingPath))
+                    AtomicFileUtil.DeleteDirectory(stagingPath);
+            }
+
+            return newPath;
+        }
+        finally
+        {
+            _snapshotMutationGate.Release();
+        }
+    }
+
     public async Task<HistoryEntryDeletionResult> DeleteHistoryEntryAsync(string snapshotPath,
         HistoryEntryBase entry, bool deleteUniqueGlamourerFiles)
     {

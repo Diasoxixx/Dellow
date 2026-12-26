@@ -12,6 +12,17 @@ public sealed partial class ConfigWindow
     private IReadOnlyList<RecycledSnapshot>? _recycledSnapshots;
     private RunningTask? _storageTask;
     private bool _isDeletingPermanently;
+
+    private const string RestorePopupId = "Restore a Backup";
+    private readonly HashSet<string> _looksToRestore = new(StringComparer.OrdinalIgnoreCase);
+    private BackedUpLook[] _openBackupLooks = [];
+    private string _openBackup = string.Empty;
+    private string _backupFilter = string.Empty;
+    private bool _opensRestorePopup;
+
+    /// <param name="IsThere"> Whether there is a look with this name already, which stays as it is. </param>
+    private sealed record BackedUpLook(string Name, long Size, bool IsThere);
+
     private readonly CancellationTokenSource _storageCancellation = new();
 
     // Not right at the start, when the game is busy loading.
@@ -46,6 +57,7 @@ public sealed partial class ConfigWindow
             UiHelpers.DrawRunningTask(_storageTask);
         else
             DrawBackupButtons();
+        DrawRestorePopup();
 
         ImGui.Spacing();
         DrawAutomaticBackupSettings();
@@ -77,11 +89,11 @@ public sealed partial class ConfigWindow
                 (status, path) =>
                 {
                     if (status && path.Count > 0)
-                        RestoreBackup(path[0]);
+                        ReadBackup(path[0]);
                 },
                 1);
         Im.Tooltip.OnHover(
-            "Adds the looks from a backup.\nLooks that you already have under the same name are not changed.");
+            "Shows the looks in a backup, so that you can choose which ones to add.\nLooks that you already have under the same name are not changed.");
     }
 
     private void DrawAutomaticBackupSettings()
@@ -176,12 +188,91 @@ public sealed partial class ConfigWindow
         });
     }
 
-    private void RestoreBackup(string path)
+    private void ReadBackup(string path)
+    {
+        var workingDirectory = _configuration.WorkingDirectory;
+        RunStorageTask("Reading backup", "read the backup", _ =>
+        {
+            var looks = SnapshotBackupService.Read(path)
+                .Select(look => new BackedUpLook(look.Name, look.Size, Directory.Exists(Path.Combine(workingDirectory, look.Name))))
+                .OrderBy(look => look.IsThere).ToArray();
+            _dellow.QueueAction(() =>
+            {
+                (_openBackup, _openBackupLooks, _backupFilter, _opensRestorePopup) = (path, looks, string.Empty, true);
+                _looksToRestore.Clear();
+                _looksToRestore.UnionWith(looks.Where(look => !look.IsThere).Select(look => look.Name));
+            });
+        });
+    }
+
+    private void DrawRestorePopup()
+    {
+        if (_opensRestorePopup)
+        {
+            _opensRestorePopup = false;
+            ImGui.OpenPopup(RestorePopupId);
+        }
+
+        using var modal = ImRaii.PopupModal(RestorePopupId, ImGuiWindowFlags.AlwaysAutoResize);
+        if (!modal)
+            return;
+
+        var scale = ImGuiHelpers.GlobalScale;
+        var size = new Vector2(380f, 300f) * scale;
+        Im.Text(_openBackupLooks.All(look => look.IsThere)
+            ? "You already have all looks of this backup."
+            : "Choose the looks that you want back.");
+        ImGui.SetNextItemWidth(size.X);
+        Im.Input.Text("##BackupFilter", ref _backupFilter, $"Search {_openBackupLooks.Length} looks...");
+        var shown = _openBackupLooks.Where(look => look.Name.Contains(_backupFilter.Trim(), StringComparison.OrdinalIgnoreCase)).ToArray();
+        using (var list = ImRaii.Child("BackupLooks", size, true))
+        {
+            if (list)
+                foreach (var look in shown)
+                {
+                    var isChosen = _looksToRestore.Contains(look.Name);
+                    using var disabled = ImRaii.Disabled(look.IsThere);
+                    if (ImGui.Checkbox($"{look.Name}##{look.Name}", ref isChosen) && !_looksToRestore.Remove(look.Name))
+                        _looksToRestore.Add(look.Name);
+                    ImGui.SameLine();
+                    ImGui.TextDisabled(look.IsThere ? "already there" : GetSizeText(look.Size));
+                }
+        }
+
+        if (Im.Button("All"))
+            _looksToRestore.UnionWith(shown.Where(look => !look.IsThere).Select(look => look.Name));
+        ImGui.SameLine();
+        if (Im.Button("None"))
+            _looksToRestore.ExceptWith(shown.Select(look => look.Name));
+        ImGui.SameLine();
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextDisabled($"{_looksToRestore.Count} chosen, {GetSizeText(_openBackupLooks.Where(look => _looksToRestore.Contains(look.Name)).Sum(look => look.Size))}");
+        ImGui.Separator();
+
+        var buttonSize = new Vector2(120f * scale, 0f);
+        var problem = _looksToRestore.Count == 0 ? "Choose at least one look first."
+            : _storageTask != null ? "Wait until the current backup or restore is finished."
+            : null;
+        if (UiHelpers.ButtonEx("Restore", problem ?? "Adds the chosen looks. Nothing that you have now is changed.", buttonSize, problem != null))
+        {
+            RestoreBackup(_openBackup, _looksToRestore.ToHashSet(StringComparer.OrdinalIgnoreCase));
+            ImGui.CloseCurrentPopup();
+        }
+
+        ImGui.SameLine();
+        if (Im.Button("Cancel", buttonSize))
+            ImGui.CloseCurrentPopup();
+    }
+
+    private static string GetSizeText(long bytes)
+        => bytes < 1L << 30 ? $"{bytes / (1024f * 1024f):0.#} MB" : $"{bytes / (1024f * 1024f * 1024f):0.##} GB";
+
+    private void RestoreBackup(string path, IReadOnlySet<string> names)
     {
         var workingDirectory = _configuration.WorkingDirectory;
         RunStorageTask("Restoring", "restore the backup", task =>
         {
-            var result = SnapshotBackupService.Restore(workingDirectory, path,
+            var result = SnapshotBackupService.Restore(workingDirectory, path, names,
                 _dellow.SnapshotFileService.BlockChanges, task.Report, _storageCancellation.Token);
             if (result.SkippedNames.Count > 0)
                 PluginLog.Information(

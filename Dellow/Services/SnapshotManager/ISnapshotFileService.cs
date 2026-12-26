@@ -25,6 +25,9 @@ public interface ISnapshotFileService
     /// <summary> Shows its own errors. Returns whether the look has the new name now. </summary>
     bool RenameSnapshot(string oldPath, string newName);
 
+    /// <summary> Makes a copy with all versions and files next to a look, and returns its path. </summary>
+    Task<string> CopySnapshotAsync(string snapshotPath, string newName, Action<float>? progress = null);
+
     Task<HistoryEntryDeletionResult> DeleteHistoryEntryAsync(string snapshotPath, HistoryEntryBase entry,
         bool deleteUniqueGlamourerFiles);
 

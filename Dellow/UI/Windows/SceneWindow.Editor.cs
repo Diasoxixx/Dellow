@@ -63,10 +63,11 @@ public sealed partial class SceneWindow
         ImGui.TableSetupColumn("Character", ImGuiTableColumnFlags.WidthStretch);
         ImGui.TableSetupColumn("Look", ImGuiTableColumnFlags.WidthStretch);
         ImGui.TableSetupColumn("Version", ImGuiTableColumnFlags.WidthStretch);
-        ImGui.TableSetupColumn("##Remove", ImGuiTableColumnFlags.WidthFixed, ImGui.GetFrameHeight());
+        ImGui.TableSetupColumn("##Buttons", ImGuiTableColumnFlags.WidthFixed, ImGui.GetFrameHeight() * 2f + ImGui.GetStyle().ItemSpacing.X);
         ImGui.TableHeadersRow();
 
         SceneRow? removed = null;
+        SceneRow? copied = null;
         for (var i = 0; i < draft.Rows.Count; i++)
         {
             using var id = ImRaii.PushId(i);
@@ -78,12 +79,21 @@ public sealed partial class SceneWindow
             ImGui.TableNextColumn();
             DrawLookInput(draft.Rows[i]);
             ImGui.TableNextColumn();
+            if (UiHelpers.IconButton(FontAwesomeIcon.Clone, "Add another one with the same look"))
+                copied = draft.Rows[i];
+            ImGui.SameLine();
             if (UiHelpers.IconButton(FontAwesomeIcon.Trash, "Remove this character from the scene"))
                 removed = draft.Rows[i];
         }
 
         if (removed != null)
             draft.Rows.Remove(removed);
+        // The same character cannot wear it twice.
+        if (copied != null)
+            draft.Rows.Insert(draft.Rows.IndexOf(copied) + 1, CreateRow(new GroupSceneEntry
+            {
+                SnapshotName = copied.SnapshotName, LookTimestamp = copied.LookTimestamp
+            }));
     }
 
     private void DrawCharacterInput(SceneRow row)

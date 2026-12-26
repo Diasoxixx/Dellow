@@ -19,6 +19,9 @@ public partial class MainWindow
     private string? _friendLookFolder;
     private bool _showsFriendSettings;
     private bool _isUsingFriendLook;
+    private bool _showsOnlyFriendFavorites;
+    private string? _friendLookToRename;
+    private string _friendLookName = string.Empty;
 
     private readonly Dictionary<string, (long Time, DateTime Changed, FriendLookFiles Files)> _friendFiles = new(StringComparer.OrdinalIgnoreCase);
     private string? _checkedFriendFolder;
@@ -30,7 +33,15 @@ public partial class MainWindow
     private void DrawFriendsPage()
     {
         DellowTheme.DrawTitle("Friends");
-        ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight());
+        ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight() * 2f - ImGui.GetStyle().ItemSpacing.X);
+        if (AlbumUi.IconButton(FontAwesomeIcon.Heart, _showsOnlyFriendFavorites ? "Show all looks" : "Show only the looks with a heart",
+                _showsOnlyFriendFavorites ? AlbumButton.Primary : AlbumButton.Normal))
+        {
+            _showsOnlyFriendFavorites ^= true;
+            _friendPhotoPage = 0;
+        }
+
+        ImGui.SameLine();
         if (AlbumUi.IconButton(FontAwesomeIcon.Cog, "Sync folders and who is remembered",
                 _showsFriendSettings ? AlbumButton.Primary : AlbumButton.Normal))
             _showsFriendSettings ^= true;
@@ -47,24 +58,33 @@ public partial class MainWindow
         }
 
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
-        if (Im.Input.Text("##FriendFilter", ref _friendFilter, $"Search {entries.Count} looks by friend or world..."))
+        if (Im.Input.Text("##FriendFilter", ref _friendFilter, $"Search {entries.Count} looks by friend or clothes..."))
             _friendPhotoPage = 0;
+        Im.Tooltip.OnHover(SearchTooltip);
         ImGui.Spacing();
 
         var filter = _friendFilter.Trim();
-        var looks = entries.Where(entry => entry.FullName.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (filter.Length > 0)
+            FriendSearch.Read(entries, entry => (entry.Folder, entry.LastSeenUtc), entry => Task.FromResult<string?>(entry.Glamourer));
+        var looks = entries.Where(entry => (!_showsOnlyFriendFavorites || IsFavorite(entry))
+                                           && (filter.Length == 0 || FriendSearch.IsMatch(filter, entry.Folder, $"{entry.FullName} {GetOwnName(entry)}"))).ToArray();
         if (looks.Length == 0)
         {
-            AlbumUi.DrawMessage("No friend has this name.");
+            AlbumUi.DrawMessage(filter.Length > 0 && FriendSearch.IsReading ? ReadingMessage
+                : _showsOnlyFriendFavorites ? filter.Length > 0
+                    ? "None of the looks with a heart fits. Press the heart above to search all looks."
+                    : "No look has a heart yet. Open a look and press its heart to add it here."
+                : "No friend has this name or wore this.");
             return;
         }
 
         AlbumUi.DrawPhotoPages("FriendLooks", looks.Length, ref _friendPhotoPage, ImGui.GetTextLineHeight(), (index, size) =>
         {
             var look = looks[index];
-            var name = look.FullName.Split('@')[0];
-            if (AlbumUi.Photo(look.Folder, name, _previewCache.Get(look.Folder), size, look.Folder == _friendLookFolder,
-                    note: GetFilesNote(GetFriendFiles(look)) ?? GetFriendLookName(look)))
+            var person = look.FullName.Split('@')[0];
+            var ownName = GetOwnName(look);
+            if (AlbumUi.Photo(look.Folder, ownName ?? person, _previewCache.Get(look.Folder), size, look.Folder == _friendLookFolder,
+                    IsFavorite(look), GetFilesNote(GetFriendFiles(look)) ?? (ownName == null ? GetFriendLookName(look) : person)))
             {
                 _friendLookFolder = look.Folder;
                 _showsFriendSettings = false;
@@ -141,7 +161,7 @@ public partial class MainWindow
 
     private void DrawFriendLookDetails(SyncedLookEntry look)
     {
-        DellowTheme.DrawTitle(look.FullName);
+        DrawFriendLookTitle(look);
         ImGui.TextDisabled($"Last worn {look.LastSeenUtc.ToLocalTime():g}, first seen {look.FirstSeenUtc.ToLocalTime():g}");
         var width = ImGui.GetContentRegionAvail().X;
         var size = new Vector2(width, Math.Min(width, 260f * ImGuiHelpers.GlobalScale));
@@ -184,6 +204,67 @@ public partial class MainWindow
 
         AlbumUi.DrawMessage("These are the items of the game. Mods can make them look different.");
     }
+
+    private void DrawFriendLookTitle(SyncedLookEntry look)
+    {
+        if (_friendLookToRename == look.Folder)
+        {
+            UiHelpers.DrawInlineRename("FriendLookName", ref _friendLookName, () => SetOwnName(look, _friendLookName), () => _friendLookToRename = null);
+            ImGui.TextDisabled(look.FullName);
+            return;
+        }
+
+        var ownName = GetOwnName(look);
+        var title = ownName ?? look.FullName;
+        var spacing = 4f * ImGuiHelpers.GlobalScale;
+        var buttonsWidth = (ImGui.GetFrameHeight() + spacing) * 2f;
+        var width = ImGui.GetContentRegionAvail().X - buttonsWidth;
+        var titleWidth = DellowTheme.GetTitleSize(title).X;
+        // The large letters need more room than the width of the normal ones says.
+        var shown = titleWidth > width ? AlbumUi.Shorten(title, width * ImGui.CalcTextSize(title).X / titleWidth) : title;
+        DellowTheme.DrawTitle(shown);
+        if (shown != title)
+            Im.Tooltip.OnHover(title);
+
+        ImGui.SameLine(ImGui.GetContentRegionMax().X - buttonsWidth + spacing);
+        var isFavorite = IsFavorite(look);
+        using (ImRaii.PushColor(ImGuiCol.Text, DellowTheme.Accent, isFavorite))
+            if (AlbumUi.IconButton(FontAwesomeIcon.Heart, isFavorite ? "Remove the heart" : "Give this look a heart", AlbumButton.Plain))
+            {
+                if (isFavorite)
+                    _dellow.Configuration.FavoriteSyncedLooks.Remove(GetFriendLookKey(look));
+                else
+                    _dellow.Configuration.FavoriteSyncedLooks.Add(GetFriendLookKey(look));
+                _dellow.Configuration.Save();
+            }
+
+        ImGui.SameLine(0f, spacing);
+        if (AlbumUi.IconButton(FontAwesomeIcon.Pen, "Give this look a name of your own. Leave it empty to show the friend again.", AlbumButton.Plain))
+            (_friendLookToRename, _friendLookName) = (look.Folder, ownName ?? string.Empty);
+        if (ownName != null)
+            ImGui.TextDisabled(look.FullName);
+    }
+
+    private void SetOwnName(SyncedLookEntry look, string name)
+    {
+        _friendLookToRename = null;
+        name = name.Trim();
+        if (name.Length > 0)
+            _dellow.Configuration.SyncedLookNames[GetFriendLookKey(look)] = name;
+        else
+            _dellow.Configuration.SyncedLookNames.Remove(GetFriendLookKey(look));
+        _dellow.Configuration.Save();
+    }
+
+    private bool IsFavorite(SyncedLookEntry look)
+        => _dellow.Configuration.FavoriteSyncedLooks.Contains(GetFriendLookKey(look));
+
+    private string? GetOwnName(SyncedLookEntry look)
+        => _dellow.Configuration.SyncedLookNames.GetValueOrDefault(GetFriendLookKey(look));
+
+    /// <summary> The last two folders, which stay the same if the settings of the game are moved. </summary>
+    private static string GetFriendLookKey(SyncedLookEntry look)
+        => $"{Path.GetFileName(Path.GetDirectoryName(look.Folder))}/{Path.GetFileName(look.Folder)}";
 
     private void DrawFriendSettings()
     {
@@ -335,6 +416,9 @@ public partial class MainWindow
             // This frame may still draw the picture.
             _dellow.QueueAction(() => _previewCache.Invalidate(look.Folder));
             _friendFiles.Remove(look.Folder);
+            if (_dellow.Configuration.FavoriteSyncedLooks.Remove(GetFriendLookKey(look))
+                | _dellow.Configuration.SyncedLookNames.Remove(GetFriendLookKey(look)))
+                _dellow.Configuration.Save();
         }
         catch (Exception ex)
         {

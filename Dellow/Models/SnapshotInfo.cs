@@ -14,7 +14,7 @@ public record SnapshotInfo
     public string? CurrentFileMapId { get; set; }
     public string ManipulationString { get; set; } = string.Empty;
 
-    /// <summary> Whether this is one look that a synced player wore once. Saving them again does not add to it. </summary>
+    /// <summary> Whether this is one look that a synced player wore once, or a copy. Saving the character again does not add to it. </summary>
     [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
     public bool IsRememberedLook { get; set; }
 

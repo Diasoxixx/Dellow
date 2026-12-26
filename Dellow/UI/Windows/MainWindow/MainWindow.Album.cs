@@ -22,6 +22,7 @@ public partial class MainWindow
     private string _albumFilter = string.Empty;
     private bool _showsOnlyFavorites;
     private int _albumPhotoPage;
+    private bool _isCopyingLook;
     // The page of the album turns to a look that was just selected, or made.
     private string? _albumShownPath;
 
@@ -44,13 +45,16 @@ public partial class MainWindow
         }
 
         var filter = _albumFilter.Trim();
+        if (filter.Length > 0)
+            ReadAlbumForSearch();
         var looks = _snapshotList.Where(item => IsShownInAlbum(item, filter)).ToArray();
         if (looks.Length == 0)
         {
             AlbumUi.DrawMessage(filter.Length > 0
-                ? _showsOnlyFavorites
-                    ? "None of your favorites has this name. Press the heart above to search all looks."
-                    : "No look has this name."
+                ? AlbumSearch.IsReading ? ReadingMessage
+                : _showsOnlyFavorites
+                    ? "None of your favorites fits. Press the heart above to search all looks."
+                    : "No look has this name or wears this."
                 : "You have no favorites yet. Press the heart of a look to add it here.");
             return;
         }
@@ -105,14 +109,15 @@ public partial class MainWindow
             OpenImportDialog();
 
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
-        if (Im.Input.Text("##AlbumFilter", ref _albumFilter, $"Search {_snapshotList.Length} looks..."))
+        if (Im.Input.Text("##AlbumFilter", ref _albumFilter, $"Search {_snapshotList.Length} looks by name or clothes..."))
             _albumPhotoPage = 0;
+        Im.Tooltip.OnHover(SearchTooltip);
         ImGui.Spacing();
     }
 
     private bool IsShownInAlbum(IFileSystemData<Snapshot> item, string filter)
         => (!_showsOnlyFavorites || IsFavorite(item.Value.Name))
-           && item.Value.Name.Contains(filter, StringComparison.OrdinalIgnoreCase);
+           && (filter.Length == 0 || AlbumSearch.IsMatch(filter, item.Value.FullName, item.Value.Name));
 
     private bool IsFavorite(string name)
         => _dellow.Configuration.FavoriteSnapshots.Contains(name);
@@ -319,6 +324,47 @@ public partial class MainWindow
             $"Saving this character again adds a version to this look.\nNow: {_selectedSnapshotInfo?.SourceActor ?? "Unknown"}");
         if (ImGui.Selectable("Export..."))
             _page = AlbumPage.Export;
+        if (ImGui.Selectable("Make a copy", false, _isCopyingLook ? ImGuiSelectableFlags.Disabled : ImGuiSelectableFlags.None))
+            CopyLook(snapshot);
+        Im.Tooltip.OnHover("Try something out without changing this look. The copy has all versions and its own files, so it needs as much space again.\n"
+                           + "Saving this character again does not change the copy.");
+    }
+
+    private void CopyLook(Snapshot snapshot)
+    {
+        var (path, name) = (snapshot.FullName, GetFreeCopyName(snapshot.Name));
+        _isCopyingLook = true;
+        _dellow.ExecuteTrackedTask("Copying look", async task =>
+        {
+            try
+            {
+                var copy = await _snapshotFileService.CopySnapshotAsync(path, name, task.Report).ConfigureAwait(false);
+                Notify.Success($"Made '{name}'.");
+                _dellow.QueueAction(() =>
+                {
+                    ClearSnapshotSelection();
+                    _pathToSelect = copy;
+                    _dellow.InvokeSnapshotsUpdated();
+                });
+            }
+            catch (Exception ex)
+            {
+                Notify.Error($"Could not copy the look.\n{ex.Message}");
+                PluginLog.Error($"Could not copy '{path}': {ex}");
+            }
+            finally
+            {
+                _dellow.QueueAction(() => _isCopyingLook = false);
+            }
+        });
+    }
+
+    private string GetFreeCopyName(string name)
+    {
+        var copy = $"{name} (copy)";
+        for (var number = 2; IsSnapshotNameTaken(copy) || Directory.Exists(Path.Combine(_dellow.Configuration.WorkingDirectory, copy)); ++number)
+            copy = $"{name} (copy {number})";
+        return copy;
     }
 
     private string GetSelectedActorName()
