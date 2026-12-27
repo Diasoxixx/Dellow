@@ -27,10 +27,17 @@ internal static partial class SkinStamper
     // neighboring pixels of both textures on their own, which would show as a bright line if the change was sudden.
     private const int WhiteMargin = 1;
     private const int FadeMargin = 7;
+    // At the end of the fade there is only fabric. The rest of a block gets this too, as each fabric in it makes it larger or worse.
+    private const byte FabricDistance = WhiteMargin + FadeMargin;
+    private const byte Away = FabricDistance + 1;
     private const float DarkestRow = 0.02f;
     private const float SmallestColor = 0.0001f;
+    // A compressed number may be this far off. Halfway to the next pair, it would show another fabric.
+    private const int LargestPairError = 6;
     // What a picture may lose before it is worth a note.
     private const float LargestLoss = 0.05f;
+    // What nobody would see.
+    private const float SmallestLoss = 0.002f;
 
     /// <summary> Whether the shader and the table of a material are known well enough. </summary>
     public static bool CanChangeGear(MtrlFile material)
@@ -60,11 +67,13 @@ internal static partial class SkinStamper
                 Vector3.Lerp(Get(left, top + 1), Get(left + 1, top + 1), x - left), y - top);
 
             Vector3 Get(int column, int row)
-            {
-                var pixel = pixels[Wrap(row, height) * width + Wrap(column, width)];
-                var pair = GetPair(pixel) * 2;
-                return Vector3.Lerp(rows[pair + 1], rows[pair], pixel.g / 255f);
-            }
+                => GetColor(pixels[Wrap(row, height) * width + Wrap(column, width)]);
+        }
+
+        public Vector3 GetColor(ColorRgba32 pixel)
+        {
+            var pair = GetPair(pixel) * 2;
+            return Vector3.Lerp(rows[pair + 1], rows[pair], pixel.g / 255f);
         }
     }
 
@@ -92,6 +101,8 @@ internal static partial class SkinStamper
         var distances = GetDistances(covered, width, height);
         var after = AddWhiteRows((ColorTable)material.Table!, material.DyeTable as ColorDyeTable, rows, before, distances,
             material.ShaderPackage.Name == "characterlegacy.shpk", out var newRows);
+        var numbers = WriteNumbers(index.Data, before, after);
+        var changes = FindChanges(before, after);
 
         var diffuse = FindTexture(reader, material, ShpkFile.DiffuseSamplerId);
         var colors = Open(diffuse?.Data ?? CreatePlain(4, 4, Enumerable.Repeat(new ColorRgba32(255, 255, 255, 255), 16).ToArray()), SmallestGearTexture)
@@ -99,7 +110,7 @@ internal static partial class SkinStamper
         foreach (var level in colors.Levels)
         {
             var points = Combine(level, hits, isStamped, out _);
-            isTooDark |= ChangeGearColors(colors, level, points, before, after, distances) && level == colors.Levels[0];
+            isTooDark |= ChangeGearColors(colors, level, points, before, after, changes) && level == colors.Levels[0];
         }
 
         var indexNumber = index.Index;
@@ -118,8 +129,95 @@ internal static partial class SkinStamper
         return new StampedMaterial(material,
         [
             (diffuseNumber, colors.Data, diffuse?.Path ?? name.Replace("_id.tex", "_d.tex", StringComparison.OrdinalIgnoreCase)),
-            (indexNumber, CreatePlain(width, height, after.Pixels), index.Path)
+            (indexNumber, numbers, index.Path)
         ]) { NewRows = newRows };
+    }
+
+    /// <summary>
+    /// Creates the index texture. A compressed one stays compressed if possible, as it would be four times as large otherwise.
+    /// The pixels then get what is left of them, so that the colors can make up for it.
+    /// </summary>
+    private static byte[] WriteNumbers(byte[] data, RowMap before, RowMap after)
+    {
+        var (width, height) = (after.Width, after.Height);
+        // A small one was enlarged, and not all formats are precise enough.
+        if (OpenNumbers(data) is not { } editor || editor.Levels[0].Width != width || editor.Levels[0].Height != height)
+            return CreatePlain(width, height, after.Pixels);
+
+        var isLost = false;
+        var pixels = after.Pixels.ToArray();
+        foreach (var (number, level) in editor.Levels.Index())
+            Parallel.For(0, level.Rows, (row, state) =>
+            {
+                Span<ColorRgba32> block = stackalloc ColorRgba32[BlockPixels];
+                Span<ColorRgba32> written = stackalloc ColorRgba32[BlockPixels];
+                for (var column = 0; column < level.Columns; ++column)
+                {
+                    var hasChanged = false;
+                    for (var i = 0; i < BlockPixels; ++i)
+                    {
+                        // Smaller levels have single pixels of the largest one, as nothing in between makes sense.
+                        if (GetPixel(level, column, row, i, number) is not { } place || before.Pixels[place].Equals(after.Pixels[place]))
+                            continue;
+
+                        if (!hasChanged)
+                            editor.ReadBlock(level, column, row, block);
+                        hasChanged = true;
+                        block[i] = after.Pixels[place];
+                    }
+
+                    if (!hasChanged)
+                        continue;
+
+                    // The rest has no use, but would make it harder to compress.
+                    foreach (ref var pixel in block)
+                        pixel = new ColorRgba32((byte)(RowMap.GetPair(pixel) * PairStep), pixel.g, 0, byte.MaxValue);
+                    editor.WriteBlock(level, column, row, block);
+                    editor.ReadBlock(level, column, row, written);
+                    if (number > 0)
+                    {
+                        // From far away, a single fabric is better than a wrong one.
+                        if (IsWrong(written, block))
+                        {
+                            block.Fill(block[BlockPixels / 2 + BlockSize / 2]);
+                            editor.WriteBlock(level, column, row, block);
+                        }
+
+                        continue;
+                    }
+
+                    if (IsWrong(written, block))
+                    {
+                        isLost = true;
+                        state.Stop();
+                        return;
+                    }
+
+                    for (var i = 0; i < BlockPixels; ++i)
+                        if (GetPixel(level, column, row, i, number) is { } place)
+                            pixels[place] = written[i];
+                }
+            });
+
+        if (isLost)
+            return CreatePlain(width, height, after.Pixels);
+
+        pixels.CopyTo(after.Pixels, 0);
+        return editor.Data;
+
+        static bool IsWrong(ReadOnlySpan<ColorRgba32> written, ReadOnlySpan<ColorRgba32> wanted)
+        {
+            for (var i = 0; i < BlockPixels; ++i)
+                if (Math.Abs(written[i].r - wanted[i].r) > LargestPairError)
+                    return true;
+            return false;
+        }
+
+        int? GetPixel(Level level, int column, int row, int i, int number)
+        {
+            var (x, y) = (column * BlockSize + i % BlockSize, row * BlockSize + i / BlockSize);
+            return x < level.Width && y < level.Height ? (y << number) * width + (x << number) : null;
+        }
     }
 
     /// <summary> Gear with a single row of colors often has only a few pixels, and a picture would be lost between them. </summary>
@@ -164,40 +262,54 @@ internal static partial class SkinStamper
         return result;
     }
 
-    /// <summary> How far each pixel is from the pictures. What is farther than the margin has the highest number. </summary>
+    /// <summary> How far each pixel is from the pictures. Everything farther than the margin is <see cref="Away"/>. </summary>
     private static byte[] GetDistances(Dictionary<int, Vector4[]> covered, int width, int height)
     {
-        const byte far = WhiteMargin + FadeMargin;
         var result = new byte[width * height];
-        Array.Fill(result, far);
+        Array.Fill(result, Away);
         var columns = new Level(0, width, height).Columns;
+        var edge = new List<int>();
         foreach (var (block, colors) in covered)
             for (var i = 0; i < BlockPixels; ++i)
                 if (colors[i].W > 0f && block % columns * BlockSize + i % BlockSize is var x && block / columns * BlockSize + i / BlockSize is var y
                     && x < width && y < height)
+                {
                     result[y * width + x] = 0;
+                    edge.Add(y * width + x);
+                }
 
-        for (byte distance = 1; distance < far; ++distance)
+        for (byte distance = 1; distance < FabricDistance; ++distance)
         {
-            var last = result.ToArray();
-            Parallel.For(0, height, y =>
+            var next = new List<int>();
+            foreach (var place in edge)
+                for (var i = -1; i <= 1; ++i)
+                for (var j = -1; j <= 1; ++j)
+                {
+                    var neighbor = Wrap(place / width + i, height) * width + Wrap(place % width + j, width);
+                    if (result[neighbor] != Away)
+                        continue;
+
+                    result[neighbor] = distance;
+                    next.Add(neighbor);
+                }
+
+            edge = next;
+        }
+
+        Parallel.For(0, new Level(0, width, height).Rows, row =>
+        {
+            for (var left = 0; left < width; left += BlockSize)
             {
-                for (var x = 0; x < width; ++x)
-                    if (last[y * width + x] == far && HasNeighbor(last, x, y, distance - 1))
-                        result[y * width + x] = distance;
-            });
-        }
-
+                var length = Math.Min(BlockSize, width - left);
+                var isNear = false;
+                for (var y = row * BlockSize; y < Math.Min((row + 1) * BlockSize, height); ++y)
+                    isNear |= result.AsSpan(y * width + left, length).ContainsAnyInRange((byte)0, (byte)(FabricDistance - 1));
+                if (isNear)
+                    for (var y = row * BlockSize; y < Math.Min((row + 1) * BlockSize, height); ++y)
+                        result.AsSpan(y * width + left, length).Replace(Away, FabricDistance);
+            }
+        });
         return result;
-
-        bool HasNeighbor(byte[] numbers, int x, int y, int distance)
-        {
-            for (var i = -1; i <= 1; ++i)
-            for (var j = -1; j <= 1; ++j)
-                if (numbers[Wrap(y + i, height) * width + Wrap(x + j, width)] == distance)
-                    return true;
-            return false;
-        }
     }
 
     /// <summary>
@@ -207,19 +319,19 @@ internal static partial class SkinStamper
     private static RowMap AddWhiteRows(ColorTable table, ColorDyeTable? dyes, ViewerColorRow[] shown, RowMap before, byte[] distances, bool isLegacy,
         out List<int> newRows)
     {
-        const int far = WhiteMargin + FadeMargin;
         var isUsed = new bool[PairCount];
         // How much of each row there is around the pictures.
-        var amounts = new float[ColorTable.NumRows];
-        foreach (var (i, pixel) in before.Pixels.Index())
+        var amounts = new double[ColorTable.NumRows];
+        for (var i = 0; i < distances.Length; ++i)
         {
+            var pixel = before.Pixels[i];
             var pair = RowMap.GetPair(pixel);
             isUsed[pair] = true;
-            if (distances[i] == far)
+            if (distances[i] >= FabricDistance)
                 continue;
 
-            amounts[pair * 2] += pixel.g / 255f;
-            amounts[pair * 2 + 1] += 1f - pixel.g / 255f;
+            amounts[pair * 2] += pixel.g / 255d;
+            amounts[pair * 2 + 1] += 1d - pixel.g / 255d;
         }
 
         var rows = shown.Select(row => row.Diffuse).ToArray();
@@ -227,7 +339,7 @@ internal static partial class SkinStamper
         Array.Fill(next, -1);
         newRows = [];
         var free = new Queue<int>(Enumerable.Range(0, PairCount).Where(pair => !isUsed[pair]).Reverse());
-        foreach (var pair in Enumerable.Range(0, PairCount).Where(pair => amounts[pair * 2] + amounts[pair * 2 + 1] > 0f)
+        foreach (var pair in Enumerable.Range(0, PairCount).Where(pair => amounts[pair * 2] + amounts[pair * 2 + 1] > 0d)
                      .OrderByDescending(pair => amounts[pair * 2] + amounts[pair * 2 + 1]))
         {
             // From an earlier picture.
@@ -264,13 +376,19 @@ internal static partial class SkinStamper
                 dyes[number * 2] = dyes[number * 2 + 1] = default;
         }
 
+        // Each pair has a fabric of its own, but the same few distances.
+        var whiteParts = Enumerable.Range(0, PairCount * Away).Select(i => GetWhitePart(rows[i / Away * 2 + 1], i % Away)).ToArray();
         var pixels = before.Pixels.ToArray();
         for (var i = 0; i < pixels.Length; ++i)
         {
-            if (distances[i] == far || next[RowMap.GetPair(pixels[i])] is not (>= 0 and var pair))
+            if (distances[i] == Away || next[RowMap.GetPair(pixels[i])] is not (>= 0 and var pair))
                 continue;
 
-            var part = GetWhitePart(rows[pair * 2 + 1], distances[i]);
+            // Where it is not needed, the fabric must not get darker for it.
+            if (distances[i] == FabricDistance && !IsBrightEnough(rows[pair * 2 + 1], before.GetColor(pixels[i])))
+                continue;
+
+            var part = whiteParts[pair * Away + distances[i]];
             // On top of an earlier picture, the white stays.
             if (pair == RowMap.GetPair(pixels[i]))
                 part = Math.Max(part, pixels[i].g);
@@ -278,6 +396,9 @@ internal static partial class SkinStamper
         }
 
         return new RowMap(before.Width, before.Height, pixels, rows);
+
+        static bool IsBrightEnough(Vector3 fabric, Vector3 color)
+            => color.X <= fabric.X + SmallestLoss && color.Y <= fabric.Y + SmallestLoss && color.Z <= fabric.Z + SmallestLoss;
 
         // Without anything that would cover or color a picture.
         static ColorTableRow GetWhite(ColorTableRow row)
@@ -322,10 +443,10 @@ internal static partial class SkinStamper
 
     /// <summary> Everything around the pictures gets back the color that it had with the old rows. </summary>
     /// <returns> Whether the picture is darker than it should be. </returns>
-    private static bool ChangeGearColors(TextureEditor colors, Level level, Dictionary<int, Vector4[]> covered, RowMap before, RowMap after, byte[] distances)
+    private static bool ChangeGearColors(TextureEditor colors, Level level, Dictionary<int, Vector4[]> covered, RowMap before, RowMap after, bool[] changes)
     {
-        const int far = WhiteMargin + FadeMargin;
         var (scaleX, scaleY) = (before.Width / (float)level.Width, before.Height / (float)level.Height);
+        var columns = new Level(0, before.Width, before.Height).Columns;
         var (count, lost) = (0, 0);
         Parallel.For(0, level.Rows, row =>
         {
@@ -369,15 +490,37 @@ internal static partial class SkinStamper
 
         bool IsNear(int column, int row)
         {
+            if (covered.ContainsKey(row * level.Columns + column))
+                return true;
+
             var (left, right) = ((int)MathF.Floor(column * BlockSize * scaleX - 1f), (int)MathF.Ceiling((column + 1) * BlockSize * scaleX + 1f));
             var (top, bottom) = ((int)MathF.Floor(row * BlockSize * scaleY - 1f), (int)MathF.Ceiling((row + 1) * BlockSize * scaleY + 1f));
             (right, bottom) = (Math.Min(right, left + before.Width - 1), Math.Min(bottom, top + before.Height - 1));
-            for (var y = top; y <= bottom; ++y)
-            for (var x = left; x <= right; ++x)
-                if (distances[Wrap(y, before.Height) * before.Width + Wrap(x, before.Width)] < far)
+            for (var y = top; y <= bottom; y = GetNextBlock(y))
+            for (var x = left; x <= right; x = GetNextBlock(x))
+                if (changes[Wrap(y, before.Height) / BlockSize * columns + Wrap(x, before.Width) / BlockSize])
                     return true;
             return false;
         }
+
+        // Rounds down, also below zero.
+        static int GetNextBlock(int place)
+            => (place & -BlockSize) + BlockSize;
+    }
+
+    /// <summary> In which blocks of the index texture there is a pixel with other numbers than before. </summary>
+    private static bool[] FindChanges(RowMap before, RowMap after)
+    {
+        var level = new Level(0, before.Width, before.Height);
+        var result = new bool[level.Columns * level.Rows];
+        Parallel.For(0, level.Rows, row =>
+        {
+            for (var y = row * BlockSize; y < Math.Min((row + 1) * BlockSize, before.Height); ++y)
+            for (var x = 0; x < before.Width; ++x)
+                if (!before.Pixels[y * before.Width + x].Equals(after.Pixels[y * before.Width + x]))
+                    result[row * level.Columns + x / BlockSize] = true;
+        });
+        return result;
     }
 
     /// <summary> A quick look at where the pictures are, without changing any texture. </summary>
