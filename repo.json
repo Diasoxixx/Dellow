@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798379674,
-    "Changelog": "Friends page: each friend has one photo now, and arrows switch between their looks. The right page has a row with all of them. The button with the layers shows every look on its own again.",
+    "Changelog": "Notifications can be turned off, or set to show only problems: Settings > General > Notifications.",
     "DownloadCount": 157
   }
 ]

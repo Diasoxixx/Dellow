@@ -86,6 +86,7 @@ public sealed partial class Dellow : IDalamudPlugin
         RunInitialSnapshotMigration();
         RunStorageCleanup();
 
+        Notify.Configuration = Configuration;
         WorldWeather = new WorldWeather(Configuration);
         DellowTheme.LoadFonts();
         ConfigWindow = new ConfigWindow(this, Configuration, ActiveSnapshotManager, IpcManager);
