@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using BCnEncoder.Decoder;
 using BCnEncoder.Encoder;
 using BCnEncoder.Shared;
+using CommunityToolkit.HighPerformance;
 using Lumina.Data.Files;
 
 namespace Dellow.Services.LookTools;
@@ -20,6 +21,8 @@ internal sealed class TextureEditor
     private const int OffsetCount = 13;
     private const int Bc7Size = 16;
     private const byte VisibleOpacity = 128;
+    // Each thread keeps its own, as there can be millions of blocks.
+    [ThreadStatic] private static BcDecoder? _decoder;
     // Blocks that lose more than this are split in two, which takes longer, but is better for edges between several colors.
     private const float LargestError = 2f;
     // Skin of a single color often has a tiny texture. A picture would only be a few large spots on it.
@@ -72,14 +75,14 @@ internal sealed class TextureEditor
     public static TextureEditor? Open(byte[] data, int smallestSize = SmallestSize)
         => Open(data, GetFormat(data), smallestSize);
 
+    /// <summary> Works on a copy of a texture of numbers, and never enlarges it. Null if the texture has a format that cannot be changed. </summary>
+    public static TextureEditor? OpenNumbers(byte[] data)
+        => Open(data, GetNumberFormat(data), 0);
+
     /// <summary> The pixels of the largest level. Null if the texture has a format that is not known. </summary>
     public static (int Width, int Height, ColorRgba32[] Pixels)? ReadPixels(byte[] data)
     {
-        // This one has two exact channels, so it can be read, but not changed without losing that.
-        var format = data.Length > HeaderSize && (TexFile.TextureFormat)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4)) == TexFile.TextureFormat.BC5
-            ? (CompressionFormat.Bc5, 16)
-            : GetFormat(data);
-        if (Open(data, format, 0) is not { } editor)
+        if (Open(data, GetNumberFormat(data), 0) is not { } editor)
             return null;
 
         var (level, pixels) = editor.ReadLevel(editor.Levels[0]);
@@ -117,6 +120,12 @@ internal sealed class TextureEditor
 
         return data;
     }
+
+    /// <summary> This also has the format with two exact channels, which colors cannot be put into. </summary>
+    private static (CompressionFormat?, int)? GetNumberFormat(byte[] data)
+        => data.Length > HeaderSize && (TexFile.TextureFormat)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4)) == TexFile.TextureFormat.BC5
+            ? (CompressionFormat.Bc5, Bc5BlockEncoder.Size)
+            : GetFormat(data);
 
     private static (CompressionFormat?, int)? GetFormat(byte[] data)
     {
@@ -193,16 +202,21 @@ internal sealed class TextureEditor
     private (Level Level, ColorRgba32[] Pixels) ReadLevel(Level level)
     {
         var result = new ColorRgba32[level.Width * level.Height];
-        Span<ColorRgba32> block = stackalloc ColorRgba32[BlockPixels];
-        for (var row = 0; row < level.Rows; ++row)
-        for (var column = 0; column < level.Columns; ++column)
+        Parallel.For(0, level.Rows, row =>
         {
-            ReadBlock(level, column, row, block);
-            for (var i = 0; i < BlockPixels; ++i)
-                if (column * BlockSize + i % BlockSize is var x && row * BlockSize + i / BlockSize is var y && x < level.Width && y < level.Height)
-                    result[y * level.Width + x] = block[i];
-        }
-
+            Span<ColorRgba32> block = stackalloc ColorRgba32[BlockPixels];
+            for (var column = 0; column < level.Columns; ++column)
+            {
+                // Many blocks are the same as the one before, above all in textures of numbers.
+                if (column == 0 || _compression == null || !Data.AsSpan(GetBlockOffset(level, column, row), _unitSize)
+                        .SequenceEqual(Data.AsSpan(GetBlockOffset(level, column - 1, row), _unitSize)))
+                    ReadBlock(level, column, row, block);
+                var (left, top) = (column * BlockSize, row * BlockSize);
+                var width = Math.Min(BlockSize, level.Width - left);
+                for (var y = 0; y < Math.Min(BlockSize, level.Height - top); ++y)
+                    block.Slice(y * BlockSize, width).CopyTo(result.AsSpan((top + y) * level.Width + left));
+            }
+        });
         return (level, result);
     }
 
@@ -229,10 +243,15 @@ internal sealed class TextureEditor
     {
         if (_compression is { } compression)
         {
+            if (compression == CompressionFormat.Bc5)
+            {
+                Bc5BlockEncoder.Read(Data.AsSpan(GetBlockOffset(level, column, row), _unitSize), pixels);
+                return;
+            }
+
             var format = compression == CompressionFormat.Bc1 ? CompressionFormat.Bc1WithAlpha : compression;
-            var block = new BcDecoder().DecodeBlock(Data.AsSpan(GetBlockOffset(level, column, row), _unitSize), format).Span;
-            for (var i = 0; i < BlockPixels; ++i)
-                pixels[i] = block[i / BlockSize, i % BlockSize];
+            (_decoder ??= new BcDecoder()).DecodeBlock(Data.AsSpan(GetBlockOffset(level, column, row), _unitSize), format,
+                Span2D<ColorRgba32>.DangerousCreate(ref pixels[0], BlockSize, BlockSize, 0));
             return;
         }
 
@@ -246,6 +265,12 @@ internal sealed class TextureEditor
     {
         if (_compression is { } compression)
         {
+            if (compression == CompressionFormat.Bc5)
+            {
+                Bc5BlockEncoder.Write(pixels, Data.AsSpan(GetBlockOffset(level, column, row), _unitSize));
+                return;
+            }
+
             if (compression == CompressionFormat.Bc7)
             {
                 var block = Bc7BlockEncoder.Encode(pixels, out var error);
