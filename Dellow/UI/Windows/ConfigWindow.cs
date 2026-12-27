@@ -80,6 +80,13 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
 
     private void DrawGeneralTab()
     {
+        Im.Text("Notifications"u8);
+        ImGui.Spacing();
+        DrawNotificationSetting();
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
+
         Im.Text("Behavior"u8);
         ImGui.Spacing();
 
@@ -151,6 +158,28 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
         Im.Tooltip.OnHover(
             "Scan the working directory for old-format looks and migrate them.\n"
             + "A backup is created before any changes are made.");
+    }
+
+    private static readonly (NotificationLevel Level, string Name, string Explanation)[] NotificationChoices =
+    [
+        (NotificationLevel.All, "Show all of them", "Dellow says what it did and what went wrong."),
+        (NotificationLevel.ProblemsOnly, "Only problems", "Only warnings and errors."),
+        (NotificationLevel.None, "Turn them off", "No notifications of Dellow at all, also none for errors. They are still written to the log of Dalamud.")
+    ];
+
+    /// <summary> The little messages in the corner of the screen. </summary>
+    private void DrawNotificationSetting()
+    {
+        foreach (var (level, name, explanation) in NotificationChoices)
+        {
+            if (ImGui.RadioButton(name, _configuration.Notifications == level))
+            {
+                _configuration.Notifications = level;
+                _configuration.Save();
+            }
+
+            Im.Tooltip.OnHover(explanation);
+        }
     }
 
     private void DrawCaptureTab()
