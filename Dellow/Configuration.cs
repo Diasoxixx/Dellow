@@ -89,6 +89,7 @@ public class Configuration
     public RaceConversionSettings RaceConversion { get; set; } = new();
     public ViewerBackgroundSettings ViewerBackground { get; set; } = new();
     public Services.ModelViewer.PhotoPreferences Photo { get; set; } = new();
+    public WorldWeatherSettings WorldWeather { get; set => field = value ?? new WorldWeatherSettings(); } = new();
     public UI.FileDialogPreferences FileDialogs { get; set; } = new();
     /// <summary> Only turned off after the game went down while it read a pose for the viewer. </summary>
     public bool ViewerStartsWithAnimation { get; set; } = true;

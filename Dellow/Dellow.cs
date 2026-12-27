@@ -20,6 +20,7 @@ using Dellow.Services.ModelViewer;
 using Dellow.Services.RaceConversion;
 using Dellow.Services.SnapshotManager;
 using Dellow.Services.SyncedLooks;
+using Dellow.Services.World;
 using Dellow.UI.Windows;
 using Module = ECommons.Module;
 
@@ -85,6 +86,7 @@ public sealed partial class Dellow : IDalamudPlugin
         RunInitialSnapshotMigration();
         RunStorageCleanup();
 
+        WorldWeather = new WorldWeather(Configuration);
         DellowTheme.LoadFonts();
         ConfigWindow = new ConfigWindow(this, Configuration, ActiveSnapshotManager, IpcManager);
         MainWindow = new MainWindow(this, ActorService, ActiveSnapshotManager, McdfManager, PcpManager, PmpManager,
@@ -126,6 +128,8 @@ public sealed partial class Dellow : IDalamudPlugin
             actorSpreader, SnapshotIndexService, IpcManager);
         WindowSystem.AddWindow(MainWindow);
         WindowSystem.AddWindow(SceneWindow);
+        WeatherWindow = new WeatherWindow(this);
+        WindowSystem.AddWindow(WeatherWindow);
         ModelViewerWindow = new ModelViewerWindow(this, MainWindow, SnapshotChangedItemService);
         // They are still changed if the game went down while it drew in the viewer.
         if (Configuration.ChangedGameSettings.Count > 0)
@@ -217,6 +221,8 @@ public sealed partial class Dellow : IDalamudPlugin
     internal ConfigWindow ConfigWindow { get; }
     internal MainWindow MainWindow { get; }
     internal SceneWindow SceneWindow { get; }
+    internal WorldWeather WorldWeather { get; }
+    internal WeatherWindow WeatherWindow { get; }
     internal ModelViewerWindow ModelViewerWindow { get; }
 
     /// <summary> Has the modded skeletons of all looks and installed mods. </summary>
@@ -244,6 +250,7 @@ public sealed partial class Dellow : IDalamudPlugin
             PluginLog.Error($"Failed to revert active snapshots during unload: {ex}");
         }
 
+        WorldWeather.Dispose();
         StopSelfTest();
         _codePreparer.Dispose();
         FileDialogManager.Dispose();

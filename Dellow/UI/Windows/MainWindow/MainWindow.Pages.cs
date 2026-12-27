@@ -13,6 +13,7 @@ public partial class MainWindow
         Viewer,
         Scenes,
         Friends,
+        Weather,
         Export
     }
 
@@ -26,6 +27,7 @@ public partial class MainWindow
         (AlbumPage.Viewer, FontAwesomeIcon.Cube, "3D", "Look at a look from all sides without wearing it"),
         (AlbumPage.Scenes, FontAwesomeIcon.Users, "Scenes", "Load the looks of a whole group in GPose with one click"),
         (AlbumPage.Friends, FontAwesomeIcon.UserFriends, "Friends", "What your synced friends wore, and which files belong to it"),
+        (AlbumPage.Weather, FontAwesomeIcon.CloudSun, "Weather", "Change the weather and the time of day that you see in the game"),
         (AlbumPage.Export, FontAwesomeIcon.BoxOpen, "Export", "Make a file of a look")
     ];
 
@@ -227,6 +229,23 @@ public partial class MainWindow
             scenes.IsOpen = true;
         ImGui.Spacing();
         scenes.Draw();
+    }
+
+    private void DrawWeatherPage()
+    {
+        var weather = _dellow.WeatherWindow;
+        if (weather.IsOpen)
+        {
+            DrawOwnWindowNote("The weather", weather);
+            return;
+        }
+
+        weather.Draw(() =>
+        {
+            ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight());
+            if (AlbumUi.IconButton(FontAwesomeIcon.ExternalLinkAlt, "Open in its own window, to keep it next to the game"))
+                weather.IsOpen = true;
+        });
     }
 
     private static void DrawOwnWindowNote(string name, DellowWindow window)

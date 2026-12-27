@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798343933,
-    "Changelog": "Faster: saving a look with pictures or tattoos on gear takes much less time than before, and with large textures the saved files are often less than half the size. They also need less graphics memory.",
+    "Changelog": "New page: Weather. Change the weather and the time of day that you see in the game, stop the time or let it run faster, and keep it for the next login if you want. Only you see it.",
     "DownloadCount": 152
   }
 ]

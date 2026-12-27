@@ -1,4 +1,5 @@
 using Dellow.Services.SnapshotManager;
+using Dellow.Services.World;
 using ECommons.GameHelpers;
 using Penumbra.GameData.Structs;
 
@@ -14,6 +15,8 @@ public partial class MainWindow
                                       + "next <words>, previous <words> (goes through the looks that the search finds, such as next #raid)\n"
                                       + "mix <name of an outfit that you keep on the Mix page>, mix (a random one of them)\n"
                                       + "scene <name of a scene>\n"
+                                      + "weather <name of a weather>, weather random, weather off\n"
+                                      + "time <time of day, such as 18:30>, time off\n"
                                       + "auto, auto on, auto off (looks for jobs and places)\n"
                                       + "back (what was worn before)\nkeep (adds what you only tried on to your album)\noff (everyone's own look)\nsave (your look)";
 
@@ -49,6 +52,12 @@ public partial class MainWindow
             case "scene":
                 _dellow.SceneWindow.LoadSceneByName(name);
                 return true;
+            case "weather":
+                SetWeatherByCommand(name);
+                return true;
+            case "time":
+                SetTimeByCommand(name);
+                return true;
             case "auto":
                 SetJobLooksByCommand(name);
                 return true;
@@ -81,6 +90,36 @@ public partial class MainWindow
             default:
                 return false;
         }
+    }
+
+    private void SetWeatherByCommand(string name)
+    {
+        var world = _dellow.WorldWeather;
+        if (world.Problem is { } problem)
+            Notify.Error(problem);
+        else if (name.Length == 0)
+            Notify.Error("Write the name of a weather behind the command, or \"random\" or \"off\".");
+        else if (name.Equals("off", StringComparison.OrdinalIgnoreCase))
+            world.SetWeather(null);
+        else if (name.Equals("random", StringComparison.OrdinalIgnoreCase))
+            world.SetRandomWeather();
+        else if (world.Find(name) is { } kind)
+            world.SetWeather(kind.Id);
+        else
+            Notify.Error($"No weather is called '{name}'.");
+    }
+
+    private void SetTimeByCommand(string text)
+    {
+        var world = _dellow.WorldWeather;
+        if (world.Problem is { } problem)
+            Notify.Error(problem);
+        else if (text.Equals("off", StringComparison.OrdinalIgnoreCase))
+            world.SetTime(null);
+        else if (WorldTime.Parse(text) is { } minute)
+            world.SetTime(world.Time.WithMinute(minute));
+        else
+            Notify.Error("Write a time of day behind the command, such as 18:30, or \"off\".");
     }
 
     private void WearByCommand(string name, SnapshotLoadComponents components, SnapshotLookPart part)
