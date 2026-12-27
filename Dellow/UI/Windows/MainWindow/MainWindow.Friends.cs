@@ -48,11 +48,21 @@ public partial class MainWindow
         return looks;
     }
 
-    /// <summary> The left page: photos of all looks of all friends, with the last one first. </summary>
+    /// <summary> The left page: photos of all friends or of all their looks, with the last one first. </summary>
     private void DrawFriendsPage()
     {
         DellowTheme.DrawTitle("Friends");
-        ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight() * 2f - ImGui.GetStyle().ItemSpacing.X);
+        ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight() * 3f - ImGui.GetStyle().ItemSpacing.X * 2f);
+        var isSeparate = _dellow.Configuration.SeparatesFriendLooks;
+        if (AlbumUi.IconButton(FontAwesomeIcon.LayerGroup, isSeparate ? "Put the looks of each friend together" : "Show every look on its own",
+                isSeparate ? AlbumButton.Normal : AlbumButton.Primary))
+        {
+            _dellow.Configuration.SeparatesFriendLooks = !isSeparate;
+            _dellow.Configuration.Save();
+            _friendPhotoPage = 0;
+        }
+
+        ImGui.SameLine();
         if (AlbumUi.IconButton(FontAwesomeIcon.Heart, _showsOnlyFriendFavorites ? "Show all looks" : "Show only the looks with a heart",
                 _showsOnlyFriendFavorites ? AlbumButton.Primary : AlbumButton.Normal))
         {
@@ -94,30 +104,9 @@ public partial class MainWindow
             return;
         }
 
-        AlbumUi.DrawPhotoPages("FriendLooks", looks.Length, ref _friendPhotoPage, ImGui.GetTextLineHeight(), (index, size) =>
-        {
-            var look = looks[index];
-            var person = look.FullName.Split('@')[0];
-            var ownName = GetOwnName(look);
-            if (AlbumUi.Photo(look.Folder, ownName ?? person, _previewCache.GetTurning(look.Folder), size,
-                    _chosenFriendLooks.Count > 0 ? _chosenFriendLooks.Contains(look.Folder) : look.Folder == _friendLookFolder,
-                    IsFavorite(look), GetFilesNote(GetFriendFiles(look), look) ?? (ownName == null ? GetFriendLookName(look) : person)))
-            {
-                ClickFriendPhoto(looks, index);
-                _showsFriendSettings = false;
-            }
-
-            _previewCache.TurnWhileHovered(look.Folder);
-            // Like in the album. The first click has selected it already.
-            if (ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left) && !ImGui.GetIO().KeyCtrl && !ImGui.GetIO().KeyShift
-                && _friendLookFolder == look.Folder)
-            {
-                if ((GetFriendLookProblem(look) ?? GetTryOnProblem()) is { } problem)
-                    Notify.Info(problem);
-                else
-                    TryOnFriendLook(look);
-            }
-        });
+        var slots = GetFriendSlots(looks);
+        AlbumUi.DrawPhotoPages("FriendLooks", slots.Length, ref _friendPhotoPage, ImGui.GetTextLineHeight(),
+            (index, size) => DrawFriendSlot(slots, index, size));
     }
 
     private void DrawRememberSwitch()
@@ -192,7 +181,10 @@ public partial class MainWindow
         if (AlbumUi.Button("Forget", FontAwesomeIcon.Trash,
                 "Hold Ctrl to remove this look from the list. The files in the sync folder and your album stay as they are.", third,
                 disabled: _isUsingFriendLook || !ImGui.GetIO().KeyCtrl))
+        {
             ForgetFriendLook(look);
+            _friendLookFolder = GetLooksOfFriend(look.FullName).FirstOrDefault()?.Folder;
+        }
     }
 
     /// <summary> Why nothing can be done with the files of a look now, or null. </summary>
@@ -284,29 +276,6 @@ public partial class MainWindow
         }
 
         AlbumUi.DrawMessage("These are the items of the game. Mods can make them look different.");
-    }
-
-    /// <summary> Shows only the looks of the same friend on the left page. </summary>
-    private void DrawOtherLooksOfFriend(SyncedLookEntry look)
-    {
-        var count = _dellow.SyncedLooks.Entries.Count(entry => string.Equals(entry.FullName, look.FullName, StringComparison.OrdinalIgnoreCase));
-        if (count < 2)
-            return;
-
-        var showsOnlyThem = string.Equals(_friendFilter.Trim(), look.FullName, StringComparison.OrdinalIgnoreCase);
-        if (!AlbumUi.Button(showsOnlyThem ? "Show all friends again" : $"Show all {count} looks of this friend", FontAwesomeIcon.User))
-            return;
-
-        ShowLooksOfFriend(showsOnlyThem ? string.Empty : look.FullName);
-    }
-
-    /// <param name="fullName"> Who that is, or nothing for everyone. </param>
-    private void ShowLooksOfFriend(string fullName)
-    {
-        _page = AlbumPage.Friends;
-        _friendFilter = fullName;
-        _friendPhotoPage = 0;
-        _showsOnlyFriendFavorites = false;
     }
 
     private void DrawFriendLookTitle(SyncedLookEntry look)
