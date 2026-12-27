@@ -16,6 +16,7 @@ public partial class MainWindow
     private void ClickFriendPhoto(SyncedLookEntry[] looks, int index)
     {
         var io = ImGui.GetIO();
+        _showsFriendSettings = false;
         _friendLookFolder = _chosenFriendLooks.Click(Array.ConvertAll(looks, look => look.Folder), index, _friendLookFolder, io.KeyCtrl, io.KeyShift)
                             ?? _friendLookFolder;
     }

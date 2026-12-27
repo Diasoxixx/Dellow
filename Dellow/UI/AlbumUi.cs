@@ -13,6 +13,8 @@ internal enum AlbumButton
 /// <summary> The buttons, photos and pages that the album is made of. </summary>
 internal static class AlbumUi
 {
+    private const float PhotoPadding = 7f;
+    private const float PhotoArrowSize = 26f;
     private const float PhotoRounding = 4f;
     private static readonly Vector2 PagePadding = new(16f, 14f);
 
@@ -132,9 +134,9 @@ internal static class AlbumUi
 
         var drawList = ImGui.GetWindowDrawList();
         var isHovered = ImGui.IsItemHovered();
-        var padding = 7f * scale;
+        var padding = PhotoPadding * scale;
         var lineHeight = ImGui.GetTextLineHeight();
-        var labelHeight = lineHeight * (note.Length > 0 ? 2f : 1f) + padding * 1.6f;
+        var labelHeight = GetPhotoLabelHeight(note.Length > 0);
         drawList.AddRectFilled(topLeft, topLeft + size,
             ImGui.GetColorU32(isHovered ? DellowTheme.Control : DellowTheme.Background), 6f * scale);
         drawList.AddRect(topLeft, topLeft + size, ImGui.GetColorU32(isSelected ? DellowTheme.Accent : DellowTheme.Line),
@@ -161,6 +163,54 @@ internal static class AlbumUi
         if (isHovered && (shownName != name || (note.Length > 0 && Shorten(note, width) != note)))
             Im.Tooltip.OnHover(note.Length > 0 ? $"{name}\n{note}" : name);
         return clicked;
+    }
+
+    private static float GetPhotoLabelHeight(bool hasNote)
+        => ImGui.GetTextLineHeight() * (hasNote ? 2f : 1f) + PhotoPadding * 1.6f * ImGuiHelpers.GlobalScale;
+
+    /// <summary>
+    /// Draws arrows and a number onto the photo that was drawn last, which stands for several ones. The arrows are a part of
+    /// the photo, so a click on one of them is also a click on the photo.
+    /// </summary>
+    /// <returns> One while the mouse is on the arrow to the next one, minus one for the other arrow, and otherwise zero. </returns>
+    public static int DrawPhotoSwitch(int index, int count, bool hasNote)
+    {
+        if (!ImGui.IsItemVisible())
+            return 0;
+
+        var scale = ImGuiHelpers.GlobalScale;
+        var padding = new Vector2(PhotoPadding * scale);
+        var topLeft = ImGui.GetItemRectMin() + padding;
+        var bottomRight = ImGui.GetItemRectMax() - padding with { Y = GetPhotoLabelHeight(hasNote) };
+        var isPhotoHovered = ImGui.IsItemHovered();
+        var drawList = ImGui.GetWindowDrawList();
+
+        var text = $"{index + 1} / {count}";
+        var badge = ImGui.CalcTextSize(text) + new Vector2(12f, 4f) * scale;
+        var badgeStart = new Vector2(bottomRight.X - badge.X - 4f * scale, topLeft.Y + 4f * scale);
+        drawList.AddRectFilled(badgeStart, badgeStart + badge, ImGui.GetColorU32(DellowTheme.Background with { W = 0.85f }), badge.Y / 2f);
+        drawList.AddText(Round(badgeStart + new Vector2(6f, 2f) * scale), ImGui.GetColorU32(ImGuiCol.Text), text);
+
+        var size = new Vector2(PhotoArrowSize * scale);
+        var y = (topLeft.Y + bottomRight.Y - size.Y) / 2f;
+        var hovered = 0;
+        foreach (var (step, icon, x) in new[]
+                 {
+                     (-1, FontAwesomeIcon.ChevronLeft, topLeft.X + 4f * scale),
+                     (1, FontAwesomeIcon.ChevronRight, bottomRight.X - size.X - 4f * scale)
+                 })
+        {
+            var start = new Vector2(x, y);
+            var isHovered = isPhotoHovered && ImGui.IsMouseHoveringRect(start, start + size);
+            if (isHovered)
+                hovered = step;
+            drawList.AddCircleFilled(start + size / 2f, size.X / 2f,
+                ImGui.GetColorU32(isHovered ? DellowTheme.Accent : DellowTheme.Background with { W = isPhotoHovered ? 0.85f : 0.55f }));
+            using var _ = ImRaii.PushColor(ImGuiCol.Text, DellowTheme.AccentText, isHovered);
+            DrawLabel(string.Empty, icon, start, size);
+        }
+
+        return hovered;
     }
 
     public static string Shorten(string text, float width)
