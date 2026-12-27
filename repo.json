@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798377801,
-    "Changelog": "New page: Weather. Change the weather and the time of day that you see in the game, stop the time or let it run faster, and keep it for the next login if you want. Only you see it.",
+    "Changelog": "Friends page: each friend has one photo now, and arrows switch between their looks. The right page has a row with all of them. The button with the layers shows every look on its own again.",
     "DownloadCount": 155
   }
 ]
