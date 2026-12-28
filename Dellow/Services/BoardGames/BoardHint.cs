@@ -1,0 +1,99 @@
+using System.Threading;
+
+namespace Dellow.Services.BoardGames;
+
+/// <summary> The best next move, in words and squares. </summary>
+/// <param name="Path"> Where the piece lands, one square after the other. </param>
+/// <param name="Piece"> What is moved, such as "knight". </param>
+/// <param name="Title"> The whole move in a few words. </param>
+/// <param name="Details"> What the move does, and how the game stands. </param>
+public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, string Title, string Details)
+{
+    /// <summary> Finds the best move. Takes about as long as it may. Null if there is none. </summary>
+    /// <param name="earlier"> The keys of the positions that were on the board so far. </param>
+    public static BoardHint? Find(SlappyBoard board, IEnumerable<ulong> earlier, TimeSpan time, SearchMemory memory, CancellationToken token)
+        => board.Position switch
+        {
+            ChessPosition chess => ChessEngine.FindBestMove(chess, earlier, time, memory, token) is { } hint ? Describe(chess, hint) : null,
+            CheckersPosition checkers => CheckersEngine.FindBestMove(checkers, board.QuietMoves, earlier, time, memory, token) is { } hint
+                ? Describe(checkers, hint)
+                : null,
+            _ => null
+        };
+
+    public static string GetSquareName(int square)
+        => $"{(char)('a' + (square & 7))}{(square >> 3) + 1}";
+
+    private static BoardHint Describe(ChessPosition position, ChessHint hint)
+    {
+        var move = hint.Move;
+        var piece = GetChessName(position[move.From]);
+        var (from, to) = (GetSquareName(move.From), GetSquareName(move.To));
+        var isCastling = Math.Abs(position[move.From]) == ChessPosition.King && Math.Abs(move.From - move.To) == 2;
+        var parts = new List<string>();
+        if (isCastling)
+            parts.Add($"Move the king from {from} to {to}.");
+        if (position[move.To] != 0)
+            parts.Add($"Takes the {GetChessName(position[move.To])}.");
+        else if (piece == "pawn" && move.To == position.Passing)
+            parts.Add("Takes the pawn next to it in passing.");
+        if (move.Promotion != 0)
+            parts.Add($"Turn the pawn into a {GetChessName(move.Promotion)}.");
+
+        if (hint.MateIn == 1)
+            parts.Add("Checkmate!");
+        else
+        {
+            var next = new ChessPosition(position);
+            next.TryMove(move, out _);
+            if (next.IsCheck)
+                parts.Add("Gives check.");
+            parts.Add(DescribeScore(hint.Score, hint.MateIn, 120, 500));
+        }
+
+        return new BoardHint(move.From, [move.To], piece, isCastling ? "Castle" : $"{char.ToUpperInvariant(piece[0])}{piece[1..]} {from} to {to}",
+            string.Join(' ', parts));
+    }
+
+    private static BoardHint Describe(CheckersPosition position, CheckersHint hint)
+    {
+        var move = hint.Move;
+        var path = move.GetPath();
+        var isKing = Math.Abs(position[move.From]) == CheckersPosition.King;
+        var piece = isKing ? "king" : "piece";
+        var parts = new List<string>();
+        if (path.Length > 1)
+            parts.Add($"Lands on {string.Join(", ", path[..^1].Select(GetSquareName))} on the way.");
+        var taken = System.Numerics.BitOperations.PopCount(move.Takes);
+        if (taken > 0)
+            parts.Add(taken == 1 ? "Takes a piece." : $"Takes {taken} pieces.");
+        if (move.Crowns)
+            parts.Add("Becomes a king.");
+        parts.Add(hint.WinIn == 1 ? "This wins the game!" : DescribeScore(hint.Score, hint.WinIn, 70, 250));
+        return new BoardHint(move.From, path, piece,
+            $"{(isKing ? "King" : "Piece")} {GetSquareName(move.From)} to {GetSquareName(move.To)}", string.Join(' ', parts));
+    }
+
+    private static string DescribeScore(int score, int? winIn, int ahead, int winning)
+        => winIn switch
+        {
+            > 0 => $"You can win in {winIn} moves.",
+            < 0 => "They can force a win, but this holds out longest.",
+            _ when score > winning => "You are winning.",
+            _ when score > ahead => "You are ahead.",
+            _ when score < -winning => "You are losing.",
+            _ when score < -ahead => "You are behind.",
+            _ => "The game is even."
+        };
+
+    private static string GetChessName(int piece)
+        => Math.Abs(piece) switch
+        {
+            ChessPosition.Pawn => "pawn",
+            ChessPosition.Knight => "knight",
+            ChessPosition.Bishop => "bishop",
+            ChessPosition.Rook => "rook",
+            ChessPosition.Queen => "queen",
+            _ => "king"
+        };
+}

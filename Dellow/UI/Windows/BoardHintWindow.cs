@@ -1,0 +1,403 @@
+using System.Threading;
+using Dalamud.Interface.Windowing;
+using Dellow.Services;
+using Dellow.Services.BoardGames;
+
+namespace Dellow.UI.Windows;
+
+/// <summary> Shows the best next move while the user plays chess or checkers with the plugin Slappy and Grabby. </summary>
+public sealed class BoardHintWindow : DellowWindow, IDisposable
+{
+    private const string PluginTitle = "Slappy & Grabby";
+    private const long ReadIntervalMs = 200;
+    private const long FindIntervalMs = 2_000;
+    private static readonly (float Seconds, string Name)[] ThinkingTimes =
+    [
+        (1.5f, "Quick (1.5 seconds)"),
+        (5f, "Better (5 seconds)"),
+        (10f, "Best (10 seconds)")
+    ];
+
+    private static readonly Vector4 LightSquare = new(0.80f, 0.74f, 0.66f, 1f);
+    private static readonly Vector4 DarkSquare = new(0.47f, 0.38f, 0.34f, 1f);
+    private static readonly Vector4 WhitePiece = new(1f, 1f, 1f, 1f);
+    private static readonly Vector4 BlackPiece = new(0.08f, 0.07f, 0.09f, 1f);
+
+    private readonly Dellow _dellow;
+    /// <summary> Not kept alive by this, so that the plugin can be updated. </summary>
+    private readonly WeakReference<object?> _plugin = new(null);
+    private long _nextFind;
+    private long _nextRead;
+    private SlappyBoard? _board;
+    private string? _problem;
+
+    /// <summary> The positions of this game so far, with the number of moves before each. </summary>
+    private readonly List<(int MoveCount, ulong Key)> _earlier = [];
+    private int _round = -1;
+
+    private CancellationTokenSource? _search;
+    private Task _lastSearch = Task.CompletedTask;
+    private ulong _searchedKey;
+    /// <summary> Only there while the window is open. </summary>
+    private SearchMemory? _memory;
+    private BoardHint? _hint;
+    private bool _hasFailed;
+    /// <summary> The position for which the user wanted to see the whole move. </summary>
+    private ulong _revealedKey;
+
+    internal BoardHintWindow(Dellow dellow)
+        : base("Dellow Board Hints")
+    {
+        _dellow = dellow;
+        Size = new Vector2(320, 440);
+        SizeCondition = ImGuiCond.FirstUseEver;
+        SizeConstraints = new WindowSizeConstraints
+        {
+            MinimumSize = new Vector2(220, 180),
+            MaximumSize = new Vector2(float.MaxValue, float.MaxValue)
+        };
+    }
+
+    internal static bool IsAvailable
+        => IpcSubscriber.IsPluginLoaded(SlappyBoardReader.PluginName);
+
+    public void Dispose()
+        => Forget();
+
+    public override void OnClose()
+        => Forget();
+
+    private void Forget()
+    {
+        StopSearch();
+        _memory = null;
+        _earlier.Clear();
+        _round = -1;
+        _board = null;
+        _nextRead = _nextFind = 0;
+        _plugin.SetTarget(null);
+    }
+
+    public override void Draw()
+    {
+        var now = Environment.TickCount64;
+        if (now >= _nextRead)
+        {
+            _nextRead = now + ReadIntervalMs;
+            ReadBoard(now);
+        }
+
+        if (_problem != null || _board is not { } board)
+        {
+            AlbumUi.DrawMessage(_problem ?? string.Empty);
+            return;
+        }
+
+        if (board.Position is not { } position)
+        {
+            AlbumUi.DrawMessage(board.State switch
+            {
+                SlappyBoardState.Waiting => "Hints start with the game.",
+                _ => $"Sit down to chess or checkers in {PluginTitle}, and the best next move is shown here."
+            });
+            return;
+        }
+
+        var hint = board.IsOwnTurn && _searchedKey == position.Key ? _hint : null;
+        var isWhole = !_dellow.Configuration.BoardHintsOnlyShowPiece || _revealedKey == position.Key;
+        DrawHint(board, position, hint, isWhole);
+
+        var onlyPiece = _dellow.Configuration.BoardHintsOnlyShowPiece;
+        if (ImGui.Checkbox("Only show which piece to move", ref onlyPiece))
+        {
+            _dellow.Configuration.BoardHintsOnlyShowPiece = onlyPiece;
+            _dellow.Configuration.Save();
+        }
+
+        DrawThinkingTime(board, position);
+
+        DrawBoard(board, position, hint, isWhole);
+    }
+
+    private void DrawThinkingTime(SlappyBoard board, IBoardPosition position)
+    {
+        var current = _dellow.Configuration.BoardHintSeconds;
+        var name = Array.Find(ThinkingTimes, time => time.Seconds == current).Name ?? $"{current:0.#} seconds";
+        ImGui.SetNextItemWidth(Math.Min(ImGui.GetContentRegionAvail().X, 200f * ImGuiHelpers.GlobalScale));
+        using var combo = ImRaii.Combo("##ThinkingTime", name);
+        Im.Tooltip.OnHover("How long it thinks about a move. With more time it looks further ahead and finds better moves."u8);
+        if (!combo)
+            return;
+
+        foreach (var (seconds, text) in ThinkingTimes)
+        {
+            if (!ImGui.Selectable(text, seconds == current) || seconds == current)
+                continue;
+
+            _dellow.Configuration.BoardHintSeconds = seconds;
+            _dellow.Configuration.Save();
+            // The move that is on now is looked at again.
+            if (board.IsOwnTurn)
+                StartSearch(board, position);
+        }
+    }
+
+    private void ReadBoard(long now)
+    {
+        try
+        {
+            if (!IsAvailable)
+            {
+                Fail($"This needs the plugin {PluginTitle}. It is not installed or turned off.");
+                return;
+            }
+
+            if (!_plugin.TryGetTarget(out var plugin) || plugin == null || now >= _nextFind)
+            {
+                _nextFind = now + FindIntervalMs;
+                IpcSubscriber.TryGetLoadedPluginInstance(SlappyBoardReader.PluginName, out plugin);
+                _plugin.SetTarget(plugin);
+            }
+
+            if (plugin == null)
+            {
+                Fail($"{PluginTitle} is still starting.");
+                return;
+            }
+
+            _board = SlappyBoardReader.Read(plugin);
+            _problem = null;
+        }
+        catch (Exception ex)
+        {
+            if (_problem == null || _board != null)
+                PluginLog.Warning($"Could not read the board: {ex}");
+            Fail($"Dellow can't read the board of this version of {PluginTitle}.");
+            return;
+        }
+
+        if (_board is not { Position: { } position } board)
+        {
+            StopSearch();
+            return;
+        }
+
+        Remember(board, position);
+        if (!board.IsOwnTurn)
+            StopSearch();
+        else if (_searchedKey != position.Key)
+            StartSearch(board, position);
+    }
+
+    private void Fail(string problem)
+    {
+        StopSearch();
+        _board = null;
+        _problem = problem;
+    }
+
+    private void Remember(SlappyBoard board, IBoardPosition position)
+    {
+        if (_round != board.Round)
+            _earlier.Clear();
+        _round = board.Round;
+        // A move can also be taken back.
+        _earlier.RemoveAll(earlier => earlier.MoveCount >= board.MoveCount);
+        _earlier.Add((board.MoveCount, position.Key));
+    }
+
+    private void StopSearch()
+    {
+        _search?.Cancel();
+        _search = null;
+        _hint = null;
+        _hasFailed = false;
+        _searchedKey = 0;
+    }
+
+    private void StartSearch(SlappyBoard board, IBoardPosition position)
+    {
+        StopSearch();
+        _searchedKey = position.Key;
+        var search = _search = new CancellationTokenSource();
+        var token = search.Token;
+        var earlier = _earlier.Select(entry => entry.Key).ToArray();
+        var time = TimeSpan.FromSeconds(_dellow.Configuration.BoardHintSeconds);
+        var memory = _memory ??= new SearchMemory();
+        var last = _lastSearch;
+        _lastSearch = Task.Run(async () =>
+        {
+            // The one before ends within a moment, and both would use the same memory.
+            await last.ConfigureAwait(false);
+            BoardHint? hint = null;
+            try
+            {
+                hint = BoardHint.Find(board, earlier, time, memory, token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Error($"Could not find a move: {ex}");
+            }
+
+            _dellow.QueueAction(() =>
+            {
+                if (_search != search)
+                    return;
+
+                _hint = hint;
+                _hasFailed = hint == null;
+            });
+        });
+    }
+
+    private void DrawHint(SlappyBoard board, IBoardPosition position, BoardHint? hint, bool isWhole)
+    {
+        if (!board.IsOwnTurn)
+        {
+            DellowTheme.DrawTitle("Their turn");
+            AlbumUi.DrawMessage("The next hint comes when they have moved.");
+            return;
+        }
+
+        if (hint == null)
+        {
+            DellowTheme.DrawTitle(_hasFailed ? "No hint" : "Thinking...");
+            AlbumUi.DrawMessage(_hasFailed ? "Something went wrong. The next move gets a hint again." : $"This takes up to {_dellow.Configuration.BoardHintSeconds:0.#} seconds.");
+            return;
+        }
+
+        if (!isWhole)
+        {
+            DellowTheme.DrawTitle($"Move the {hint.Piece} on {BoardHint.GetSquareName(hint.From)}");
+            if (AlbumUi.Button("Show the move", FontAwesomeIcon.Eye))
+                _revealedKey = position.Key;
+            return;
+        }
+
+        DellowTheme.DrawTitle(hint.Title);
+        AlbumUi.DrawMessage(hint.Details);
+    }
+
+    private static FontAwesomeIcon GetPieceIcon(int piece)
+        => Math.Abs(piece) switch
+        {
+            ChessPosition.Pawn => FontAwesomeIcon.ChessPawn,
+            ChessPosition.Knight => FontAwesomeIcon.ChessKnight,
+            ChessPosition.Bishop => FontAwesomeIcon.ChessBishop,
+            ChessPosition.Rook => FontAwesomeIcon.ChessRook,
+            ChessPosition.Queen => FontAwesomeIcon.ChessQueen,
+            _ => FontAwesomeIcon.ChessKing
+        };
+
+    /// <summary> The board as the user sees it, with the own pieces at the bottom. </summary>
+    private static void DrawBoard(SlappyBoard board, IBoardPosition position, BoardHint? hint, bool isWhole)
+    {
+        var area = ImGui.GetContentRegionAvail();
+        var square = MathF.Floor(Math.Min(area.X, area.Y) / 8f);
+        // In a small window, the words are enough.
+        if (square < 12f * ImGuiHelpers.GlobalScale)
+            return;
+
+        var start = ImGui.GetCursorScreenPos();
+        start.X += MathF.Floor((area.X - square * 8f) / 2f);
+        var draw = ImGui.GetWindowDrawList();
+        var white = ImGui.GetColorU32(WhitePiece);
+        var black = ImGui.GetColorU32(BlackPiece);
+        var accent = ImGui.GetColorU32(DellowTheme.Accent);
+        var thickness = Math.Max(2f, square * 0.08f);
+
+        for (var index = 0; index < 64; index++)
+        {
+            var corner = GetCorner(index);
+            var isLight = ((index & 7) + (index >> 3)) % 2 == 1;
+            draw.AddRectFilled(corner, corner + new Vector2(square), ImGui.GetColorU32(isLight ? LightSquare : DarkSquare));
+        }
+
+        if (position is CheckersPosition)
+            DrawMen(draw, position, GetCorner, square, white, black);
+        else
+            DrawPieces(draw, position, GetCorner, square, white, black);
+
+        if (hint != null)
+        {
+            var half = new Vector2(square / 2f);
+            var from = GetCorner(hint.From);
+            draw.AddRect(from, from + new Vector2(square), accent, 0f, ImDrawFlags.None, thickness);
+            // A piece in checkers can jump several times.
+            foreach (var step in isWhole ? hint.Path : [])
+            {
+                var to = GetCorner(step);
+                draw.AddRect(to, to + new Vector2(square), accent, 0f, ImDrawFlags.None, thickness);
+                DrawArrow(draw, from + half, to + half, square, thickness, accent);
+                from = to;
+            }
+        }
+
+        ImGui.Dummy(new Vector2(area.X, square * 8f));
+        return;
+
+        Vector2 GetCorner(int index)
+        {
+            var (file, row) = (index & 7, index >> 3);
+            return start + (board.OwnSide > 0 ? new Vector2(file, 7 - row) : new Vector2(7 - file, row)) * square;
+        }
+    }
+
+    private static void DrawPieces(ImDrawListPtr draw, IBoardPosition position, Func<int, Vector2> getCorner, float square, uint white, uint black)
+    {
+        using var _ = ImRaii.PushFont(UiBuilder.IconFont);
+        var font = ImGui.GetFont();
+        var fontSize = square * 0.62f;
+        // A thin edge, so that white pieces can also be seen on light squares.
+        var edge = Math.Max(1f, square * 0.03f);
+        for (var index = 0; index < 64; index++)
+        {
+            var piece = position[index];
+            if (piece == 0)
+                continue;
+
+            var icon = GetPieceIcon(piece).ToIconString();
+            var size = ImGui.CalcTextSize(icon) * (fontSize / ImGui.GetFontSize());
+            var place = getCorner(index) + (new Vector2(square) - size) / 2f;
+            foreach (var offset in (ReadOnlySpan<Vector2>)[new(edge, 0f), new(-edge, 0f), new(0f, edge), new(0f, -edge)])
+                draw.AddText(font, fontSize, place + offset, piece > 0 ? black : white, icon);
+            draw.AddText(font, fontSize, place, piece > 0 ? white : black, icon);
+        }
+    }
+
+    /// <summary> The round pieces of checkers. A king has a crown. </summary>
+    private static void DrawMen(ImDrawListPtr draw, IBoardPosition position, Func<int, Vector2> getCorner, float square, uint white, uint black)
+    {
+        using var _ = ImRaii.PushFont(UiBuilder.IconFont);
+        var font = ImGui.GetFont();
+        var fontSize = square * 0.36f;
+        var crown = FontAwesomeIcon.Crown.ToIconString();
+        var size = ImGui.CalcTextSize(crown) * (fontSize / ImGui.GetFontSize());
+        for (var index = 0; index < 64; index++)
+        {
+            var piece = position[index];
+            if (piece == 0)
+                continue;
+
+            var (color, edge) = piece > 0 ? (white, black) : (black, white);
+            var center = getCorner(index) + new Vector2(square / 2f);
+            draw.AddCircleFilled(center, square * 0.38f, color);
+            draw.AddCircle(center, square * 0.38f, edge, 0, Math.Max(1f, square * 0.03f));
+            if (Math.Abs(piece) == CheckersPosition.King)
+                draw.AddText(font, fontSize, center - size / 2f, edge, crown);
+        }
+    }
+
+    private static void DrawArrow(ImDrawListPtr draw, Vector2 from, Vector2 to, float square, float thickness, uint color)
+    {
+        var way = Vector2.Normalize(to - from);
+        var side = new Vector2(-way.Y, way.X) * square * 0.18f;
+        var neck = to - way * square * 0.3f;
+        draw.AddLine(from, neck, color, thickness);
+        draw.AddTriangleFilled(to, neck + side, neck - side, color);
+    }
+}
