@@ -49,7 +49,7 @@ public partial class MainWindow
         var problem = _raceConversionInProgress ? "Other looks are being converted..."
             : GetRaceParts() == RaceConversionParts.None ? "Select what to convert first."
             : _raceUseWearer && _raceWearerCombo.Selection == null ? "Select the look of the character first."
-            : !_dellow.Configuration.IsValid() ? "Choose a folder for your looks in the settings first."
+            : !_dellow.Configuration.HasLookFolder ? "Choose a folder for your looks in the settings first."
             : Array.TrueForAll(_raceLooks, HasTargetRace) ? "All of these looks have this race and gender already."
             : null;
         if (AlbumUi.Button("Convert all", FontAwesomeIcon.PeopleArrows, problem ?? "Make a converted look of each. The originals stay as they are.",

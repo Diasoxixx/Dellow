@@ -124,7 +124,7 @@ public partial class MainWindow
 
     private (string Tooltip, Action Run)? GetWayToKeep(ICharacter actor)
     {
-        if (_isCopyingLook || !_dellow.Configuration.IsValid()
+        if (_isCopyingLook || !_dellow.Configuration.HasLookFolder
             || _activeSnapshotManager.GetSnapshotForCharacter(actor)?.GlamourerSnapshotPath is not { } path
             || !_dellow.ModelViewerWindow.IsUnlisted(path) || GetKeptLook(path) != null)
             return null;

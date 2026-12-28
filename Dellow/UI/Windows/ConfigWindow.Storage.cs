@@ -46,7 +46,7 @@ public sealed partial class ConfigWindow
 
     private void DrawStorageTab()
     {
-        if (!_configuration.IsValid())
+        if (!_configuration.HasLookFolder)
         {
             DrawInlineWarning("Select a looks folder in the main window first.");
             return;
@@ -179,7 +179,7 @@ public sealed partial class ConfigWindow
             return;
 
         _nextAutomaticBackupCheckUtc = now + TimeSpan.FromHours(1);
-        if (!_configuration.IsValid())
+        if (!_configuration.HasLookFolder)
             return;
 
         var workingDirectory = _configuration.WorkingDirectory;

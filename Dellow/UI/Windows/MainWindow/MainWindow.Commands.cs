@@ -253,7 +253,7 @@ public partial class MainWindow
             Notify.Error("Looks cannot be saved in GPose.");
         else if (_snapshotSaveTask != null)
             Notify.Warning("A look is already being saved.");
-        else if (Player.Object is ICharacter own && own.IsValid() && _dellow.Configuration.IsValid())
+        else if (Player.Object is ICharacter own && own.IsValid() && _dellow.Configuration.HasLookFolder)
             SaveLookOf(own);
         else
             Notify.Error("Your character or the folder of your looks is not there.");

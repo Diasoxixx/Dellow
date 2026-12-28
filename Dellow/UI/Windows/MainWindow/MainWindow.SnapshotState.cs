@@ -253,11 +253,11 @@ public partial class MainWindow
     private void BeginLoadHistoryForSelectedSnapshot(bool onlyIfChanged = false)
     {
         var snapshotPath = _selectedSnapshot?.FullName;
-        var stamp = GetHistoryStamp(snapshotPath);
-        if (onlyIfChanged && stamp != null && stamp == _historyStamp && _selectedSnapshotError == null)
+        if (onlyIfChanged && _historyStamp != null && _selectedSnapshotError == null && GetHistoryStamp(snapshotPath) == _historyStamp)
             return;
 
-        _historyStamp = stamp;
+        // Comes with what is read. A disk that sleeps would stop the game here.
+        _historyStamp = null;
         var loadVersion = ++_historyLoadVersion;
         ResetSelectedSnapshotHistory();
 
@@ -291,6 +291,8 @@ public partial class MainWindow
     private async Task LoadHistoryForSelectedSnapshotAsync(string snapshotPath, int loadVersion)
     {
         var paths = SnapshotPaths.From(snapshotPath);
+        // From before the files are read, so that a change in the meantime is noticed.
+        var stamp = GetHistoryStamp(snapshotPath);
 
         try
         {
@@ -306,6 +308,7 @@ public partial class MainWindow
                 if (!IsCurrentHistoryLoad(snapshotPath, loadVersion))
                     return;
 
+                _historyStamp = stamp;
                 _selectedSnapshotInfo = snapshotInfo;
                 _glamourerHistory = glamourerHistory;
                 _customizeHistory = customizeHistory;

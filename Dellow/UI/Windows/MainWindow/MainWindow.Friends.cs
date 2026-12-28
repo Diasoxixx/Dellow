@@ -164,7 +164,7 @@ public partial class MainWindow
         var problem = GetFriendLookProblem(look);
         if (AlbumUi.Button("Add to my album", FontAwesomeIcon.Download,
                 problem ?? "Copies the files of this look, so that you can wear, mix and export it. It becomes a look of its own in your album, next to the others of this friend.",
-                new Vector2(area.X, bigHeight), AlbumButton.Primary, problem != null || !_dellow.Configuration.IsValid()))
+                new Vector2(area.X, bigHeight), AlbumButton.Primary, problem != null || !_dellow.Configuration.HasLookFolder))
             AddFriendLooks([look]);
 
         if (AlbumUi.Button("Export parts or move a piece...", FontAwesomeIcon.BoxOpen,
@@ -200,7 +200,7 @@ public partial class MainWindow
             : null;
 
     private string? GetTryOnProblem()
-        => !_dellow.Configuration.IsValid() ? "Choose a folder for your looks in the settings first."
+        => !_dellow.Configuration.HasLookFolder ? "Choose a folder for your looks in the settings first."
             : _isSnapshotLoadInProgress ? "Another look is being loaded..."
             : GetWearerName() == null ? "Enter GPose to wear looks. Settings has an option to allow it on your character outside of GPose."
             : null;

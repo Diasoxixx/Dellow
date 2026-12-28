@@ -12,14 +12,20 @@ public static class LookNotes
     {
         try
         {
-            var file = SnapshotPaths.From(snapshotPath).NoteFile;
-            return File.Exists(file) ? Clean(File.ReadAllText(file)) : string.Empty;
+            return ReadOrThrow(snapshotPath);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             PluginLog.Warning($"The note of '{snapshotPath}' could not be read: {ex.Message}");
             return string.Empty;
         }
+    }
+
+    /// <summary> For a note that is written again afterwards. What was in it would be lost if it only seemed to be empty. </summary>
+    public static string ReadOrThrow(string snapshotPath)
+    {
+        var file = SnapshotPaths.From(snapshotPath).NoteFile;
+        return File.Exists(file) ? Clean(File.ReadAllText(file)) : string.Empty;
     }
 
     /// <param name="note"> An empty text removes the note. </param>

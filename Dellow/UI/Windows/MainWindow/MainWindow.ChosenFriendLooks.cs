@@ -58,7 +58,7 @@ public partial class MainWindow
         // Without any files, there would be nothing to see of the mods.
         var usable = Array.FindAll(looks, look => GetFriendFiles(look) is not { FileCount: > 0 } files || files.MissingCount < files.FileCount);
         var problem = _isUsingFriendLook ? "The looks are being read..."
-            : !_dellow.Configuration.IsValid() ? "Choose a folder for your looks in the settings first."
+            : !_dellow.Configuration.HasLookFolder ? "Choose a folder for your looks in the settings first."
             : usable.Length == 0 ? "None of the files are there anymore."
             : null;
         if (AlbumUi.Button("Add all to my album", FontAwesomeIcon.Download,

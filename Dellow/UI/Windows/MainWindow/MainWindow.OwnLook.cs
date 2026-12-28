@@ -26,7 +26,7 @@ public partial class MainWindow
             return;
 
         _nextOwnLookCheck = now + OwnLookCheckMs;
-        if (!_dellow.Configuration.IsValid() || PluginUtil.IsInGpose() || Svc.Condition[ConditionFlag.BetweenAreas]
+        if (!_dellow.Configuration.HasLookFolder || PluginUtil.IsInGpose() || Svc.Condition[ConditionFlag.BetweenAreas]
             || Svc.Condition[ConditionFlag.BetweenAreas51] || Player.Object is not IPlayerCharacter own || !own.IsValid())
             return;
 

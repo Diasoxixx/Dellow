@@ -18,6 +18,8 @@ internal sealed class LookPhotoView(SnapshotPreviewCache cache)
     private string? _look;
     private string[] _folders = [];
     private long _foldersReadAt;
+    // Not read while drawing, because the disk can be asleep.
+    private Task<string[]>? _foldersToCome;
     private int _index;
     // Stays until the next one is loaded.
     private int _loadedIndex;
@@ -41,10 +43,17 @@ internal sealed class LookPhotoView(SnapshotPreviewCache cache)
     public bool Draw(string look, Vector2 size, string emptyText, string tooltip = "")
     {
         if (_look != look)
-            (_look, _index, _loadedIndex, _foldersReadAt) = (look, 0, 0, 0);
+            (_look, _index, _loadedIndex, _foldersReadAt, _folders, _foldersToCome) = (look, 0, 0, 0, [look], null);
         var now = Environment.TickCount64;
-        if (_foldersReadAt == 0 || now - _foldersReadAt > FoldersLifetimeMs)
-            (_folders, _foldersReadAt) = ([look, .. LookSidePhotos.Find(look)], now);
+        if (_foldersToCome == null && (_foldersReadAt == 0 || now - _foldersReadAt > FoldersLifetimeMs))
+            (_foldersToCome, _foldersReadAt) = (Task.Run(() => (string[])[look, .. LookSidePhotos.Find(look)]), now);
+        if (_foldersToCome is { IsCompleted: true } folders)
+        {
+            _foldersToCome = null;
+            if (folders.IsCompletedSuccessfully)
+                _folders = folders.Result;
+        }
+
         var count = _folders.Length;
         if (_index >= count)
             _index = 0;

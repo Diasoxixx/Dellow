@@ -128,7 +128,7 @@ public sealed partial class SceneWindow : DellowWindow
             : _dellow.ModelViewerWindow.GetOutfitOfFolder(path) ?? Path.GetFileName(_mainWindow.GetKeptLook(path));
 
     private bool IsInWorkingDirectory(string snapshotPath)
-        => _dellow.Configuration.IsValid()
+        => _dellow.Configuration.HasLookFolder
            && string.Equals(Path.GetDirectoryName(snapshotPath),
                Path.TrimEndingDirectorySeparator(Path.GetFullPath(_dellow.Configuration.WorkingDirectory)),
                StringComparison.OrdinalIgnoreCase);

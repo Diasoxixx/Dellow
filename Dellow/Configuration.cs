@@ -113,6 +113,12 @@ public class Configuration
     /// <summary> Set after that happened, until game graphics are turned on again. </summary>
     public bool ViewerGameGraphicsFailed { get; set; }
 
+    /// <summary> Like <see cref="IsValid"/>, for what is drawn in every frame. It does not wait for the disk, so it can be a few seconds old. </summary>
+    [JsonIgnore]
+    public bool HasLookFolder
+        => !string.IsNullOrEmpty(WorkingDirectory) && KnownFolders.Exists(WorkingDirectory);
+
+    /// <summary> Whether the folder of the looks is there right now. </summary>
     public bool IsValid()
     {
         return !string.IsNullOrEmpty(WorkingDirectory) && Directory.Exists(WorkingDirectory);
