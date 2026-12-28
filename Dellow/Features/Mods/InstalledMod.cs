@@ -54,7 +54,7 @@ public sealed record InstalledMod(string Directory, ModInfo Info, JObject Defaul
             return null;
 
         var meta = ReadJson(metaFile);
-        return meta["Author"]?.ToString() == ModMetadataBuilder.ExportAuthor ? null : meta;
+        return ModMetadataBuilder.IsExport(meta["Author"]?.ToString(), meta["Description"]?.ToString()) ? null : meta;
     }
 
     private static ModInfo CreateInfo(string directory, JObject meta)
