@@ -27,7 +27,7 @@ public sealed class SyncedLookStore(string rootPath)
             var looks = new List<(SyncedLookEntry Entry, string Folder)>();
             if (Directory.Exists(rootPath))
                 foreach (var person in Directory.EnumerateDirectories(rootPath))
-                foreach (var folder in Directory.EnumerateDirectories(person))
+                foreach (var folder in GetFolders(person))
                     try
                     {
                         if (File.Exists(Path.Combine(folder, LookFileName)))
@@ -43,6 +43,20 @@ public sealed class SyncedLookStore(string rootPath)
 
             SetEntries(looks.Select(look => look.Entry));
             MergeSameLooks(looks);
+        }
+
+        // A folder that cannot be opened must not hide the looks of everyone else.
+        static string[] GetFolders(string person)
+        {
+            try
+            {
+                return Directory.GetDirectories(person);
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Warning($"Could not read the remembered looks in '{person}': {ex.Message}");
+                return [];
+            }
         }
     }
 

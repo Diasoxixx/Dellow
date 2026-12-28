@@ -169,10 +169,12 @@ public sealed class EffectPlayer
         // What hides others comes first, then what is far away.
         var position = camera.Position;
         var draws = CollectionsMarshal.AsSpan(_picture.Draws);
-        draws.Sort((first, second) => GetOrder(first).CompareTo(GetOrder(second)));
+        // Many are at the same place. They have to stay in their order, or they would flicker each time that another one appears.
+        var orders = new (int, int, float, int)[draws.Length];
+        for (var i = 0; i < orders.Length; ++i)
+            orders[i] = (draws[i].Particle.HidesOthers ? 0 : 1, draws[i].Particle.Priority,
+                -Vector3.DistanceSquared(draws[i].World.Translation, position), i);
+        orders.AsSpan().Sort(draws);
         return _picture;
-
-        (int, int, float) GetOrder(in EffectDraw draw)
-            => (draw.Particle.HidesOthers ? 0 : 1, draw.Particle.Priority, -Vector3.DistanceSquared(draw.World.Translation, position));
     }
 }
