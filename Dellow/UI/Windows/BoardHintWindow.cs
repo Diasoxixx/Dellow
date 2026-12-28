@@ -11,6 +11,8 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     private const string PluginTitle = "Slappy & Grabby";
     private const long ReadIntervalMs = 200;
     private const long FindIntervalMs = 2_000;
+    /// <summary> The move of the other player is still shown on the board for a moment. </summary>
+    private const long ShortestTurnMs = 1_500;
     private static readonly (float Seconds, string Name)[] ThinkingTimes =
     [
         (1.5f, "Quick (1.5 seconds)"),
@@ -42,6 +44,11 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     private SearchMemory? _memory;
     private BoardHint? _hint;
     private bool _isFromStockfish;
+
+    /// <summary> Whether Dellow makes the moves. Always off when the window opens, so that it never plays unexpectedly. </summary>
+    private bool _playsAlone;
+    private long _turnStart;
+    private bool _hasPlayed;
 
     private readonly StockfishFiles _stockfishFiles
         = new(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "Stockfish"));
@@ -85,6 +92,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     {
         StopSearch();
         StopStockfish();
+        _playsAlone = false;
         _memory = null;
         _earlier.Clear();
         _round = -1;
@@ -93,15 +101,40 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         _plugin.SetTarget(null);
     }
 
-    public override void Draw()
+    /// <summary> Also goes on while the window is folded up. </summary>
+    public override void Update()
     {
         var now = Environment.TickCount64;
-        if (now >= _nextRead)
-        {
-            _nextRead = now + ReadIntervalMs;
-            ReadBoard(now);
-        }
+        if (now < _nextRead)
+            return;
 
+        _nextRead = now + ReadIntervalMs;
+        ReadBoard(now);
+        if (_playsAlone)
+            PlayAlone(now);
+    }
+
+    private void PlayAlone(long now)
+    {
+        if (_hasPlayed || _hint is not { } hint || now - _turnStart < ShortestTurnMs
+            || _board is not { IsOwnTurn: true, HasStake: false, Position: { } position } board || _searchedKey != position.Key
+            || !_plugin.TryGetTarget(out var plugin) || plugin == null)
+            return;
+
+        try
+        {
+            _hasPlayed = SlappyBoardReader.Play(plugin, board, hint);
+        }
+        catch (Exception ex)
+        {
+            _playsAlone = false;
+            PluginLog.Warning($"Could not make a move: {ex}");
+            Notify.Error($"Dellow can't make moves in this version of {PluginTitle}. The hints still work.");
+        }
+    }
+
+    public override void Draw()
+    {
         if (_problem != null || _board is not { } board)
         {
             AlbumUi.DrawMessage(_problem ?? string.Empty);
@@ -129,11 +162,26 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             _dellow.Configuration.Save();
         }
 
+        DrawPlaysAlone(board);
         DrawThinkingTime(board, position);
         if (position is ChessPosition)
             DrawStockfish(board, position);
 
         DrawBoard(board, position, hint, isWhole);
+    }
+
+    private void DrawPlaysAlone(SlappyBoard board)
+    {
+        using (ImRaii.Disabled(board.HasStake))
+        {
+            var playsAlone = _playsAlone && !board.HasStake;
+            if (ImGui.Checkbox("Play for me", ref playsAlone))
+                _playsAlone = playsAlone;
+        }
+
+        Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled, board.HasStake
+            ? "Not in games that are played for gil. There are only hints."
+            : "Dellow makes the best move by itself when it is your turn, until you untick this or close the window.");
     }
 
     private void DrawThinkingTime(SlappyBoard board, IBoardPosition position)
@@ -369,6 +417,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         _search = null;
         _hint = null;
         _hasFailed = false;
+        _hasPlayed = false;
         _searchedKey = 0;
     }
 
@@ -376,6 +425,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     {
         StopSearch();
         _searchedKey = position.Key;
+        _turnStart = Environment.TickCount64;
         var search = _search = new CancellationTokenSource();
         var token = search.Token;
         var earlier = _earlier.Select(entry => entry.Key).ToArray();

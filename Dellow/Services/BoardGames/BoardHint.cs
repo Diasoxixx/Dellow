@@ -8,7 +8,8 @@ namespace Dellow.Services.BoardGames;
 /// <param name="Title"> The whole move in a few words. </param>
 /// <param name="Details"> What the move does, and how the game stands. </param>
 /// <param name="Depth"> How many moves it looked ahead. </param>
-public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, string Title, string Details, int Depth)
+/// <param name="Promotion"> What a pawn in chess turns into, or 0. </param>
+public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, string Title, string Details, int Depth, int Promotion = 0)
 {
     /// <summary> Finds the best move. Takes about as long as it may. Null if there is none. </summary>
     /// <param name="earlier"> The keys of the positions that were on the board so far. </param>
@@ -53,7 +54,7 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
         }
 
         return new BoardHint(move.From, [move.To], piece, isCastling ? "Castle" : $"{char.ToUpperInvariant(piece[0])}{piece[1..]} {from} to {to}",
-            string.Join(' ', parts), hint.Depth);
+            string.Join(' ', parts), hint.Depth, move.Promotion);
     }
 
     private static BoardHint Describe(CheckersPosition position, CheckersHint hint)
