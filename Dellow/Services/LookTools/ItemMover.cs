@@ -219,6 +219,7 @@ internal sealed partial class ItemMover
         MoveModels(entry);
         MoveEffect(entry);
         MoveSettings(entry);
+        ShowUnderOtherGear();
         // Without a mod of the piece, this fails anyway.
         if (NeedsSkin(_source, _target) && _hasModdedFiles)
             AddSkin(entry);
@@ -573,6 +574,43 @@ internal sealed partial class ItemMover
             foreach (var (identifier, value) in _look.Look.Manipulations.Atr)
                 if (identifier.Id == _source.Model && slots.Contains(identifier.Slot))
                     _manipulations.TryAdd(identifier with { Id = _target.Model, Slot = slot }, value);
+        }
+    }
+
+    /// <summary>
+    /// Most gloves hide rings and bracelets, and some gear hides necklaces and earrings. The piece has to be seen, so what is
+    /// worn is changed to show it.
+    /// </summary>
+    private void ShowUnderOtherGear()
+    {
+        const EqpEntry earrings = EqpEntry.HeadShowEarringsHyurRoe | EqpEntry.HeadShowEarringsLalaElezen
+                                  | EqpEntry.HeadShowEarringsMiqoHrothViera | EqpEntry.HeadShowEarringsAura;
+        (EquipSlot Slot, EqpEntry Flags)[] covers = _target.Slot switch
+        {
+            EquipSlot.RFinger => [(EquipSlot.Hands, EqpEntry.HandShowRingR)],
+            EquipSlot.LFinger => [(EquipSlot.Hands, EqpEntry.HandShowRingL)],
+            EquipSlot.Wrists => [(EquipSlot.Hands, EqpEntry.HandShowBracelet), (EquipSlot.Body, EqpEntry.BodyShowBracelet)],
+            EquipSlot.Neck => [(EquipSlot.Body, EqpEntry.BodyShowNecklace), (EquipSlot.Head, EqpEntry.HeadShowNecklace)],
+            EquipSlot.Ears => [(EquipSlot.Head, earrings)],
+            _ => []
+        };
+
+        foreach (var (slot, flags) in covers)
+        {
+            // The old slot of the piece is empty then, which hides nothing.
+            if (slot == _source.Slot
+                || _look.Look.Design["Equipment"]?[slot.ToString()]?["ItemId"] is not JValue { Type: JTokenType.Integer } value
+                || !ulong.TryParse(value.ToString(CultureInfo.InvariantCulture), out var item)
+                || _game.GetGearModel(new CustomItemId(item)) is not { Id: > 0 } model)
+                continue;
+
+            var settings = _look.GetEqp(model, slot);
+            if ((settings & flags) == flags)
+                continue;
+
+            _manipulations.TryAdd(new EqpIdentifier(model, slot), settings | flags);
+            _notes.Add($"What you wear in the {(slot == EquipSlot.Body ? "body" : slot == EquipSlot.Head ? "head" : "hands")} slot "
+                       + "hides this piece, so it is changed to show it.");
         }
     }
 
