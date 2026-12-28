@@ -26,6 +26,10 @@ public sealed partial class ModelViewerWindow
 
         /// <summary> The version that is on it, if the look is in the album and has several of them. </summary>
         public GlamourerHistoryEntry? Version { get; init; }
+
+        /// <summary> Whether the look has a photo already. Asked in the background, because the disk could need a moment. </summary>
+        public Task<bool> ReplacesOld { get; } = Folder == null ? Task.FromResult(false)
+            : Task.Run(() => File.Exists(SnapshotPaths.From(Folder).PreviewFile));
     }
 
     private NewPhoto? _photo;
@@ -116,7 +120,7 @@ public sealed partial class ModelViewerWindow
             ImGui.TextDisabled("They are not in your album.");
         else if (photo.Look == null)
             ImGui.TextDisabled("It is added when you save the new look.");
-        else if (photo.Folder is { } folder && File.Exists(SnapshotPaths.From(folder).PreviewFile))
+        else if (photo.ReplacesOld is { IsCompletedSuccessfully: true, Result: true })
             ImGui.TextDisabled("It replaces the photo that the look has now.");
 
         var isReady = photo.Picture.IsCompletedSuccessfully;

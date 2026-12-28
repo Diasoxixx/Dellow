@@ -167,7 +167,7 @@ public partial class MainWindow
             return "The name contains characters that are not allowed in file names.";
         if (name.Length > MaximumLookNameLength)
             return $"The name is too long. It can have up to {MaximumLookNameLength} letters.";
-        return IsSnapshotNameTaken(name) ? "A look with this name already exists." : null;
+        return IsListedOrFound(name, KnownFolders.Exists(GetNewLookPath(name), false)) ? "A look with this name already exists." : null;
     }
 
     /// <summary> Names that are made from others get longer each time, and Windows refuses folders with very long ones. </summary>
@@ -176,10 +176,16 @@ public partial class MainWindow
         => name.Length <= MaximumLookNameLength - 5 ? name
             : name[..(MaximumLookNameLength - (char.IsHighSurrogate(name[MaximumLookNameLength - 6]) ? 6 : 5))].TrimEnd(' ', '.');
 
+    /// <summary> Asks the disk right now, so it is not for every frame. </summary>
     private bool IsSnapshotNameTaken(string name)
-        => Array.Exists(_snapshotList, item => string.Equals(item.Value.Name, name, StringComparison.OrdinalIgnoreCase))
-           // One that was saved just now is not in the list yet.
-           || Directory.Exists(Path.Combine(_dellow.Configuration.WorkingDirectory, name));
+        => IsListedOrFound(name, Directory.Exists(GetNewLookPath(name)));
+
+    /// <param name="isFound"> Whether its folder is there. One that was saved just now is not in the list yet. </param>
+    private bool IsListedOrFound(string name, bool isFound)
+        => isFound || Array.Exists(_snapshotList, item => string.Equals(item.Value.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    private string GetNewLookPath(string name)
+        => Path.Combine(_dellow.Configuration.WorkingDirectory, name);
 
     private void CreateMix(Snapshot outfit, Snapshot character, string name)
     {
