@@ -541,11 +541,12 @@ public partial class MainWindow
         });
     }
 
-    internal string GetFreeLookName(string name)
+    /// <param name="others"> Names that looks are about to get, too. </param>
+    internal string GetFreeLookName(string name, IReadOnlySet<string>? others = null)
     {
         name = ShortenLookName(name);
         var free = name;
-        for (var number = 2; IsSnapshotNameTaken(free); ++number)
+        for (var number = 2; IsSnapshotNameTaken(free) || others?.Contains(free) == true; ++number)
             free = $"{name} {number}";
         return free;
     }

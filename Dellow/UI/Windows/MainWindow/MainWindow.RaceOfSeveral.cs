@@ -104,7 +104,14 @@ public partial class MainWindow
         RememberRaceChoices();
         var workingDirectory = _dellow.Configuration.WorkingDirectory;
         // The names are looked up now, as the list of looks may only be read on this thread.
-        var looks = sources.Select(source => (source.FullName, source.Name, NewName: GetFreeRaceName(source.Name))).ToArray();
+        // Long names are shortened, so two of them can end up the same.
+        var newNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var looks = sources.Select(source =>
+        {
+            var newName = GetFreeRaceName(source.Name, newNames);
+            newNames.Add(newName);
+            return (source.FullName, source.Name, NewName: newName);
+        }).ToArray();
         var options = GetRaceOptions();
         var skeletons = _dellow.CreateSkeletonLibrary();
         _raceConversionInProgress = true;
