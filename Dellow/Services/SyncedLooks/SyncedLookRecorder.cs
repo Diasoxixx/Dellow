@@ -100,6 +100,7 @@ internal sealed class SyncedLookRecorder : IDisposable
             PluginLog.Warning($"Could not check what synced players wear: {ex}");
         }
 
+        Dellow.WarnIfSlow(start, () => "the check of what synced players wear");
         var duration = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         _nextCheck = now + Math.Clamp((long)(duration * IntervalPerDuration), ShortestCheckIntervalMs, LongestCheckIntervalMs);
     }

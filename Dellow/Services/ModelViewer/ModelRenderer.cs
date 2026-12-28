@@ -1128,7 +1128,8 @@ public sealed unsafe partial class ModelRenderer : IDisposable
             [
                 GetSource(true, "ModelViewer.hlsl"), GetSource(true, "ModelViewer.hlsl", "Scenery.hlsl"),
                 GetSource(true, "ModelViewer.hlsl", "Scenery.hlsl", "Post.hlsl"), GetSource(true, "ModelViewer.hlsl", "Effects.hlsl"),
-                GetSource(false, "ModelViewer.hlsl", "Effects.hlsl")
+                GetSource(false, "ModelViewer.hlsl", "Effects.hlsl"), Encoding.UTF8.GetBytes(ReadSource("PhotoEffects.hlsl")),
+                Encoding.UTF8.GetBytes(ReadSource("GameView.hlsl"))
             ];
             // The rest of the game needs some of the processor, too.
             var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) };
@@ -1160,7 +1161,12 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         (2, "ShrinkMain", "ps_5_0"), (2, "SpreadMain", "ps_5_0"), (2, "JoinGlowMain", "ps_5_0"), (2, "CombineMain", "ps_5_0"),
         (2, "ToneMapMain", "ps_5_0"), (2, "PictureOutMain", "ps_5_0"),
         (3, "EffectVertexMain", "vs_5_0"), (3, "EffectMain", "ps_5_0"), (4, "EffectMain", "ps_5_0"), (4, "EffectCopyVertexMain", "vs_5_0"),
-        (4, "EffectCopyMain", "ps_5_0")
+        (4, "EffectCopyMain", "ps_5_0"),
+        // Those of PhotoEffects and GameViewComposer, which photos and the picture of the game need.
+        (5, "FullMain", "vs_5_0"), (5, "FocusMain", "ps_5_0"), (5, "CircleMain", "ps_5_0"), (5, "SplitMain", "ps_5_0"),
+        (5, "TileMain", "ps_5_0"), (5, "FarMain", "ps_5_0"), (5, "NearMain", "ps_5_0"), (5, "BrightMain", "ps_5_0"),
+        (5, "SmallerMain", "ps_5_0"), (5, "LargerMain", "ps_5_0"), (5, "FinishMain", "ps_5_0"),
+        (6, "ScreenMain", "vs_5_0"), (6, "ComposeMain", "ps_5_0"), (6, "MeasureMain", "ps_5_0"), (6, "SampleMain", "ps_5_0")
     ];
 
     private void CreateStates()

@@ -45,15 +45,28 @@ public sealed partial class Dellow
     private const double SlowMs = 100;
 
     /// <summary> Writes down what kept the game waiting, so that the log tells where a freeze comes from. </summary>
-    private static void WarnIfSlow(long start, Func<string> getName)
+    internal static void WarnIfSlow(long start, Func<string> getName)
     {
         var duration = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         if (duration >= SlowMs)
             PluginLog.Warning($"[Speed] The game waited {duration:0} ms for {getName()}.");
     }
 
+    private TimeSpan _lastMemoryPause = GC.GetTotalPauseDuration();
+
+    /// <summary> Cleaning up memory stops the game and all plugins. Any of the plugins can be the reason for it. </summary>
+    private void WarnIfMemoryIsSlow()
+    {
+        var pause = GC.GetTotalPauseDuration();
+        var duration = (pause - _lastMemoryPause).TotalMilliseconds;
+        _lastMemoryPause = pause;
+        if (duration >= SlowMs)
+            PluginLog.Warning($"[Speed] The game waited {duration:0} ms while the memory of the plugins was cleaned up.");
+    }
+
     private void DrawUI()
     {
+        WarnIfMemoryIsSlow();
         var start = Stopwatch.GetTimestamp();
         DrawFrame();
         WarnIfSlow(start, () => "Dellow in one frame");
