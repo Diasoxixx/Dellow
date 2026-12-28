@@ -190,7 +190,12 @@ internal sealed partial class ItemMover
             using (var archive = new ZipWriter(temporaryPath))
             {
                 plan.Write(archive, ModMetadataBuilder.BuildSnapshotMetadata(Path.GetFileNameWithoutExtension(outputPath)),
-                    new PmpDefaultMod { FileSwaps = plan.Swaps });
+                    new PmpDefaultMod
+                    {
+                        // Without these, the game does not know that the other item has these models and materials.
+                        Manipulations = PenumbraMetaCodec.ConvertToJObjects(moved.Manipulations),
+                        FileSwaps = plan.Swaps
+                    });
                 archive.Complete();
             }
 
@@ -219,7 +224,7 @@ internal sealed partial class ItemMover
         MoveModels(entry);
         MoveEffect(entry);
         MoveSettings(entry);
-        ShowUnderOtherGear();
+        ShowAccessories();
         // Without a mod of the piece, this fails anyway.
         if (NeedsSkin(_source, _target) && _hasModdedFiles)
             AddSkin(entry);
@@ -578,22 +583,21 @@ internal sealed partial class ItemMover
     }
 
     /// <summary>
-    /// Most gloves hide rings and bracelets, and some gear hides necklaces and earrings. The piece has to be seen, so what is
-    /// worn is changed to show it.
+    /// Most gloves hide rings and bracelets, and some gear hides necklaces and earrings. With a piece on an accessory, all of
+    /// these have to be seen, so what is worn is changed to show them.
     /// </summary>
-    private void ShowUnderOtherGear()
+    private void ShowAccessories()
     {
-        const EqpEntry earrings = EqpEntry.HeadShowEarringsHyurRoe | EqpEntry.HeadShowEarringsLalaElezen
-                                  | EqpEntry.HeadShowEarringsMiqoHrothViera | EqpEntry.HeadShowEarringsAura;
-        (EquipSlot Slot, EqpEntry Flags)[] covers = _target.Slot switch
-        {
-            EquipSlot.RFinger => [(EquipSlot.Hands, EqpEntry.HandShowRingR)],
-            EquipSlot.LFinger => [(EquipSlot.Hands, EqpEntry.HandShowRingL)],
-            EquipSlot.Wrists => [(EquipSlot.Hands, EqpEntry.HandShowBracelet), (EquipSlot.Body, EqpEntry.BodyShowBracelet)],
-            EquipSlot.Neck => [(EquipSlot.Body, EqpEntry.BodyShowNecklace), (EquipSlot.Head, EqpEntry.HeadShowNecklace)],
-            EquipSlot.Ears => [(EquipSlot.Head, earrings)],
-            _ => []
-        };
+        if (!_target.Slot.IsAccessory())
+            return;
+
+        (EquipSlot Slot, EqpEntry Flags)[] covers =
+        [
+            (EquipSlot.Hands, EqpEntry.HandShowRingR | EqpEntry.HandShowRingL | EqpEntry.HandShowBracelet),
+            (EquipSlot.Body, EqpEntry.BodyShowBracelet | EqpEntry.BodyShowNecklace),
+            (EquipSlot.Head, EqpEntry.HeadShowNecklace | EqpEntry.HeadShowEarringsHyurRoe | EqpEntry.HeadShowEarringsLalaElezen
+                             | EqpEntry.HeadShowEarringsMiqoHrothViera | EqpEntry.HeadShowEarringsAura)
+        ];
 
         foreach (var (slot, flags) in covers)
         {
@@ -609,8 +613,8 @@ internal sealed partial class ItemMover
                 continue;
 
             _manipulations.TryAdd(new EqpIdentifier(model, slot), settings | flags);
-            _notes.Add($"What you wear in the {(slot == EquipSlot.Body ? "body" : slot == EquipSlot.Head ? "head" : "hands")} slot "
-                       + "hides this piece, so it is changed to show it.");
+            _notes.Add($"The {(slot == EquipSlot.Body ? "body" : slot == EquipSlot.Head ? "head" : "hands")} gear that you wear "
+                       + "hides accessories, so it is changed to show them.");
         }
     }
 
