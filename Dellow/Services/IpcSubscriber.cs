@@ -32,7 +32,7 @@ public abstract class IpcSubscriber
     public static void ForgetLoadedPlugins()
         => LoadedPlugins.Clear();
 
-    protected static bool IsPluginLoaded(string identifier)
+    protected internal static bool IsPluginLoaded(string identifier)
     {
         var now = Environment.TickCount64;
         if (LoadedPlugins.TryGetValue(identifier, out var known) && now - known.Time < LoadedLifetimeMs)
@@ -56,7 +56,7 @@ public abstract class IpcSubscriber
         return DalamudReflector.TryGetDalamudPlugin(identifier, out _, true, true);
     }
 
-    protected static bool TryGetLoadedPluginInstance(string identifier, [NotNullWhen(true)] out object? plugin)
+    protected internal static bool TryGetLoadedPluginInstance(string identifier, [NotNullWhen(true)] out object? plugin)
     {
         plugin = null;
 

@@ -23,6 +23,12 @@ public sealed partial class Dellow
             return;
         }
 
+        if (args == "chess")
+        {
+            ChessHintWindow.Toggle();
+            return;
+        }
+
         if (args == "selftest")
         {
             StartSelfTest();
