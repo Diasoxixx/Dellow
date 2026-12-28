@@ -40,8 +40,8 @@ public static class PokerSolver
     private const int UsualBoards = 600;
     private const int HandsPerBoard = 40;
     private const int RankTries = 120;
-    /// <summary> How often somebody just follows their habits. </summary>
-    private const double HabitPart = 0.65;
+    /// <summary> How often somebody just follows their habits. With less, too little is won from those who always call. </summary>
+    private const double HabitPart = 0.85;
     /// <summary> All in is only an option for a larger bet than this when all cards are open. </summary>
     private const double MostEarlySize = 2;
     /// <summary> A raise has to be better by this part of the pot, because the others can raise again. </summary>
