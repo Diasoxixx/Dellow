@@ -60,7 +60,11 @@ internal sealed class BodyModelWriter
         var mesh = model.Meshes[number];
         var start = _indices.Count;
         var parts = new List<MdlStructs.SubmeshStruct>();
-        foreach (var part in model.SubMeshes.AsSpan(mesh.SubMeshIndex, mesh.SubMeshCount))
+        // A mesh without parts is shown as a whole.
+        var all = mesh.SubMeshCount > 0
+            ? model.SubMeshes.AsSpan(mesh.SubMeshIndex, mesh.SubMeshCount)
+            : [new MdlStructs.SubmeshStruct { IndexOffset = mesh.StartIndex, IndexCount = mesh.IndexCount }];
+        foreach (var part in all)
         {
             var partStart = _indices.Count;
             for (var i = 0u; i + 2 < part.IndexCount; i += 3)

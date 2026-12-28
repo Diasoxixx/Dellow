@@ -815,6 +815,9 @@ public sealed partial class SnapshotModelReader
                 direction = value.AsVector3();
             var place = RacialModelDeformer
                 .ReadVector(RacialModelDeformer.LocateElement(model, mesh, 0, position, i), position.Type).AsVector3();
+            // One damaged point would leave the camera without a place to go.
+            if (!float.IsFinite(place.LengthSquared()))
+                place = Vector3.Zero;
             result[i] = new ViewerVertex(place, direction, GetUpward(i), uvs[i], secondUvs[i], GetEyeSides(place, i))
             {
                 Color = GetColor(i)
