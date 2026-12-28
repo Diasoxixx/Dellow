@@ -23,9 +23,9 @@ public sealed partial class Dellow
             return;
         }
 
-        if (args == "chess")
+        if (args is "chess" or "checkers")
         {
-            ChessHintWindow.Toggle();
+            BoardHintWindow.Toggle();
             return;
         }
 

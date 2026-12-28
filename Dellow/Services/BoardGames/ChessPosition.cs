@@ -1,14 +1,21 @@
-namespace Dellow.Services.Chess;
+namespace Dellow.Services.BoardGames;
 
 /// <summary> A move in chess. The squares count from 0 (a1) over 7 (h1) to 63 (h8). </summary>
 /// <param name="Promotion"> What a pawn turns into, or 0. </param>
-public readonly record struct ChessMove(int From, int To, int Promotion = 0);
+public readonly record struct ChessMove(int From, int To, int Promotion = 0)
+{
+    internal ushort ToNumber()
+        => (ushort)(From | To << 6 | Promotion << 12);
+
+    internal static ChessMove FromNumber(ushort number)
+        => new(number & 63, number >> 6 & 63, number >> 12);
+}
 
 /// <summary>
 /// A position in chess, and the rules for going on from it. The pieces of white have the numbers 1 to 6, and those of black the
 /// same numbers below zero.
 /// </summary>
-public sealed class ChessPosition
+public sealed class ChessPosition : IBoardPosition
 {
     public const int Pawn = 1;
     public const int Knight = 2;
@@ -104,9 +111,6 @@ public sealed class ChessPosition
 
     /// <summary> What is needed to take a move back. </summary>
     public readonly record struct Undo(int Taken, int Rights, int Passing, int QuietMoves, ulong Key);
-
-    public static string GetName(int square)
-        => $"{(char)('a' + (square & 7))}{(square >> 3) + 1}";
 
     public bool IsAttacked(int square, int by)
     {

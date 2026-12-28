@@ -133,8 +133,8 @@ public sealed partial class Dellow : IDalamudPlugin
         WindowSystem.AddWindow(WeatherWindow);
         ShortcutWindow = new ShortcutWindow(this);
         WindowSystem.AddWindow(ShortcutWindow);
-        ChessHintWindow = new ChessHintWindow(this);
-        WindowSystem.AddWindow(ChessHintWindow);
+        BoardHintWindow = new BoardHintWindow(this);
+        WindowSystem.AddWindow(BoardHintWindow);
         ModelViewerWindow = new ModelViewerWindow(this, MainWindow, SnapshotChangedItemService);
         // They are still changed if the game went down while it drew in the viewer.
         if (Configuration.ChangedGameSettings.Count > 0)
@@ -146,7 +146,7 @@ public sealed partial class Dellow : IDalamudPlugin
             new CommandInfo(OnCommand)
             {
                 HelpMessage = $"Opens the Dellow window. \"{CommandName} config\" opens the settings, and \"{CommandName} shortcuts\" a small window with buttons for other plugins. "
-                              + $"\"{CommandName} chess\" gives hints for chess in Slappy & Grabby. "
+                              + $"\"{CommandName} chess\" gives hints for chess and checkers in Slappy & Grabby. "
                               + $"These can be used in macros:\n{MainWindow.CommandHelp}"
             }
         );
@@ -230,7 +230,7 @@ public sealed partial class Dellow : IDalamudPlugin
     internal WorldWeather WorldWeather { get; }
     internal WeatherWindow WeatherWindow { get; }
     internal ShortcutWindow ShortcutWindow { get; }
-    internal ChessHintWindow ChessHintWindow { get; }
+    internal BoardHintWindow BoardHintWindow { get; }
     internal ModelViewerWindow ModelViewerWindow { get; }
 
     /// <summary> Has the modded skeletons of all looks and installed mods. </summary>
@@ -270,7 +270,7 @@ public sealed partial class Dellow : IDalamudPlugin
         WindowSystem.RemoveAllWindows();
         Svc.Commands.RemoveHandler(CommandName);
         Svc.Commands.RemoveHandler(ShortCommandName);
-        ChessHintWindow.Dispose();
+        BoardHintWindow.Dispose();
         ModelViewerWindow.Dispose();
         MainWindow.Dispose();
         MainWindow.ForgetUnsavedLook();

@@ -1,0 +1,245 @@
+using System.Diagnostics;
+using System.Numerics;
+using System.Threading;
+
+namespace Dellow.Services.BoardGames;
+
+/// <summary> The best move that was found in checkers. </summary>
+/// <param name="Score"> How good the position is for the side that moves. A man is worth 100. </param>
+/// <param name="WinIn"> In how many own moves this side wins, or below zero, in how many it loses. Null if that is open. </param>
+public sealed record CheckersHint(CheckersMove Move, int Score, int? WinIn, int Depth);
+
+/// <summary> Looks for the best next move in checkers. An instance is for one search only. </summary>
+public sealed class CheckersEngine
+{
+    private const int MaximumDepth = 60;
+    private const int MaximumPly = 100;
+    /// <summary> After so many moves of kings in a row without taking anything, it is a draw. </summary>
+    private const int MaximumQuietMoves = 80;
+    private const ulong MiddleSquares = 0x0000_3C3C_3C3C_0000;
+
+    private readonly HashSet<ulong> _earlier;
+    private readonly TimeSpan _time;
+    private readonly SearchMemory _memory;
+    private readonly CancellationToken _token;
+    private readonly long _start = Stopwatch.GetTimestamp();
+    private readonly ulong[] _line = new ulong[MaximumPly + 1];
+    /// <summary> The moves of each step of the line that is looked at. They would be too large for the stack. </summary>
+    private readonly CheckersMove[]?[] _moves = new CheckersMove[MaximumPly + 1][];
+    private long _nodes;
+    private bool _canStop;
+    private int _best;
+
+    private CheckersEngine(CheckersPosition position, IEnumerable<ulong> earlier, TimeSpan time, SearchMemory memory, CancellationToken token)
+    {
+        _earlier = earlier.ToHashSet();
+        _earlier.Remove(position.Key);
+        _time = time;
+        _memory = memory;
+        // Whether a position was on the board already is part of the scores in it, and that changes with each move.
+        _memory.Clear();
+        _token = token;
+    }
+
+    /// <summary> Finds the best move, or null if there is none. </summary>
+    /// <param name="quietMoves"> How many moves of kings in a row took nothing. </param>
+    /// <param name="earlier"> The keys of positions that were on the board already, because the same one three times is a draw. </param>
+    public static CheckersHint? FindBestMove(CheckersPosition position, int quietMoves, IEnumerable<ulong> earlier, TimeSpan time,
+        SearchMemory memory, CancellationToken token)
+    {
+        var moves = new CheckersMove[CheckersPosition.MaximumMoves];
+        var count = position.FindMoves(moves);
+        return count == 0 ? null : new CheckersEngine(position, earlier, time, memory, token).Run(position, quietMoves, moves[..count]);
+    }
+
+    private CheckersHint Run(CheckersPosition position, int quietMoves, CheckersMove[] moves)
+    {
+        var hint = new CheckersHint(moves[0], 0, null, 0);
+        try
+        {
+            for (var depth = 1; depth <= MaximumDepth; depth++)
+            {
+                var score = Search(position, quietMoves, depth, 0, -WinScore.Infinite, WinScore.Infinite);
+                hint = new CheckersHint(moves[_best], score, WinScore.GetMoves(score), depth);
+                // The first round always ends, so that there is a move in any case.
+                _canStop = true;
+                if (moves.Length == 1 && depth >= 6 || hint.WinIn is { } win && depth >= Math.Abs(win) * 2
+                    || Stopwatch.GetElapsedTime(_start) > _time * 0.6)
+                    break;
+            }
+        }
+        catch (OutOfTimeException)
+        {
+            // The last round that was finished counts.
+        }
+
+        _token.ThrowIfCancellationRequested();
+        return hint;
+    }
+
+    private void CountNode()
+    {
+        if ((++_nodes & 1023) != 0)
+            return;
+        if (_token.IsCancellationRequested || _canStop && Stopwatch.GetElapsedTime(_start) > _time)
+            throw new OutOfTimeException();
+    }
+
+    private int Search(CheckersPosition position, int quietMoves, int depth, int ply, int alpha, int beta)
+    {
+        CountNode();
+        var key = position.Key;
+        if (ply > 0)
+        {
+            if (quietMoves >= MaximumQuietMoves || WasThere(key, quietMoves, ply))
+                return 0;
+
+            // Nothing is better than a win that was found already and is shorter.
+            alpha = Math.Max(alpha, -WinScore.Win + ply);
+            beta = Math.Min(beta, WinScore.Win - ply - 1);
+            if (alpha >= beta)
+                return alpha;
+        }
+
+        Span<CheckersMove> moves = _moves[ply] ??= new CheckersMove[CheckersPosition.MaximumMoves];
+        moves = moves[..position.FindMoves(moves)];
+        if (moves.Length == 0)
+            return -WinScore.Win + ply;
+        if (ply >= MaximumPly)
+            return Evaluate(position);
+
+        // It plays on until nothing can be taken anymore, so that no piece is lost right after the last move that was looked at.
+        if (depth <= 0)
+        {
+            if (moves[0].Takes == 0)
+                return Evaluate(position);
+            if (position.Rules.HasFlag(CheckersRules.TakingIsFree))
+            {
+                alpha = Math.Max(alpha, Evaluate(position));
+                if (alpha >= beta)
+                    return alpha;
+
+                // Those that take something come first.
+                var taking = 0;
+                while (taking < moves.Length && moves[taking].Takes != 0)
+                    taking++;
+                moves = moves[..taking];
+            }
+
+            return SearchTaking(position, moves, ply, alpha, beta);
+        }
+
+        _line[ply] = key;
+        ref var entry = ref _memory[key];
+        var known = entry.Key == key ? entry : default;
+        if (ply > 0 && known.Bound != ScoreBound.None && known.Depth >= depth)
+        {
+            var score = WinScore.FromMemory(known.Score, ply);
+            if (known.Bound == ScoreBound.Exact || known.Bound == ScoreBound.AtLeast && score >= beta
+                || known.Bound == ScoreBound.AtMost && score <= alpha)
+                return score;
+        }
+
+        // The only move is followed one step further, because it costs nothing.
+        if (moves.Length == 1 && ply > 0)
+            depth++;
+
+        // The moves are always found in the same order, so a number is enough to know one again.
+        var knownMove = known.Bound != ScoreBound.None && known.Move < moves.Length ? known.Move : 0;
+        var first = alpha;
+        var best = -WinScore.Infinite;
+        var bestMove = 0;
+        for (var turn = 0; turn < moves.Length; turn++)
+        {
+            var index = turn == 0 ? knownMove : turn <= knownMove ? turn - 1 : turn;
+            var move = moves[index];
+            var isQuiet = move.Takes == 0 && (position.Kings >> move.From & 1) != 0;
+            var next = position.Move(move);
+            var nextQuiet = isQuiet ? quietMoves + 1 : 0;
+            int score;
+            if (turn == 0)
+                score = -Search(next, nextQuiet, depth - 1, ply + 1, -beta, -alpha);
+            else
+            {
+                // Later moves are seldom the best, so a short look comes first.
+                var less = depth >= 4 && turn > 3 && move.Takes == 0 && !move.Crowns ? 1 : 0;
+                score = -Search(next, nextQuiet, depth - 1 - less, ply + 1, -alpha - 1, -alpha);
+                if (score > alpha && (less > 0 || score < beta))
+                    score = -Search(next, nextQuiet, depth - 1, ply + 1, -beta, -alpha);
+            }
+
+            if (score > best)
+            {
+                (best, bestMove) = (score, index);
+                if (ply == 0)
+                    _best = index;
+            }
+
+            alpha = Math.Max(alpha, score);
+            if (alpha >= beta)
+                break;
+        }
+
+        entry = new SearchMemory.Entry(key, (ushort)bestMove, (short)WinScore.ToMemory(best, ply), (sbyte)Math.Min(depth, sbyte.MaxValue),
+            best >= beta ? ScoreBound.AtLeast : best > first ? ScoreBound.Exact : ScoreBound.AtMost);
+        return best;
+    }
+
+    private int SearchTaking(CheckersPosition position, Span<CheckersMove> moves, int ply, int alpha, int beta)
+    {
+        // Where nobody has to take, alpha is already at least what the position is worth without it.
+        var best = position.Rules.HasFlag(CheckersRules.TakingIsFree) ? alpha : -WinScore.Infinite;
+        foreach (var move in moves)
+        {
+            var score = -Search(position.Move(move), 0, 0, ply + 1, -beta, -alpha);
+            best = Math.Max(best, score);
+            alpha = Math.Max(alpha, score);
+            if (alpha >= beta)
+                break;
+        }
+
+        return best;
+    }
+
+    private bool WasThere(ulong key, int quietMoves, int ply)
+    {
+        if (quietMoves == 0)
+            return false;
+        if (_earlier.Contains(key))
+            return true;
+
+        for (var index = ply - 2; index >= 0 && index >= ply - quietMoves; index -= 2)
+            if (_line[index] == key)
+                return true;
+        return false;
+    }
+
+    /// <summary> How good the position looks for the side that moves, without looking ahead. </summary>
+    private static int Evaluate(CheckersPosition position)
+    {
+        var own = GetValue(position.Own, position.Kings, position.Side, position.Rules);
+        var other = GetValue(position.Other, position.Kings, -position.Side, position.Rules);
+        var result = own - other;
+        // Whoever has more wins sooner by changing piece for piece.
+        var count = BitOperations.PopCount(position.Own | position.Other);
+        return result + result * (24 - count) / 60 + 3;
+    }
+
+    private static int GetValue(ulong pieces, ulong kings, int side, CheckersRules rules)
+    {
+        var men = pieces & ~kings;
+        var ownKings = pieces & kings;
+        var value = BitOperations.PopCount(men) * 100 + BitOperations.PopCount(ownKings) * (rules.HasFlag(CheckersRules.LongKings) ? 280 : 145)
+                    + BitOperations.PopCount(men & MiddleSquares) * 3 + BitOperations.PopCount(ownKings & MiddleSquares) * 8;
+        // Men at home keep the others from getting a king.
+        value += BitOperations.PopCount(men & (side > 0 ? 0xFFUL : 0xFFUL << 56)) * 7;
+        for (var rest = men; rest != 0; rest &= rest - 1)
+        {
+            var row = BitOperations.TrailingZeroCount(rest) >> 3;
+            var progress = side > 0 ? row : 7 - row;
+            value += progress * progress / 2;
+        }
+
+        return value;
+    }
+}

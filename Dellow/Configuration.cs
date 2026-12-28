@@ -94,8 +94,8 @@ public class Configuration
     public ViewerBackgroundSettings ViewerBackground { get; set; } = new();
     public Services.ModelViewer.PhotoPreferences Photo { get; set; } = new();
     public WorldWeatherSettings WorldWeather { get; set => field = value ?? new WorldWeatherSettings(); } = new();
-    /// <summary> Whether a hint in chess only tells the piece at first, and the whole move after a click. </summary>
-    public bool ChessHintsOnlyShowPiece { get; set; }
+    /// <summary> Whether a hint for a board game only tells the piece at first, and the whole move after a click. </summary>
+    public bool BoardHintsOnlyShowPiece { get; set; }
     public ShortcutSettings Shortcuts { get; set => field = value ?? new ShortcutSettings(); } = new();
     public UI.FileDialogPreferences FileDialogs { get; set; } = new();
     /// <summary> Only turned off after the game went down while it read a pose for the viewer. </summary>

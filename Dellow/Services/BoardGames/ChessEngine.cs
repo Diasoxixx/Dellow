@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Threading;
 
-namespace Dellow.Services.Chess;
+namespace Dellow.Services.BoardGames;
 
 /// <summary> The best move that was found. </summary>
 /// <param name="Score"> How good the position is for the side that moves, in hundredths of a pawn. </param>
@@ -9,47 +9,18 @@ namespace Dellow.Services.Chess;
 /// <param name="Depth"> How many moves it looked ahead, those of both sides counted. </param>
 public sealed record ChessHint(ChessMove Move, int Score, int? MateIn, int Depth);
 
-/// <summary> What was found out about positions. It is large, so one is used again for the next search, but never for two at once. </summary>
-public sealed class ChessMemory
-{
-    private const int Bits = 19;
-
-    internal enum Bound : byte
-    {
-        None,
-        Exact,
-        AtLeast,
-        AtMost
-    }
-
-    internal record struct Entry(ulong Key, ChessMove Move, short Score, sbyte Depth, Bound Bound);
-
-    private readonly Entry[] _entries = new Entry[1 << Bits];
-
-    internal ref Entry this[ulong key]
-        => ref _entries[key >> 64 - Bits];
-
-    public void Clear()
-        => Array.Clear(_entries);
-}
-
 /// <summary> Looks for the best next move in chess. An instance is for one search only. </summary>
 public sealed class ChessEngine
 {
     private const int MaximumDepth = 40;
     private const int MaximumPly = 96;
-    private const int Mate = 30_000;
-    private const int MateLimit = Mate - 500;
-    private const int Infinite = 32_000;
-
-    private sealed class OutOfTimeException : Exception;
 
     private readonly ChessPosition _position;
     private readonly HashSet<ulong> _earlier;
     private readonly TimeSpan _time;
     private readonly CancellationToken _token;
     private readonly long _start = Stopwatch.GetTimestamp();
-    private readonly ChessMemory _memory;
+    private readonly SearchMemory _memory;
     private readonly ChessMove[,] _quietBest = new ChessMove[MaximumPly + 1, 2];
     private readonly int[] _history = new int[2 * 64 * 64];
     private readonly ulong[] _line = new ulong[MaximumPly + 1];
@@ -57,7 +28,7 @@ public sealed class ChessEngine
     private bool _canStop;
     private ChessMove _best;
 
-    private ChessEngine(ChessPosition position, IEnumerable<ulong> earlier, TimeSpan time, ChessMemory memory,
+    private ChessEngine(ChessPosition position, IEnumerable<ulong> earlier, TimeSpan time, SearchMemory memory,
         CancellationToken token)
     {
         _position = new ChessPosition(position);
@@ -72,7 +43,7 @@ public sealed class ChessEngine
 
     /// <summary> Finds the best move, or null if there is none. </summary>
     /// <param name="earlier"> The keys of positions that were on the board already, because the same one three times is a draw. </param>
-    public static ChessHint? FindBestMove(ChessPosition position, IEnumerable<ulong> earlier, TimeSpan time, ChessMemory memory,
+    public static ChessHint? FindBestMove(ChessPosition position, IEnumerable<ulong> earlier, TimeSpan time, SearchMemory memory,
         CancellationToken token)
         => position.FindLegalMoves() is { Count: > 0 } moves ? new ChessEngine(position, earlier, time, memory, token).Run(moves) : null;
 
@@ -84,8 +55,8 @@ public sealed class ChessEngine
         {
             for (var depth = 1; depth <= MaximumDepth; depth++)
             {
-                var score = Search(depth, 0, -Infinite, Infinite, true);
-                hint = new ChessHint(_best, score, GetMate(score), depth);
+                var score = Search(depth, 0, -WinScore.Infinite, WinScore.Infinite, true);
+                hint = new ChessHint(_best, score, WinScore.GetMoves(score), depth);
                 // The first round always ends, so that there is a move in any case.
                 _canStop = true;
                 if (moves.Count == 1 && depth >= 4 || hint.MateIn is { } mate && depth >= Math.Abs(mate) * 2
@@ -101,11 +72,6 @@ public sealed class ChessEngine
         _token.ThrowIfCancellationRequested();
         return hint;
     }
-
-    private static int? GetMate(int score)
-        => score > MateLimit ? (Mate - score + 1) / 2
-            : score < -MateLimit ? -((Mate + score + 1) / 2)
-            : null;
 
     private void CountNode()
     {
@@ -124,8 +90,8 @@ public sealed class ChessEngine
                 return 0;
 
             // Nothing is better than a mate that was found already and is shorter.
-            alpha = Math.Max(alpha, -Mate + ply);
-            beta = Math.Min(beta, Mate - ply - 1);
+            alpha = Math.Max(alpha, -WinScore.Win + ply);
+            beta = Math.Min(beta, WinScore.Win - ply - 1);
             if (alpha >= beta)
                 return alpha;
         }
@@ -139,32 +105,32 @@ public sealed class ChessEngine
         _line[ply] = _position.Key;
         ref var entry = ref _memory[_position.Key];
         var known = entry.Key == _position.Key ? entry : default;
-        if (ply > 0 && known.Bound != ChessMemory.Bound.None && known.Depth >= depth)
+        if (ply > 0 && known.Bound != ScoreBound.None && known.Depth >= depth)
         {
-            var score = FromTable(known.Score, ply);
-            if (known.Bound == ChessMemory.Bound.Exact || known.Bound == ChessMemory.Bound.AtLeast && score >= beta
-                || known.Bound == ChessMemory.Bound.AtMost && score <= alpha)
+            var score = WinScore.FromMemory(known.Score, ply);
+            if (known.Bound == ScoreBound.Exact || known.Bound == ScoreBound.AtLeast && score >= beta
+                || known.Bound == ScoreBound.AtMost && score <= alpha)
                 return score;
         }
 
         // If the other side can move twice and it is still too good, this position will not come up.
-        if (canSkip && !isCheck && ply > 0 && depth >= 3 && Math.Abs(beta) < MateLimit && HasPieces() && Evaluate() >= beta)
+        if (canSkip && !isCheck && ply > 0 && depth >= 3 && Math.Abs(beta) < WinScore.Limit && HasPieces() && Evaluate() >= beta)
         {
             var skipped = _position.Skip();
             var score = -Search(depth - 3, ply + 1, -beta, -beta + 1, false);
             _position.TakeSkipBack(skipped);
             if (score >= beta)
-                return score > MateLimit ? beta : score;
+                return score > WinScore.Limit ? beta : score;
         }
 
         Span<ChessMove> moves = stackalloc ChessMove[ChessPosition.MaximumMoves];
         moves = moves[.._position.FindMoves(moves)];
         Span<int> orders = stackalloc int[moves.Length];
         for (var index = 0; index < moves.Length; index++)
-            orders[index] = GetOrder(moves[index], known.Bound == ChessMemory.Bound.None ? default : known.Move, ply);
+            orders[index] = GetOrder(moves[index], known.Bound == ScoreBound.None ? default : ChessMove.FromNumber(known.Move), ply);
 
         var first = alpha;
-        var best = -Infinite;
+        var best = -WinScore.Infinite;
         var bestMove = default(ChessMove);
         var tried = 0;
         for (var index = 0; index < moves.Length; index++)
@@ -210,10 +176,10 @@ public sealed class ChessEngine
         }
 
         if (tried == 0)
-            return isCheck ? -Mate + ply : 0;
+            return isCheck ? -WinScore.Win + ply : 0;
 
-        entry = new ChessMemory.Entry(_position.Key, bestMove, (short)ToTable(best, ply), (sbyte)depth,
-            best >= beta ? ChessMemory.Bound.AtLeast : best > first ? ChessMemory.Bound.Exact : ChessMemory.Bound.AtMost);
+        entry = new SearchMemory.Entry(_position.Key, bestMove.ToNumber(), (short)WinScore.ToMemory(best, ply), (sbyte)depth,
+            best >= beta ? ScoreBound.AtLeast : best > first ? ScoreBound.Exact : ScoreBound.AtMost);
         return best;
     }
 
@@ -222,7 +188,7 @@ public sealed class ChessEngine
     {
         CountNode();
         var isCheck = ply < MaximumPly && _position.IsCheck;
-        var best = -Infinite;
+        var best = -WinScore.Infinite;
         if (!isCheck)
         {
             best = Evaluate();
@@ -258,7 +224,7 @@ public sealed class ChessEngine
                 break;
         }
 
-        return best == -Infinite ? -Mate + ply : best;
+        return best == -WinScore.Infinite ? -WinScore.Win + ply : best;
     }
 
     private bool WasThere(int ply)
@@ -340,13 +306,6 @@ public sealed class ChessEngine
         (orders[index], orders[next]) = (orders[next], orders[index]);
         return moves[index];
     }
-
-    /// <summary> In the table, a mate is counted from its position, and not from the start of the search. </summary>
-    private static int ToTable(int score, int ply)
-        => score > MateLimit ? score + ply : score < -MateLimit ? score - ply : score;
-
-    private static int FromTable(int score, int ply)
-        => score > MateLimit ? score - ply : score < -MateLimit ? score + ply : score;
 
     private static int GetValue(int piece)
         => Math.Abs(piece) switch

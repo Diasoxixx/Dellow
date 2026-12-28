@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798459105,
-    "Changelog": "Chess hints: play chess with the plugin Slappy & Grabby, open /dellow chess, and a small window shows the best next move when it is your turn. Games that are played for gil get no hints.",
+    "Changelog": "Board hints: play chess or checkers with the plugin Slappy & Grabby, open /dellow chess, and a small window shows the best next move when it is your turn.",
     "DownloadCount": 177
   }
 ]

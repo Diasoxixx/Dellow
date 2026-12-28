@@ -59,8 +59,8 @@ public sealed class ShortcutWindow : DellowWindow
         var scale = ImGuiHelpers.GlobalScale;
         var spacing = ImGui.GetStyle().ItemSpacing.X;
         var width = ImGui.GetContentRegionAvail().X;
-        var hasChess = ChessHintWindow.IsAvailable;
-        var count = Plugins.Length + Settings.Own.Count + (hasChess ? 3 : 2);
+        var hasBoards = BoardHintWindow.IsAvailable;
+        var count = Plugins.Length + Settings.Own.Count + (hasBoards ? 3 : 2);
         // A wide window gets more buttons in a row, but no holes at the end of the only one.
         var columns = Math.Clamp((int)((width + spacing) / (ButtonWidth * scale + spacing)), 1, count);
         var size = new Vector2(MathF.Floor((width - spacing * (columns - 1)) / columns), ButtonHeight * scale);
@@ -79,11 +79,11 @@ public sealed class ShortcutWindow : DellowWindow
         if (AlbumUi.Button("Dellow", FontAwesomeIcon.BookOpen, "Open the album of Dellow", size))
             Run(_dellow.ToggleMainUI);
 
-        if (hasChess)
+        if (hasBoards)
         {
             NextButton();
-            if (AlbumUi.Button("Chess hints", FontAwesomeIcon.Chess, "Show the best next move while you play chess in Slappy & Grabby", size))
-                Run(_dellow.ChessHintWindow.Toggle);
+            if (AlbumUi.Button("Board hints", FontAwesomeIcon.Chess, "Show the best next move while you play chess or checkers in Slappy & Grabby", size))
+                Run(_dellow.BoardHintWindow.Toggle);
         }
 
         // The menu of a button can change the list.

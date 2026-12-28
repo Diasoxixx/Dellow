@@ -1,0 +1,122 @@
+using System.Collections;
+using System.Reflection;
+
+namespace Dellow.Services.BoardGames;
+
+public enum SlappyBoardState
+{
+    /// <summary> The user is not at a board. </summary>
+    NoBoard,
+    /// <summary> At a board, but no game is on. </summary>
+    Waiting,
+    Playing
+}
+
+/// <summary> The board that the user sits at. </summary>
+/// <param name="Position"> Only while a game is on. </param>
+/// <param name="OwnSide"> 1 if the user has the pieces that began, and -1 for the other ones. </param>
+/// <param name="Round"> Counts the games at this board. </param>
+/// <param name="MoveCount"> How many moves were made so far. </param>
+/// <param name="QuietMoves"> How many moves in a row brought no change that lasts. Too many of them are a draw. </param>
+public sealed record SlappyBoard(SlappyBoardState State, IBoardPosition? Position = null, int OwnSide = 1, int Round = 0, int MoveCount = 0,
+    int QuietMoves = 0)
+{
+    public bool IsOwnTurn
+        => Position?.Side == OwnSide;
+}
+
+/// <summary>
+/// Looks at the boards of the plugin Slappy and Grabby. That plugin offers nothing to ask for it, so this reads what it has
+/// in memory. Nothing in it is changed.
+/// </summary>
+public static class SlappyBoardReader
+{
+    public const string PluginName = "GrabbySlappy";
+    private const BindingFlags Members = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+
+    /// <summary> Has to be called while windows are drawn, because the plugin changes its boards then. </summary>
+    /// <exception cref="InvalidDataException"> The plugin works differently now. </exception>
+    public static SlappyBoard Read(object plugin)
+    {
+        var games = Get<object>(plugin, "games");
+        var tables = Get<object>(games, "Boards");
+        var key = Get<string>(tables, "boardMine");
+        if (key.Length == 0 || Get<IDictionary>(tables, "boardLives")[key] is not { } table || Find(table, "Game") is not { } game)
+            return new SlappyBoard(SlappyBoardState.NoBoard);
+
+        var ownName = Get<string>(Get<object>(games, "Cards"), "CardMe");
+        var seat = -1;
+        var seats = Get<Array>(game, "Seats");
+        for (var index = 0; index < seats.Length; index++)
+            if (ownName.Length > 0 && Get<string>(seats.GetValue(index)!, "Who") == ownName)
+                seat = index;
+        if (seat < 0)
+            return new SlappyBoard(SlappyBoardState.NoBoard);
+        var rules = Get<object>(game, "Play");
+        if (!Get<bool>(game, "On") || Get<object>(rules, "End").ToString() != "None")
+            return new SlappyBoard(SlappyBoardState.Waiting);
+
+        var (position, quietMoves) = Get<object>(game, "Kind").ToString() switch
+        {
+            "Chess" => ReadChess(rules),
+            "Checkers" => ReadCheckers(rules),
+            var kind => throw new InvalidDataException($"The game {kind} is not known.")
+        };
+        return new SlappyBoard(SlappyBoardState.Playing, position, Get<int>(game, "First") == seat ? 1 : -1, Get<int>(game, "Round"),
+            Get<ICollection>(game, "Moves").Count, quietMoves);
+    }
+
+    private static (IBoardPosition Position, int QuietMoves) ReadChess(object rules)
+    {
+        var spot = Get<object>(rules, "Spot");
+        // The plugin has a frame around the board: ten squares in a row, and two more rows at the bottom.
+        var passing = Get<int>(spot, "Past");
+        var quietMoves = Get<int>(spot, "Dull");
+        var position = new ChessPosition(ReadSquares(rules), Get<int>(rules, "Turn"), Get<int>(spot, "Rights"),
+            passing == 0 ? -1 : (passing / 10 - 2) * 8 + passing % 10 - 1, quietMoves);
+        CheckMoves(rules, move => new ChessMove(Get<int>(move, "From"), Get<int>(move, "To"), Get<int>(move, "Becomes")),
+            position.FindLegalMoves());
+        return (position, quietMoves);
+    }
+
+    private static (IBoardPosition Position, int QuietMoves) ReadCheckers(object rules)
+    {
+        var position = CheckersPosition.Create(ReadSquares(rules), Get<int>(rules, "Turn"), (CheckersRules)Get<int>(rules, "rules"));
+        var moves = new CheckersMove[CheckersPosition.MaximumMoves];
+        CheckMoves(rules, move =>
+        {
+            var path = Get<int[]>(move, "Path");
+            var steps = path.Select((square, step) => (UInt128)(uint)square << step * 6).Aggregate((UInt128)0, (all, step) => all | step);
+            var takes = Get<int[]>(move, "Takes").Aggregate(0UL, (all, square) => all | 1UL << square);
+            return new CheckersMove(Get<int>(move, "From"), Get<int>(move, "To"), steps, path.Length, takes, Get<int>(move, "Becomes") != 0);
+        }, moves[..position.FindMoves(moves)]);
+        return (position, Get<int>(rules, "dull"));
+    }
+
+    private static int[] ReadSquares(object rules)
+        => Get<sbyte[]>(rules, "At").Select(piece => (int)piece).ToArray();
+
+    /// <summary> Both have to agree on the moves. Otherwise something was read wrong, and a hint would be of no use. </summary>
+    private static void CheckMoves<T>(object rules, Func<object, T> convert, IEnumerable<T> expected)
+    {
+        if (!Get<IEnumerable>(rules, "Moves").Cast<object>().Select(convert).ToHashSet().SetEquals(expected))
+            throw new InvalidDataException("The moves on the board are not the ones that were expected.");
+    }
+
+    private static T Get<T>(object owner, string name)
+        => Find(owner, name) is T value ? value : throw new InvalidDataException($"{owner.GetType().Name} has no {name} of the expected kind.");
+
+    /// <summary> Nothing about the types is kept, because the plugin could not be unloaded then. </summary>
+    private static object? Find(object owner, string name)
+    {
+        for (var type = owner.GetType(); type != null; type = type.BaseType)
+        {
+            if (type.GetField(name, Members) is { } field)
+                return field.GetValue(owner);
+            if (type.GetProperty(name, Members) is { CanRead: true } property)
+                return property.GetValue(owner);
+        }
+
+        throw new InvalidDataException($"{owner.GetType().Name} has no {name}.");
+    }
+}
