@@ -53,14 +53,15 @@ internal sealed class ItemMove(Dellow dellow)
     /// <param name="problem"> Why it does not work at the moment, or null. </param>
     /// <param name="saved"> Is called after a version was added to the look. </param>
     /// <param name="saveProblem"> Why the look can get no new version, or null. A mod can still be made then. </param>
+    /// <param name="text"> What is on the button. </param>
     public void Draw(string name, string key, Func<Task<SnapshotMixer.Look>> read,
         Func<Func<SnapshotMixer.Look, Task<SnapshotModelReader>>> prepare, string? problem = null, Action? saved = null,
-        Vector2 size = default, string? saveProblem = null)
+        Vector2 size = default, string? saveProblem = null, string text = ButtonText)
     {
         _saveProblem = saveProblem;
         using var id = ImRaii.PushId("ItemMove");
         problem = _isWorking ? "A piece is being moved..." : problem;
-        if (AlbumUi.Button(ButtonText, FontAwesomeIcon.ExchangeAlt,
+        if (AlbumUi.Button(text, FontAwesomeIcon.ExchangeAlt,
                 problem ?? "Puts a modded piece onto another item, so that you can use its mod and another mod for the old item at the same time.",
                 size, disabled: problem != null))
         {

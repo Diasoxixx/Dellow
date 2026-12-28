@@ -1,5 +1,6 @@
 using Dellow.Common;
 using Dellow.Features.Pmp;
+using Dellow.Features.Pmp.ChangedItems;
 using Dellow.Services.LookTools;
 using Dellow.Services.MaterialFixes;
 using Dellow.Services.ModelViewer;
@@ -67,63 +68,68 @@ public partial class MainWindow
         if (UiHelpers.DrawStretchedIconButtonWithText(FontAwesomeIcon.BoxOpen, PmpExportText,
                 tooltip, exportDisabled))
         {
-            var snapshotPath = _selectedSnapshot.FullName;
-            var snapshotName = GetExportName(_selectedSnapshot);
-            var fileMapId = PmpSelectedFileMapId ?? _selectedSnapshotInfo.CurrentFileMapId;
-            var glamourer = PmpSelectedGlamourerBase64;
-            var resolvedFileMap = FileMapUtil.ResolveFileMap(_selectedSnapshotInfo, fileMapId);
-            var resolvedFileSwaps = FileMapUtil.ResolveFileSwaps(_selectedSnapshotInfo, fileMapId);
-
-            MaterialFixStore.Apply(SnapshotPaths.From(snapshotPath), resolvedFileMap, resolvedFileSwaps);
-            var selectedPaths = BuildSelectedPmpGamePaths(selectedKeys);
-            var filesDirectory = SnapshotPaths.From(snapshotPath).FilesDirectory;
-            var manipBase = FileMapUtil.ResolveManipulation(_selectedSnapshotInfo, fileMapId);
-
-            _dellow.FileDialogManager.SaveFileDialog(
-                "Export PMP",
-                ".pmp",
-                $"{snapshotName}.pmp",
-                ".pmp",
-                (status, path) =>
-                {
-                    if (!status || string.IsNullOrEmpty(path))
-                        return;
-
-                    Notify.Info($"Starting PMP export for '{snapshotName}'...");
-                    _dellow.ExecuteTrackedTask("Exporting PMP", async task =>
-                    {
-                        try
-                        {
-                            var filteredManip = await _snapshotChangedItemService
-                                .FilterManipulationsAsync(manipBase, selectedKeys);
-                            selectedPaths.UnionWith(PmpExportDependencyResolver.FindSkeletonFiles(
-                                resolvedFileMap.Keys.Concat(resolvedFileSwaps.Keys), filteredManip));
-                            var expandedPaths = PmpExportDependencyResolver.ExpandDependencies(
-                                selectedPaths,
-                                resolvedFileMap,
-                                filesDirectory,
-                                resolvedFileSwaps.Keys);
-                            var filteredFileMap = resolvedFileMap
-                                .Where(kvp => expandedPaths.Contains(kvp.Key))
-                                .ToDictionary(kvp => kvp.Key, kvp => kvp.Value, StringComparer.OrdinalIgnoreCase);
-                            var filteredFileSwaps = resolvedFileSwaps
-                                .Where(kvp => expandedPaths.Contains(kvp.Key))
-                                .ToDictionary(kvp => kvp.Key, kvp => kvp.Value, StringComparer.OrdinalIgnoreCase);
-                            PluginLog.Debug(
-                                $"[PMP] Exporting {filteredFileMap.Count} files and {filteredFileSwaps.Count} swaps " +
-                                $"for {selectedKeys.Count} selected changed items.");
-                            await _pmpExportManager.SnapshotToPMPAsync(snapshotPath, path, fileMapId,
-                                filteredFileMap, filteredFileSwaps, filteredManip, true, glamourer, task.Report);
-                        }
-                        catch (Exception ex)
-                        {
-                            PluginLog.Error($"[PMP] Failed to prepare the export: {ex}");
-                            Notify.Error($"PMP export failed: {ex.Message}");
-                        }
-                    });
-                },
-                _dellow.Configuration.WorkingDirectory);
+            ExportPmpItems(_selectedSnapshot.FullName, GetExportName(_selectedSnapshot), _selectedSnapshotInfo,
+                PmpSelectedFileMapId ?? _selectedSnapshotInfo.CurrentFileMapId, PmpSelectedGlamourerBase64, _pmpChangedItems, selectedKeys);
         }
+    }
+
+    /// <summary> Asks for a place, and makes a mod there out of the chosen items of a look. </summary>
+    /// <param name="snapshotName"> What the file is called at first. </param>
+    private void ExportPmpItems(string snapshotPath, string snapshotName, SnapshotInfo info, string? fileMapId, string? glamourer,
+        SnapshotChangedItemSet items, HashSet<string> selectedKeys)
+    {
+        var resolvedFileMap = FileMapUtil.ResolveFileMap(info, fileMapId);
+        var resolvedFileSwaps = FileMapUtil.ResolveFileSwaps(info, fileMapId);
+
+        MaterialFixStore.Apply(SnapshotPaths.From(snapshotPath), resolvedFileMap, resolvedFileSwaps);
+        var selectedPaths = BuildSelectedPmpGamePaths(items, selectedKeys);
+        var filesDirectory = SnapshotPaths.From(snapshotPath).FilesDirectory;
+        var manipBase = FileMapUtil.ResolveManipulation(info, fileMapId);
+
+        _dellow.FileDialogManager.SaveFileDialog(
+            "Export PMP",
+            ".pmp",
+            $"{snapshotName}.pmp",
+            ".pmp",
+            (status, path) =>
+            {
+                if (!status || string.IsNullOrEmpty(path))
+                    return;
+
+                Notify.Info($"Starting PMP export for '{snapshotName}'...");
+                _dellow.ExecuteTrackedTask("Exporting PMP", async task =>
+                {
+                    try
+                    {
+                        var filteredManip = await _snapshotChangedItemService
+                            .FilterManipulationsAsync(manipBase, selectedKeys);
+                        selectedPaths.UnionWith(PmpExportDependencyResolver.FindSkeletonFiles(
+                            resolvedFileMap.Keys.Concat(resolvedFileSwaps.Keys), filteredManip));
+                        var expandedPaths = PmpExportDependencyResolver.ExpandDependencies(
+                            selectedPaths,
+                            resolvedFileMap,
+                            filesDirectory,
+                            resolvedFileSwaps.Keys);
+                        var filteredFileMap = resolvedFileMap
+                            .Where(kvp => expandedPaths.Contains(kvp.Key))
+                            .ToDictionary(kvp => kvp.Key, kvp => kvp.Value, StringComparer.OrdinalIgnoreCase);
+                        var filteredFileSwaps = resolvedFileSwaps
+                            .Where(kvp => expandedPaths.Contains(kvp.Key))
+                            .ToDictionary(kvp => kvp.Key, kvp => kvp.Value, StringComparer.OrdinalIgnoreCase);
+                        PluginLog.Debug(
+                            $"[PMP] Exporting {filteredFileMap.Count} files and {filteredFileSwaps.Count} swaps " +
+                            $"for {selectedKeys.Count} selected changed items.");
+                        await _pmpExportManager.SnapshotToPMPAsync(snapshotPath, path, fileMapId,
+                            filteredFileMap, filteredFileSwaps, filteredManip, true, glamourer, task.Report);
+                    }
+                    catch (Exception ex)
+                    {
+                        PluginLog.Error($"[PMP] Failed to prepare the export: {ex}");
+                        Notify.Error($"PMP export failed: {ex.Message}");
+                    }
+                });
+            },
+            Directory.Exists(_dellow.Configuration.WorkingDirectory) ? _dellow.Configuration.WorkingDirectory : null);
     }
 
     private void DrawPmpToggleOptions()
@@ -208,15 +214,12 @@ public partial class MainWindow
         return selected;
     }
 
-    private HashSet<string> BuildSelectedPmpGamePaths(HashSet<string> selectedKeys)
+    private static HashSet<string> BuildSelectedPmpGamePaths(SnapshotChangedItemSet items, HashSet<string> selectedKeys)
     {
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (_pmpChangedItems == null)
-            return paths;
-
         foreach (var key in selectedKeys)
         {
-            if (!_pmpChangedItems.GamePathsByItemKey.TryGetValue(key, out var itemPaths))
+            if (!items.GamePathsByItemKey.TryGetValue(key, out var itemPaths))
                 continue;
 
             foreach (var path in itemPaths)

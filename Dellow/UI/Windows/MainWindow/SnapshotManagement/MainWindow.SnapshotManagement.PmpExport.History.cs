@@ -72,17 +72,7 @@ public partial class MainWindow
         {
             try
             {
-                var result = await _snapshotChangedItemService.BuildChangedItemsAsync(gamePaths, manipulations,
-                    resolvedFileMap, filesDirectory);
-                var allowedKeys = await _snapshotChangedItemService.GetEquippedItemKeysAsync(glamourerBase64);
-                var customizationFilter =
-                    await _snapshotChangedItemService.GetCustomizationFilterAsync(glamourerBase64);
-                var customizationOverrides =
-                    await _snapshotChangedItemService.GetCustomizationKeysFromManipulationsAsync(
-                        manipulations,
-                        customizationFilter);
-                var filtered = _snapshotChangedItemService.FilterToItemKeys(result, allowedKeys, customizationFilter,
-                    customizationOverrides, await _snapshotChangedItemService.GetWornItemsAsync(glamourerBase64));
+                var filtered = await FindPmpItemsAsync(gamePaths, manipulations, resolvedFileMap, filesDirectory, glamourerBase64);
                 _dellow.QueueAction(() =>
                 {
                     if (buildToken != _pmpBuildToken)
@@ -105,6 +95,18 @@ public partial class MainWindow
                 });
             }
         });
+    }
+
+    /// <summary> The modded things of a look that the character shows or uses. </summary>
+    private async Task<SnapshotChangedItemSet> FindPmpItemsAsync(IReadOnlyCollection<string> gamePaths, string manipulations,
+        IReadOnlyDictionary<string, string> files, string? filesDirectory, string? glamourer)
+    {
+        var service = _snapshotChangedItemService;
+        var result = await service.BuildChangedItemsAsync(gamePaths, manipulations, files, filesDirectory).ConfigureAwait(false);
+        var worn = await service.GetEquippedItemKeysAsync(glamourer).ConfigureAwait(false);
+        var customization = await service.GetCustomizationFilterAsync(glamourer).ConfigureAwait(false);
+        var overrides = await service.GetCustomizationKeysFromManipulationsAsync(manipulations, customization).ConfigureAwait(false);
+        return service.FilterToItemKeys(result, worn, customization, overrides, await service.GetWornItemsAsync(glamourer).ConfigureAwait(false));
     }
 
     private void ApplyPmpChangedItems(SnapshotChangedItemSet items)

@@ -26,7 +26,8 @@ public partial class MainWindow
                 return;
             }
 
-            _friendExportFolders.Add(folder);
+            lock (_friendExportFolders)
+                _friendExportFolders.Add(folder);
             var previous = SelectedSnapshot;
             // Then the list on the page notices every choice, also the one that was chosen before.
             ClearSnapshotSelection();
