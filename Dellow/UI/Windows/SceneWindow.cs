@@ -260,6 +260,13 @@ public sealed partial class SceneWindow : DellowWindow
         {
             if (i > 0)
                 ImGui.SameLine(0f, gap);
+            // Only what can be seen is read.
+            if (!ImGui.IsRectVisible(size))
+            {
+                ImGui.Dummy(size);
+                continue;
+            }
+
             var entry = scene.Entries[i];
             var look = FindPhotoOwner(entry.SnapshotName);
             AlbumUi.DrawPicture(look == null ? null : _mainWindow.PreviewCache.Get(look), ImGui.GetCursorScreenPos(), size);
