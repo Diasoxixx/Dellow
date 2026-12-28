@@ -41,6 +41,13 @@ public sealed partial class Dellow
             return;
         }
 
+        // Only for the developer. Everybody else is told that there is no such command.
+        if (args == "cards" && BoardHintWindow.IsDeveloper)
+        {
+            CardHelperWindow.Toggle();
+            return;
+        }
+
         if (args == "selftest")
         {
             StartSelfTest();

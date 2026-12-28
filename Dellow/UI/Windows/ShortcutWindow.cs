@@ -1,5 +1,6 @@
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
+using Dellow.Services;
 using ECommons.Automation;
 
 namespace Dellow.UI.Windows;
@@ -59,7 +60,7 @@ public sealed class ShortcutWindow : DellowWindow
         var scale = ImGuiHelpers.GlobalScale;
         var spacing = ImGui.GetStyle().ItemSpacing.X;
         var width = ImGui.GetContentRegionAvail().X;
-        var hasBoards = BoardHintWindow.IsAvailable;
+        var hasBoards = SlappyPlugin.IsAvailable;
         var count = Plugins.Length + Settings.Own.Count + (hasBoards ? 3 : 2);
         // A wide window gets more buttons in a row, but no holes at the end of the only one.
         var columns = Math.Clamp((int)((width + spacing) / (ButtonWidth * scale + spacing)), 1, count);

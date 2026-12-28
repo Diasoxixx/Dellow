@@ -35,7 +35,7 @@ public sealed record SlappyBoard(SlappyBoardState State, IBoardPosition? Positio
 public static class SlappyBoardReader
 {
     public const string PluginName = "GrabbySlappy";
-    private const BindingFlags Members = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+    internal const BindingFlags Members = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
 
     /// <summary> Has to be called while windows are drawn, because the plugin changes its boards then. </summary>
     /// <exception cref="InvalidDataException"> The plugin works differently now. </exception>
@@ -156,11 +156,11 @@ public static class SlappyBoardReader
             throw new InvalidDataException("The moves on the board are not the ones that were expected.");
     }
 
-    private static T Get<T>(object owner, string name)
+    internal static T Get<T>(object owner, string name)
         => Find(owner, name) is T value ? value : throw new InvalidDataException($"{owner.GetType().Name} has no {name} of the expected kind.");
 
     /// <summary> Nothing about the types is kept, because the plugin could not be unloaded then. </summary>
-    private static object? Find(object owner, string name)
+    internal static object? Find(object owner, string name)
     {
         for (var type = owner.GetType(); type != null; type = type.BaseType)
         {
