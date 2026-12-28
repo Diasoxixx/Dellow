@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798425142,
-    "Changelog": "New: a small window with shortcuts that open Glamourer, Penumbra, Customize+ and Dellow. Add your own buttons for any command. Open it with /dellow shortcuts or the button with the squares in the title bar. Exported mods and PCP files now have a random name as their author. Export parts of a friend's look or move its pieces to other items, without adding it to your album.",
+    "Changelog": "New: a small window with shortcuts that open Glamourer, Penumbra, Customize+ and Dellow. Add your own buttons for any command. Open it with /dellow shortcuts or the button with the squares in the title bar. Exported mods and PCP files now have a random name as their author. Export parts of a friend's look or move its pieces to other items, without adding it to your album. The game should no longer freeze while Dellow takes photos of friends' looks in the background. Exports, finding files and moving items are faster and have fixes.",
     "DownloadCount": 175
   }
 ]
