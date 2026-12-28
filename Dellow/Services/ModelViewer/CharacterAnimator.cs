@@ -193,7 +193,8 @@ public sealed class CharacterAnimator
     }
 
     /// <summary> Starts an animation, or goes back to the pose that the models were made in. </summary>
-    public async Task PlayAsync(AnimationEntry? entry)
+    /// <param name="onlyStart"> Whether only its first moment is needed. The game stops while an animation is read, and that is much shorter then. </param>
+    public async Task PlayAsync(AnimationEntry? entry, bool onlyStart = false)
     {
         await ReadSkeletonAsync().ConfigureAwait(false);
         if (entry == null)
@@ -202,7 +203,7 @@ public sealed class CharacterAnimator
             return;
         }
 
-        var clip = await ReadClipAsync(entry).ConfigureAwait(false);
+        var clip = await ReadClipAsync(entry, onlyStart ? 0f : HavokReader.MaxShownSeconds).ConfigureAwait(false);
         _content = new Content(entry.Name, clip, entry.IsLoop, null, ReadEffects(entry, clip.Name));
     }
 

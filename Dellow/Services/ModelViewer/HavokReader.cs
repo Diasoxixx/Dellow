@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Dellow.Services.RaceConversion;
 using FFXIVClientStructs.Havok.Animation;
@@ -85,6 +86,7 @@ internal static unsafe class HavokReader
         float maxSeconds = MaxShownSeconds)
     {
         RequireReady();
+        var start = Stopwatch.GetTimestamp();
         var (allEntries, papData) = ParsePap(pap);
         var entries = allEntries
             .Where(e => nameFilter is null || string.Equals(e.Name, nameFilter, StringComparison.OrdinalIgnoreCase))
@@ -154,6 +156,8 @@ internal static unsafe class HavokReader
         {
             for (var i = resources.Count - 1; i >= 0; --i)
                 ((hkResource*)resources[i])->RemoveReference();
+            if (Stopwatch.GetElapsedTime(start) is { TotalMilliseconds: >= 100 } duration)
+                PluginLog.Warning($"[Speed] The game waited {duration.TotalMilliseconds:0} ms for an animation.");
         }
     }
 

@@ -21,6 +21,8 @@ internal sealed partial class SyncedLookPhotographer(Dellow dellow, SyncedLookSt
     // The game has the graphics card for itself in between.
     private const int PauseMs = 300;
     private const int PeaceCheckMs = 1_000;
+    // Each photo keeps the graphics card busy for a moment. Right after each other, all sides of a look stop the game for seconds.
+    private const int SidePauseMs = 400;
 
     /// <param name="Replaces"> Whether the player asked for it, also if there is a photo already. </param>
     /// <param name="NeedsAllFiles"> Leaves out looks that would have holes. </param>
@@ -376,9 +378,11 @@ internal sealed partial class SyncedLookPhotographer(Dellow dellow, SyncedLookSt
         var sides = new List<Task<IDalamudTextureWrap>>();
         try
         {
-            // One in each frame, so that the game does not stop for all of them.
+            // Some frames of the game in between, so that it does not stop for all of them.
             for (var side = first; side < view.SideCount; ++side)
             {
+                if (side > first)
+                    await Task.Delay(SidePauseMs).ConfigureAwait(false);
                 var number = side;
                 sides.Add(await RunWhileDrawingAsync(() => Draw(look, view, number)).ConfigureAwait(false));
             }
@@ -541,7 +545,7 @@ internal sealed partial class SyncedLookPhotographer(Dellow dellow, SyncedLookSt
         var isRead = false;
         try
         {
-            await animator.PlayAsync(animation).ConfigureAwait(false);
+            await animator.PlayAsync(animation, true).ConfigureAwait(false);
             isRead = true;
         }
         finally

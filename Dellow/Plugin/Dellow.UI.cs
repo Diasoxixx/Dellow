@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Dellow.Services.ModelViewer;
 using Dellow.UI.Windows;
 
@@ -40,7 +41,25 @@ public sealed partial class Dellow
             Notify.Error($"Dellow does not know \"{text}\". It knows:\n{MainWindow.CommandHelp}");
     }
 
+    // Everybody notices this as a stutter.
+    private const double SlowMs = 100;
+
+    /// <summary> Writes down what kept the game waiting, so that the log tells where a freeze comes from. </summary>
+    private static void WarnIfSlow(long start, Func<string> getName)
+    {
+        var duration = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        if (duration >= SlowMs)
+            PluginLog.Warning($"[Speed] The game waited {duration:0} ms for {getName()}.");
+    }
+
     private void DrawUI()
+    {
+        var start = Stopwatch.GetTimestamp();
+        DrawFrame();
+        WarnIfSlow(start, () => "Dellow in one frame");
+    }
+
+    private void DrawFrame()
     {
         // The plugin can close between two frames. A look for a job would be put on again after everything was taken off.
         if (System.Threading.Volatile.Read(ref _disposed) != 0)
@@ -50,6 +69,7 @@ public sealed partial class Dellow
         ShownPicture.ReleaseOld();
         while (_mainThreadActions.TryDequeue(out var action))
         {
+            var start = Stopwatch.GetTimestamp();
             try
             {
                 action.Invoke();
@@ -58,6 +78,8 @@ public sealed partial class Dellow
             {
                 PluginLog.Error($"A queued UI action failed: {ex}");
             }
+
+            WarnIfSlow(start, () => $"{action.Method.DeclaringType?.Name}.{action.Method.Name}");
         }
 
         ActiveSnapshotManager.RestoreAfterReload();

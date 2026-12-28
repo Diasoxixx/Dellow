@@ -232,7 +232,9 @@ internal sealed class SyncedLookRecorder : IDisposable
         look.AddFiles(files);
         if (entityId is { } id && look.Files.Any(file => !look.Places.ContainsKey(file.Value)))
         {
-            var worn = await Svc.Framework.RunOnFrameworkThread(() => GetWornFiles(id)).ConfigureAwait(false);
+            // Only the start is on the main thread. A long list would stop the game there.
+            var list = await Svc.Framework.RunOnFrameworkThread(() => StartWornFiles(id)).ConfigureAwait(false);
+            var worn = list?.Value ?? [];
             var copies = SyncedSubstitutes.Find(look, worn, search.Earlier);
             look.AddFiles(copies);
             foreach (var (hash, file) in copies)
@@ -247,12 +249,11 @@ internal sealed class SyncedLookRecorder : IDisposable
         return look;
     }
 
-    /// <summary> What the sync plugin put on someone. Empty if they left. </summary>
-    private Dictionary<string, string> GetWornFiles(uint entityId)
+    /// <summary> What the sync plugin put on someone. Null if they left. </summary>
+    private Lazy<Dictionary<string, string>>? StartWornFiles(uint entityId)
         => FindPerson(entityId) is { } person && _dellow.IpcManager.PenumbraHasTemporaryCollection(person.ObjectIndex)
-            ? new Dictionary<string, string>(_dellow.IpcManager.PenumbraGetCollectionResolvedFiles(person.ObjectIndex),
-                StringComparer.OrdinalIgnoreCase)
-            : [];
+            ? _dellow.IpcManager.PenumbraStartCollectionResolvedFiles(person.ObjectIndex)
+            : null;
 
     private static IPlayerCharacter? FindPerson(uint entityId)
         => Svc.Objects.OfType<IPlayerCharacter>()
