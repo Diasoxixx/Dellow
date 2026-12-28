@@ -18,8 +18,9 @@ public enum SlappyBoardState
 /// <param name="Round"> Counts the games at this board. </param>
 /// <param name="MoveCount"> How many moves were made so far. </param>
 /// <param name="QuietMoves"> How many moves in a row brought no change that lasts. Too many of them are a draw. </param>
+/// <param name="HasStake"> Whether the game is played for gil. </param>
 public sealed record SlappyBoard(SlappyBoardState State, IBoardPosition? Position = null, int OwnSide = 1, int Round = 0, int MoveCount = 0,
-    int QuietMoves = 0)
+    int QuietMoves = 0, bool HasStake = false)
 {
     public bool IsOwnTurn
         => Position?.Side == OwnSide;
@@ -27,7 +28,7 @@ public sealed record SlappyBoard(SlappyBoardState State, IBoardPosition? Positio
 
 /// <summary>
 /// Looks at the boards of the plugin Slappy and Grabby. That plugin offers nothing to ask for it, so this reads what it has
-/// in memory. Nothing in it is changed.
+/// in memory. Nothing in it is changed, except that a move can be made in the same way as with a click.
 /// </summary>
 public static class SlappyBoardReader
 {
@@ -41,7 +42,7 @@ public static class SlappyBoardReader
         var games = Get<object>(plugin, "games");
         var tables = Get<object>(games, "Boards");
         var key = Get<string>(tables, "boardMine");
-        if (key.Length == 0 || Get<IDictionary>(tables, "boardLives")[key] is not { } table || Find(table, "Game") is not { } game)
+        if (key.Length == 0 || FindTable(tables, key) is not { } table || Find(table, "Game") is not { } game)
             return new SlappyBoard(SlappyBoardState.NoBoard);
 
         var ownName = Get<string>(Get<object>(games, "Cards"), "CardMe");
@@ -63,8 +64,48 @@ public static class SlappyBoardReader
             var kind => throw new InvalidDataException($"The game {kind} is not known.")
         };
         return new SlappyBoard(SlappyBoardState.Playing, position, Get<int>(game, "First") == seat ? 1 : -1, Get<int>(game, "Round"),
-            Get<ICollection>(game, "Moves").Count, quietMoves);
+            Get<ICollection>(game, "Moves").Count, quietMoves, Get<long>(game, "Stake") > 0);
     }
+
+    /// <summary>
+    /// Makes a move for the user, as if it had been clicked on the board. Never in a game for gil: the other player would lose it to
+    /// a program. Has to be called while windows are drawn, too.
+    /// </summary>
+    /// <param name="expected"> The board for which the move was found. </param>
+    /// <returns> False if the board has changed since then, or if it is not allowed there. </returns>
+    /// <exception cref="InvalidDataException"> The plugin works differently now. </exception>
+    public static bool Play(object plugin, SlappyBoard expected, BoardHint hint)
+    {
+        var board = Read(plugin);
+        if (board.HasStake || !board.IsOwnTurn || board.Round != expected.Round || board.MoveCount != expected.MoveCount
+            || board.Position?.Key != expected.Position?.Key)
+            return false;
+
+        var tables = Get<object>(Get<object>(plugin, "games"), "Boards");
+        if (FindTable(tables, Get<string>(tables, "boardMine")) is not { } table)
+            return false;
+
+        var isChess = board.Position is ChessPosition;
+        var number = 0;
+        foreach (var move in Get<IEnumerable>(Get<object>(Get<object>(table, "Game"), "Play"), "Moves"))
+        {
+            if (Get<int>(move, "From") == hint.From && Get<int[]>(move, "Path").SequenceEqual(hint.Path)
+                && (!isChess || Get<int>(move, "Becomes") == hint.Promotion))
+            {
+                var make = tables.GetType().GetMethod("BoardMoves", Members, [table.GetType(), typeof(int)])
+                           ?? throw new InvalidDataException("The plugin has no BoardMoves.");
+                make.Invoke(tables, [table, number]);
+                return true;
+            }
+
+            number++;
+        }
+
+        return false;
+    }
+
+    private static object? FindTable(object tables, string key)
+        => Get<IDictionary>(tables, "boardLives")[key];
 
     private static (IBoardPosition Position, int QuietMoves) ReadChess(object rules)
     {

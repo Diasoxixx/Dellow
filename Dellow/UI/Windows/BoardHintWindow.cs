@@ -11,6 +11,8 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     private const string PluginTitle = "Slappy & Grabby";
     private const long ReadIntervalMs = 200;
     private const long FindIntervalMs = 2_000;
+    /// <summary> The move of the other player is still shown on the board for a moment. </summary>
+    private const long ShortestTurnMs = 1_500;
     private static readonly (float Seconds, string Name)[] ThinkingTimes =
     [
         (1.5f, "Quick (1.5 seconds)"),
@@ -41,6 +43,21 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     /// <summary> Only there while the window is open. </summary>
     private SearchMemory? _memory;
     private BoardHint? _hint;
+    private bool _isFromStockfish;
+
+    /// <summary> Whether Dellow makes the moves. Always off when the window opens, so that it never plays unexpectedly. </summary>
+    private bool _playsAlone;
+    private long _turnStart;
+    private bool _hasPlayed;
+
+    private readonly StockfishFiles _stockfishFiles
+        = new(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "Stockfish"));
+    private readonly CancellationTokenSource _closing = new();
+    /// <summary> Runs while the window is open. Used by the searches, which come one after the other. </summary>
+    private UciEngine? _stockfish;
+    private readonly Lock _stockfishLock = new();
+    private volatile bool _isStockfishInstalled;
+    private RunningTask? _stockfishDownload;
     private bool _hasFailed;
     /// <summary> The position for which the user wanted to see the whole move. </summary>
     private ulong _revealedKey;
@@ -56,13 +73,17 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             MinimumSize = new Vector2(220, 180),
             MaximumSize = new Vector2(float.MaxValue, float.MaxValue)
         };
+        _isStockfishInstalled = _stockfishFiles.IsInstalled;
     }
 
     internal static bool IsAvailable
         => IpcSubscriber.IsPluginLoaded(SlappyBoardReader.PluginName);
 
     public void Dispose()
-        => Forget();
+    {
+        _closing.Cancel();
+        Forget();
+    }
 
     public override void OnClose()
         => Forget();
@@ -70,6 +91,8 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     private void Forget()
     {
         StopSearch();
+        StopStockfish();
+        _playsAlone = false;
         _memory = null;
         _earlier.Clear();
         _round = -1;
@@ -78,15 +101,40 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         _plugin.SetTarget(null);
     }
 
-    public override void Draw()
+    /// <summary> Also goes on while the window is folded up. </summary>
+    public override void Update()
     {
         var now = Environment.TickCount64;
-        if (now >= _nextRead)
-        {
-            _nextRead = now + ReadIntervalMs;
-            ReadBoard(now);
-        }
+        if (now < _nextRead)
+            return;
 
+        _nextRead = now + ReadIntervalMs;
+        ReadBoard(now);
+        if (_playsAlone)
+            PlayAlone(now);
+    }
+
+    private void PlayAlone(long now)
+    {
+        if (_hasPlayed || _hint is not { } hint || now - _turnStart < ShortestTurnMs
+            || _board is not { IsOwnTurn: true, HasStake: false, Position: { } position } board || _searchedKey != position.Key
+            || !_plugin.TryGetTarget(out var plugin) || plugin == null)
+            return;
+
+        try
+        {
+            _hasPlayed = SlappyBoardReader.Play(plugin, board, hint);
+        }
+        catch (Exception ex)
+        {
+            _playsAlone = false;
+            PluginLog.Warning($"Could not make a move: {ex}");
+            Notify.Error($"Dellow can't make moves in this version of {PluginTitle}. The hints still work.");
+        }
+    }
+
+    public override void Draw()
+    {
         if (_problem != null || _board is not { } board)
         {
             AlbumUi.DrawMessage(_problem ?? string.Empty);
@@ -114,9 +162,26 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             _dellow.Configuration.Save();
         }
 
+        DrawPlaysAlone(board);
         DrawThinkingTime(board, position);
+        if (position is ChessPosition)
+            DrawStockfish(board, position);
 
         DrawBoard(board, position, hint, isWhole);
+    }
+
+    private void DrawPlaysAlone(SlappyBoard board)
+    {
+        using (ImRaii.Disabled(board.HasStake))
+        {
+            var playsAlone = _playsAlone && !board.HasStake;
+            if (ImGui.Checkbox("Play for me", ref playsAlone))
+                _playsAlone = playsAlone;
+        }
+
+        Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled, board.HasStake
+            ? "Not in games that are played for gil. There are only hints."
+            : "Dellow makes the best move by itself when it is your turn, until you untick this or close the window.");
     }
 
     private void DrawThinkingTime(SlappyBoard board, IBoardPosition position)
@@ -139,6 +204,146 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             // The move that is on now is looked at again.
             if (board.IsOwnTurn)
                 StartSearch(board, position);
+        }
+    }
+
+    private void DrawStockfish(SlappyBoard board, IBoardPosition position)
+    {
+        if (_stockfishDownload is { } download)
+        {
+            AlbumUi.DrawMessage($"Getting Stockfish... {download.Status}");
+            return;
+        }
+
+        if (!_isStockfishInstalled)
+        {
+            if (AlbumUi.Button("Get Stockfish", FontAwesomeIcon.Download,
+                    $"Stockfish {StockfishFiles.Version} is one of the strongest chess programs, and it is free.\nThis downloads it from its page on GitHub ({StockfishFiles.DownloadMegabytes} MB). It then runs next to the game while this window is open."))
+                InstallStockfish();
+            return;
+        }
+
+        var uses = _dellow.Configuration.BoardHintsUseStockfish;
+        if (ImGui.Checkbox("Use Stockfish", ref uses))
+        {
+            _dellow.Configuration.BoardHintsUseStockfish = uses;
+            _dellow.Configuration.Save();
+            StopSearch();
+            StopStockfish();
+            if (board.IsOwnTurn)
+                StartSearch(board, position);
+        }
+
+        ImGui.SameLine();
+        if (AlbumUi.IconButton(FontAwesomeIcon.Trash, "Delete Stockfish from your disk again. Dellow then finds the moves itself.", AlbumButton.Plain))
+            RemoveStockfish();
+    }
+
+    private void InstallStockfish()
+    {
+        var token = _closing.Token;
+        _stockfishDownload = _dellow.ExecuteTrackedTask("Getting Stockfish", async task =>
+        {
+            try
+            {
+                await _stockfishFiles.InstallAsync(task.Report, token).ConfigureAwait(false);
+                _isStockfishInstalled = true;
+                // The next look at the board starts a search with it.
+                _dellow.QueueAction(() =>
+                {
+                    _dellow.Configuration.BoardHintsUseStockfish = true;
+                    _dellow.Configuration.Save();
+                    StopSearch();
+                });
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested)
+            {
+                PluginLog.Error($"Could not get Stockfish: {ex}");
+                Notify.Error($"Stockfish could not be downloaded: {ex.Message}");
+            }
+            catch (OperationCanceledException)
+            {
+                // The plugin closes.
+            }
+            finally
+            {
+                _dellow.QueueAction(() => _stockfishDownload = null);
+            }
+        });
+    }
+
+    private void RemoveStockfish()
+    {
+        StopSearch();
+        StopStockfish();
+        _isStockfishInstalled = false;
+        var last = _lastSearch;
+        _dellow.ExecuteBackgroundTask(async () =>
+        {
+            await last.ConfigureAwait(false);
+            // Windows needs a moment until the file of a program that has ended can be deleted.
+            for (var attempt = 0;; attempt++)
+                try
+                {
+                    _stockfishFiles.Remove();
+                    return;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    if (attempt == 10)
+                    {
+                        _isStockfishInstalled = _stockfishFiles.IsInstalled;
+                        PluginLog.Warning($"Could not delete Stockfish: {ex}");
+                        Notify.Error("Stockfish could not be deleted. Try it again later.");
+                        return;
+                    }
+
+                    await Task.Delay(300).ConfigureAwait(false);
+                }
+        });
+    }
+
+    private void StopStockfish()
+    {
+        UciEngine? stockfish;
+        lock (_stockfishLock)
+            (stockfish, _stockfish) = (_stockfish, null);
+        stockfish?.Dispose();
+    }
+
+    /// <summary> Asks Stockfish. Null if it does not work, so that Dellow has to find the move itself. </summary>
+    private ChessHint? AskStockfish(ChessPosition position, TimeSpan time, CancellationToken token)
+    {
+        try
+        {
+            UciEngine? stockfish;
+            lock (_stockfishLock)
+                stockfish = _stockfish;
+            if (stockfish is not { IsRunning: true })
+            {
+                stockfish?.Dispose();
+                stockfish = new UciEngine(_stockfishFiles.ProgramPath);
+                lock (_stockfishLock)
+                {
+                    // The window can close while it starts. Nobody would end it then.
+                    if (token.IsCancellationRequested)
+                    {
+                        stockfish.Dispose();
+                        token.ThrowIfCancellationRequested();
+                    }
+
+                    _stockfish = stockfish;
+                }
+            }
+
+            return stockfish.FindBestMove(position, time, token);
+        }
+        catch (Exception ex)
+        {
+            token.ThrowIfCancellationRequested();
+            PluginLog.Warning($"Stockfish did not find a move: {ex}");
+            StopStockfish();
+            return null;
         }
     }
 
@@ -212,6 +417,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         _search = null;
         _hint = null;
         _hasFailed = false;
+        _hasPlayed = false;
         _searchedKey = 0;
     }
 
@@ -219,10 +425,12 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     {
         StopSearch();
         _searchedKey = position.Key;
+        _turnStart = Environment.TickCount64;
         var search = _search = new CancellationTokenSource();
         var token = search.Token;
         var earlier = _earlier.Select(entry => entry.Key).ToArray();
         var time = TimeSpan.FromSeconds(_dellow.Configuration.BoardHintSeconds);
+        var asksStockfish = _isStockfishInstalled && _dellow.Configuration.BoardHintsUseStockfish;
         var memory = _memory ??= new SearchMemory();
         var last = _lastSearch;
         _lastSearch = Task.Run(async () =>
@@ -230,9 +438,13 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             // The one before ends within a moment, and both would use the same memory.
             await last.ConfigureAwait(false);
             BoardHint? hint = null;
+            var isFromStockfish = false;
             try
             {
-                hint = BoardHint.Find(board, earlier, time, memory, token);
+                token.ThrowIfCancellationRequested();
+                if (asksStockfish && position is ChessPosition chess && AskStockfish(chess, time, token) is { } found)
+                    (hint, isFromStockfish) = (BoardHint.Describe(chess, found), true);
+                hint ??= BoardHint.Find(board, earlier, time, memory, token);
             }
             catch (OperationCanceledException)
             {
@@ -249,6 +461,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
                     return;
 
                 _hint = hint;
+                _isFromStockfish = isFromStockfish;
                 _hasFailed = hint == null;
             });
         });
@@ -279,7 +492,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         }
 
         DellowTheme.DrawTitle(hint.Title);
-        AlbumUi.DrawMessage(hint.Details);
+        AlbumUi.DrawMessage($"{hint.Details}\n{(_isFromStockfish ? "Stockfish" : "Dellow")} looked {hint.Depth} moves ahead.");
     }
 
     private static FontAwesomeIcon GetPieceIcon(int piece)
