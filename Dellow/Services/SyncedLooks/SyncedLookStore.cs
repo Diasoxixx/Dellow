@@ -168,7 +168,8 @@ public sealed class SyncedLookStore(string rootPath)
                     saved.Update(look);
                     look = saved;
                 }
-                catch (Exception ex)
+                // One that another program only uses for a moment is not damaged, and is tried again.
+                catch (Exception ex) when (ex is not IOException or EndOfStreamException)
                 {
                     PluginLog.Warning($"The remembered look in '{folder}' is damaged and is replaced: {ex.Message}");
                 }

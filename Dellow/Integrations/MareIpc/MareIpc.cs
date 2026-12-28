@@ -18,6 +18,9 @@ public sealed partial class MareIpc : IpcSubscriber
     private const string PlayerSyncHandledAddressesIpc = "PlayerSync.GetHandledAddresses";
     private const string LaciHandledAddressesIpc = "LaciSynchroni.GetHandledAddresses";
 
+    // A version that is not known yet would be searched again many times a second, and each time takes a while.
+    private const long InitializationPauseMs = 3_000;
+
     private bool _isUiOpen;
 
     private readonly Dictionary<string, MarePluginInfo> _marePlugins = new()
@@ -34,6 +37,7 @@ public sealed partial class MareIpc : IpcSubscriber
         public string NamespacePrefix { get; }
         public bool IsAvailable { get; set; }
         public object? Plugin { get; set; }
+        public long NextInitialization { get; set; }
         public object? PairManager { get; set; }
         public object? FileCacheManager { get; set; }
         public MethodInfo? FileCacheLookupMethod { get; set; }
@@ -101,12 +105,20 @@ public sealed partial class MareIpc : IpcSubscriber
 
             if (pluginInfo.Plugin != null) continue; // Already initialized
 
+            var now = Environment.TickCount64;
+            if (now < pluginInfo.NextInitialization)
+            {
+                pluginInfo.IsAvailable = false;
+                continue;
+            }
+
             if (!TryGetLoadedPluginInstance(pluginName, out var marePlugin))
             {
                 pluginInfo.IsAvailable = false;
                 continue;
             }
 
+            pluginInfo.NextInitialization = now + InitializationPauseMs;
             try
             {
                 if (GetPluginServiceProvider(marePlugin) is not { } serviceProvider)
@@ -198,6 +210,7 @@ public sealed partial class MareIpc : IpcSubscriber
     {
         pluginInfo.IsAvailable = false;
         pluginInfo.Plugin = null;
+        pluginInfo.NextInitialization = 0;
         pluginInfo.PairManager = null;
         pluginInfo.FileCacheManager = null;
         pluginInfo.FileCacheLookupMethod = null;

@@ -101,30 +101,17 @@ public class SnapshotIndexService : ISnapshotIndexService
                     }
 
                     nextReadFiles[dir] = read;
-                    var actorName = read.SourceActor;
-                    // What someone wears now must not get into a look that they wore another time.
-                    if (string.IsNullOrWhiteSpace(actorName) || read.IsRememberedLook)
-                        continue;
-
-                    var (baseName, actorWorldName) = SplitActorName(actorName);
-                    var worldName = string.IsNullOrWhiteSpace(read.WorldName) ? actorWorldName : read.WorldName;
-                    var worldId = read.WorldId;
-
-                    var entry = new SnapshotIndexEntry(dir, worldId, worldName, actorName);
-                    if (!snapshotIndex.TryGetValue(baseName, out var entries))
-                    {
-                        entries = new List<SnapshotIndexEntry>();
-                        snapshotIndex[baseName] = entries;
-                    }
-
-                    // Imported looks and copies can be of the same character. The one that Dellow made for it comes first.
-                    if (IsNamedAfterCharacter(entry, baseName))
-                        entries.Insert(0, entry);
-                    else
-                        entries.Add(entry);
+                    AddToIndex(snapshotIndex, dir, read);
                 }
                 catch (Exception ex)
                 {
+                    // Without it, the next save of this character would make a second look. It is read again the next time.
+                    if (ex is IOException && readFiles.TryGetValue(dir, out var last))
+                    {
+                        nextReadFiles[dir] = last;
+                        AddToIndex(snapshotIndex, dir, last);
+                    }
+
                     PluginLog.Warning(
                         $"Could not read or parse snapshot.json in '{Path.GetFileName(dir)}' during index refresh. Skipping. Error: {ex.Message}");
                 }
@@ -132,7 +119,9 @@ public class SnapshotIndexService : ISnapshotIndexService
         }
         catch (Exception ex)
         {
+            // The looks are still there, so what was known before is better than nothing.
             PluginLog.Error($"An error occurred while building snapshot index: {ex.Message}");
+            return;
         }
 
         Volatile.Write(ref _readFiles, nextReadFiles);
@@ -140,6 +129,29 @@ public class SnapshotIndexService : ISnapshotIndexService
         var totalEntries = snapshotIndex.Values.Sum(list => list.Count);
         PluginLog.Debug(
             $"Snapshot index refreshed. Found {totalEntries} snapshots across {snapshotIndex.Count} actor keys.");
+    }
+
+    private static void AddToIndex(Dictionary<string, List<SnapshotIndexEntry>> snapshotIndex, string dir, ReadFile read)
+    {
+        var actorName = read.SourceActor;
+        // What someone wears now must not get into a look that they wore another time.
+        if (string.IsNullOrWhiteSpace(actorName) || read.IsRememberedLook)
+            return;
+
+        var (baseName, actorWorldName) = SplitActorName(actorName);
+        var worldName = string.IsNullOrWhiteSpace(read.WorldName) ? actorWorldName : read.WorldName;
+        var entry = new SnapshotIndexEntry(dir, read.WorldId, worldName, actorName);
+        if (!snapshotIndex.TryGetValue(baseName, out var entries))
+        {
+            entries = new List<SnapshotIndexEntry>();
+            snapshotIndex[baseName] = entries;
+        }
+
+        // Imported looks and copies can be of the same character. The one that Dellow made for it comes first.
+        if (IsNamedAfterCharacter(entry, baseName))
+            entries.Insert(0, entry);
+        else
+            entries.Add(entry);
     }
 
     /// <summary> Only reads whose look it is. The list of files is far longer, and making objects of it takes most of the time. </summary>

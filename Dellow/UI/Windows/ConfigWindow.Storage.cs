@@ -369,9 +369,13 @@ public sealed partial class ConfigWindow
                     $"Skipped looks that already exist: {string.Join(", ", result.SkippedNames)}");
 
             var pictures = restoresPictures ? _dellow.KeptPictures.Restore(path) : 0;
-            Notify.Success($"Restored {result.RestoredCount} look(s){(pictures > 0 ? $" and {pictures} picture(s)" : string.Empty)}."
+            var text = $"Restored {result.RestoredCount} look(s){(pictures > 0 ? $" and {pictures} picture(s)" : string.Empty)}."
                            + (choices != null ? $" Brought back {choices}." : string.Empty)
-                           + (result.SkippedNames.Count > 0 ? $" Skipped {result.SkippedNames.Count} that you already have." : string.Empty));
+                           + (result.SkippedNames.Count > 0 ? $" Skipped {result.SkippedNames.Count} that you already have." : string.Empty);
+            if (result.DamagedNames.Count == 0)
+                Notify.Success(text);
+            else
+                Notify.Warning($"{text}\nThese are damaged in the backup and were left out: {string.Join(", ", result.DamagedNames)}");
             _dellow.InvokeSnapshotsUpdated();
         });
     }
