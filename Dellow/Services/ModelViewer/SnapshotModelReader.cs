@@ -117,6 +117,9 @@ public sealed partial class SnapshotModelReader
         Parts = Enum.GetValues<ViewerPart>().Where(HasPart).ToArray();
     }
 
+    /// <summary> Textures are not read in sizes above this. Has to be set before anything is read. </summary>
+    internal int LargestTexture { get; set; } = ViewerTexture.MaximumSize;
+
     public IReadOnlyList<ViewerPiece> Pieces { get; }
 
     /// <summary> The models of what the look has on, also without files for them. Glasses are at their own slot. </summary>
@@ -1192,8 +1195,8 @@ public sealed partial class SnapshotModelReader
         try
         {
             return _textures[path] = _files.FindOnDisk(path) is { } file
-                ? ViewerTexture.Read(file)
-                : ViewerTexture.Parse(_files.Read(path) ?? throw new FileNotFoundException("The texture is missing."));
+                ? ViewerTexture.Read(file, LargestTexture)
+                : ViewerTexture.Parse(_files.Read(path) ?? throw new FileNotFoundException("The texture is missing."), LargestTexture);
         }
         catch (Exception ex)
         {

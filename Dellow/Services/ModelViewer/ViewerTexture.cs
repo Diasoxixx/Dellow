@@ -11,21 +11,22 @@ public sealed record ViewerTexture(int Width, int Height, DXGI_FORMAT Format, IR
     private const int HeaderSize = 80;
     private const int BlockSize = 4;
     // A piece fills a window at most, so larger pictures would only take up memory.
-    private const int MaximumSize = 2048;
+    public const int MaximumSize = 2048;
 
     /// <param name="RowSize"> The bytes in a row of pixels, or of blocks for compressed formats. </param>
     public readonly record struct Level(ReadOnlyMemory<byte> Data, int RowSize);
 
-    public static ViewerTexture Parse(byte[] data)
+    public static ViewerTexture Parse(byte[] data, int maximumSize = MaximumSize)
         => Parse(data, data.Length, (offset, size) =>
         {
             var levels = data.AsMemory(offset, size);
             // A copy of the smaller ones lets go of the large ones.
             return offset == HeaderSize ? levels : levels.ToArray();
-        });
+        }, maximumSize);
 
     /// <summary> Only reads the part of a file that is used. The largest sizes are most of it. </summary>
-    public static ViewerTexture Read(string filePath)
+    /// <param name="maximumSize"> Leaves out the sizes above this. Small pictures do not show them, and they need a lot of memory. </param>
+    public static ViewerTexture Read(string filePath, int maximumSize = MaximumSize)
     {
         using var file = File.OpenHandle(filePath);
         var header = new byte[HeaderSize];
@@ -33,7 +34,7 @@ public sealed record ViewerTexture(int Width, int Height, DXGI_FORMAT Format, IR
         {
             var levels = GC.AllocateUninitializedArray<byte>(size);
             return Read(levels, offset) == size ? levels : throw new EndOfStreamException("The texture is incomplete.");
-        });
+        }, maximumSize);
 
         int Read(byte[] target, long offset)
         {
@@ -47,7 +48,7 @@ public sealed record ViewerTexture(int Width, int Height, DXGI_FORMAT Format, IR
     /// <param name="data"> The start of the file. </param>
     /// <param name="length"> The length of the whole file. </param>
     /// <param name="read"> Gives the bytes from an offset on. </param>
-    private static ViewerTexture Parse(ReadOnlySpan<byte> data, int length, Func<int, int, ReadOnlyMemory<byte>> read)
+    private static ViewerTexture Parse(ReadOnlySpan<byte> data, int length, Func<int, int, ReadOnlyMemory<byte>> read, int maximumSize)
     {
         if (data.Length < HeaderSize)
             throw new InvalidDataException("The texture is incomplete.");
@@ -82,7 +83,7 @@ public sealed record ViewerTexture(int Width, int Height, DXGI_FORMAT Format, IR
             throw new InvalidDataException("The texture is incomplete.");
 
         var first = 0;
-        while (first + 1 < levels.Count && Math.Max(levels[first].Width, levels[first].Height) > MaximumSize
+        while (first + 1 < levels.Count && Math.Max(levels[first].Width, levels[first].Height) > maximumSize
                                         && (!isCompressed || (levels[first + 1].Width % BlockSize == 0
                                                               && levels[first + 1].Height % BlockSize == 0)))
             ++first;

@@ -18,6 +18,9 @@ internal sealed partial class SyncedLookPhotographer(Dellow dellow, SyncedLookSt
 {
     // Large enough for the details of a look, and small enough for a list with hundreds of them.
     private const int PictureSize = 1024;
+    // The whole character is on most photos, and no piece of it is larger than this there. A quarter of the memory is enough then.
+    private const int WholeBodyTextureSize = 1024;
+    private const float LongestWholeBodyZoom = 1.25f;
     // The game has the graphics card for itself in between.
     private const int PauseMs = 300;
     private const int PeaceCheckMs = 1_000;
@@ -309,7 +312,7 @@ internal sealed partial class SyncedLookPhotographer(Dellow dellow, SyncedLookSt
             return;
 
         await WaitForPeaceAsync().ConfigureAwait(false);
-        using var look = await PrepareAsync(path, version).ConfigureAwait(false);
+        using var look = await PrepareAsync(path, version, GetLargestTexture(view)).ConfigureAwait(false);
         await WaitForPeaceAsync().ConfigureAwait(false);
         await RunWhileDrawingAsync(() => Show(look)).ConfigureAwait(false);
         await SaveOfAlbumAsync(request, path, version, view, await DrawPhotosAsync(look, view, 0).ConfigureAwait(false)).ConfigureAwait(false);
@@ -415,7 +418,7 @@ internal sealed partial class SyncedLookPhotographer(Dellow dellow, SyncedLookSt
     }
 
     /// <summary> Reads a look in the background. </summary>
-    /// <param name="keepsFiles"> Whether the game may need its files until the look is not used anymore. </param>
+    /// <param name="keepsFiles"> Whether this is for a photo, where the game may need its files until the look is not used anymore. </param>
     /// <returns> Null if files are missing that are needed. </returns>
     internal async Task<LoadedLook?> LoadAsync(string lookFolder, bool needsAllFiles, bool keepsFiles = false)
     {
@@ -433,7 +436,7 @@ internal sealed partial class SyncedLookPhotographer(Dellow dellow, SyncedLookSt
         var path = dellow.SnapshotFileService.ReadUnsavedSyncedLook(look, files, folder);
         try
         {
-            var loaded = await PrepareAsync(path).ConfigureAwait(false);
+            var loaded = await PrepareAsync(path, null, keepsFiles ? GetLargestTexture(View) : ViewerTexture.MaximumSize).ConfigureAwait(false);
             if (keepsFiles)
                 return loaded with { RemoveFiles = RemoveFiles };
 
@@ -463,7 +466,7 @@ internal sealed partial class SyncedLookPhotographer(Dellow dellow, SyncedLookSt
 
     /// <param name="path"> The folder with all files of the look. </param>
     /// <param name="version"> The one to show, or null for the newest one. </param>
-    private async Task<LoadedLook> PrepareAsync(string path, GlamourerHistoryEntry? version = null)
+    private async Task<LoadedLook> PrepareAsync(string path, GlamourerHistoryEntry? version, int largestTexture)
     {
         SnapshotModelReader reader;
         ViewerModel model;
@@ -471,7 +474,7 @@ internal sealed partial class SyncedLookPhotographer(Dellow dellow, SyncedLookSt
         await _reading.WaitAsync().ConfigureAwait(false);
         try
         {
-            (reader, model, pose) = await ReadAsync(path, version).ConfigureAwait(false);
+            (reader, model, pose) = await ReadAsync(path, version, largestTexture).ConfigureAwait(false);
         }
         finally
         {
@@ -484,6 +487,9 @@ internal sealed partial class SyncedLookPhotographer(Dellow dellow, SyncedLookSt
         return new LoadedLook(reader, model, pose, background, new PhotoFraming(model, pose),
             new UploadedTextures(Svc.PluginInterface.UiBuilder.DeviceHandle, model, _ => false));
     }
+
+    private static int GetLargestTexture(PhotoView view)
+        => view is { Part: PhotoPart.WholeBody, Zoom: <= LongestWholeBodyZoom } ? WholeBodyTextureSize : ViewerTexture.MaximumSize;
 
     private static bool IsModel(string gamePath)
         => gamePath.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase);
@@ -504,11 +510,13 @@ internal sealed partial class SyncedLookPhotographer(Dellow dellow, SyncedLookSt
     private void ThrowIfDisposed()
         => ObjectDisposedException.ThrowIf(_isDisposed, this);
 
-    private async Task<(SnapshotModelReader Reader, ViewerModel Model, Matrix4x4[] Pose)> ReadAsync(string path, GlamourerHistoryEntry? version)
+    private async Task<(SnapshotModelReader Reader, ViewerModel Model, Matrix4x4[] Pose)> ReadAsync(string path, GlamourerHistoryEntry? version,
+        int largestTexture)
     {
         var bodies = new BodyLibrary(path, dellow.Configuration.WorkingDirectory, dellow.IpcManager.PenumbraGetModDirectory());
         var reader = await SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), dellow.SnapshotChangedItemService, path, version, bodies)
             .ConfigureAwait(false);
+        reader.LargestTexture = largestTexture;
         var model = reader.ReadCharacter(reader.Parts.Where(part => part != ViewerPart.Weapons).ToHashSet());
         if (model.Meshes.Count == 0)
             throw new InvalidDataException("There is nothing to see of this look.");
