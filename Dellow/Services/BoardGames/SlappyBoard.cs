@@ -17,7 +17,8 @@ public enum SlappyGame
 {
     None,
     Boards,
-    Cards
+    Cards,
+    Pool
 }
 
 /// <summary> The board that the user sits at. </summary>
@@ -170,7 +171,9 @@ public static class SlappyBoardReader
         var games = Get<object>(plugin, "games");
         if (Get<string>(Get<object>(games, "Cards"), "cardMine").Length > 0)
             return SlappyGame.Cards;
-        return Get<string>(Get<object>(games, "Boards"), "boardMine").Length > 0 ? SlappyGame.Boards : SlappyGame.None;
+        if (Get<string>(Get<object>(games, "Boards"), "boardMine").Length > 0)
+            return SlappyGame.Boards;
+        return Get<string>(Get<object>(games, "Pool"), "poolMine").Length > 0 ? SlappyGame.Pool : SlappyGame.None;
     }
 
     internal static T Get<T>(object owner, string name)

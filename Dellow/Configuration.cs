@@ -106,6 +106,8 @@ public class Configuration
     public bool CardHelperMarksButtons { get; set; } = true;
     /// <summary> Whether the card helper lists every move with what it wins on average. </summary>
     public bool CardHelperShowsNumbers { get; set; }
+    /// <summary> Whether the pool helper draws on the table where the balls will roll. </summary>
+    public bool PoolHelperShowsLines { get; set; } = true;
     public ShortcutSettings Shortcuts { get; set => field = value ?? new ShortcutSettings(); } = new();
     public UI.FileDialogPreferences FileDialogs { get; set; } = new();
     /// <summary> Only turned off after the game went down while it read a pose for the viewer. </summary>
