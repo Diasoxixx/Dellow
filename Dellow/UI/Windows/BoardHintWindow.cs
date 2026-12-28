@@ -78,7 +78,13 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             MaximumSize = new Vector2(float.MaxValue, float.MaxValue)
         };
         _isStockfishInstalled = _stockfishFiles.IsInstalled;
-        _ownPlayers.IsDeveloper = DeveloperKey.IsRight(dellow.Configuration.DeveloperKey);
+        if (dellow.Configuration.DeveloperKey is { Length: > 0 } key)
+            dellow.ExecuteBackgroundTask(() =>
+            {
+                var isRight = DeveloperKey.IsRight(key);
+                dellow.QueueAction(() => _ownPlayers.IsDeveloper = isRight);
+                return Task.CompletedTask;
+            });
     }
 
     internal static bool IsAvailable
@@ -148,15 +154,30 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     /// <param name="key"> Is remembered if it is the right one. "off" forgets it. </param>
     internal void SetDeveloperKey(string key)
     {
-        var isRight = DeveloperKey.IsRight(key);
-        if (!isRight && key != "off")
+        if (key.Equals("off", StringComparison.OrdinalIgnoreCase))
         {
-            Notify.Error("This is not the right key.");
+            ApplyDeveloperKey(string.Empty, false);
             return;
         }
 
+        _dellow.ExecuteBackgroundTask(() =>
+        {
+            var isRight = DeveloperKey.IsRight(key);
+            _dellow.QueueAction(() =>
+            {
+                if (isRight)
+                    ApplyDeveloperKey(key, true);
+                else
+                    Notify.Error("This is not the right key.");
+            });
+            return Task.CompletedTask;
+        });
+    }
+
+    private void ApplyDeveloperKey(string key, bool isRight)
+    {
         _ownPlayers.IsDeveloper = isRight;
-        _dellow.Configuration.DeveloperKey = isRight ? key : string.Empty;
+        _dellow.Configuration.DeveloperKey = key;
         _dellow.Configuration.Save();
         Notify.Info(isRight ? "\"Play for me\" now also works in games for gil on this computer." : "\"Play for me\" is off in games for gil again.");
     }
