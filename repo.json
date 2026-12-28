@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798468732,
-    "Changelog": "The board hints (/dellow chess) can use Stockfish now, one of the strongest chess programs. Press Get Stockfish in the window during a game of chess, and Dellow downloads it once (78 MB). Tick Play for me, and Dellow makes the moves in chess and checkers by itself. That does not work in games for gil.",
+    "Changelog": "Board hints: chess hints can come from Stockfish (press Get Stockfish in the /dellow chess window), and Play for me makes the moves in chess and checkers by itself. This version adds a test mode for playing against your own second character.",
     "DownloadCount": 186
   }
 ]
