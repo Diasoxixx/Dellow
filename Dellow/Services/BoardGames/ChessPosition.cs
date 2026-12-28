@@ -9,6 +9,10 @@ public readonly record struct ChessMove(int From, int To, int Promotion = 0)
 
     internal static ChessMove FromNumber(ushort number)
         => new(number & 63, number >> 6 & 63, number >> 12);
+
+    /// <summary> As chess programs write it, such as e2e4 or e7e8q. </summary>
+    public string ToUci()
+        => BoardHint.GetSquareName(From) + BoardHint.GetSquareName(To) + (Promotion == 0 ? string.Empty : "  nbrq"[Promotion]);
 }
 
 /// <summary>
@@ -105,6 +109,43 @@ public sealed class ChessPosition : IBoardPosition
 
     /// <summary> The same for the same position. </summary>
     public ulong Key { get; private set; }
+
+    /// <summary> The position as chess programs write it. The number of the move is not known, and makes no difference. </summary>
+    public string ToFen()
+    {
+        var text = new System.Text.StringBuilder();
+        for (var row = 7; row >= 0; row--)
+        {
+            var empty = 0;
+            for (var file = 0; file < 8; file++)
+            {
+                var piece = _squares[row * 8 + file];
+                if (piece == 0)
+                {
+                    empty++;
+                    continue;
+                }
+
+                if (empty > 0)
+                    text.Append(empty);
+                empty = 0;
+                text.Append(piece > 0 ? "PNBRQK"[piece - 1] : "pnbrqk"[-piece - 1]);
+            }
+
+            if (empty > 0)
+                text.Append(empty);
+            if (row > 0)
+                text.Append('/');
+        }
+
+        text.Append(Side > 0 ? " w " : " b ");
+        if (Rights == 0)
+            text.Append('-');
+        for (var right = 0; right < 4; right++)
+            if ((Rights & 1 << right) != 0)
+                text.Append("KQkq"[right]);
+        return $"{text} {(Passing < 0 ? "-" : BoardHint.GetSquareName(Passing))} {QuietMoves} 1";
+    }
 
     public bool IsCheck
         => IsAttacked(Side > 0 ? _whiteKing : _blackKing, -Side);

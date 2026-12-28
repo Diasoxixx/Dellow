@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798467000,
-    "Changelog": "Board hints: play chess or checkers with the plugin Slappy & Grabby, open /dellow chess, and a small window shows the best next move when it is your turn.",
+    "Changelog": "The board hints (/dellow chess) can use Stockfish now, one of the strongest chess programs. Press Get Stockfish in the window during a game of chess, and Dellow downloads it once (78 MB).",
     "DownloadCount": 184
   }
 ]

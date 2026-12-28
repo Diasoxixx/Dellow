@@ -7,7 +7,8 @@ namespace Dellow.Services.BoardGames;
 /// <param name="Piece"> What is moved, such as "knight". </param>
 /// <param name="Title"> The whole move in a few words. </param>
 /// <param name="Details"> What the move does, and how the game stands. </param>
-public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, string Title, string Details)
+/// <param name="Depth"> How many moves it looked ahead. </param>
+public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, string Title, string Details, int Depth)
 {
     /// <summary> Finds the best move. Takes about as long as it may. Null if there is none. </summary>
     /// <param name="earlier"> The keys of the positions that were on the board so far. </param>
@@ -24,7 +25,7 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
     public static string GetSquareName(int square)
         => $"{(char)('a' + (square & 7))}{(square >> 3) + 1}";
 
-    private static BoardHint Describe(ChessPosition position, ChessHint hint)
+    public static BoardHint Describe(ChessPosition position, ChessHint hint)
     {
         var move = hint.Move;
         var piece = GetChessName(position[move.From]);
@@ -52,7 +53,7 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
         }
 
         return new BoardHint(move.From, [move.To], piece, isCastling ? "Castle" : $"{char.ToUpperInvariant(piece[0])}{piece[1..]} {from} to {to}",
-            string.Join(' ', parts));
+            string.Join(' ', parts), hint.Depth);
     }
 
     private static BoardHint Describe(CheckersPosition position, CheckersHint hint)
@@ -71,7 +72,7 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
             parts.Add("Becomes a king.");
         parts.Add(hint.WinIn == 1 ? "This wins the game!" : DescribeScore(hint.Score, hint.WinIn, 70, 250));
         return new BoardHint(move.From, path, piece,
-            $"{(isKing ? "King" : "Piece")} {GetSquareName(move.From)} to {GetSquareName(move.To)}", string.Join(' ', parts));
+            $"{(isKing ? "King" : "Piece")} {GetSquareName(move.From)} to {GetSquareName(move.To)}", string.Join(' ', parts), hint.Depth);
     }
 
     private static string DescribeScore(int score, int? winIn, int ahead, int winning)
