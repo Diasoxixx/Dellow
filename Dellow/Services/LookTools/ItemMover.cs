@@ -270,6 +270,7 @@ internal sealed partial class ItemMover
                 RemoveSkin(model, race);
             MoveExtraBones(model, race);
             RenameParts(model);
+            RemoveUnusedMaterials(model);
         }
 
         model.Materials = Array.ConvertAll(model.Materials, name => MoveMaterial(name, _source, version));
@@ -290,6 +291,7 @@ internal sealed partial class ItemMover
     /// <summary>
     /// Leaves the meshes of the body in the file, but with nothing to draw. Writing the model anew would lose its shapes, its
     /// other levels of detail and settings such as the height of heels.
+    /// <see cref="RemoveUnusedMaterials"/> has to follow.
     /// </summary>
     private void RemoveSkin(MdlFile model, GenderRace race)
     {
@@ -301,10 +303,40 @@ internal sealed partial class ItemMover
 
         foreach (var mesh in skin)
         {
+            for (var i = 0; i < model.ShapeMeshes.Length; ++i)
+                if (model.ShapeMeshes[i].MeshIndexOffset == model.Meshes[mesh].StartIndex)
+                    model.ShapeMeshes[i].ShapeValueCount = 0;
             model.Meshes[mesh].IndexCount = 0;
+            model.Meshes[mesh].VertexCount = 0;
             for (var i = 0; i < model.Meshes[mesh].SubMeshCount; ++i)
                 model.SubMeshes[model.Meshes[mesh].SubMeshIndex + i].IndexCount = 0;
         }
+    }
+
+    /// <summary>
+    /// The game loads every material that a model names, and shows nothing of the model if one is missing. So the ones that
+    /// only empty meshes use must not stay, above all the skin, which accessories do not find.
+    /// </summary>
+    private static void RemoveUnusedMaterials(MdlFile model)
+    {
+        var used = model.Meshes.Where(mesh => mesh.IndexCount > 0).Select(mesh => mesh.MaterialIndex).Distinct().Order().ToArray();
+        if (used.Length == 0)
+            return;
+
+        for (var i = 0; i < model.Meshes.Length; ++i)
+            model.Meshes[i].MaterialIndex = (ushort)Math.Max(Array.IndexOf(used, model.Meshes[i].MaterialIndex), 0);
+        model.Materials = Array.ConvertAll(used, index => model.Materials[index]);
+    }
+
+    /// <summary> The game takes the skin of the race that is shown, also when a model names the one of another race. </summary>
+    private string FindBodyMaterial(string name, GenderRace race)
+    {
+        var files = _look.Look.Files.Keys.Where(SnapshotMixer.IsSharedBodyMaterial).ToArray();
+        return files.FirstOrDefault(file => file.EndsWith($"/{name}", StringComparison.OrdinalIgnoreCase))
+               // After the race and the number of the body.
+               ?? files.FirstOrDefault(file => file.EndsWith(name[13..], StringComparison.OrdinalIgnoreCase)
+                                               && Path.GetFileName(file).Length == name.Length)
+               ?? $"chara/human/c{race.ToRaceCode()}/obj/body/b{name.Substring(9, 4)}/material/v0001/{name}";
     }
 
     private bool IsSkin(string material, GenderRace race)
@@ -313,9 +345,7 @@ internal sealed partial class ItemMover
         if (!OutfitFiles.SkinMaterialNameRegex().IsMatch(name))
             return false;
 
-        var path = _look.Look.Files.Keys.FirstOrDefault(file => SnapshotMixer.IsSharedBodyMaterial(file)
-                                                               && file.EndsWith($"/{name}", StringComparison.OrdinalIgnoreCase))
-                   ?? $"chara/human/c{race.ToRaceCode()}/obj/body/b{name.Substring(9, 4)}/material/v0001/{name}";
+        var path = FindBodyMaterial(name, race);
         // Body mods bring materials that other mods do not have. Those are nearly always skin.
         if (_look.Read(path) is not { } data)
             return true;
@@ -455,11 +485,24 @@ internal sealed partial class ItemMover
             return moved;
         }
 
-        // The skin is the one of the character, and stays where it is.
-        if (OutfitFiles.SkinMaterialNameRegex().IsMatch(normalized))
-            return name;
-
         var newName = Rename(name);
+        if (OutfitFiles.SkinMaterialNameRegex().IsMatch(normalized))
+        {
+            // Gear uses the material of the character, but accessories look for all of theirs in their own folder.
+            if (!item.Slot.IsAccessory() && !_target.Slot.IsAccessory())
+                return name;
+
+            if (!_target.Slot.IsAccessory())
+                newName = $"/mt_{normalized[3..8]}{GetLetter(_target)}{_target.Model.Id:D4}_{_target.Slot.ToSuffix()}{normalized[13..]}";
+            if (!item.Slot.IsAccessory())
+            {
+                var race = Names.GenderRaceFromCode(normalized[4..8]);
+                CopyMaterial(FindBodyMaterial(normalized, race),
+                    $"{_targetFolder}material/v{_materialVersion:D4}/{GamePathUtil.Normalize(newName)}");
+                return newName;
+            }
+        }
+
         var path = $"{sourceFolder}material/v{version:D4}/{normalized}";
         // Some mods only have the material for another version of the item than the one that the game asks for.
         if (!_look.Exists(path))
