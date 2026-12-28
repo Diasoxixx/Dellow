@@ -11,9 +11,9 @@ public sealed class RaceDriver
     private const long ItemIntervalMs = 100;
     /// <summary> An item that found no good moment is used anyway after this time, to make room. </summary>
     private const long LongestItemMs = 9_000;
-    /// <summary> With such a lead over the next one, there is no need to hurry, in meters. That is about two seconds. </summary>
-    private const float SafeLead = 8f;
-    private const float LostLead = 5f;
+    /// <summary> With such a lead over the next one, there is no need to hurry, in meters. That is a good second. </summary>
+    private const float SafeLead = 5f;
+    private const float LostLead = 3f;
 
     /// <summary>
     /// The gas this long before the start makes the kart shoot off, in seconds. Up to 0.3 is perfect. Like with a person, it is a bit

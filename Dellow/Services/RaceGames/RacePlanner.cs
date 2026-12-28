@@ -23,12 +23,13 @@ public sealed record RacePlan(long Start, RaceControls[] Steps)
 /// <param name="Grass"> For every moment beside the road. </param>
 /// <param name="Slide"> For each slide that is begun. </param>
 /// <param name="Steering"> For turning the wheel all the way from the middle. </param>
-public sealed record RaceStyle(float Grass, float Slide, float Steering)
+/// <param name="Boost"> For every moment with fire behind the kart, except from nitro. Every slide brings some. </param>
+public sealed record RaceStyle(float Grass, float Slide, float Steering, float Boost)
 {
-    /// <summary> For a safe lead: slides only where it is worth it, and turns the wheel gently. </summary>
-    public static readonly RaceStyle Calm = new(0.3f, 0.25f, 0.08f);
+    /// <summary> For a safe lead: slides only in real bends, and turns the wheel gently. </summary>
+    public static readonly RaceStyle Calm = new(0.3f, 0.6f, 0.08f, 0.2f);
     /// <summary> As fast as it goes on the road. </summary>
-    public static readonly RaceStyle Pushing = new(0.3f, 0.15f, 0.03f);
+    public static readonly RaceStyle Pushing = new(0.3f, 0.15f, 0.03f, 0f);
 }
 
 /// <summary>
@@ -134,6 +135,8 @@ public sealed class RacePlanner(RaceSim sim, float trackLength)
 
             var now = sim.Read(car);
             found += FindThings(now, (stepsBefore + step) * RaceSim.StepTime, things);
+            if (now.Boost > 0 && !action.BurnsNitro)
+                found -= Style.Boost;
             var outside = Math.Abs(now.Off) + KartHalf - now.Half;
             if (outside > 0 && now.Ramp < 0)
                 found -= Style.Grass * Math.Clamp(outside / KartHalf, 0f, 2f);
