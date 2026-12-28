@@ -19,6 +19,18 @@ public sealed record RacePlan(long Start, RaceControls[] Steps)
         => step >= Start && step < Start + Steps.Length ? Steps[step - Start] : null;
 }
 
+/// <summary> What the driver does not like, in meters that it would rather lose. </summary>
+/// <param name="Grass"> For every moment beside the road. </param>
+/// <param name="Slide"> For each slide that is begun. </param>
+/// <param name="Steering"> For turning the wheel all the way from the middle. </param>
+public sealed record RaceStyle(float Grass, float Slide, float Steering)
+{
+    /// <summary> For a safe lead: slides only where it is worth it, and turns the wheel gently. </summary>
+    public static readonly RaceStyle Calm = new(0.3f, 0.25f, 0.08f);
+    /// <summary> As fast as it goes on the road. </summary>
+    public static readonly RaceStyle Pushing = new(0.3f, 0.15f, 0.03f);
+}
+
 /// <summary>
 /// Finds the fastest way for the next two seconds. It tries many ways to steer, slide and burn nitro with the rules of the game,
 /// keeps the best ones after every moment, and goes on from there.
@@ -29,10 +41,8 @@ public sealed class RacePlanner(RaceSim sim, float trackLength)
     private const int ActionSteps = 9;
     private const int ActionCount = 14;
     private const int KeptWays = 22;
-    /// <summary> With its nose this far over the highest point, a trick is a perfect one. </summary>
-    private const float TrickTime = 0.05f;
-    /// <summary> In meters. Without this, it would hop all the time, which wins next to nothing. </summary>
-    private const float SlideCost = 0.15f;
+    /// <summary> Half as wide as a kart: closer to the edge, its wheels are on the grass. </summary>
+    private const float KartHalf = 0.07f;
 
     private static readonly RaceControls[] Actions =
     [
@@ -45,6 +55,11 @@ public sealed class RacePlanner(RaceSim sim, float trackLength)
 
     public static long StepOf(RaceState state)
         => (long)Math.Round(state.Time / RaceSim.StepTime);
+
+    public RaceStyle Style { get; set; } = RaceStyle.Pushing;
+
+    /// <summary> How long before the highest point of a jump the trick is done, in seconds. Up to 0.2 is perfect. </summary>
+    public float TrickTime { get; set; } = 0.05f;
 
     /// <summary> A jump needs the key at the right moment, whatever else is done. </summary>
     public RaceControls Correct(object car, RaceControls controls)
@@ -105,13 +120,21 @@ public sealed class RacePlanner(RaceSim sim, float trackLength)
         for (var step = 0; step < ActionSteps; step++)
         {
             sim.Step(car, Correct(car, action), true);
-            if (step % 3 == 2)
-                found += FindThings(sim.Read(car), (stepsBefore + step) * RaceSim.StepTime, things);
+            if (step % 3 != 2)
+                continue;
+
+            var now = sim.Read(car);
+            found += FindThings(now, (stepsBefore + step) * RaceSim.StepTime, things);
+            var outside = Math.Abs(now.Off) + KartHalf - now.Half;
+            if (outside > 0 && now.Ramp < 0)
+                found -= Style.Grass * Math.Clamp(outside / KartHalf, 0f, 2f);
         }
 
         var state = sim.Read(car);
         if (action.Slides && !way.Action.Slides)
-            found -= SlideCost;
+            found -= Style.Slide;
+        // Much on one side and then on the other looks nervous, and nobody can do it for long.
+        found -= Style.Steering * Math.Abs(action.Steer - way.Action.Steer);
         return new Way(car, state, way, action, found, found + ValueOf(state));
     }
 

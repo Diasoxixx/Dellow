@@ -39,7 +39,8 @@ public enum RaceItem
 public sealed record SlappyRace(RacePhase Phase, object? Races = null, object? World = null, object? Car = null, int Kart = -1, double Clock = 0, double Start = 0);
 
 /// <summary> Another kart in the race. </summary>
-public readonly record struct RaceRival(float S, float Off, float Speed, float Size, bool IsDone);
+/// <param name="Run"> How far it has come since the start. </param>
+public readonly record struct RaceRival(float S, float Off, float Run, float Speed, float Size, bool IsDone);
 
 /// <summary>
 /// Looks at the races of the plugin Slappy and Grabby, and holds the wheel for the user. It only does what somebody can do with the
@@ -89,9 +90,9 @@ public static class SlappyRaceReader
         return ((RaceItem)Convert.ToInt32(items.GetValue(0)), (RaceItem)Convert.ToInt32(items.GetValue(1)));
     }
 
-    public static RaceRival[] ReadRivals(SlappyRace race)
+    public static RaceRival[] ReadRivals(SlappyRace race, float trackLength)
         => Get<Array>(race.World!, "Karts").Cast<object>().Where((kart, index) => index != race.Kart && Get<bool>(kart, "In"))
-            .Select(kart => new RaceRival(Get<float>(kart, "S"), Get<float>(kart, "Off"), Get<float>(kart, "Pace"), Get<float>(kart, "Size"), Get<bool>(kart, "Done"))).ToArray();
+            .Select(kart => new RaceRival(Get<float>(kart, "S"), Get<float>(kart, "Off"), Get<int>(kart, "Lap") * trackLength + Get<float>(kart, "S"), Get<float>(kart, "Pace"), Get<float>(kart, "Size"), Get<bool>(kart, "Done"))).ToArray();
 
     /// <summary> What lies on the road and flies over it. The capsules only count if there is room for what is in them. </summary>
     /// <param name="threat"> In how many seconds something hits the user that flies after them, or null. </param>

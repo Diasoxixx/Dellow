@@ -14,6 +14,8 @@ public struct RaceState
     public float S;
     /// <summary> How far left of its middle. </summary>
     public float Off;
+    /// <summary> How far it is from the middle of the road to its edge. </summary>
+    public float Half;
     /// <summary> Like <see cref="S"/>, but all rounds together. </summary>
     public float Run;
     public float Along;
@@ -58,9 +60,12 @@ public sealed class RaceSim
             var type = car.GetType();
             var from = Expression.Parameter(typeof(object));
             var kart = Expression.Convert(from, type);
+            var track = Expression.PropertyOrField(kart, "Track");
             _copy = Expression.Lambda<Func<object, object>>(Expression.Call(from, typeof(object).GetMethod("MemberwiseClone", AllMembers)!), from).Compile();
             _read = Expression.Lambda<Func<object, RaceState>>(Expression.MemberInit(Expression.New(typeof(RaceState)),
-                typeof(RaceState).GetFields().Select(field => Expression.Bind(field, Expression.Convert(Expression.PropertyOrField(kart, field.Name), field.FieldType)))), from).Compile();
+                typeof(RaceState).GetFields().Select(field => Expression.Bind(field, field.Name == nameof(RaceState.Half)
+                    ? Expression.Call(track, "HalfAt", null, Expression.PropertyOrField(kart, "S"))
+                    : Expression.Convert(Expression.PropertyOrField(kart, field.Name), field.FieldType)))), from).Compile();
             // Not a number if there is no jump, or if the trick was already done.
             _toTop = Expression.Lambda<Func<object, float>>(Expression.Coalesce(Expression.PropertyOrField(kart, "ToTop"), Expression.Constant(float.NaN)), from).Compile();
 

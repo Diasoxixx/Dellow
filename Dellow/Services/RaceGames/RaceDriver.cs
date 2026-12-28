@@ -11,8 +11,15 @@ public sealed class RaceDriver
     private const long ItemIntervalMs = 100;
     /// <summary> An item that found no good moment is used anyway after this time, to make room. </summary>
     private const long LongestItemMs = 9_000;
-    /// <summary> The gas this long before the start makes the kart shoot off, in seconds. The best is up to 0.3. </summary>
-    private const double EarlyGas = 0.17;
+    /// <summary> With such a lead over the next one, there is no need to hurry, in meters. That is about two seconds. </summary>
+    private const float SafeLead = 8f;
+    private const float LostLead = 5f;
+
+    /// <summary>
+    /// The gas this long before the start makes the kart shoot off, in seconds. Up to 0.3 is perfect. Like with a person, it is a bit
+    /// different each time.
+    /// </summary>
+    private double _earlyGas = 0.17;
 
     private object? _races;
     private object? _car;
@@ -60,6 +67,7 @@ public sealed class RaceDriver
             _trackLength = SlappyRaceReader.ReadTrackLength(race);
             _planner = new RacePlanner(_sim, _trackLength);
             (_races, _car) = (race.Races, car);
+            _earlyGas = 0.08 + 0.16 * Random.Shared.NextDouble();
         }
 
         var state = _sim!.Read(car);
@@ -71,7 +79,7 @@ public sealed class RaceDriver
                 StartPlan(_sim.Copy(car), 0, [], true);
             else
                 _plan = null;
-            SlappyRaceReader.Drive(race.Races!, new RaceControls(left < EarlyGas ? 1f : 0f, 0f, false, false));
+            SlappyRaceReader.Drive(race.Races!, new RaceControls(left < _earlyGas ? 1f : 0f, 0f, false, false));
             return;
         }
 
@@ -81,7 +89,7 @@ public sealed class RaceDriver
             return;
 
         var things = SlappyRaceReader.ReadThings(race, state, _trackLength, out var threat);
-        var rivals = SlappyRaceReader.ReadRivals(race);
+        var rivals = SlappyRaceReader.ReadRivals(race, _trackLength);
         if (Environment.TickCount64 >= _nextItem)
         {
             _nextItem = Environment.TickCount64 + ItemIntervalMs;
@@ -91,11 +99,25 @@ public sealed class RaceDriver
         if (_planning != null)
             return;
 
+        ChooseStyle(state, rivals);
         foreach (var rival in rivals)
             things.Add(new RaceThing(rival.S, rival.Off, rival.Speed, 0.13f + 0.12f * rival.Size,
                 // Somebody big is as bad as something on the road. The own kart gets through everybody when it is big.
                 state.Big > 0 ? 0f : rival.Size > 1.3f && !state.Umbrella ? -3f : -0.5f, 0f, 1.5f));
         StartPlan(_sim.Copy(car), Lead, things, false);
+    }
+
+    /// <summary> Drives gently with a safe lead, and as fast as possible otherwise. Only between two plans. </summary>
+    private void ChooseStyle(RaceState state, RaceRival[] rivals)
+    {
+        var lead = rivals.Length == 0 ? float.MaxValue : state.Run - rivals.Max(rival => rival.Run);
+        if (lead > SafeLead)
+            _planner!.Style = RaceStyle.Calm;
+        else if (lead < LostLead)
+            _planner!.Style = RaceStyle.Pushing;
+        // While no jump is on, so that the plan and the kart agree.
+        if (!state.InAir)
+            _planner!.TrickTime = 0.02f + 0.13f * Random.Shared.NextSingle();
     }
 
     private void StartPlan(object copy, int lead, List<RaceThing> things, bool isStart)
@@ -104,11 +126,11 @@ public sealed class RaceDriver
         if (_planning != null || isStart && _plan != null)
             return;
 
-        var (sim, planner, current, token) = (_sim!, _planner!, _plan, _stop.Token);
+        var (sim, planner, current, earlyGas, token) = (_sim!, _planner!, _plan, _earlyGas, _stop.Token);
         _planning = Task.Run(() =>
         {
             var start = Stopwatch.GetTimestamp();
-            for (var time = 0d; isStart && time < EarlyGas; time += RaceSim.StepTime)
+            for (var time = 0d; isStart && time < earlyGas; time += RaceSim.StepTime)
                 sim.Step(copy, new RaceControls(1f, 0f, false, false), false);
             var plan = planner.Plan(copy, current, lead, things, token);
             if (!isStart)
