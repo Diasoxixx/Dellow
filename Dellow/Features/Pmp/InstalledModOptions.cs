@@ -382,7 +382,7 @@ public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state
                         Count(state, matches);
                 foreach (var (identifier, entry) in ReadManipulations(container))
                     if (look.Changes.Add(identifier))
-                        {
+                    {
                         var matches = CompareChange(identifier, entry);
                         Count(state, matches);
                         // Settings that change something that the snapshot does not have are less likely.
@@ -631,7 +631,7 @@ public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state
         => group["Type"]?.ToString() == "Imc" ? ImcIdentifier.FromJson(group["Identifier"] as JObject) : null;
 
     /// <summary> Reads a mod that has any of the exported files, in the current format of Penumbra, or in the older one with a file for each group. </summary>
-    /// <summary> Null if the mod has none of the exported files. Runs for several mods at once, so this only reads. </summary>
+    /// <returns> Null if the mod has none of the exported files. Runs for several mods at once, so this only reads. </returns>
     private InstalledMod? ReadUsedMod(string directory)
     {
         try
