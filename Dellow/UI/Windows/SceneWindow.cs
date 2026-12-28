@@ -128,7 +128,7 @@ public sealed partial class SceneWindow : DellowWindow
             : _dellow.ModelViewerWindow.GetOutfitOfFolder(path) ?? Path.GetFileName(_mainWindow.GetKeptLook(path));
 
     private bool IsInWorkingDirectory(string snapshotPath)
-        => _dellow.Configuration.IsValid()
+        => _dellow.Configuration.HasLookFolder
            && string.Equals(Path.GetDirectoryName(snapshotPath),
                Path.TrimEndingDirectorySeparator(Path.GetFullPath(_dellow.Configuration.WorkingDirectory)),
                StringComparison.OrdinalIgnoreCase);
@@ -260,6 +260,13 @@ public sealed partial class SceneWindow : DellowWindow
         {
             if (i > 0)
                 ImGui.SameLine(0f, gap);
+            // Only what can be seen is read.
+            if (!ImGui.IsRectVisible(size))
+            {
+                ImGui.Dummy(size);
+                continue;
+            }
+
             var entry = scene.Entries[i];
             var look = FindPhotoOwner(entry.SnapshotName);
             AlbumUi.DrawPicture(look == null ? null : _mainWindow.PreviewCache.Get(look), ImGui.GetCursorScreenPos(), size);

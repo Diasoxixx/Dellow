@@ -31,7 +31,7 @@ public sealed partial class SkeletonLibrary(string workingDirectory, string modD
             {
                 data = File.ReadAllBytes(file.FilePath);
             }
-            catch (IOException ex)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 PluginLog.Debug($"The skeleton '{file.FilePath}' could not be read: {ex.Message}");
                 continue;

@@ -6,8 +6,10 @@ using Dellow.Services.LookTools;
 
 namespace Dellow.Services.SnapshotManager;
 
+/// <param name="DamagedNames"> The looks that the backup does not have completely. </param>
 /// <param name="Favorites"> The looks with a heart among those that were restored. </param>
-public sealed record SnapshotRestoreResult(int RestoredCount, IReadOnlyList<string> SkippedNames, IReadOnlyList<string> Favorites);
+public sealed record SnapshotRestoreResult(int RestoredCount, IReadOnlyList<string> SkippedNames, IReadOnlyList<string> DamagedNames,
+    IReadOnlyList<string> Favorites);
 
 /// <summary>
 /// Writes all snapshots to one zip file, with a folder per snapshot, and restores them from it.
@@ -165,24 +167,34 @@ public static class SnapshotBackupService
         var totalBytes = Math.Max(1L, toRestore.SelectMany(group => group).Sum(item => item.Entry.Length));
         var extractedBytes = 0L;
         var restoredNames = new List<string>();
+        var damagedNames = new List<string>();
 
         var stagingPath = SnapshotStagingUtil.Create(workingDirectory);
         try
         {
             foreach (var group in toRestore)
-            foreach (var item in group)
-            {
-                cancellation.ThrowIfCancellationRequested();
-                // The group key is used because the same folder may be written in different cases.
-                var targetPath = Path.Combine([stagingPath, group.Key, .. item.Parts.Skip(1)]);
-                Directory.CreateDirectory(Path.GetDirectoryName(targetPath)!);
-                item.Entry.ExtractToFile(targetPath);
-                extractedBytes += item.Entry.Length;
-                progress?.Invoke(extractedBytes / (float)totalBytes);
-            }
+                try
+                {
+                    foreach (var item in group)
+                    {
+                        cancellation.ThrowIfCancellationRequested();
+                        // The group key is used because the same folder may be written in different cases.
+                        var targetPath = Path.Combine([stagingPath, group.Key, .. item.Parts.Skip(1)]);
+                        Directory.CreateDirectory(Path.GetDirectoryName(targetPath)!);
+                        ArchiveUtil.ExtractEntry(item.Entry, targetPath);
+                        extractedBytes += item.Entry.Length;
+                        progress?.Invoke(Math.Min(1f, extractedBytes / (float)totalBytes));
+                    }
+                }
+                catch (InvalidDataException ex)
+                {
+                    // The others can still be fine.
+                    PluginLog.Warning($"'{group.Key}' is damaged in the backup: {ex.Message}");
+                    damagedNames.Add(group.Key);
+                }
 
             using var block = blockChanges();
-            foreach (var group in toRestore)
+            foreach (var group in toRestore.Where(group => !damagedNames.Contains(group.Key)))
             {
                 // Extracting takes a while, so the name may have been taken in the meantime.
                 if (Exists(group.Key))
@@ -202,7 +214,7 @@ public static class SnapshotBackupService
 
         if (restoredNames.Count > 0 && ReadExtra<Dictionary<string, BodyTarget[]>>(archive, ReshapedGearFileName) is { } reshaped)
             ReshapedGear.Remember(reshaped.Select(item => KeyValuePair.Create(item.Key, (IReadOnlyList<BodyTarget>)item.Value)));
-        return new SnapshotRestoreResult(restoredNames.Count, skippedNames, ReadFavorites(archive).Intersect(restoredNames, StringComparer.OrdinalIgnoreCase).ToArray());
+        return new SnapshotRestoreResult(restoredNames.Count, skippedNames, damagedNames, ReadFavorites(archive).Intersect(restoredNames, StringComparer.OrdinalIgnoreCase).ToArray());
 
         bool Exists(string name)
             => Directory.Exists(Path.Combine(workingDirectory, name));
@@ -225,7 +237,8 @@ public static class SnapshotBackupService
     public static bool IsAutomaticBackupDue(string workingDirectory, string backupDirectory, DateTime nowUtc)
         => EnumerateSnapshots(workingDirectory).Any()
            && !EnumerateAutomaticBackups(backupDirectory).Any(backup =>
-               nowUtc - backup.CreatedUtc < AutomaticInterval);
+               // One from the future was made with a wrong clock, and would stop all others until then.
+               (nowUtc - backup.CreatedUtc).Duration() < AutomaticInterval);
 
     public static string GetAutomaticBackupPath(string backupDirectory, DateTime nowUtc)
         => Path.Combine(backupDirectory,

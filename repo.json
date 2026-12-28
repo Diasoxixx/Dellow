@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798425142,
-    "Changelog": "New: move a modded piece to another item or slot, for example a top onto a ring. You find it on the Export page and on the 3D page. Its dyes come along, and worn gear that would hide a moved accessory is changed to show it.",
+    "Changelog": "New: a small window with shortcuts that open Glamourer, Penumbra, Customize+ and Dellow. Add your own buttons for any command. Open it with /dellow shortcuts or the button with the squares in the title bar. Exported mods and PCP files now have a random name as their author. Export parts of a friend's look or move its pieces to other items, without adding it to your album. The game should no longer freeze while Dellow takes photos of friends' looks in the background, or while a disk wakes up. Exports, finding files and moving items are faster and have fixes.",
     "DownloadCount": 175
   }
 ]

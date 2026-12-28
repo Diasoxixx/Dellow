@@ -105,7 +105,7 @@ public partial class MainWindow
     {
         var worn = GetWornLooks(actor, index);
         // A look that was deleted cannot be put on again.
-        if (GetPreviousLooks(worn) is not { } looks || looks.Any(look => !Directory.Exists(look.Path)))
+        if (GetPreviousLooks(worn) is not { } looks || looks.Any(look => !KnownFolders.Exists(look.Path)))
             return null;
 
         var name = GetActorDisplayName(actor);
@@ -124,7 +124,7 @@ public partial class MainWindow
 
     private (string Tooltip, Action Run)? GetWayToKeep(ICharacter actor)
     {
-        if (_isCopyingLook || !_dellow.Configuration.IsValid()
+        if (_isCopyingLook || !_dellow.Configuration.HasLookFolder
             || _activeSnapshotManager.GetSnapshotForCharacter(actor)?.GlamourerSnapshotPath is not { } path
             || !_dellow.ModelViewerWindow.IsUnlisted(path) || GetKeptLook(path) != null)
             return null;
@@ -139,7 +139,7 @@ public partial class MainWindow
 
     /// <summary> The look of the album that was made of something that is only worn, or null. </summary>
     internal string? GetKeptLook(string path)
-        => _keptLooks.TryGetValue(path, out var kept) && Directory.Exists(kept) ? kept : null;
+        => _keptLooks.TryGetValue(path, out var kept) && KnownFolders.Exists(kept) ? kept : null;
 
     /// <summary> Opens what the chosen character wears in the album. Null if it is not in there. </summary>
     private Action? GetWayToShowWorn()

@@ -77,7 +77,7 @@ public static class SnapshotMigrator
             var customizeHistory = new CustomizeHistory();
             if (!string.IsNullOrEmpty(oldInfo.CustomizeData))
             {
-                var cplusJson = oldInfo.CustomizeData.Trim().StartsWith("{")
+                var cplusJson = oldInfo.CustomizeData.Trim().StartsWith('{')
                     ? oldInfo.CustomizeData
                     : Encoding.UTF8.GetString(Convert.FromBase64String(oldInfo.CustomizeData));
 

@@ -186,7 +186,7 @@ internal sealed class ViewerDyes(LookFiles files)
         return [Read("Stain"), Read("Stain2")];
 
         StainId Read(string key)
-            => new(item?[key] is JValue { Type: JTokenType.Integer } value ? value.Value<byte>() : (byte)0);
+            => new(item?[key] is JValue { Type: JTokenType.Integer } value ? (byte)Math.Clamp(value.Value<long>(), 0, byte.MaxValue) : (byte)0);
     }
 
     /// <summary> The keys are hexadecimal numbers of the weapon or body, the slot, the material and the row. </summary>

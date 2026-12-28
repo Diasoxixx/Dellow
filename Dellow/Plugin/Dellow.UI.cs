@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Dellow.Services.ModelViewer;
 using Dellow.UI.Windows;
 
@@ -13,6 +14,12 @@ public sealed partial class Dellow
         if (args == "config")
         {
             ConfigWindow.IsOpen = true;
+            return;
+        }
+
+        if (args == "shortcuts")
+        {
+            ShortcutWindow.Toggle();
             return;
         }
 
@@ -34,7 +41,38 @@ public sealed partial class Dellow
             Notify.Error($"Dellow does not know \"{text}\". It knows:\n{MainWindow.CommandHelp}");
     }
 
+    // Everybody notices this as a stutter.
+    private const double SlowMs = 100;
+
+    /// <summary> Writes down what kept the game waiting, so that the log tells where a freeze comes from. </summary>
+    internal static void WarnIfSlow(long start, Func<string> getName)
+    {
+        var duration = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        if (duration >= SlowMs)
+            PluginLog.Warning($"[Speed] The game waited {duration:0} ms for {getName()}.");
+    }
+
+    private TimeSpan _lastMemoryPause = GC.GetTotalPauseDuration();
+
+    /// <summary> Cleaning up memory stops the game and all plugins. Any of the plugins can be the reason for it. </summary>
+    private void WarnIfMemoryIsSlow()
+    {
+        var pause = GC.GetTotalPauseDuration();
+        var duration = (pause - _lastMemoryPause).TotalMilliseconds;
+        _lastMemoryPause = pause;
+        if (duration >= SlowMs)
+            PluginLog.Warning($"[Speed] The game waited {duration:0} ms while the memory of the plugins was cleaned up.");
+    }
+
     private void DrawUI()
+    {
+        WarnIfMemoryIsSlow();
+        var start = Stopwatch.GetTimestamp();
+        DrawFrame();
+        WarnIfSlow(start, () => "Dellow in one frame");
+    }
+
+    private void DrawFrame()
     {
         // The plugin can close between two frames. A look for a job would be put on again after everything was taken off.
         if (System.Threading.Volatile.Read(ref _disposed) != 0)
@@ -44,6 +82,7 @@ public sealed partial class Dellow
         ShownPicture.ReleaseOld();
         while (_mainThreadActions.TryDequeue(out var action))
         {
+            var start = Stopwatch.GetTimestamp();
             try
             {
                 action.Invoke();
@@ -52,18 +91,48 @@ public sealed partial class Dellow
             {
                 PluginLog.Error($"A queued UI action failed: {ex}");
             }
+
+            WarnIfSlow(start, () => $"{action.Method.DeclaringType?.Name}.{action.Method.Name}");
         }
 
-        ActiveSnapshotManager.RestoreAfterReload();
-        ConfigWindow.RunAutomaticBackupIfDue();
-        MainWindow.UpdateJobLook();
-        MainWindow.UpdateOwnLook();
-        MainWindow.UpdateSavingPeople();
+        RunStep("putting looks on again", ActiveSnapshotManager.RestoreAfterReload);
+        RunStep("the automatic backup", ConfigWindow.RunAutomaticBackupIfDue);
+        RunStep("the looks for jobs", MainWindow.UpdateJobLook);
+        RunStep("saving your own look", MainWindow.UpdateOwnLook);
+        RunStep("saving several people", MainWindow.UpdateSavingPeople);
         WindowSystem.Draw();
-        SyncedLookPhotographer.Update();
+        RunStep("the photos", SyncedLookPhotographer.Update);
         DellowTheme.Push();
-        FileDialogManager.Draw();
-        DellowTheme.Pop();
+        try
+        {
+            FileDialogManager.Draw();
+        }
+        finally
+        {
+            DellowTheme.Pop();
+        }
+
+        RunStep("saving the settings", () => Configuration.SaveIfDue());
+    }
+
+    // Something that does not work usually does not work in every frame, and the log should stay readable.
+    private readonly Dictionary<string, string> _failedSteps = [];
+
+    /// <summary> An error in one of these must not keep the windows from being shown. </summary>
+    private void RunStep(string name, Action run)
+    {
+        try
+        {
+            run();
+        }
+        catch (Exception ex)
+        {
+            if (_failedSteps.GetValueOrDefault(name) == ex.Message)
+                return;
+
+            _failedSteps[name] = ex.Message;
+            PluginLog.Error($"Something went wrong with {name}: {ex}");
+        }
     }
 
     public void DrawConfigUI()

@@ -63,8 +63,13 @@ public sealed class RacialModelDeformer
         var meshes = ReadMeshes(model);
         // Shared by all meshes, so that parts that belong together do not come apart.
         var bones = ResolveBones(meshes, defaultBone, ownMatrices);
-        var matrices = meshes.Select(mesh => mesh.Weights
-            .Select(weights => Blend(weights, bones, defaultBone, ownMatrices)).ToArray()).ToArray();
+        var matrices = meshes.Select(mesh =>
+        {
+            // Every point only reads, so detailed models can use several cores here as well.
+            var result = new TransformMatrix[mesh.Weights.Length];
+            Parallel.For(0, result.Length, i => result[i] = Blend(mesh.Weights[i], bones, defaultBone, ownMatrices));
+            return result;
+        }).ToArray();
         if (smooth)
             foreach (var lod in Enumerable.Range(0, meshes.Count).GroupBy(i => meshes[i].Lod))
                 Smooth(model, lod.Select(i => (meshes[i], matrices[i])).ToArray());

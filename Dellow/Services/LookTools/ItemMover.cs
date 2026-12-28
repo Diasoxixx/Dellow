@@ -312,6 +312,8 @@ internal sealed partial class ItemMover
                 continue;
             }
 
+            if (IsMissing(path))
+                _notes.Add("A model of the piece is missing in this look, so the one of the game is there instead.");
             Change(path, target, PrepareModel(new MdlFile(data), race, entry.MaterialId).Write());
             ++count;
         }
@@ -442,7 +444,10 @@ internal sealed partial class ItemMover
         var content = BodyModelWriter.Write(body, new[] { body, piece }.Select(model => (model,
             (Func<int, bool[]>)(mesh => Enumerable.Repeat(true, model.Meshes[mesh].VertexCount).ToArray()))));
         if (content == null)
+        {
+            _notes.Add("The body of this part could not be added, so it is missing below the piece.");
             return;
+        }
 
         // The height of heels is a setting of the model that no part of it has to use, so it is not taken over with the parts.
         var merged = new MdlFile(content);
@@ -550,6 +555,8 @@ internal sealed partial class ItemMover
             return;
         }
 
+        if (IsMissing(path))
+            _notes.Add($"A material of the piece is missing in this look, so the one of the game is there instead: {Path.GetFileName(path)}");
         var material = new MtrlFile(data);
         var isChanged = false;
         for (var i = 0; i < material.Textures.Length; ++i)
@@ -560,6 +567,13 @@ internal sealed partial class ItemMover
             // Textures of the game, and ones that have paths of their own, can stay where they are.
             if (!_look.IsModded(texture))
                 continue;
+
+            // With the name of a file that is not there, the game would show nothing of the piece.
+            if (IsMissing(texture))
+            {
+                _notes.Add($"A texture of the piece is missing in this look: {Path.GetFileName(texture)}");
+                continue;
+            }
 
             if (!texture.StartsWith(_sourceFolder, StringComparison.OrdinalIgnoreCase))
             {
@@ -758,6 +772,10 @@ internal sealed partial class ItemMover
         // Not all races have a file.
         return _game.FileExists($"chara/xls/charadb/{folder}/c{race.ToRaceCode()}.eqdp") ? _game.GetEqdp(identifier) : null;
     }
+
+    /// <summary> Whether the look only knows the name of a file. That happens with looks of friends that were not downloaded completely. </summary>
+    private bool IsMissing(string path)
+        => _look.Look.Files.TryGetValue(path, out var hash) && !_look.Look.HasFile(hash);
 
     /// <summary> Gives a file to another path without changing it. </summary>
     private void Keep(string path, string target)

@@ -66,7 +66,7 @@ public partial class MainWindow
     {
         var folders = _dellow.Configuration.SyncFolders;
         return folders.Count == 0 ? "Add your sync folders above first. Until then, no look is forgotten."
-            : folders.FirstOrDefault(folder => !Directory.Exists(folder)) is { } missing ? $"'{missing}' is not there, so no look is forgotten for now."
+            : folders.FirstOrDefault(folder => !KnownFolders.Exists(folder)) is { } missing ? $"'{missing}' is not there, so no look is forgotten for now."
             : !_dellow.IpcManager.GetMarePluginStatus().Values.Any(isRunning => isRunning) ? "No sync plugin is running, so no look is forgotten for now."
             : null;
     }

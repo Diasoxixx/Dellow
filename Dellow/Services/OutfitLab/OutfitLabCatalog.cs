@@ -17,6 +17,8 @@ public sealed record OutfitLabSource(string Path, string Name, GenderRace Race,
 /// <summary> Lists the pieces of all snapshots, by their newest looks. </summary>
 public sealed class OutfitLabCatalog(ISnapshotChangedItemService changedItemService)
 {
+    private const int LooksAtOnce = 4;
+
     // Reading a look again is only needed after something was saved to it.
     private readonly Dictionary<string, (DateTime Time, OutfitLabSource? Source)> _known =
         new(StringComparer.OrdinalIgnoreCase);
@@ -24,19 +26,22 @@ public sealed class OutfitLabCatalog(ISnapshotChangedItemService changedItemServ
     /// <summary> Snapshots without a complete look are left out. Only for one thread at a time. </summary>
     public async Task<IReadOnlyList<OutfitLabSource>> ReadAsync(IReadOnlyList<string> snapshotPaths)
     {
-        var result = new List<OutfitLabSource>();
-        foreach (var path in snapshotPaths)
+        var times = snapshotPaths.Select(path =>
         {
             var paths = SnapshotPaths.From(path);
             var (lookTime, infoTime) = (File.GetLastWriteTimeUtc(paths.GlamourerHistoryFile), File.GetLastWriteTimeUtc(paths.SnapshotFile));
-            var time = lookTime > infoTime ? lookTime : infoTime;
-            if (!_known.TryGetValue(path, out var known) || known.Time != time)
-                _known[path] = known = (time, await TryReadAsync(path, paths).ConfigureAwait(false));
-            if (known.Source != null)
-                result.Add(known.Source);
-        }
+            return lookTime > infoTime ? lookTime : infoTime;
+        }).ToArray();
 
-        return result;
+        // The first time, this is the whole album. Only a few at once, to leave something for the game.
+        var changed = Enumerable.Range(0, times.Length)
+            .Where(i => !_known.TryGetValue(snapshotPaths[i], out var known) || known.Time != times[i]).ToArray();
+        var read = new OutfitLabSource?[times.Length];
+        await Parallel.ForEachAsync(changed, new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 1, LooksAtOnce) },
+            async (i, _) => read[i] = await TryReadAsync(snapshotPaths[i], SnapshotPaths.From(snapshotPaths[i])).ConfigureAwait(false)).ConfigureAwait(false);
+        foreach (var i in changed)
+            _known[snapshotPaths[i]] = (times[i], read[i]);
+        return snapshotPaths.Select(path => _known[path].Source).OfType<OutfitLabSource>().ToList();
     }
 
     private async Task<OutfitLabSource?> TryReadAsync(string path, SnapshotPaths paths)

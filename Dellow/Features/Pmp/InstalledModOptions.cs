@@ -18,6 +18,9 @@ namespace Dellow.Features.Pmp;
 /// <param name="modelNames"> The custom attributes and shapes of the exported models. </param>
 public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state, IReadOnlySet<string> modelNames)
 {
+    // More at once would only be slower on a hard disk.
+    private const int MaximumThreads = 4;
+
     private sealed record Mod(string Name, string Directory, JObject Default, List<JObject> Groups);
 
     /// <summary> A group with the settings that belong to the look of the snapshot. </summary>
@@ -81,11 +84,13 @@ public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state
             return result;
 
         var matches = new List<(Mod Mod, int Count)>();
-        foreach (var directory in Directory.EnumerateDirectories(modDirectory))
+        // Nearly all of the time goes into reading the mods, and only few of them have anything to do with the export.
+        foreach (var installed in Directory.GetDirectories(modDirectory).AsParallel().AsOrdered().WithDegreeOfParallelism(MaximumThreads)
+                     .Select(ReadUsedMod).OfType<InstalledMod>())
         {
             try
             {
-                if (ReadMod(directory) is not { Groups.Count: > 0 } mod)
+                if (Prepare(installed) is not { Groups.Count: > 0 } mod)
                     continue;
 
                 var count = mod.Groups.SelectMany(PmpExportPlan.GetContainers).Prepend(mod.Default)
@@ -97,7 +102,7 @@ public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state
             }
             catch (Exception ex)
             {
-                PluginLog.Verbose($"[PMP] Skipped the installed mod in '{directory}': {ex.Message}");
+                PluginLog.Verbose($"[PMP] Skipped the installed mod in '{installed.Directory}': {ex.Message}");
             }
         }
 
@@ -377,7 +382,7 @@ public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state
                         Count(state, matches);
                 foreach (var (identifier, entry) in ReadManipulations(container))
                     if (look.Changes.Add(identifier))
-                        {
+                    {
                         var matches = CompareChange(identifier, entry);
                         Count(state, matches);
                         // Settings that change something that the snapshot does not have are less likely.
@@ -626,16 +631,28 @@ public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state
         => group["Type"]?.ToString() == "Imc" ? ImcIdentifier.FromJson(group["Identifier"] as JObject) : null;
 
     /// <summary> Reads a mod that has any of the exported files, in the current format of Penumbra, or in the older one with a file for each group. </summary>
-    private Mod? ReadMod(string directory)
+    /// <returns> Null if the mod has none of the exported files. Runs for several mods at once, so this only reads. </returns>
+    private InstalledMod? ReadUsedMod(string directory)
     {
-        // Exports of Dellow are skipped, since they would only lead back to the same incomplete options.
-        if (InstalledMod.Read(directory) is not { } mod)
+        try
+        {
+            // Exports of Dellow are skipped, since they would only lead back to the same incomplete options.
+            return InstalledMod.Read(directory) is { } mod
+                   && mod.Containers.SelectMany(container => PmpExportPlan.GetPaths(container, "Files")).Any(file => _files.ContainsKey(file.GamePath))
+                ? mod
+                : null;
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Verbose($"[PMP] Skipped the installed mod in '{directory}': {ex.Message}");
             return null;
+        }
+    }
 
+    private Mod Prepare(InstalledMod mod)
+    {
+        var directory = mod.Directory;
         var containers = mod.Containers.ToArray();
-        if (!containers.SelectMany(container => PmpExportPlan.GetPaths(container, "Files")).Any(file => _files.ContainsKey(file.GamePath)))
-            return null;
-
         foreach (var container in containers)
             UseFullPaths(container, directory);
         RemoveExcluded(containers);

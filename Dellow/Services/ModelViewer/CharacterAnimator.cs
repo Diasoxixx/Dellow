@@ -193,7 +193,8 @@ public sealed class CharacterAnimator
     }
 
     /// <summary> Starts an animation, or goes back to the pose that the models were made in. </summary>
-    public async Task PlayAsync(AnimationEntry? entry)
+    /// <param name="onlyStart"> Whether only its first moment is needed. The game stops while an animation is read, and that is much shorter then. </param>
+    public async Task PlayAsync(AnimationEntry? entry, bool onlyStart = false)
     {
         await ReadSkeletonAsync().ConfigureAwait(false);
         if (entry == null)
@@ -202,7 +203,7 @@ public sealed class CharacterAnimator
             return;
         }
 
-        var clip = await ReadClipAsync(entry).ConfigureAwait(false);
+        var clip = await ReadClipAsync(entry, onlyStart ? 0f : HavokReader.MaxShownSeconds).ConfigureAwait(false);
         _content = new Content(entry.Name, clip, entry.IsLoop, null, ReadEffects(entry, clip.Name));
     }
 
@@ -235,11 +236,38 @@ public sealed class CharacterAnimator
         if (skeletons.Length == 0)
             throw new FileNotFoundException("The skeleton is missing.");
 
-        var clips = await Svc.Framework.RunOnFrameworkThread(() => HavokReader.ReadAnimations(data, skeletons, name, maxSeconds))
-            .ConfigureAwait(false);
-        var clip = entry.IsLoop ? clips[0].MakeSeamless() : clips[0];
+        var prepared = new List<HavokReader.PreparedFile>();
+        AnimationClip? read;
+        try
+        {
+            foreach (var skeleton in skeletons)
+                try
+                {
+                    prepared.Add(HavokReader.PreparedFile.FromSkeleton(skeleton));
+                }
+                catch (Exception ex) when (prepared.Count > 0)
+                {
+                    PluginLog.Warning($"[Viewer] The skeleton of another race could not be read: {ex.Message}");
+                }
+
+            using var animation = HavokReader.PreparedFile.FromAnimation(data);
+            var progress = new HavokReader.Progress();
+            read = await Svc.Framework.RunOnFrameworkThread(ReadOn).ConfigureAwait(false);
+            // The game draws a picture before every other turn.
+            while (read == null)
+                read = await Svc.Framework.RunOnTick(ReadOn, delayTicks: 1).ConfigureAwait(false);
+
+            AnimationClip? ReadOn()
+                => HavokReader.ReadAnimation(animation, prepared, name, maxSeconds, progress);
+        }
+        finally
+        {
+            prepared.ForEach(file => file.Dispose());
+        }
+
+        var clip = entry.IsLoop ? read.MakeSeamless() : read;
         Movement = $"'{entry.PapPath}' (modded: {entry.IsModded}) has {string.Join(", ", names)}. "
-                   + $"Using {name} with {clips[0].FrameCount} pictures, additive: {clip.IsAdditive}, repeats well: {clips[0].IsSeamless}.";
+                   + $"Using {name} with {read.FrameCount} pictures, additive: {clip.IsAdditive}, repeats well: {read.IsSeamless}.";
         PluginLog.Information($"[Viewer] {Movement}");
         return clip;
     }
@@ -377,7 +405,8 @@ public sealed class CharacterAnimator
         foreach (var (index, (path, data)) in _skeletonFiles.Index())
             try
             {
-                parts.Add(new ViewerSkeleton(await Svc.Framework.RunOnFrameworkThread(() => HavokReader.ReadSkeleton(data))
+                using var file = HavokReader.PreparedFile.FromSkeleton(data);
+                parts.Add(new ViewerSkeleton(await Svc.Framework.RunOnFrameworkThread(() => HavokReader.ReadSkeleton(file))
                     .ConfigureAwait(false)));
             }
             catch (Exception ex) when (index > 0)
@@ -437,7 +466,7 @@ public sealed class CharacterAnimator
         _pose.Look(Gaze);
         if (ShowsEffects)
             content.Effects?.Update(_pose, _time, duration, hasRepeated);
-        (_appliedContent, _appliedTime, _hasChanged) = (content, _time, false);
+        (_appliedContent, _appliedTime, _hasChanged) = (content, _time, ShowsEffects && content.Effects is { IsBehind: true });
         return true;
     }
 

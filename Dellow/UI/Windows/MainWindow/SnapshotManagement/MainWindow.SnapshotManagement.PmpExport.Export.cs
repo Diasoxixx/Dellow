@@ -22,7 +22,7 @@ public partial class MainWindow
 
         var entry = _pmpHistoryCombo.Selection;
         _skinExport ??= new SkinExport(_dellow);
-        _skinExport.Draw(snapshot.Name, _exportableSkin, () => () => SnapshotMixer.ReadLookAsync(snapshot.FullName, entry),
+        _skinExport.Draw(GetExportName(snapshot), _exportableSkin, () => () => SnapshotMixer.ReadLookAsync(snapshot.FullName, entry),
             size: new Vector2(0f, UiHelpers.GetLabeledIconButtonHeight()));
     }
 
@@ -33,7 +33,7 @@ public partial class MainWindow
 
         var entry = _pmpHistoryCombo.Selection;
         _itemMove ??= new ItemMove(_dellow);
-        _itemMove.Draw(snapshot.Name, $"{snapshot.FullName}|{entry?.Timestamp}|{entry?.FileMapId}",
+        _itemMove.Draw(GetExportName(snapshot), $"{snapshot.FullName}|{entry?.Timestamp}|{entry?.FileMapId}",
             () => SnapshotMixer.ReadLookAsync(snapshot.FullName, entry), () =>
             {
                 var bodies = new BodyLibrary(snapshot.FullName, _dellow.Configuration.WorkingDirectory,
@@ -45,7 +45,9 @@ public partial class MainWindow
                         shownLook, bodies).ConfigureAwait(false);
                 };
             },
-            size: new Vector2(0f, UiHelpers.GetLabeledIconButtonHeight()));
+            size: new Vector2(0f, UiHelpers.GetLabeledIconButtonHeight()),
+            saveProblem: _friendExport == null ? null
+                : "This look is not in your album, so it can get no new version. Save the piece as a mod, or add the look on the Friends page first.");
     }
 
     private void DrawPmpExportButton()
@@ -66,7 +68,7 @@ public partial class MainWindow
                 tooltip, exportDisabled))
         {
             var snapshotPath = _selectedSnapshot.FullName;
-            var snapshotName = _selectedSnapshot.Name;
+            var snapshotName = GetExportName(_selectedSnapshot);
             var fileMapId = PmpSelectedFileMapId ?? _selectedSnapshotInfo.CurrentFileMapId;
             var glamourer = PmpSelectedGlamourerBase64;
             var resolvedFileMap = FileMapUtil.ResolveFileMap(_selectedSnapshotInfo, fileMapId);

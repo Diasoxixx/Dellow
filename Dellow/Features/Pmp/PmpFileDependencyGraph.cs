@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using Penumbra.GameData.Data;
 using Penumbra.GameData.Files;
@@ -8,6 +9,19 @@ public sealed class PmpFileDependencyGraph
 {
     private static readonly byte[][] NamedExtensions =
         [".avfx"u8.ToArray(), ".scd"u8.ToArray(), ".tmb"u8.ToArray(), ".pap"u8.ToArray(), ".atex"u8.ToArray()];
+
+    // More at once would only be slower on a hard disk.
+    private const int MaximumThreads = 4;
+    private const int MaximumKept = 20_000;
+
+    /// <summary> What a file names, as it is in there. </summary>
+    /// <param name="Full"> Whole game paths. </param>
+    /// <param name="Relative"> Paths that can also begin at the folder of the file. </param>
+    /// <param name="Materials"> The materials of a model, mostly without their folder. </param>
+    private sealed record References(string[] Full, string[] Relative, string[] Materials);
+
+    // Files of looks are called after their content, so this never changes. Several looks and exports need the same ones.
+    private static readonly ConcurrentDictionary<(string Hash, string Extension), References> Known = new();
 
     private readonly Dictionary<string, HashSet<string>> _dependencies =
         new(StringComparer.OrdinalIgnoreCase);
@@ -48,43 +62,93 @@ public sealed class PmpFileDependencyGraph
             .GroupBy(entry => Path.GetFileName(entry.NormalizedPath), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.ToArray(), StringComparer.OrdinalIgnoreCase);
 
-        foreach (var entry in files.Values)
+        // Nearly all of the time goes into reading the files.
+        foreach (var (entry, references) in files.Values.Where(entry => !string.IsNullOrWhiteSpace(entry.Hash)).ToArray()
+                     .AsParallel().AsOrdered().WithDegreeOfParallelism(MaximumThreads)
+                     .Select(entry => (Entry: entry, References: ReadReferences(entry, filesDirectory))).ToArray())
         {
-            if (string.IsNullOrWhiteSpace(entry.Hash))
+            if (references == null)
                 continue;
 
-            var blobPath = SnapshotBlobUtil.ResolveBlobPath(filesDirectory, entry.Hash, entry.OriginalPath);
-            if (!File.Exists(blobPath))
-                continue;
-
-            try
-            {
-                switch (Path.GetExtension(entry.NormalizedPath).ToLowerInvariant())
-                {
-                    case ".mdl":
-                        graph.AddModelDependencies(entry, File.ReadAllBytes(blobPath), files, byFileName);
-                        break;
-                    case ".mtrl":
-                        graph.AddMaterialDependencies(entry, File.ReadAllBytes(blobPath), files);
-                        break;
-                    case ".avfx":
-                        var vfx = File.ReadAllBytes(blobPath);
-                        graph.AddNamedFiles(entry, vfx, files);
-                        graph.AddVfxDependencies(entry, vfx, files);
-                        break;
-                    case ".pap":
-                    case ".tmb":
-                        graph.AddNamedFiles(entry, File.ReadAllBytes(blobPath), files);
-                        break;
-                }
-            }
-            catch (Exception ex)
-            {
-                PluginLog.Verbose($"[PMP] Failed to inspect dependencies for '{entry.OriginalPath}': {ex.Message}");
-            }
+            var directory = GetGamePathDirectory(entry.NormalizedPath);
+            foreach (var name in references.Full)
+                graph.AddResolvedDependency(entry.NormalizedPath, name, files);
+            foreach (var name in references.Relative)
+                graph.AddResolvedDependency(entry.NormalizedPath, ResolveRelativeGamePath(directory, name), files);
+            foreach (var material in references.Materials)
+                foreach (var dependency in ResolveModelMaterial(entry.NormalizedPath, material, files, byFileName))
+                    graph.AddDependency(entry.NormalizedPath, dependency.NormalizedPath);
         }
 
         return graph;
+    }
+
+    /// <summary> Null if the file is not there, is damaged or is of a kind that names no others. </summary>
+    private static References? ReadReferences(FileEntry entry, string filesDirectory)
+    {
+        var extension = Path.GetExtension(entry.NormalizedPath).ToLowerInvariant();
+        if (extension is not (".mdl" or ".mtrl" or ".avfx" or ".pap" or ".tmb"))
+            return null;
+
+        try
+        {
+            var path = SnapshotBlobUtil.ResolveBlobPath(filesDirectory, entry.Hash!, entry.OriginalPath);
+            if (!File.Exists(path))
+                return null;
+
+            var key = (entry.Hash!.ToUpperInvariant(), extension);
+            if (Known.TryGetValue(key, out var known))
+                return known;
+
+            var bytes = File.ReadAllBytes(path);
+            var references = extension switch
+            {
+                ".mdl" => new References([], [], new MdlFile(bytes).Materials.Where(name => !string.IsNullOrWhiteSpace(name)).Distinct().ToArray()),
+                ".mtrl" => ReadMaterial(bytes),
+                ".avfx" => new References(ReadNames(bytes), ReadEffectTextures(entry, bytes), []),
+                _ => new References(ReadNames(bytes), [], [])
+            };
+            if (Known.Count >= MaximumKept)
+                Known.Clear();
+            return Known[key] = references;
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Verbose($"[PMP] Failed to inspect dependencies for '{entry.OriginalPath}': {ex.Message}");
+            return null;
+        }
+
+        static string[] ReadNames(byte[] bytes)
+            => NamedFiles(bytes).Distinct().ToArray();
+    }
+
+    /// <summary> The names of other files are found without understanding the effect, so they stay if this does not work. </summary>
+    private static string[] ReadEffectTextures(FileEntry entry, byte[] bytes)
+    {
+        try
+        {
+            return new AvfxFile(bytes).Textures.Distinct().ToArray();
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Verbose($"[PMP] Failed to read the textures of '{entry.OriginalPath}': {ex.Message}");
+            return [];
+        }
+    }
+
+    private static References ReadMaterial(byte[] bytes)
+    {
+        var material = new MtrlFile(bytes);
+        var textures = new HashSet<string>();
+        foreach (var texture in material.Textures.Where(texture => !string.IsNullOrWhiteSpace(texture.Path)))
+        {
+            if (GamePaths.Tex.HandleDx11Path(texture, out var dx11Path))
+                textures.Add(dx11Path);
+            textures.Add(texture.Path);
+        }
+
+        return new References(string.IsNullOrWhiteSpace(material.ShaderPackage.Name) ? [] : [GamePaths.Shader(material.ShaderPackage.Name)],
+            [.. textures], []);
     }
 
     public HashSet<string> ExpandDependencies(IEnumerable<string> roots)
@@ -112,68 +176,6 @@ public sealed class PmpFileDependencyGraph
         }
 
         return expanded;
-    }
-
-    private void AddModelDependencies(FileEntry modelEntry, byte[] bytes,
-        IReadOnlyDictionary<string, FileEntry> files,
-        IReadOnlyDictionary<string, FileEntry[]> byFileName)
-    {
-        var model = new MdlFile(bytes);
-        foreach (var material in model.Materials)
-        {
-            if (string.IsNullOrWhiteSpace(material))
-                continue;
-
-            foreach (var dependency in ResolveModelMaterial(modelEntry.NormalizedPath, material, files, byFileName))
-                AddDependency(modelEntry.NormalizedPath, dependency.NormalizedPath);
-        }
-    }
-
-    private void AddMaterialDependencies(FileEntry materialEntry, byte[] bytes,
-        IReadOnlyDictionary<string, FileEntry> files)
-    {
-        var material = new MtrlFile(bytes);
-        var materialDirectory = GetGamePathDirectory(materialEntry.NormalizedPath);
-        foreach (var texture in material.Textures)
-        {
-            if (string.IsNullOrWhiteSpace(texture.Path))
-                continue;
-
-            if (GamePaths.Tex.HandleDx11Path(texture, out var dx11Path))
-            {
-                AddResolvedDependency(materialEntry.NormalizedPath,
-                    ResolveRelativeGamePath(materialDirectory, dx11Path), files);
-                if (!string.Equals(dx11Path, texture.Path, StringComparison.OrdinalIgnoreCase))
-                    AddResolvedDependency(materialEntry.NormalizedPath,
-                        ResolveRelativeGamePath(materialDirectory, texture.Path), files);
-            }
-            else
-            {
-                AddResolvedDependency(materialEntry.NormalizedPath,
-                    ResolveRelativeGamePath(materialDirectory, texture.Path), files);
-            }
-        }
-
-        if (!string.IsNullOrWhiteSpace(material.ShaderPackage.Name))
-            AddResolvedDependency(materialEntry.NormalizedPath,
-                GamePaths.Shader(material.ShaderPackage.Name), files);
-    }
-
-    private void AddVfxDependencies(FileEntry vfxEntry, byte[] bytes,
-        IReadOnlyDictionary<string, FileEntry> files)
-    {
-        var vfx = new AvfxFile(bytes);
-        var vfxDirectory = GetGamePathDirectory(vfxEntry.NormalizedPath);
-        foreach (var texture in vfx.Textures)
-            AddResolvedDependency(vfxEntry.NormalizedPath,
-                ResolveRelativeGamePath(vfxDirectory, texture), files);
-    }
-
-    /// <summary> Animations and effects have the full paths of the effects and sounds that they start somewhere in them. </summary>
-    private void AddNamedFiles(FileEntry entry, ReadOnlySpan<byte> bytes, IReadOnlyDictionary<string, FileEntry> files)
-    {
-        foreach (var name in NamedFiles(bytes))
-            AddResolvedDependency(entry.NormalizedPath, name, files);
     }
 
     /// <summary> Every game path in the bytes that ends like an effect, sound, animation or effect texture. </summary>

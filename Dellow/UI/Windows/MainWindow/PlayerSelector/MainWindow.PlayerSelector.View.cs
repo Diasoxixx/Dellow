@@ -87,6 +87,9 @@ public partial class MainWindow
         DeleteUnsavedLook(_unsavedLookFolder);
         _unsavedLookFolder = null;
         _unsavedLookPhotoFolder = null;
+        foreach (var folder in _friendExportFolders)
+            DeleteUnsavedLook(folder);
+        _friendExportFolders.Clear();
     }
 
     private static void DeleteUnsavedLook(string? folder)

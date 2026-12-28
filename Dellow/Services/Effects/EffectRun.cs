@@ -175,6 +175,13 @@ internal sealed class EffectRun
 
             _emitters.RemoveAll(emitter => !needed.Contains(emitter));
         }
+
+        // Timelines that start over make new ones each time, and would get slower and slower.
+        if (_holders.Count > 0)
+        {
+            var used = _emitters.Select(emitter => emitter.Holder).ToHashSet<Holder>(ReferenceEqualityComparer.Instance);
+            _holders.RemoveAll(holder => !used.Contains(holder));
+        }
     }
 
     private static bool IsOver(Particle particle)
@@ -331,8 +338,8 @@ internal sealed class EffectRun
             }
 
             ++emitter.Made[number];
-            // More than one at once would only be needed for the first ones.
-            var total = (source.Times > 0 ? 1 : count) * source.Count;
+            // More than one at once would only be needed for the first ones. A damaged file can ask for billions.
+            var total = Math.Min((source.Times > 0 ? 1L : count) * source.Count, MaximumParticles);
             for (var i = 0; i < total; ++i)
                 if (source.IsEmitter)
                 {
@@ -462,7 +469,7 @@ internal sealed class EffectRun
         if (particle.Age - 1 < particle.NextSparks)
             return;
 
-        particle.NextSparks = particle.Age - 1 + data.Interval + _random.Next(data.RandomInterval + 1);
+        particle.NextSparks = particle.Age - 1 + data.Interval + _random.Next(Math.Min(data.RandomInterval, ushort.MaxValue) + 1);
         var source = data.SourceModel >= 0 && data.SourceModel < _file.Models.Count ? _file.Models[data.SourceModel] : null;
         for (var i = 0; i < data.CountAtOnce && sparks.Count < Math.Min(data.Count, MaximumSparks); ++i)
         {

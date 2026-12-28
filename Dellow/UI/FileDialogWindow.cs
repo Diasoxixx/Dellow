@@ -191,6 +191,8 @@ internal sealed class FileDialogWindow : IDisposable
     {
         // The popups have to be asked for the keys first.
         var hasPopup = ImGui.IsPopupOpen(string.Empty, ImGuiPopupFlags.AnyPopupId | ImGuiPopupFlags.AnyPopupLevel);
+        // Enter and Escape end typing first, and should not also close the window.
+        var wasTyping = ImGui.IsAnyItemActive();
         DrawPath();
         var footer = ImGui.GetFrameHeightWithSpacing() * (_options.Kind == FileDialogKind.Save ? 2f : 1f) + ImGui.GetStyle().ItemSpacing.Y;
         var height = Math.Max(60f, ImGui.GetContentRegionAvail().Y - footer);
@@ -206,7 +208,7 @@ internal sealed class FileDialogWindow : IDisposable
         DrawFooter();
         DrawReplacePopup();
         DrawNewFolderPopup();
-        if (!hasPopup && ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows) && !ImGui.IsAnyItemActive())
+        if (!hasPopup && !wasTyping && ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows) && !ImGui.IsAnyItemActive())
             HandleKeys();
     }
 

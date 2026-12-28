@@ -16,6 +16,7 @@ internal sealed partial class SnapshotPreviewCache
 
     private string? _turned;
     private string[] _sides = [];
+    private Task<string[]>? _sidesToCome;
     private long _turnedAt;
     private int _turnedFrame;
     private int _loadedSide;
@@ -46,8 +47,16 @@ internal sealed partial class SnapshotPreviewCache
         if (_turned != snapshotPath || _turnedFrame < frame - 1)
         {
             (_turned, _turnedAt, _loadedSide) = (snapshotPath, Environment.TickCount64, 0);
-            var others = LookSidePhotos.Find(snapshotPath);
-            _sides = others.Length > 0 ? [snapshotPath, .. others] : [];
+            _sides = [];
+            // Not here, because the disk can be asleep.
+            _sidesToCome = Task.Run(() => LookSidePhotos.Find(snapshotPath));
+        }
+
+        if (_sidesToCome is { IsCompleted: true } sides)
+        {
+            _sidesToCome = null;
+            if (sides.IsCompletedSuccessfully && sides.Result is { Length: > 0 } others)
+                _sides = [snapshotPath, .. others];
         }
 
         _turnedFrame = frame;

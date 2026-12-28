@@ -253,9 +253,24 @@ public sealed partial class SceneWindow
             row.LookTimestamp = row.LookCombo.Selection?.Timestamp;
     }
 
+    // The looks by name. The list of scenes asks for every look of every scene in each frame.
+    private readonly Dictionary<string, IFileSystemData<Snapshot>> _looksByName = new(StringComparer.OrdinalIgnoreCase);
+    private object? _namedLooks;
+
     private IFileSystemData<Snapshot>? FindSnapshot(string name)
-        => _mainWindow.Snapshots.FirstOrDefault(item =>
-            string.Equals(item.Value.Name, name, StringComparison.OrdinalIgnoreCase));
+    {
+        // The album makes a new list for every change.
+        var looks = _mainWindow.Snapshots;
+        if (!ReferenceEquals(_namedLooks, looks))
+        {
+            _looksByName.Clear();
+            foreach (var look in looks)
+                _looksByName.TryAdd(look.Value.Name, look);
+            _namedLooks = looks;
+        }
+
+        return _looksByName.GetValueOrDefault(name);
+    }
 
     private SceneRow CreateRow(GroupSceneEntry entry)
     {

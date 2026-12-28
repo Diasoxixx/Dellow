@@ -32,6 +32,9 @@ public sealed partial class ModelViewerWindow
     private string _mixFilter = string.Empty;
     private bool _mixShowsOnlyFavorites;
     private object? _mixSnapshots;
+    // What the search found, and what it was for. Going through all looks takes too long for every frame.
+    private readonly Dictionary<OutfitLabSource, bool> _mixFound = new(ReferenceEqualityComparer.Instance);
+    private (object? Snapshots, RaceConversionParts Part, string Filter) _mixFoundFor = (null, RaceConversionParts.None, string.Empty);
     // The folders of the looks. The notes of a look belong to the album and not to the pieces.
     private Dictionary<string, Snapshot> _mixLooks = [];
 
@@ -257,7 +260,22 @@ public sealed partial class ModelViewerWindow
 
     private bool IsFoundInMix(OutfitLabSource offer)
         => (!_mixShowsOnlyFavorites || _mainWindow.IsFavorite(offer.Name))
-           && (_mixFilter.Length == 0 || IsInMixSearch(offer, _mixPart, _mixFilter));
+           && (_mixFilter.Length == 0 || IsInCurrentMixSearch(offer));
+
+    private bool IsInCurrentMixSearch(OutfitLabSource offer)
+    {
+        var current = ((object?)_mainWindow.Snapshots, _mixPart, _mixFilter);
+        if (_mixFoundFor != current)
+        {
+            _mixFound.Clear();
+            _mixFoundFor = current;
+        }
+
+        // Looks that were read again are new objects.
+        if (!_mixFound.TryGetValue(offer, out var isFound))
+            _mixFound[offer] = isFound = IsInMixSearch(offer, _mixPart, _mixFilter);
+        return isFound;
+    }
 
     /// <summary> Whether every word is in the name or the note of a look, or in what it has for a part. </summary>
     private bool IsInMixSearch(OutfitLabSource offer, RaceConversionParts part, string search)

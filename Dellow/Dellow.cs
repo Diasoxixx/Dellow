@@ -55,7 +55,7 @@ public sealed partial class Dellow : IDalamudPlugin
         {
             Configuration.WorkingDirectory = Svc.PluginInterface.GetPluginConfigDirectory();
             Directory.CreateDirectory(Configuration.WorkingDirectory);
-            Configuration.Save();
+            Configuration.SaveNow();
             PluginLog.Information(
                 $"Snapshot directory has been defaulted to: {Configuration.WorkingDirectory}"
             );
@@ -121,8 +121,8 @@ public sealed partial class Dellow : IDalamudPlugin
         SyncedLookPhotographer = new SyncedLookPhotographer(this, SyncedLooks, SyncedFiles);
         SyncedLookRecorder = new SyncedLookRecorder(this, SyncedLooks, SyncedFiles, SyncedLookPhotographer);
         SyncedLookForgetter = new SyncedLookForgetter(SyncedLooks, SyncedFiles,
-            () => Svc.Framework.RunOnFrameworkThread(() => MainWindow.CanCheckFriendLooks() ? MainWindow.GetForgetSettings() : null),
-            entries => Svc.Framework.RunOnFrameworkThread(() => MainWindow.GetForgettableFriendLooks(entries)),
+            () => AskAboutFriendLooks(() => MainWindow.CanCheckFriendLooks() ? MainWindow.GetForgetSettings() : null),
+            entries => AskAboutFriendLooks(() => MainWindow.GetForgettableFriendLooks(entries)),
             entries => QueueAction(() => MainWindow.OnFriendLooksForgotten(entries)));
         ExecuteBackgroundTask(SyncedLookForgetter.RunAsync);
         SceneWindow = new SceneWindow(this, MainWindow, ActorService, ActiveSnapshotManager, GroupSceneService,
@@ -131,6 +131,8 @@ public sealed partial class Dellow : IDalamudPlugin
         WindowSystem.AddWindow(SceneWindow);
         WeatherWindow = new WeatherWindow(this);
         WindowSystem.AddWindow(WeatherWindow);
+        ShortcutWindow = new ShortcutWindow(this);
+        WindowSystem.AddWindow(ShortcutWindow);
         ModelViewerWindow = new ModelViewerWindow(this, MainWindow, SnapshotChangedItemService);
         // They are still changed if the game went down while it drew in the viewer.
         if (Configuration.ChangedGameSettings.Count > 0)
@@ -141,7 +143,7 @@ public sealed partial class Dellow : IDalamudPlugin
             CommandName,
             new CommandInfo(OnCommand)
             {
-                HelpMessage = $"Opens the Dellow window. \"{CommandName} config\" opens the settings. "
+                HelpMessage = $"Opens the Dellow window. \"{CommandName} config\" opens the settings, and \"{CommandName} shortcuts\" a small window with buttons for other plugins. "
                               + $"These can be used in macros:\n{MainWindow.CommandHelp}"
             }
         );
@@ -224,6 +226,7 @@ public sealed partial class Dellow : IDalamudPlugin
     internal SceneWindow SceneWindow { get; }
     internal WorldWeather WorldWeather { get; }
     internal WeatherWindow WeatherWindow { get; }
+    internal ShortcutWindow ShortcutWindow { get; }
     internal ModelViewerWindow ModelViewerWindow { get; }
 
     /// <summary> Has the modded skeletons of all looks and installed mods. </summary>
@@ -236,6 +239,8 @@ public sealed partial class Dellow : IDalamudPlugin
             return;
 
         ActiveSnapshotManager.IsClosing = true;
+        // Again at the end, but something in between could go wrong.
+        Configuration.SaveIfDue(true);
         // Revert while Penumbra/Glamourer/C+ IPC is still available. Otherwise
         // temp collections and locks would stick around after disable/update.
         try
@@ -276,6 +281,7 @@ public sealed partial class Dellow : IDalamudPlugin
         Svc.PluginInterface.UiBuilder.OpenMainUi -= ToggleMainUI;
         Svc.PluginInterface.UiBuilder.DisableGposeUiHide = false;
         _imSharpContext.Dispose();
+        Configuration.SaveIfDue(true);
         ECommonsMain.Dispose();
     }
 

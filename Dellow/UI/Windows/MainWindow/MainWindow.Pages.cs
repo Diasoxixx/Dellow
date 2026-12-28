@@ -258,6 +258,7 @@ public partial class MainWindow
     private void DrawModPackPage()
     {
         DrawLookCombo("Export as a mod", "##ModPackLook");
+        DrawFriendExportNote();
         ImGui.Spacing();
         DrawPmpExportTab();
     }

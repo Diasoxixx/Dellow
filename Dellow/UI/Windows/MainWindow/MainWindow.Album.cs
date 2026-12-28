@@ -40,7 +40,7 @@ public partial class MainWindow
         DrawAlbumHeader();
         DrawRestoreButton();
         // A drive that is not there, or a moved folder. The looks are not lost, so the album must not look new.
-        if (_snapshotList.Length == 0 && !_dellow.Configuration.IsValid())
+        if (_snapshotList.Length == 0 && !_dellow.Configuration.HasLookFolder)
         {
             AlbumUi.DrawMessage($"The folder of your looks cannot be found:\n{_dellow.Configuration.WorkingDirectory}\n"
                                 + "Connect its drive and press the button with the two arrows above, or choose another folder with the button at the bottom left.");
@@ -482,7 +482,7 @@ public partial class MainWindow
             _page = AlbumPage.Export;
         if (ImGui.Selectable("Make a copy", false, _isCopyingLook ? ImGuiSelectableFlags.Disabled : ImGuiSelectableFlags.None))
             CopyLook(snapshot);
-        Im.Tooltip.OnHover("Try something out without changing this look. The copy has all versions and its own files, so it needs as much space again.\n"
+        Im.Tooltip.OnHover("Try something out without changing this look. The copy has all versions. Both looks share their mod files if the disk allows it, so it needs little space.\n"
                            + "Saving this character again does not change the copy.");
     }
 
@@ -541,11 +541,12 @@ public partial class MainWindow
         });
     }
 
-    internal string GetFreeLookName(string name)
+    /// <param name="others"> Names that looks are about to get, too. </param>
+    internal string GetFreeLookName(string name, IReadOnlySet<string>? others = null)
     {
         name = ShortenLookName(name);
         var free = name;
-        for (var number = 2; IsSnapshotNameTaken(free); ++number)
+        for (var number = 2; IsSnapshotNameTaken(free) || others?.Contains(free) == true; ++number)
             free = $"{name} {number}";
         return free;
     }

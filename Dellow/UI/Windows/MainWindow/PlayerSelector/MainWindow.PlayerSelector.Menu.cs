@@ -46,7 +46,7 @@ public partial class MainWindow
         ImGui.TextDisabled(GetWearingText() is { Length: > 0 } wearing ? wearing : name);
         ImGui.Separator();
 
-        if (_selectedSnapshot is { } look)
+        if (_friendExport == null && _selectedSnapshot is { } look)
             DrawPersonMenuItem($"Wear '{look.Name}'", GetWearProblem(), $"Put the look that is open in the album on {name}.", WearSelectedLook);
         if (GetWayBack() is { } back)
             DrawPersonMenuItem("Go back to the look before", null, back.Tooltip, back.Run);

@@ -500,7 +500,7 @@ public sealed class SceneryReader(Func<string, byte[]?> readFile)
         {
             if (readFile(path) is { } data)
             {
-                result = Shrink(ViewerTexture.Parse(data), _textureMemory < MaximumTextureMemory ? size : SpareTextureSize);
+                result = ViewerTexture.Parse(data, _textureMemory < MaximumTextureMemory ? size : SpareTextureSize);
                 _textureMemory += result.Levels.Sum(level => (long)level.Data.Length);
             }
             else
@@ -514,24 +514,6 @@ public sealed class SceneryReader(Func<string, byte[]?> readFile)
         }
 
         return _textures[path] = result;
-    }
-
-    /// <summary> Lets go of the large versions of a texture. </summary>
-    private static ViewerTexture Shrink(ViewerTexture texture, int size)
-    {
-        // The sizes of compressed textures have to be whole blocks.
-        const int blockSize = 4;
-        var first = 0;
-        while (first + 1 < texture.Levels.Count && Math.Max(texture.Width, texture.Height) >> first > size
-                                                && texture.Width >> (first + 1) >= blockSize
-                                                && texture.Height >> (first + 1) >= blockSize
-                                                && (texture.Width >> (first + 1)) % blockSize == 0
-                                                && (texture.Height >> (first + 1)) % blockSize == 0)
-            ++first;
-        return first == 0
-            ? texture
-            : new ViewerTexture(texture.Width >> first, texture.Height >> first, texture.Format,
-                texture.Levels.Skip(first).Select(level => level with { Data = level.Data.ToArray() }).ToArray());
     }
 
     #endregion

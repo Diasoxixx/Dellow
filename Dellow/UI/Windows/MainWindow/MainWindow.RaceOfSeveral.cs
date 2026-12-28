@@ -49,7 +49,7 @@ public partial class MainWindow
         var problem = _raceConversionInProgress ? "Other looks are being converted..."
             : GetRaceParts() == RaceConversionParts.None ? "Select what to convert first."
             : _raceUseWearer && _raceWearerCombo.Selection == null ? "Select the look of the character first."
-            : !_dellow.Configuration.IsValid() ? "Choose a folder for your looks in the settings first."
+            : !_dellow.Configuration.HasLookFolder ? "Choose a folder for your looks in the settings first."
             : Array.TrueForAll(_raceLooks, HasTargetRace) ? "All of these looks have this race and gender already."
             : null;
         if (AlbumUi.Button("Convert all", FontAwesomeIcon.PeopleArrows, problem ?? "Make a converted look of each. The originals stay as they are.",
@@ -104,7 +104,14 @@ public partial class MainWindow
         RememberRaceChoices();
         var workingDirectory = _dellow.Configuration.WorkingDirectory;
         // The names are looked up now, as the list of looks may only be read on this thread.
-        var looks = sources.Select(source => (source.FullName, source.Name, NewName: GetFreeRaceName(source.Name))).ToArray();
+        // Long names are shortened, so two of them can end up the same.
+        var newNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var looks = sources.Select(source =>
+        {
+            var newName = GetFreeRaceName(source.Name, newNames);
+            newNames.Add(newName);
+            return (source.FullName, source.Name, NewName: newName);
+        }).ToArray();
         var options = GetRaceOptions();
         var skeletons = _dellow.CreateSkeletonLibrary();
         _raceConversionInProgress = true;

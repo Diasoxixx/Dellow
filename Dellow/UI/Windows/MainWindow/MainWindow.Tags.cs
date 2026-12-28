@@ -141,9 +141,11 @@ public partial class MainWindow
         var tags = GetTags();
         if (tags.Count > 0)
         {
+            // Reads each note only once, and not again for every tag.
+            var used = LookTags.Count(looks.Select(look => look.Note)).ToDictionary(item => item.Tag, item => item.Count, StringComparer.OrdinalIgnoreCase);
             DrawTagRows(tags, new Vector2(width, ImGui.GetFrameHeightWithSpacing()), item =>
             {
-                var count = looks.Count(look => LookTags.Has(look.Note, item.Tag));
+                var count = used.GetValueOrDefault(item.Tag);
                 var hasTag = count == looks.Length;
                 if (ImGui.Checkbox($"#{item.Tag}", ref hasTag))
                     ChangeTag(looks, item.Tag, hasTag);
@@ -170,35 +172,40 @@ public partial class MainWindow
         _newTag = string.Empty;
     }
 
-    private void ChangeTag(Snapshot[] looks, string tag, bool isAdded)
-    {
-        var full = new List<string>();
-        try
-        {
-            foreach (var look in looks)
-            {
-                // The list can be older than the note.
-                var note = LookNotes.Read(look.FullName);
-                if (LookTags.Has(note, tag) == isAdded)
-                    continue;
+    // Two of them at once could lose a change of the same note.
+    private Task _tagChange = Task.CompletedTask;
 
-                if ((isAdded ? LookTags.Add(note, tag) : LookTags.Remove(note, tag)) is { } changed)
-                    LookNotes.Write(look.FullName, changed);
-                else
-                    full.Add(look.Name);
+    /// <summary> Works in the background, because there can be hundreds of looks. </summary>
+    private void ChangeTag(Snapshot[] looks, string tag, bool isAdded)
+        => _tagChange = _tagChange.ContinueWith(_ =>
+        {
+            var full = new List<string>();
+            try
+            {
+                foreach (var look in looks)
+                {
+                    // The list can be older than the note.
+                    var note = LookNotes.ReadOrThrow(look.FullName);
+                    if (LookTags.Has(note, tag) == isAdded)
+                        continue;
+
+                    if ((isAdded ? LookTags.Add(note, tag) : LookTags.Remove(note, tag)) is { } changed)
+                        LookNotes.Write(look.FullName, changed);
+                    else
+                        full.Add(look.Name);
+                }
+
+                if (full.Count > 0)
+                    Notify.Warning($"There is no room for another tag in the note of: {string.Join(", ", full)}.");
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Error($"Could not change the tag '{tag}': {ex}");
+                Notify.Error($"The tag could not be changed for all looks.\n{ex.Message}");
             }
 
-            if (full.Count > 0)
-                Notify.Warning($"There is no room for another tag in the note of: {string.Join(", ", full)}.");
-        }
-        catch (Exception ex)
-        {
-            PluginLog.Error($"Could not change the tag '{tag}': {ex}");
-            Notify.Error($"The tag could not be changed for all looks.\n{ex.Message}");
-        }
-
-        _dellow.InvokeSnapshotsUpdated();
-    }
+            _dellow.InvokeSnapshotsUpdated();
+        }, TaskScheduler.Default);
 
     /// <summary> The tags of the album, to put them into a note with one click. </summary>
     private void DrawNoteTags(float width)

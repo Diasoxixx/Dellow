@@ -20,6 +20,7 @@ public sealed class SyncedFileFinder(Func<IReadOnlyList<string>> getFolders, Fun
     private string _indexedFolders = string.Empty;
     private DateTime _indexedUtc;
     private bool _isRefreshing;
+    private volatile bool _isOutdated;
     // Asking a sync plugin can mean a search in its database, and old looks can have a lot of files that are gone.
     private readonly ConcurrentDictionary<string, DateTime> _unknown = new(StringComparer.OrdinalIgnoreCase);
 
@@ -27,8 +28,8 @@ public sealed class SyncedFileFinder(Func<IReadOnlyList<string>> getFolders, Fun
     public void Refresh()
     {
         _unknown.Clear();
-        lock (_lock)
-            _indexedUtc = default;
+        // Does not wait for the lock, because the folders can be read right now and that can take seconds.
+        _isOutdated = true;
     }
 
     /// <summary> Reads the folders, so that the first search does not have to wait for that. </summary>
@@ -122,6 +123,13 @@ public sealed class SyncedFileFinder(Func<IReadOnlyList<string>> getFolders, Fun
     {
         lock (_lock)
         {
+            if (_isOutdated)
+            {
+                // Before the folders are read, so that a change in the meantime is not missed.
+                _isOutdated = false;
+                _indexedUtc = default;
+            }
+
             var folders = getFolders();
             var key = string.Join('|', folders);
             var isKnown = key == _indexedFolders && _indexedUtc != default;

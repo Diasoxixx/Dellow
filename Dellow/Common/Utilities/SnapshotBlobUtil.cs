@@ -123,12 +123,34 @@ public static class SnapshotBlobUtil
         var folder = new DirectoryInfo(filesDirectory);
         var names = folder.Exists ? folder.EnumerateFiles().Select(file => file.Name).ToHashSet(StringComparer.OrdinalIgnoreCase) : [];
         var result = new Dictionary<string, string>(fileMap.Count);
+        // Only made if it is needed. Asking the disk for every ending of a file that is gone takes long.
+        Dictionary<string, string>? namesById = null;
         foreach (var (gamePath, hash) in fileMap)
         {
             var path = GetPreferredBlobPath(filesDirectory, hash, gamePath);
-            // Some are stored with another ending, or are not in the folder at all because the look is not saved.
-            if (names.Contains(Path.GetFileName(path)) || File.Exists(path = ResolveBlobPath(filesDirectory, hash, gamePath)))
+            if (names.Contains(Path.GetFileName(path)))
+            {
                 result[gamePath] = path;
+                continue;
+            }
+
+            // Some are not in the folder at all because the look is not saved, or are stored with another ending.
+            var blobId = RequireBlobId(hash);
+            if (UnsavedLookFiles.Find(filesDirectory, blobId) is { } unsavedPath)
+            {
+                result[gamePath] = unsavedPath;
+                continue;
+            }
+
+            if (namesById == null)
+            {
+                namesById = new Dictionary<string, string>(names.Count, StringComparer.OrdinalIgnoreCase);
+                foreach (var name in names)
+                    namesById.TryAdd(name.Split('.', 2)[0], name);
+            }
+
+            if (namesById.TryGetValue(blobId, out var stored))
+                result[gamePath] = Path.Combine(filesDirectory, stored);
         }
 
         return result;

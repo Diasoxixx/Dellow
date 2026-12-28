@@ -153,7 +153,7 @@ public partial class MainWindow
         var bigHeight = 42f * scale;
         var height = 34f * scale;
         var area = ImGui.GetContentRegionAvail();
-        var buttons = bigHeight + height + spacing.Y * 3f;
+        var buttons = bigHeight + height * 2f + spacing.Y * 4f;
 
         using (var child = ImRaii.Child("FriendLook", new Vector2(area.X, area.Y - buttons), false))
         {
@@ -164,8 +164,13 @@ public partial class MainWindow
         var problem = GetFriendLookProblem(look);
         if (AlbumUi.Button("Add to my album", FontAwesomeIcon.Download,
                 problem ?? "Copies the files of this look, so that you can wear, mix and export it. It becomes a look of its own in your album, next to the others of this friend.",
-                new Vector2(area.X, bigHeight), AlbumButton.Primary, problem != null || !_dellow.Configuration.IsValid()))
+                new Vector2(area.X, bigHeight), AlbumButton.Primary, problem != null || !_dellow.Configuration.HasLookFolder))
             AddFriendLooks([look]);
+
+        if (AlbumUi.Button("Export parts or move a piece...", FontAwesomeIcon.BoxOpen,
+                problem ?? "Opens this look on the Export page without adding it to your album. There you can make a mod of single parts, or put a piece onto another item.",
+                new Vector2(area.X, height), disabled: problem != null))
+            ExportFriendLook(look);
 
         var third = new Vector2((area.X - spacing.X * 2f) / 3f, height);
         var tryOnProblem = problem ?? GetTryOnProblem();
@@ -182,8 +187,8 @@ public partial class MainWindow
                 "Hold Ctrl to remove this look from the list. The files in the sync folder and your album stay as they are.", third,
                 disabled: _isUsingFriendLook || !ImGui.GetIO().KeyCtrl))
         {
-            ForgetFriendLook(look);
-            _friendLookFolder = GetLooksOfFriend(look.FullName).FirstOrDefault()?.Folder;
+            _friendLookFolder = GetLooksOfFriend(look.FullName).FirstOrDefault(other => other.Folder != look.Folder)?.Folder;
+            ForgetFriendLooks([look]);
         }
     }
 
@@ -195,7 +200,7 @@ public partial class MainWindow
             : null;
 
     private string? GetTryOnProblem()
-        => !_dellow.Configuration.IsValid() ? "Choose a folder for your looks in the settings first."
+        => !_dellow.Configuration.HasLookFolder ? "Choose a folder for your looks in the settings first."
             : _isSnapshotLoadInProgress ? "Another look is being loaded..."
             : GetWearerName() == null ? "Enter GPose to wear looks. Settings has an option to allow it on your character outside of GPose."
             : null;
@@ -505,23 +510,43 @@ public partial class MainWindow
         });
     }
 
-    private void ForgetFriendLook(SyncedLookEntry look)
+    /// <summary> Deletes them in the background, because there can be hundreds. </summary>
+    private void ForgetFriendLooks(IReadOnlyList<SyncedLookEntry> looks)
+        => _dellow.ExecuteBackgroundTask(() =>
+        {
+            var forgotten = new List<SyncedLookEntry>();
+            var problems = new List<string>();
+            foreach (var look in looks)
+                try
+                {
+                    _dellow.SyncedLooks.Delete(look.Folder);
+                    forgotten.Add(look);
+                }
+                catch (Exception ex)
+                {
+                    problems.Add(ex.Message);
+                    PluginLog.Error($"Could not forget the look in '{look.Folder}': {ex}");
+                }
+
+            if (problems.Count > 0)
+                Notify.Error($"Could not remove {(problems.Count == 1 ? "a look" : $"{problems.Count} looks")} from the list.\n{problems[0]}");
+            _dellow.QueueAction(() => OnFriendLooksRemoved(forgotten));
+            return Task.CompletedTask;
+        });
+
+    private void OnFriendLooksRemoved(IReadOnlyList<SyncedLookEntry> looks)
     {
-        try
+        var isChanged = false;
+        foreach (var look in looks)
         {
-            _dellow.SyncedLooks.Delete(look.Folder);
-            // This frame may still draw the picture.
-            _dellow.QueueAction(() => ForgetPhotos(look.Folder));
+            ForgetPhotos(look.Folder);
             _friendFiles.Remove(look.Folder);
-            if (_dellow.Configuration.FavoriteSyncedLooks.Remove(GetFriendLookKey(look))
-                | _dellow.Configuration.SyncedLookNames.Remove(GetFriendLookKey(look)))
-                _dellow.Configuration.Save();
+            isChanged |= _dellow.Configuration.FavoriteSyncedLooks.Remove(GetFriendLookKey(look))
+                         | _dellow.Configuration.SyncedLookNames.Remove(GetFriendLookKey(look));
         }
-        catch (Exception ex)
-        {
-            PluginLog.Error($"Could not forget the look in '{look.Folder}': {ex}");
-            Notify.Error($"Could not remove the look from the list.\n{ex.Message}");
-        }
+
+        if (isChanged)
+            _dellow.Configuration.Save();
     }
 
     private (SyncedLook Look, Dictionary<string, SyncedFile> Files) ReadFriendLook(SyncedLookEntry entry)
@@ -576,6 +601,12 @@ public partial class MainWindow
     }
 
     private void ViewFriendLook(SyncedLookEntry entry)
+        => ReadUnsavedFriendLook(entry, "show the look of {0} in 3D", (path, folder) => ShowUnsavedLook(path, folder, entry.Folder));
+
+    /// <summary> Makes a look that only lists where the files are, so that nothing is copied. </summary>
+    /// <param name="purpose"> What could not be done if it fails, with a place for the name of the friend. </param>
+    /// <param name="use"> Gets the look, or null if it could not be read, and the temporary folder that it is in. </param>
+    private void ReadUnsavedFriendLook(SyncedLookEntry entry, string purpose, Action<string?, string> use)
     {
         var folder = Path.Combine(Path.GetTempPath(), "Dellow", "Unsaved", Guid.NewGuid().ToString("N"));
         _isUsingFriendLook = true;
@@ -590,13 +621,13 @@ public partial class MainWindow
             catch (Exception ex)
             {
                 PluginLog.Error($"Could not read the look in '{entry.Folder}': {ex}");
-                Notify.Error($"Could not show the look of {entry.FullName} in 3D.\n{ex.Message}");
+                Notify.Error($"Could not {string.Format(CultureInfo.InvariantCulture, purpose, entry.FullName)}.\n{ex.Message}");
             }
 
             _dellow.QueueAction(() =>
             {
                 _isUsingFriendLook = false;
-                ShowUnsavedLook(path, folder, entry.Folder);
+                use(path, folder);
             });
             return Task.CompletedTask;
         });

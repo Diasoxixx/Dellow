@@ -470,8 +470,8 @@ public partial class MainWindow
     private string GetFreeRaceName()
         => GetFreeRaceName(_selectedSnapshot?.Name ?? string.Empty);
 
-    private string GetFreeRaceName(string source)
-        => GetFreeLookName($"{source} converted");
+    private string GetFreeRaceName(string source, IReadOnlySet<string>? others = null)
+        => GetFreeLookName($"{source} converted", others);
 
     private string? GetRaceProblem(Snapshot? source)
     {

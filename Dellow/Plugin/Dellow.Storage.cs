@@ -80,6 +80,7 @@ public sealed partial class Dellow
                 PluginLog.Information($"Removed {deleted} expired snapshot(s) from the recycle bin.");
 
             SnapshotStagingUtil.DeleteAbandoned(workingDirectory, DateTime.UtcNow);
+            TemporaryFiles.DeleteAbandoned(Path.GetTempPath(), DateTime.UtcNow);
             return Task.CompletedTask;
         });
     }

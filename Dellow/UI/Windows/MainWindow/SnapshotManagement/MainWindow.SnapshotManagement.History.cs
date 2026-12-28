@@ -226,18 +226,18 @@ public partial class MainWindow
 
             var buttonHeight = ImGui.GetFrameHeight();
             ImGui.SetCursorPosY(ImGui.GetCursorPosY() + (rowHeight - buttonHeight) / 2f);
-            DrawHistoryEntryControls(type, entry, activeSnapshot, selectedSnapshotPath);
+            DrawHistoryEntryControls(i, entry, activeSnapshot, selectedSnapshotPath);
         }
     }
 
-    private void DrawHistoryEntryControls<T>(string type, T entry, ActiveSnapshot? activeSnapshot,
+    private void DrawHistoryEntryControls<T>(int index, T entry, ActiveSnapshot? activeSnapshot,
         string? selectedSnapshotPath)
         where T : HistoryEntryBase
     {
         if (_historyEntryToRename == entry)
             return;
 
-        using var id = ImRaii.PushId(entry.GetHashCode());
+        using var id = ImRaii.PushId(index);
         var spacingX = 6f * ImGuiHelpers.GlobalScale;
         var buttonSize = ImGui.GetFrameHeight();
         var buttonCount = GetHistoryButtonCount<T>();

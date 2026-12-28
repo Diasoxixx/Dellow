@@ -60,7 +60,7 @@ public partial class MainWindow
         var person = FindPerson(_saveAsNewAddress, _saveAsNewEntityId);
         var problem = name.Length == 0 ? "Enter a name first."
             : PathSanitizer.SanitizeFileSystemName(name, "Look") != name ? "A name cannot end with a dot or have any of these: \\ / : * ? \" < > |"
-            : IsSnapshotNameTaken(name) ? "You already have a look with this name."
+            : IsListedOrFound(name, KnownFolders.Exists(GetNewLookPath(name), false)) ? "You already have a look with this name."
             : person == null ? $"{_saveAsNewPerson} is not here anymore."
             : PluginUtil.IsInGpose() ? "Looks cannot be saved in GPose."
             : _snapshotSaveTask != null ? "Another look is being saved."

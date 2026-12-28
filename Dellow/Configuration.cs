@@ -94,12 +94,13 @@ public class Configuration
     public ViewerBackgroundSettings ViewerBackground { get; set; } = new();
     public Services.ModelViewer.PhotoPreferences Photo { get; set; } = new();
     public WorldWeatherSettings WorldWeather { get; set => field = value ?? new WorldWeatherSettings(); } = new();
+    public ShortcutSettings Shortcuts { get; set => field = value ?? new ShortcutSettings(); } = new();
     public UI.FileDialogPreferences FileDialogs { get; set; } = new();
     /// <summary> Only turned off after the game went down while it read a pose for the viewer. </summary>
     public bool ViewerStartsWithAnimation { get; set; } = true;
     /// <summary> Whether the viewer shows what appears around the character in some emotes. </summary>
     public bool ViewerShowsEffects { get; set; } = true;
-    /// <summary> Still set at the next start if the game went down in the meantime. </summary>
+    /// <summary> Only read, for the first start after an update. A <see cref="Services.ModelViewer.CrashNote"/> says it now. </summary>
     public bool ViewerIsReadingPose { get; set; }
     /// <summary> Whether the game itself draws the character in the viewer, where that works. </summary>
     public bool ViewerUsesGameGraphics { get; set; } = true;
@@ -107,18 +108,66 @@ public class Configuration
     public bool ViewerTurnsOffSmoothing { get; set; } = true;
     /// <summary> What these settings of the game were before, by name. Empty when they are not changed. </summary>
     public Dictionary<string, uint> ChangedGameSettings { get; set; } = [];
-    /// <summary> Still set at the next start if the game went down while it began to draw or stopped drawing. </summary>
+    /// <summary> Only read, for the first start after an update. A <see cref="Services.ModelViewer.CrashNote"/> says it now. </summary>
     public bool ViewerIsStartingGameGraphics { get; set; }
     /// <summary> Set after that happened, until game graphics are turned on again. </summary>
     public bool ViewerGameGraphicsFailed { get; set; }
 
+    /// <summary> Like <see cref="IsValid"/>, for what is drawn in every frame. It does not wait for the disk, so it can be a few seconds old. </summary>
+    [JsonIgnore]
+    public bool HasLookFolder
+        => !string.IsNullOrEmpty(WorkingDirectory) && KnownFolders.Exists(WorkingDirectory);
+
+    /// <summary> Whether the folder of the looks is there right now. </summary>
     public bool IsValid()
     {
         return !string.IsNullOrEmpty(WorkingDirectory) && Directory.Exists(WorkingDirectory);
     }
 
+    // Long enough that dragging a slider writes the file only once.
+    private const long SaveDelayMs = 500;
+    private const long LongestSaveDelayMs = 3000;
+    private readonly object _saveLock = new();
+    // When something was changed that is not in the file yet, or zero.
+    private long _firstChange;
+    private long _lastChange;
+
+    /// <summary> Writes the settings a moment later, together with other changes. Can be called from any thread. </summary>
     public void Save()
     {
+        lock (_saveLock)
+        {
+            _lastChange = Environment.TickCount64;
+            if (_firstChange == 0)
+                _firstChange = _lastChange;
+        }
+    }
+
+    /// <summary> For what has to be in the file before the game could close. Only for the main thread. </summary>
+    public void SaveNow()
+    {
+        lock (_saveLock)
+            _firstChange = 0;
         EzConfig.Save();
+    }
+
+    /// <summary> Called every frame, and with <paramref name="isClosing"/> when nothing comes after it. </summary>
+    internal void SaveIfDue(bool isClosing = false)
+    {
+        lock (_saveLock)
+        {
+            var now = Environment.TickCount64;
+            if (_firstChange == 0 || (!isClosing && now - _lastChange < SaveDelayMs && now - _firstChange < LongestSaveDelayMs))
+                return;
+        }
+
+        try
+        {
+            SaveNow();
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Error($"The settings could not be saved: {ex}");
+        }
     }
 }

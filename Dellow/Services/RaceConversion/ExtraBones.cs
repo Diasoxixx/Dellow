@@ -170,8 +170,8 @@ internal sealed class ExtraBones
         if (IsLalafell(_from) == IsLalafell(_to) && _sourceFiles.IsModded(GetPhysicsPath(_from))
             && _sourceFiles.Read(GetPhysicsPath(_from)) is { } data && Fits(data, source))
             Set(path, _newFiles.Add(data, null));
-        else if (skeleton.PhysicsPaths.Count > 0)
-            Set(path, _newFiles.Add(File.ReadAllBytes(skeleton.PhysicsPaths[0]), null));
+        else if (skeleton.PhysicsPaths.Select(TryRead).FirstOrDefault(found => found != null) is { } physics)
+            Set(path, _newFiles.Add(physics, null));
         else
         {
             _result.Files.Remove(path);
@@ -192,6 +192,20 @@ internal sealed class ExtraBones
                 PluginLog.Debug($"The physics of a skeleton could not be read: {ex.Message}");
                 return false;
             }
+        }
+    }
+
+    /// <summary> The skeleton is already in use when this is needed, so it goes on without a file that cannot be read. </summary>
+    private static byte[]? TryRead(string path)
+    {
+        try
+        {
+            return File.ReadAllBytes(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            PluginLog.Debug($"The physics '{path}' could not be read: {ex.Message}");
+            return null;
         }
     }
 

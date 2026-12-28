@@ -21,6 +21,13 @@ public partial class MainWindow
     private sealed record CardContent(string SnapshotPath, string? Glamourer, ModSearchResult Mods, string PhotoFile, DateTime PhotoTime, string Title,
         bool HasRace, bool HasGear, bool HasMods, string Note, LookCardStyle Style);
 
+    /// <param name="Photos"> The photo of the look or version, and then those from around it. </param>
+    private sealed record CardPhotos(string SnapshotPath, GlamourerHistoryEntry? Version, (string File, DateTime Time)[] Photos, long ReadAt);
+
+    private const long CardPhotosLifetimeMs = 1_000;
+
+    private CardPhotos? _cardPhotos;
+    private bool _isReadingCardPhotos;
     private CardContent? _cardContent;
     private IDalamudTextureWrap? _cardPicture;
     private string? _cardError;
@@ -72,7 +79,11 @@ public partial class MainWindow
         }
 
         var title = _cardTitle.Trim();
-        var photo = GetCardPhoto(snapshot.FullName, out var photoCount);
+        // They are only not known for a moment after another look was opened.
+        var photos = GetCardPhotos(snapshot.FullName);
+        var photoCount = photos?.Length ?? 0;
+        _cardSide = Math.Clamp(_cardSide, 0, Math.Max(photoCount - 1, 0));
+        var (photo, photoTime) = photos?[_cardSide] ?? (SnapshotPaths.From(snapshot.FullName).PreviewFile, default);
         if (photoCount > 1)
         {
             ImGui.SameLine();
@@ -81,10 +92,10 @@ public partial class MainWindow
         }
 
         var content = new CardContent(snapshot.FullName, PmpSelectedGlamourerBase64, mods,
-            photo, File.GetLastWriteTimeUtc(photo), title, _cardHasRace, _cardHasGear, _cardHasMods,
+            photo, photoTime, title, _cardHasRace, _cardHasGear, _cardHasMods,
             _cardNote.Trim(), _dellow.Configuration.LookCardStyle);
         // Not for every letter, only when the last one is finished.
-        if (!_isDrawingCard && !IsSame(content, _cardContent))
+        if (photos != null && !_isDrawingCard && !IsSame(content, _cardContent))
             MakeCard(content);
 
         var scale = ImGuiHelpers.GlobalScale;
@@ -109,7 +120,7 @@ public partial class MainWindow
             ImGui.Dummy(size);
         }
 
-        var isReady = picture != null && !_isDrawingCard && !isSearching;
+        var isReady = picture != null && photos != null && !_isDrawingCard && !isSearching;
         var half = new Vector2((area.X - spacing.X) / 2f, height);
         const string searching = "Wait until the mods are found, so that they are on the card.";
         if (AlbumUi.Button("Copy", FontAwesomeIcon.Copy, isSearching ? searching : "Copy the picture, so that you can paste it into a chat.", half,
@@ -134,22 +145,50 @@ public partial class MainWindow
                 isSearching ? searching : "Copy what is on the card as text, with links to the pages of the mods.", half, disabled: isSearching))
             CopyCardText(content);
         ImGui.SameLine();
-        if (AlbumUi.Button("Open the folder", FontAwesomeIcon.FolderOpen, folder, half, disabled: !Directory.Exists(folder)))
+        if (AlbumUi.Button("Open the folder", FontAwesomeIcon.FolderOpen, folder, half, disabled: !KnownFolders.Exists(folder, false)))
             Util.OpenLink(folder);
     }
 
-    /// <summary> An older version has its own photo, if there is one. The photo of the look shows the newest version. </summary>
-    private string GetCardPhoto(string snapshotPath, out int count)
+    /// <summary> Reads them in the background again and again, because the disk could need seconds to wake up. </summary>
+    /// <returns> At least one, which does not have to be there. Null if they are not known yet. </returns>
+    private (string File, DateTime Time)[]? GetCardPhotos(string snapshotPath)
     {
-        var photo = SnapshotPaths.From(snapshotPath).PreviewFile;
-        var folder = _pmpHistoryCombo.Selection is { } version && (version != _glamourerHistory.Entries.LastOrDefault() || !File.Exists(photo))
-                                                         && LookVersionPhotos.Exists(snapshotPath, version)
+        var version = _pmpHistoryCombo.Selection;
+        var known = _cardPhotos is { } last && last.SnapshotPath == snapshotPath && last.Version == version ? last : null;
+        if (_isReadingCardPhotos || (known != null && Environment.TickCount64 - known.ReadAt < CardPhotosLifetimeMs))
+            return known?.Photos;
+
+        _isReadingCardPhotos = true;
+        var isNewest = version == _glamourerHistory.Entries.LastOrDefault();
+        _dellow.ExecuteBackgroundTask(() =>
+        {
+            (string, DateTime)[] photos;
+            try
+            {
+                photos = FindCardPhotos(snapshotPath, version, isNewest);
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Warning($"Could not find the photos of '{snapshotPath}': {ex.Message}");
+                photos = [(SnapshotPaths.From(snapshotPath).PreviewFile, default)];
+            }
+
+            _dellow.QueueAction(() => (_cardPhotos, _isReadingCardPhotos) =
+                (new CardPhotos(snapshotPath, version, photos, Environment.TickCount64), false));
+            return Task.CompletedTask;
+        });
+        return known?.Photos;
+    }
+
+    /// <summary> An older version has its own photo, if there is one. The photo of the look shows the newest version. </summary>
+    private static (string File, DateTime Time)[] FindCardPhotos(string snapshotPath, GlamourerHistoryEntry? version, bool isNewest)
+    {
+        var folder = version != null && (!isNewest || !File.Exists(SnapshotPaths.From(snapshotPath).PreviewFile))
+                                     && LookVersionPhotos.Exists(snapshotPath, version)
             ? LookVersionPhotos.GetFolder(snapshotPath, version)
             : snapshotPath;
-        string[] folders = [folder, .. LookSidePhotos.Find(folder)];
-        count = folders.Length;
-        _cardSide = Math.Min(_cardSide, count - 1);
-        return SnapshotPaths.From(folders[_cardSide]).PreviewFile;
+        return new[] { folder }.Concat(LookSidePhotos.Find(folder)).Select(item => SnapshotPaths.From(item).PreviewFile)
+            .Select(file => (file, File.GetLastWriteTimeUtc(file))).ToArray();
     }
 
     private void CopyCardText(CardContent content)

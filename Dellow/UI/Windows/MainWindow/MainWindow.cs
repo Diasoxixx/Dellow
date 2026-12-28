@@ -71,7 +71,7 @@ public partial class MainWindow : DellowWindow, IDisposable
     private string? _pathToSelect;
 
     internal Snapshot? SelectedSnapshot
-        => _selectedSnapshot;
+        => _friendExport == null ? _selectedSnapshot : _friendExport.Previous;
 
     private SnapshotInfo? _selectedSnapshotInfo;
 
@@ -162,6 +162,15 @@ public partial class MainWindow : DellowWindow, IDisposable
                 ShowTooltip = () => ImGui.SetTooltip("Dellow Settings")
             }
         );
+        TitleBarButtons.Add(
+            new TitleBarButton
+            {
+                Icon = FontAwesomeIcon.ThLarge,
+                IconOffset = new Vector2(2, 1.5f),
+                Click = _ => _dellow.ShortcutWindow.Toggle(),
+                ShowTooltip = () => ImGui.SetTooltip("Shortcuts to other plugins")
+            }
+        );
 
         _dellow.SnapshotsUpdated += OnSnapshotsChanged;
         _dellow.GPoseService.GPoseExited += ClearActorSelection;
@@ -218,6 +227,8 @@ public partial class MainWindow : DellowWindow, IDisposable
     {
         HandlePopups();
         DrawNavigation();
+        if (_page != AlbumPage.Export)
+            LeaveFriendExport();
 
         var bottomBarHeight = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.Y;
         var height = ImGui.GetContentRegionAvail().Y - bottomBarHeight;

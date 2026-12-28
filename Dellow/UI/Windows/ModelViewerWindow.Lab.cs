@@ -36,6 +36,10 @@ public sealed partial class ModelViewerWindow
     private List<OutfitLabChoice> _labChoices = [];
     private readonly StepHistory<List<OutfitLabChoice>> _labHistory = new((first, second) => first.SequenceEqual(second));
     private IReadOnlyList<OutfitLabSource> _labSources = [];
+    // The snapshots that have something for each part, for the sources and the character next to them.
+    private readonly Dictionary<RaceConversionParts, List<OutfitLabSource>> _labOffers = [];
+    private IReadOnlyList<OutfitLabSource>? _labOffersSources;
+    private string? _labOffersCharacter;
     // The list of the main window that the sources were read for. It is replaced after every change to a snapshot.
     private IReadOnlyList<Luna.IFileSystemData<Snapshot>> _labSnapshots = [];
     private bool _isReadingLabSources;
@@ -626,8 +630,20 @@ public sealed partial class ModelViewerWindow
 
     /// <summary> The snapshots that have something for a part. </summary>
     private List<OutfitLabSource> GetLabOffers(RaceConversionParts part)
-        => _labSources.Where(source => !string.Equals(source.Path, _labCharacter?.FullName, StringComparison.OrdinalIgnoreCase)
-                                       && (part == RaceConversionParts.Outfit || source.Pieces.ContainsKey(part))).ToList();
+    {
+        // Every part asks for them in every frame, and the album can be large.
+        var character = _labCharacter?.FullName;
+        if (!ReferenceEquals(_labOffersSources, _labSources) || _labOffersCharacter != character)
+        {
+            _labOffers.Clear();
+            (_labOffersSources, _labOffersCharacter) = (_labSources, character);
+        }
+
+        if (!_labOffers.TryGetValue(part, out var offers))
+            _labOffers[part] = offers = _labSources.Where(source => !string.Equals(source.Path, character, StringComparison.OrdinalIgnoreCase)
+                && (part == RaceConversionParts.Outfit || source.Pieces.ContainsKey(part))).ToList();
+        return offers;
+    }
 
     private static IEnumerable<RaceConversionParts> GetLabParts(RaceConversionParts parts)
         => LabParts.Select(item => item.Part).Where(part => parts.HasFlag(part));

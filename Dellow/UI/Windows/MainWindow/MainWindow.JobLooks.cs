@@ -16,6 +16,10 @@ public partial class MainWindow
     private const int JobsPerRow = 6;
     private const int TagsPerRow = 3;
 
+    // It waits for longer than that anyway until a change counts.
+    private const long JobLookCheckMs = 100;
+    private long _nextJobLookCheck;
+
     private readonly JobWatch _jobWatch = new();
     private IReadOnlyList<GameJob>? _gameJobs;
     // The zone in which the character is, and what can have a look there.
@@ -43,6 +47,11 @@ public partial class MainWindow
         if (looks.Count == 0 || _dellow.Configuration.PausesJobLooks || !CanWearOutsideGpose || _snapshotList.Length == 0)
             return;
 
+        var now = Environment.TickCount64;
+        if (now < _nextJobLookCheck)
+            return;
+
+        _nextJobLookCheck = now + JobLookCheckMs;
         var isLoading = Svc.Condition[ConditionFlag.BetweenAreas] || Svc.Condition[ConditionFlag.BetweenAreas51];
         // The character is gone for a moment between two places, which is not the same as logging out.
         if (isLoading && Svc.ClientState.IsLoggedIn)

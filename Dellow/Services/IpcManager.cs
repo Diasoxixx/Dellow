@@ -293,6 +293,7 @@ public class IpcManager : IIpcManager, IDisposable
             PluginLog.Debug(
                 $"[IpcManager] Plugin list changed: {args.Kind}, affected plugins: {string.Join(", ", args.AffectedInternalNames)}");
 
+            IpcSubscriber.ForgetLoadedPlugins();
             foreach (var subscriber in _allSubscribers) subscriber.HandlePluginListChanged(args.AffectedInternalNames);
         }
         catch (Exception ex)

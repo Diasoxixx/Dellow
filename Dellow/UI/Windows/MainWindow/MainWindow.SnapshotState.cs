@@ -21,6 +21,9 @@ public partial class MainWindow
         if (_selectedSnapshot == newSnapshot)
             return;
 
+        // Another look was chosen on the Export page.
+        _friendExport = null;
+
         // Saving again gives the same look other dates.
         if (_selectedSnapshot?.FullName != newSnapshot?.FullName)
         {
@@ -29,12 +32,13 @@ public partial class MainWindow
             _versionFilter = string.Empty;
         }
 
+        var isSameLook = _selectedSnapshot != null && _selectedSnapshot.FullName == newSnapshot?.FullName;
         _selectedSnapshot = newSnapshot;
-        BeginLoadHistoryForSelectedSnapshot();
+        BeginLoadHistoryForSelectedSnapshot(isSameLook);
     }
 
     private void LoadSnapshots()
-        => LoadSnapshots(EnumerateSnapshots());
+        => LoadSnapshots(EnumerateSnapshots() ?? []);
 
     private void RefreshSnapshotsInBackground()
     {
@@ -44,14 +48,15 @@ public partial class MainWindow
             var snapshots = EnumerateSnapshots();
             _dellow.QueueAction(() =>
             {
-                if (refreshVersion != _snapshotRefreshVersion)
+                // The looks are most likely still there if the folder could not be read for a moment.
+                if (refreshVersion != _snapshotRefreshVersion || snapshots == null)
                     return;
 
                 var loadVersion = _historyLoadVersion;
                 LoadSnapshots(snapshots);
                 // Already read again if the selection changed, such as to the same look with another date.
                 if (loadVersion == _historyLoadVersion && _selectedSnapshot != null && Directory.Exists(_selectedSnapshot.FullName))
-                    BeginLoadHistoryForSelectedSnapshot();
+                    BeginLoadHistoryForSelectedSnapshot(true);
                 if (_objIdxSelected != null || _selectedActorAddress != null)
                     UpdateSelectedActorStateIfNeeded(true);
             });
@@ -59,7 +64,8 @@ public partial class MainWindow
         });
     }
 
-    private IReadOnlyList<Snapshot> EnumerateSnapshots()
+    /// <summary> Returns null if the folder is there, but could not be read. </summary>
+    private IReadOnlyList<Snapshot>? EnumerateSnapshots()
     {
         var directory = _dellow.Configuration.WorkingDirectory;
         if (!Directory.Exists(directory))
@@ -82,7 +88,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             PluginLog.Warning($"Failed to enumerate snapshots in '{directory}': {ex.Message}");
-            return [];
+            return null;
         }
     }
 
@@ -204,6 +210,14 @@ public partial class MainWindow
 
     private void ClearSnapshotSelection()
     {
+        // The list does not have this one, so it would not notice.
+        if (_friendExport != null)
+        {
+            _friendExport = null;
+            _selectedSnapshot = null;
+            BeginLoadHistoryForSelectedSnapshot();
+        }
+
         _snapshotCombo.SetSelection(null);
     }
 
@@ -212,9 +226,40 @@ public partial class MainWindow
         ClearSelectedActorState();
     }
 
-    private void BeginLoadHistoryForSelectedSnapshot()
+    // The files of the look that is shown or being read, and when they were changed.
+    private string? _historyStamp;
+
+    /// <summary> Changes with every change of what is read of a look. </summary>
+    private static string? GetHistoryStamp(string? snapshotPath)
+    {
+        if (string.IsNullOrEmpty(snapshotPath))
+            return null;
+
+        var paths = SnapshotPaths.From(snapshotPath);
+        try
+        {
+            // Files that are not there have a time as well.
+            return string.Join('|', new[] { paths.SnapshotFile, paths.GlamourerHistoryFile, paths.CustomizeHistoryFile, paths.MaterialFixesFile }
+                .Select(file => File.GetLastWriteTimeUtc(file).Ticks).Prepend(0L)) + snapshotPath;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <param name="onlyIfChanged">
+    /// Keeps what is shown if the files are still the same. The album is read again after every change of any look, and what was
+    /// chosen for an export would be lost each time.
+    /// </param>
+    private void BeginLoadHistoryForSelectedSnapshot(bool onlyIfChanged = false)
     {
         var snapshotPath = _selectedSnapshot?.FullName;
+        if (onlyIfChanged && _historyStamp != null && _selectedSnapshotError == null && GetHistoryStamp(snapshotPath) == _historyStamp)
+            return;
+
+        // Comes with what is read. A disk that sleeps would stop the game here.
+        _historyStamp = null;
         var loadVersion = ++_historyLoadVersion;
         ResetSelectedSnapshotHistory();
 
@@ -248,6 +293,8 @@ public partial class MainWindow
     private async Task LoadHistoryForSelectedSnapshotAsync(string snapshotPath, int loadVersion)
     {
         var paths = SnapshotPaths.From(snapshotPath);
+        // From before the files are read, so that a change in the meantime is noticed.
+        var stamp = GetHistoryStamp(snapshotPath);
 
         try
         {
@@ -263,6 +310,7 @@ public partial class MainWindow
                 if (!IsCurrentHistoryLoad(snapshotPath, loadVersion))
                     return;
 
+                _historyStamp = stamp;
                 _selectedSnapshotInfo = snapshotInfo;
                 _glamourerHistory = glamourerHistory;
                 _customizeHistory = customizeHistory;

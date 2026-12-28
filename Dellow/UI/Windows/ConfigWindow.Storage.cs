@@ -14,7 +14,10 @@ public sealed partial class ConfigWindow
 
     private string _recycledSearch = string.Empty;
 
+    // Null until it was read for the first time.
     private IReadOnlyList<RecycledSnapshot>? _recycledSnapshots;
+    private volatile bool _isRecycleBinOutdated = true;
+    private bool _isReadingRecycleBin;
     private RunningTask? _storageTask;
     private bool _isDeletingPermanently;
 
@@ -42,11 +45,11 @@ public sealed partial class ConfigWindow
     private DateTime _nextAutomaticBackupCheckUtc = DateTime.UtcNow + TimeSpan.FromMinutes(2);
 
     private void OnSnapshotsUpdated()
-        => _recycledSnapshots = null;
+        => _isRecycleBinOutdated = true;
 
     private void DrawStorageTab()
     {
-        if (!_configuration.IsValid())
+        if (!_configuration.HasLookFolder)
         {
             DrawInlineWarning("Select a looks folder in the main window first.");
             return;
@@ -179,7 +182,7 @@ public sealed partial class ConfigWindow
             return;
 
         _nextAutomaticBackupCheckUtc = now + TimeSpan.FromHours(1);
-        if (!_configuration.IsValid())
+        if (!_configuration.HasLookFolder)
             return;
 
         var workingDirectory = _configuration.WorkingDirectory;
@@ -189,7 +192,7 @@ public sealed partial class ConfigWindow
         var choices = BackedUpChoices.From(_configuration);
         RunStorageTask("Backing up", "make the weekly backup", task =>
         {
-            if (!SnapshotBackupService.IsAutomaticBackupDue(workingDirectory, backupDirectory, now))
+            if (!_configuration.IsValid() || !SnapshotBackupService.IsAutomaticBackupDue(workingDirectory, backupDirectory, now))
                 return;
 
             // Retried tomorrow instead of every hour if it fails, for example because the disk is full.
@@ -366,9 +369,13 @@ public sealed partial class ConfigWindow
                     $"Skipped looks that already exist: {string.Join(", ", result.SkippedNames)}");
 
             var pictures = restoresPictures ? _dellow.KeptPictures.Restore(path) : 0;
-            Notify.Success($"Restored {result.RestoredCount} look(s){(pictures > 0 ? $" and {pictures} picture(s)" : string.Empty)}."
+            var text = $"Restored {result.RestoredCount} look(s){(pictures > 0 ? $" and {pictures} picture(s)" : string.Empty)}."
                            + (choices != null ? $" Brought back {choices}." : string.Empty)
-                           + (result.SkippedNames.Count > 0 ? $" Skipped {result.SkippedNames.Count} that you already have." : string.Empty));
+                           + (result.SkippedNames.Count > 0 ? $" Skipped {result.SkippedNames.Count} that you already have." : string.Empty);
+            if (result.DamagedNames.Count == 0)
+                Notify.Success(text);
+            else
+                Notify.Warning($"{text}\nThese are damaged in the backup and were left out: {string.Join(", ", result.DamagedNames)}");
             _dellow.InvokeSnapshotsUpdated();
         });
     }
@@ -414,7 +421,13 @@ public sealed partial class ConfigWindow
                 $"Deleted looks stay here for {SnapshotRecycleBin.RetentionDays} days and use disk space until then.");
         ImGui.Spacing();
 
-        var entries = _recycledSnapshots ??= LoadRecycledSnapshots();
+        ReadRecycleBinIfNeeded();
+        if (_recycledSnapshots is not { } entries)
+        {
+            UiHelpers.DrawLoadingText("Reading the recycle bin...");
+            return;
+        }
+
         if (entries.Count == 0)
         {
             Im.Text("The recycle bin is empty."u8);
@@ -467,7 +480,7 @@ public sealed partial class ConfigWindow
                     _isDeletingPermanently))
             {
                 _dellow.MainWindow.RestoreLooks([entry]);
-                _recycledSnapshots = null;
+                _isRecycleBinOutdated = true;
             }
 
             ImGui.SameLine();
@@ -498,7 +511,7 @@ public sealed partial class ConfigWindow
                 _dellow.QueueAction(() =>
                 {
                     _isDeletingPermanently = false;
-                    _recycledSnapshots = null;
+                    _isRecycleBinOutdated = true;
                 });
             }
 
@@ -510,16 +523,30 @@ public sealed partial class ConfigWindow
     private void DrawRecycledTooltip(RecycledSnapshot entry)
         => _dellow.MainWindow.PreviewCache.DrawTooltip(entry.SnapshotPath, $"{entry.Name}\nDeleted on {entry.DeletedUtc.ToLocalTime():g}");
 
-    private IReadOnlyList<RecycledSnapshot> LoadRecycledSnapshots()
+    /// <summary> Reads it in the background, because a disk that sleeps would stop the game. The old list is shown until then. </summary>
+    private void ReadRecycleBinIfNeeded()
     {
-        try
+        if (!_isRecycleBinOutdated || _isReadingRecycleBin)
+            return;
+
+        // Before it is read, so that a change in the meantime is not missed.
+        _isRecycleBinOutdated = false;
+        _isReadingRecycleBin = true;
+        var workingDirectory = _configuration.WorkingDirectory;
+        _dellow.ExecuteBackgroundTask(() =>
         {
-            return SnapshotRecycleBin.List(_configuration.WorkingDirectory);
-        }
-        catch (Exception ex)
-        {
-            PluginLog.Error($"Could not read the recycle bin: {ex}");
-            return [];
-        }
+            IReadOnlyList<RecycledSnapshot> entries = [];
+            try
+            {
+                entries = SnapshotRecycleBin.List(workingDirectory);
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Error($"Could not read the recycle bin: {ex}");
+            }
+
+            _dellow.QueueAction(() => (_recycledSnapshots, _isReadingRecycleBin) = (entries, false));
+            return Task.CompletedTask;
+        });
     }
 }

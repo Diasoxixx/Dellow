@@ -131,7 +131,7 @@ public sealed partial class ModelViewerWindow
             }, Directory.Exists(_exportFolder) ? _exportFolder : null);
 
     private string GetExportName()
-        => GetSnapshot()?.Name ?? _labCharacter?.Name ?? "Character";
+        => GetSnapshot() is { } snapshot ? MainWindow.GetExportName(snapshot) : "Character";
 
     /// <param name="export"> Says what to tell the player afterwards. </param>
     private void RunExport(Func<Task<string>> export)
