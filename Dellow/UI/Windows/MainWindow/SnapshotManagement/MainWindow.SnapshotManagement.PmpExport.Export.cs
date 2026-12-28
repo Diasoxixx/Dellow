@@ -9,6 +9,7 @@ namespace Dellow.UI.Windows;
 public partial class MainWindow
 {
     private SkinExport? _skinExport;
+    private ItemMove? _itemMove;
     // Of the chosen version of the look.
     private SkinModParts _exportableSkin;
 
@@ -20,6 +21,18 @@ public partial class MainWindow
         var entry = _pmpHistoryCombo.Selection;
         _skinExport ??= new SkinExport(_dellow);
         _skinExport.Draw(snapshot.Name, _exportableSkin, () => () => SnapshotMixer.ReadLookAsync(snapshot.FullName, entry),
+            size: new Vector2(0f, UiHelpers.GetLabeledIconButtonHeight()));
+    }
+
+    private void DrawItemMoveButton()
+    {
+        if (_selectedSnapshot is not { } snapshot || _selectedSnapshotInfo == null || _pmpChangedItems == null)
+            return;
+
+        var entry = _pmpHistoryCombo.Selection;
+        _itemMove ??= new ItemMove(_dellow);
+        _itemMove.Draw(snapshot.Name, $"{snapshot.FullName}|{entry?.Timestamp}|{entry?.FileMapId}",
+            () => SnapshotMixer.ReadLookAsync(snapshot.FullName, entry),
             size: new Vector2(0f, UiHelpers.GetLabeledIconButtonHeight()));
     }
 
