@@ -49,6 +49,10 @@ public sealed class SavedVersionOptions(PmpExportPlan plan, IReadOnlyDictionary<
             : Enumerable.Empty<string>();
         foreach (var folder in folders.Prepend(snapshotPath))
         {
+            // Nothing more would be added.
+            if (exported.All(item => item.Versions.Count >= MaximumVersionCount))
+                break;
+
             try
             {
                 foreach (var save in await ReadSavesAsync(folder, folder == snapshotPath).ConfigureAwait(false))
