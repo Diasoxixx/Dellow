@@ -12,7 +12,8 @@ public enum BlackjackMove
 
 /// <param name="Moves"> What each move wins or loses on average, as a part of the bet. The best one is first. </param>
 /// <param name="DealerBust"> How likely the dealer goes over 21. </param>
-public sealed record BlackjackAdvice(IReadOnlyList<(BlackjackMove Move, double Value)> Moves, double DealerBust);
+/// <param name="HitBust"> How likely one more card brings the user over 21. </param>
+public sealed record BlackjackAdvice(IReadOnlyList<(BlackjackMove Move, double Value)> Moves, double DealerBust, double HitBust);
 
 /// <summary>
 /// Finds the best move in blackjack. The deck is new in every round, so all cards that are not open are equally likely to come next.
@@ -104,7 +105,8 @@ public sealed class BlackjackSolver
             moves.Add((BlackjackMove.Double, Double(total, isSoft, spot.Hand.Length)));
         if (spot.CanSplit)
             moves.Add((BlackjackMove.Split, Split(ValueOf(spot.Hand[0]), spot.CanDoubleAfterSplit)));
-        return new BlackjackAdvice(moves.OrderByDescending(move => move.Value).ToArray(), PlayDealer()[Bust]);
+        return new BlackjackAdvice(moves.OrderByDescending(move => move.Value).ToArray(), PlayDealer()[Bust],
+            Average(value => Add(total, isSoft, value).Total > 21 ? 1 : 0));
     }
 
     /// <summary> What a hand is worth when it has just got a card. </summary>

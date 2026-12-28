@@ -10,9 +10,19 @@ public enum PokerMove
     Raise
 }
 
+/// <summary> The raises that can be chosen with one click in the plugin Slappy and Grabby. </summary>
+public enum PokerRaiseSize
+{
+    None,
+    Least,
+    HalfPot,
+    Pot,
+    AllIn
+}
+
 /// <param name="To"> The bet that a raise goes to. </param>
 /// <param name="Value"> What it wins on average from now on. Folding is 0, because what is in the pot is already gone. </param>
-public readonly record struct PokerOption(PokerMove Move, long To, double Value);
+public readonly record struct PokerOption(PokerMove Move, long To, double Value, PokerRaiseSize Size = PokerRaiseSize.None);
 
 /// <param name="Options"> Everything the user can do. The best one is first. </param>
 /// <param name="Share"> How much of the pot the user wins on average if everybody stays in until the end. </param>
@@ -28,8 +38,6 @@ public static class PokerSolver
 {
     private const int UsualGames = 40_000;
     private const int RankTries = 120;
-    /// <summary> Raises as a part of the pot. There is also the smallest one, and all in. </summary>
-    private static readonly double[] RaiseSizes = [0.5, 0.8, 1.2];
     /// <summary> All in is only an option for a larger bet than this when all cards are open. </summary>
     private const double MostEarlySize = 2;
     /// <summary> A raise has to be better by this part of the pot, because the others can raise again. </summary>
@@ -126,13 +134,18 @@ public static class PokerSolver
 
         // All in is the only bet that does not have to be a multiple of the step.
         var least = Math.Min((spot.LeastRaise + spot.Step - 1) / spot.Step * spot.Step, spot.MostRaise);
-        var raises = RaiseSizes.Select(size => (long)(spot.HighestBet + size * (spot.Pot + spot.ToCall)) / spot.Step * spot.Step)
-            .Where(to => to > least && to < spot.MostRaise).Append(least);
+        var pot = spot.TablePot + spot.ToCall;
+        var raises = new List<(long To, PokerRaiseSize Size)>
+        {
+            (least, PokerRaiseSize.Least),
+            ((spot.HighestBet + pot / 2) / spot.Step * spot.Step, PokerRaiseSize.HalfPot),
+            ((spot.HighestBet + pot) / spot.Step * spot.Step, PokerRaiseSize.Pot)
+        };
+        raises.RemoveAll(raise => raise.To < least || raise.To >= spot.MostRaise);
         // What a smaller bet can still win in later rounds is not counted. Without this limit, all in would look too good early on.
         if (spot.Board.Length == 5 || spot.MostRaise <= spot.HighestBet + MostEarlySize * (spot.Pot + spot.ToCall))
-            raises = raises.Append(spot.MostRaise);
-        raises = raises.Distinct().Order();
-        options.AddRange(raises.Select(to => new PokerOption(PokerMove.Raise, to, 0)));
+            raises.Add((spot.MostRaise, PokerRaiseSize.AllIn));
+        options.AddRange(raises.DistinctBy(raise => raise.To).Select(raise => new PokerOption(PokerMove.Raise, raise.To, 0, raise.Size)));
         return options;
     }
 

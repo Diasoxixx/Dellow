@@ -71,6 +71,9 @@ public sealed record BlackjackSpot(int[] Hand, int DealerCard, int[] Seen, int C
 public sealed record PokerSpot(int[] Hand, int[] Board, PokerOpponent[] Opponents, long FoldedPut, long Money, long Bet, long Put,
     long HighestBet, bool CanRaise, long LeastRaise, long Step)
 {
+    /// <summary> Everything that was bet in this hand, also what the user can't win because they have less. </summary>
+    public required long TablePot { get; init; }
+
     /// <summary> What the user has to pay to stay in. </summary>
     public long ToCall
         => Math.Clamp(HighestBet - Bet, 0, Money);

@@ -102,6 +102,10 @@ public class Configuration
     public string DeveloperKey { get; set => field = value ?? string.Empty; } = string.Empty;
     /// <summary> How long a hint for a board game may take, in seconds. </summary>
     public float BoardHintSeconds { get; set => field = float.IsFinite(value) ? Math.Clamp(value, 0.5f, 60f) : 1.5f; } = 1.5f;
+    /// <summary> Whether the card helper marks the button to press on the screen. </summary>
+    public bool CardHelperMarksButtons { get; set; } = true;
+    /// <summary> Whether the card helper lists every move with what it wins on average. </summary>
+    public bool CardHelperShowsNumbers { get; set; }
     public ShortcutSettings Shortcuts { get; set => field = value ?? new ShortcutSettings(); } = new();
     public UI.FileDialogPreferences FileDialogs { get; set; } = new();
     /// <summary> Only turned off after the game went down while it read a pose for the viewer. </summary>

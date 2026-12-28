@@ -45,6 +45,19 @@ public static class SlappyCardReader
         return kind == "Blackjack" ? ReadBlackjack(game, seats, ownSeat, isOwnTurn, rules) : ReadPoker(tables, heard, game, seats, ownSeat, isOwnTurn, memory);
     }
 
+    /// <summary> Where the buttons are now. Null if the user can't press any, also because they just did. </summary>
+    /// <exception cref="InvalidDataException"> The plugin works differently now. </exception>
+    public static SlappyControls? ReadControls(object plugin)
+    {
+        var tables = Get<object>(Get<object>(plugin, "games"), "Cards");
+        // They are faded in and out.
+        if (Get<float>(tables, "cardBar") < 0.6f)
+            return null;
+
+        var (min, max) = Get<(Vector2, Vector2)>(tables, "cardActsBox");
+        return min == max ? null : new SlappyControls(min, max, Get<long>(tables, "cardTo"));
+    }
+
     private static CardTable ReadBlackjack(object game, object[] seats, int ownSeat, bool isOwnTurn, BlackjackRules rules)
     {
         var own = seats[ownSeat];
@@ -100,7 +113,10 @@ public static class SlappyCardReader
         }).ToArray();
         return new CardTable(CardTableState.Poker, isOwnTurn, Poker: new PokerSpot(hand, board, opponents,
             others[false].Sum(seat => Math.Min(Get<long>(seat, "Put"), staysIn)), money, bet, put, highest, canRaise,
-            Math.Min(highest + Get<long>(game, "Raise"), most), Math.Max(1, Get<long>(game, "Small"))));
+            Math.Min(highest + Get<long>(game, "Raise"), most), Math.Max(1, Get<long>(game, "Small")))
+        {
+            TablePot = seats.Sum(seat => Get<long>(seat, "Put"))
+        });
     }
 
     /// <summary> What everybody at the table sees. </summary>
