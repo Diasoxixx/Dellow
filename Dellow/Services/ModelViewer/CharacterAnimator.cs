@@ -460,7 +460,7 @@ public sealed class CharacterAnimator
         _pose.Look(Gaze);
         if (ShowsEffects)
             content.Effects?.Update(_pose, _time, duration, hasRepeated);
-        (_appliedContent, _appliedTime, _hasChanged) = (content, _time, false);
+        (_appliedContent, _appliedTime, _hasChanged) = (content, _time, ShowsEffects && content.Effects is { IsBehind: true });
         return true;
     }
 

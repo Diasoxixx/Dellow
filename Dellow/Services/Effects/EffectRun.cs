@@ -175,6 +175,13 @@ internal sealed class EffectRun
 
             _emitters.RemoveAll(emitter => !needed.Contains(emitter));
         }
+
+        // Timelines that start over make new ones each time, and would get slower and slower.
+        if (_holders.Count > 0)
+        {
+            var used = _emitters.Select(emitter => emitter.Holder).ToHashSet<Holder>(ReferenceEqualityComparer.Instance);
+            _holders.RemoveAll(holder => !used.Contains(holder));
+        }
     }
 
     private static bool IsOver(Particle particle)

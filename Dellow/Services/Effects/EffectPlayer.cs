@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Dellow.Services.ModelViewer;
 
@@ -55,6 +56,9 @@ public sealed class EffectPlayer
     private const int MaximumSteps = 1800;
     // How far a jump is, in pictures. Anything less only means that the game was slow.
     private const int JumpLength = 20;
+    // After a jump, the rest of the way is left for the next pictures. The game would stand still otherwise, and each time that
+    // it does would be the next jump.
+    private static readonly TimeSpan LongestCatchUp = TimeSpan.FromMilliseconds(8);
     // An animation without any movement still gets effects that take a moment to show.
     private const int StillTime = 45;
 
@@ -82,6 +86,9 @@ public sealed class EffectPlayer
     public int ParticleCount
         => _runs.Sum(run => run.ParticleCount);
 
+    /// <summary> Whether the effects are not at the moment of the animation yet, so that they need another update. </summary>
+    public bool IsBehind { get; private set; }
+
     /// <summary> Shows the effects at a moment of the animation. </summary>
     /// <param name="time"> In seconds. </param>
     /// <param name="hasRepeated"> Whether the animation started again since the last time. </param>
@@ -107,7 +114,7 @@ public sealed class EffectPlayer
                 _step = -1;
             }
         }
-        else if (step < _step || step - _step > JumpLength)
+        else if (step < _step)
         {
             Reset();
         }
@@ -125,8 +132,13 @@ public sealed class EffectPlayer
 
     private void Advance(ViewerPose pose, int step)
     {
+        var started = Stopwatch.GetTimestamp();
+        var count = 0;
         for (_step = Math.Max(_step, step - MaximumSteps); _step < step;)
         {
+            if (++count > JumpLength && Stopwatch.GetElapsedTime(started) > LongestCatchUp)
+                break;
+
             ++_step;
             foreach (var run in _runs)
                 run.Step(pose);
@@ -140,6 +152,8 @@ public sealed class EffectPlayer
                 run.Step(pose);
             }
         }
+
+        IsBehind = _step < step;
     }
 
     /// <summary> What it looks like from a camera. The same list is used again the next time. </summary>
