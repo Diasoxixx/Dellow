@@ -1,3 +1,4 @@
+using System.Threading;
 using Dellow.Common;
 using Dellow.Services.LookTools;
 using Dellow.Services.ModelViewer;
@@ -24,7 +25,13 @@ internal sealed class ItemMove(Dellow dellow)
     private sealed record State(SnapshotMixer.Look Look, IReadOnlyList<MovableItem> Pieces,
         IReadOnlyDictionary<EquipSlot, MovableItem[]> Items);
 
+    // The items of the game never change, and reading all of them takes a moment.
+    private static readonly Lazy<IReadOnlyDictionary<EquipSlot, MovableItem[]>> GameItems = new(ReadItems, LazyThreadSafetyMode.PublicationOnly);
+
     private static string? _lastFolder;
+    // What the search found, so that not all items are searched in every frame.
+    private (MovableItem[] Items, string Search, EquipSlot Slot, MovableItem Piece) _foundFor;
+    private MovableItem[] _found = [];
     private volatile bool _isWorking;
     private Task<State>? _reading;
     private string _readKey = string.Empty;
@@ -122,8 +129,11 @@ internal sealed class ItemMove(Dellow dellow)
         {
             if (list)
             {
-                var found = items.Where(item => (newSlot != piece.Slot || item.Model != piece.Model) && item.Name.Contains(_search, StringComparison.OrdinalIgnoreCase))
-                    .Take(ListedCount + 1).ToArray();
+                var wanted = (items, _search, newSlot, piece);
+                if (_foundFor != wanted)
+                    (_foundFor, _found) = (wanted, items.Where(item => (newSlot != piece.Slot || item.Model != piece.Model) && LookSearch.HasAllWords(item.Name, _search))
+                        .Take(ListedCount + 1).ToArray());
+                var found = _found;
                 foreach (var item in found.Take(ListedCount))
                     if (ImGui.Selectable($"{item.Name}##{item.ItemId}", _target?.ItemId == item.ItemId, ImGuiSelectableFlags.DontClosePopups))
                         _target = item with { Slot = newSlot };
@@ -195,12 +205,6 @@ internal sealed class ItemMove(Dellow dellow)
     private static State ReadState(SnapshotMixer.Look look)
     {
         var sheet = Svc.Data.GetExcelSheet<Item>();
-        var items = sheet.Where(row => row.EquipSlotCategory.RowId > 0 && (ushort)row.ModelMain > 0 && !row.Name.IsEmpty)
-            .Select(Create)
-            .Where(item => ItemMover.Slots.Contains(item.Slot))
-            .GroupBy(item => GetListSlot(item.Slot))
-            .ToDictionary(group => group.Key, group => group.OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase).ToArray());
-
         var pieces = new List<MovableItem>();
         foreach (var slot in ItemMover.Slots)
             if ((look.Design["Equipment"] as JObject)?[slot.ToString()]?["ItemId"] is JValue { Type: JTokenType.Integer } value
@@ -210,12 +214,19 @@ internal sealed class ItemMove(Dellow dellow)
                 && ItemMover.IsModded(look, piece))
                 pieces.Add(piece);
 
-        return new State(look, pieces, items);
-
-        static MovableItem Create(Item row)
-            => new(row.RowId, ((EquipSlot)row.EquipSlotCategory.RowId).ToSlot(), new PrimaryId((ushort)row.ModelMain),
-                new Variant((byte)(row.ModelMain >> 16)), row.Name.ExtractText());
+        return new State(look, pieces, GameItems.Value);
     }
+
+    private static IReadOnlyDictionary<EquipSlot, MovableItem[]> ReadItems()
+        => Svc.Data.GetExcelSheet<Item>().Where(row => row.EquipSlotCategory.RowId > 0 && (ushort)row.ModelMain > 0 && !row.Name.IsEmpty)
+            .Select(Create)
+            .Where(item => ItemMover.Slots.Contains(item.Slot))
+            .GroupBy(item => GetListSlot(item.Slot))
+            .ToDictionary(group => group.Key, group => group.OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase).ToArray());
+
+    private static MovableItem Create(Item row)
+        => new(row.RowId, ((EquipSlot)row.EquipSlotCategory.RowId).ToSlot(), new PrimaryId((ushort)row.ModelMain),
+            new Variant((byte)(row.ModelMain >> 16)), row.Name.ExtractText());
 
     private void Export(string name, SnapshotMixer.Look look, MovableItem piece, MovableItem target)
     {

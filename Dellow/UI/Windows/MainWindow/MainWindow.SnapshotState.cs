@@ -32,8 +32,9 @@ public partial class MainWindow
             _versionFilter = string.Empty;
         }
 
+        var isSameLook = _selectedSnapshot != null && _selectedSnapshot.FullName == newSnapshot?.FullName;
         _selectedSnapshot = newSnapshot;
-        BeginLoadHistoryForSelectedSnapshot();
+        BeginLoadHistoryForSelectedSnapshot(isSameLook);
     }
 
     private void LoadSnapshots()
@@ -54,7 +55,7 @@ public partial class MainWindow
                 LoadSnapshots(snapshots);
                 // Already read again if the selection changed, such as to the same look with another date.
                 if (loadVersion == _historyLoadVersion && _selectedSnapshot != null && Directory.Exists(_selectedSnapshot.FullName))
-                    BeginLoadHistoryForSelectedSnapshot();
+                    BeginLoadHistoryForSelectedSnapshot(true);
                 if (_objIdxSelected != null || _selectedActorAddress != null)
                     UpdateSelectedActorStateIfNeeded(true);
             });
@@ -223,9 +224,40 @@ public partial class MainWindow
         ClearSelectedActorState();
     }
 
-    private void BeginLoadHistoryForSelectedSnapshot()
+    // The files of the look that is shown or being read, and when they were changed.
+    private string? _historyStamp;
+
+    /// <summary> Changes with every change of what is read of a look. </summary>
+    private static string? GetHistoryStamp(string? snapshotPath)
+    {
+        if (string.IsNullOrEmpty(snapshotPath))
+            return null;
+
+        var paths = SnapshotPaths.From(snapshotPath);
+        try
+        {
+            // Files that are not there have a time as well.
+            return string.Join('|', new[] { paths.SnapshotFile, paths.GlamourerHistoryFile, paths.CustomizeHistoryFile, paths.MaterialFixesFile }
+                .Select(file => File.GetLastWriteTimeUtc(file).Ticks).Prepend(0L)) + snapshotPath;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <param name="onlyIfChanged">
+    /// Keeps what is shown if the files are still the same. The album is read again after every change of any look, and what was
+    /// chosen for an export would be lost each time.
+    /// </param>
+    private void BeginLoadHistoryForSelectedSnapshot(bool onlyIfChanged = false)
     {
         var snapshotPath = _selectedSnapshot?.FullName;
+        var stamp = GetHistoryStamp(snapshotPath);
+        if (onlyIfChanged && stamp != null && stamp == _historyStamp && _selectedSnapshotError == null)
+            return;
+
+        _historyStamp = stamp;
         var loadVersion = ++_historyLoadVersion;
         ResetSelectedSnapshotHistory();
 

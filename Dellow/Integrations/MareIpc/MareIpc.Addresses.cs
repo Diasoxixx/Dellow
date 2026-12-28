@@ -17,8 +17,12 @@ public sealed partial class MareIpc
 
         var pairedAddresses = GetCurrentPairedAddresses();
 
-        var result = pairedAddresses
-            .Select(addr => Svc.Objects.FirstOrDefault(obj => obj.Address == addr))
+        if (pairedAddresses.Count == 0)
+            return [];
+
+        // Once through the list, and not once for each of them.
+        var result = Svc.Objects
+            .Where(obj => pairedAddresses.Contains(obj.Address))
             .OfType<ICharacter>()
             .Where(c => c.IsValid() && c.IsCharacterVisible())
             .ToList();
