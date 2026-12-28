@@ -21,7 +21,8 @@ public enum PoolTableState
 /// <param name="Key"> The same as long as nothing has changed for the next shot. </param>
 /// <param name="Layout"> Only when it is the turn of the user. It belongs to the other plugin, so do not keep it. </param>
 /// <param name="IsDrunk"> The other plugin lets the cue of a drunk character sway, so that a shot does not go where it was aimed. </param>
-public sealed record PoolTable(PoolTableState State, string Key = "", PoolLayout? Layout = null, bool IsDrunk = false);
+/// <param name="Turn"> Different for every shot of a game. </param>
+public sealed record PoolTable(PoolTableState State, string Key = "", PoolLayout? Layout = null, bool IsDrunk = false, int Turn = -1);
 
 /// <summary> Where a pool table stands in the world. </summary>
 /// <param name="Size"> Tables can be made larger and smaller. </param>
@@ -32,6 +33,11 @@ public readonly record struct PoolPlace(Vector3 Position, Quaternion Turn, float
     public Vector3 ToWorld(float x, float y, float up)
         => Position + Vector3.Transform(new Vector3(x * Size, y * Size, Height + up * Size), Turn);
 }
+
+/// <summary> How the user aims at the moment. </summary>
+/// <param name="Way"> The direction, in parts of a full turn like in <see cref="PoolShot"/>. </param>
+/// <param name="Strength"> How far the cue is drawn back, from 0 to 1. </param>
+public readonly record struct PoolAim(int Way, float Strength);
 
 /// <summary>
 /// Looks at the pool tables of the plugin Slappy and Grabby, and lets the user take a shot there. The plugin itself still walks
@@ -68,7 +74,7 @@ public static class SlappyPoolReader
             layout = layout with { CanPlace = false };
         }
 
-        return new PoolTable(PoolTableState.OwnTurn, KeyOf(layout, turn), layout, Get<float>(Get<object>(tables, "tipsy"), "Drunk") > 0.05f);
+        return new PoolTable(PoolTableState.OwnTurn, KeyOf(layout, turn), layout, Get<float>(Get<object>(tables, "tipsy"), "Drunk") > 0.05f, turn);
     }
 
     /// <summary> Where the table is that the user plays at. </summary>
@@ -82,6 +88,58 @@ public static class SlappyPoolReader
         var frame = Call(tables, "PoolFrameOf", Get<object>(item, "P"))!;
         return new PoolPlace(Get<Vector3>(frame, "At"), Get<Quaternion>(frame, "Turn"), Get<float>(frame, "Size"), Get<float>(frame, "Bed"));
     }
+
+    /// <exception cref="InvalidDataException"> The plugin works differently now. </exception>
+    public static PoolAim ReadAim(object plugin)
+    {
+        var tables = Get<object>(Get<object>(plugin, "games"), "Pool");
+        var way = Get<Vector2>(tables, "poolWay");
+        return new PoolAim(PoolShot.WayOf(way.X, way.Y), Get<float>(tables, "poolPower"));
+    }
+
+    /// <summary>
+    /// Turns the aim of the user exactly to this shot, if they point at the right ball. The strength stays theirs. Has to be called
+    /// in every frame while windows are drawn, because the plugin aims at the mouse again each time.
+    /// </summary>
+    /// <param name="turn"> See <see cref="PoolTable.Turn"/>. </param>
+    /// <returns> False if they point somewhere else. </returns>
+    /// <exception cref="InvalidDataException"> The plugin works differently now. </exception>
+    public static bool CorrectAim(object plugin, int turn, PoolShot shot, PoolAimZone zone)
+    {
+        var tables = Get<object>(Get<object>(plugin, "games"), "Pool");
+        if (FindTable(tables) is not { } table || Get<int>(tables, "poolTurnFor") != turn || Get<bool>(tables, "poolPlacing"))
+            return false;
+
+        // With the wheel, the user can turn the aim away from the mouse. The plugin does the same for this correction.
+        var fine = Get<float>(tables, "poolFine");
+        var way = Get<Vector2>(tables, "poolWay");
+        var isFixed = Get<bool>(tables, "poolHeld") || Get<float>(tables, "poolSet") > 0;
+        var (sin, cos) = MathF.SinCos(isFixed ? 0f : -fine);
+        var off = PoolAimZone.OffOf(shot, PoolShot.WayOf(way.X * cos - way.Y * sin, way.X * sin + way.Y * cos));
+        // The plugin itself forgets the correction when the mouse goes away from the ball.
+        if (!zone.Has(off))
+            return false;
+
+        if (isFixed)
+        {
+            // From here on the direction stays, so it can be set to exactly the right one.
+            Set(tables, "poolWay", FindWay(Get<object>(table, "Game"), shot.Way));
+        }
+        else
+        {
+            Set(tables, "poolFine", (float)(off * (Math.PI / 180)));
+            // Otherwise the plugin forgets the correction as soon as the mouse moves a bit.
+            Set(tables, "poolAimAt", ImGui.GetMousePos());
+        }
+
+        Set(tables, "poolSpin", new Vector2(shot.Aside / 60f, shot.Up / 60f));
+        return true;
+    }
+
+    /// <summary> How far the cue has to be drawn back for this shot, from 0 to 1. </summary>
+    /// <exception cref="InvalidDataException"> The plugin works differently now. </exception>
+    public static float FindStrength(object plugin, PoolShot shot)
+        => FindPull(Get<object>(Get<object>(plugin, "games"), "Pool"), shot.Speed);
 
     /// <summary> Aims for the user and lets go of the cue. Has to be called while windows are drawn, too. </summary>
     /// <param name="key"> The table for which the shot was found. </param>

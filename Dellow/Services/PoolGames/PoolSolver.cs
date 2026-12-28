@@ -7,7 +7,8 @@ namespace Dellow.Services.PoolGames;
 /// <summary> The best shot, and what comes of it. </summary>
 /// <param name="Planned"> How many shots in a row are planned from here, with this one. </param>
 /// <param name="Wins"> Whether the plan goes on until the game is won. </param>
-public sealed record PoolAdvice(PoolShot Shot, bool PutsWhite, PoolResult Result, int Planned, bool Wins);
+/// <param name="Safety"> How often it still works when it is not hit exactly like this, from 0 to 1. Only for shots by hand. </param>
+public sealed record PoolAdvice(PoolShot Shot, bool PutsWhite, PoolResult Result, int Planned, bool Wins, double Safety = 1);
 
 /// <summary>
 /// Finds the best shot by playing many of them in advance. The balls always roll in exactly the same way, so what happens here
@@ -21,6 +22,11 @@ public sealed class PoolSolver
     private const int MostPlanned = 9;
     /// <summary> A thinner hit than this moves the ball too little. It is the cosine of the angle. </summary>
     private const double ThinnestHit = 0.16;
+    /// <summary> How far a person is off with the mouse: in parts of a full turn, and as a part of the speed. </summary>
+    private const double HandWay = 0.12 / 360 * PoolShot.WaysPerTurn;
+    private const double CorrectedHandWay = HandWay / 20;
+    private const double HandSpeed = 0.04;
+    private const int HandTries = 14;
 
     /// <summary> Where a ball has to go to fall into each pocket: the middle of its opening. </summary>
     private static readonly (double X, double Y)[] Openings =
@@ -40,7 +46,8 @@ public sealed class PoolSolver
     private readonly int _threads;
 
     /// <param name="First"> The first shot of this plan. </param>
-    private sealed record Plan(PoolShot First, bool PutsWhite, PoolEnd End, PoolLayout Layout, int Count, double Value);
+    /// <param name="Show"> See <see cref="ShowOf"/>. Of the first shot. </param>
+    private sealed record Plan(PoolShot First, bool PutsWhite, PoolEnd End, PoolLayout Layout, int Count, double Value, int Show);
 
     private readonly record struct Candidate(PoolLayout Layout, PoolShot Shot, Plan? Before);
 
@@ -53,10 +60,71 @@ public sealed class PoolSolver
     private bool IsTimeUp
         => Stopwatch.GetTimestamp() >= _end;
 
+    /// <summary>
+    /// For somebody who aims and hits with the mouse. That is never exact, so this looks for a shot that also works when it is
+    /// a little off. Only tricks have spin.
+    /// </summary>
+    /// <param name="isAimCorrected"> Whether only the strength is up to the user. </param>
+    /// <inheritdoc cref="Solve(IPoolRules, PoolLayout, TimeSpan, int, bool, CancellationToken)"/>
+    public static PoolAdvice? SolveForHand(IPoolRules rules, PoolLayout layout, TimeSpan time, int threads, bool isAimCorrected, bool wantsTricks, CancellationToken token)
+        => new PoolSolver(rules, time, threads, token).SolveForHand(layout, isAimCorrected ? CorrectedHandWay : HandWay, wantsTricks);
+
+    private PoolAdvice? SolveForHand(PoolLayout layout, double handWay, bool wantsTricks)
+    {
+        var plans = wantsTricks ? FindTrickPlans(layout)
+            : Play(layout.IsBroken ? FindShots(layout, null, 1).Where(candidate => candidate.Shot is { Aside: 0, Up: 0 }) : FindBreaks(layout).Select(WithoutSpin));
+        if (!plans.Any(plan => plan.End is PoolEnd.GoesOn or PoolEnd.Won or PoolEnd.Cleared))
+            plans.AddRange(Play(FindTricks(layout).Select(WithoutSpin)));
+        if (plans.Count == 0)
+            return null;
+
+        // The same tries for every shot, so that luck does not decide between them.
+        var random = new Random(1);
+        var tries = Enumerable.Range(0, HandTries).Select(_ => (Way: handWay * Bell(), Speed: 1 + HandSpeed * Bell())).ToArray();
+        // Of shots that are nearly the same, one is enough.
+        var kept = plans.OrderByDescending(plan => plan.Value + ShowValue(plan.Show)).DistinctBy(plan => (plan.First.Way >> 13, plan.First.Speed, plan.First.WhiteX >> 8, plan.First.WhiteY >> 8)).Take(80);
+        var rated = new ConcurrentBag<(Plan Plan, double Value, double Safety)>();
+        Parallel.ForEach(kept, new ParallelOptions { CancellationToken = _token, MaxDegreeOfParallelism = _threads }, (plan, state) =>
+        {
+            if (IsTimeUp && rated.Count >= 12)
+            {
+                state.Stop();
+                return;
+            }
+
+            var results = tries.Select(entry => _rules.Play(layout, plan.First with
+            {
+                Way = (plan.First.Way + (int)entry.Way) & (PoolShot.WaysPerTurn - 1),
+                Speed = Math.Clamp((int)(plan.First.Speed * entry.Speed), PoolShot.LeastSpeed, PoolShot.MostSpeed)
+            })).ToArray();
+            rated.Add((plan, results.Average(result => ValueOf(result) + ShowValue(ShowOf(layout, plan.First, result))), results.Average(result => IsAsGood(plan.End, result.End) ? 1d : 0d)));
+        });
+
+        var best = rated.OrderBy(entry => entry.Plan.First.Way).ThenBy(entry => entry.Plan.First.Speed).MaxBy(entry => entry.Value);
+        return new PoolAdvice(best.Plan.First, best.Plan.PutsWhite, _rules.Play(layout, best.Plan.First, true), 1, best.Plan.End is PoolEnd.Won or PoolEnd.Cleared, best.Safety);
+
+        // Potting two balls half of the time is as good as one ball that always goes in.
+        double ShowValue(int show)
+            => wantsTricks ? 0.6 * show : 0;
+
+        static Candidate WithoutSpin(Candidate candidate)
+            => candidate with { Shot = candidate.Shot with { Aside = 0, Up = 0 } };
+
+        double Bell()
+            => Math.Sqrt(-2 * Math.Log(1 - random.NextDouble())) * Math.Cos(Math.Tau * random.NextDouble());
+
+        static bool IsAsGood(PoolEnd planned, PoolEnd end)
+            => end == planned || end is PoolEnd.GoesOn or PoolEnd.Won or PoolEnd.Cleared;
+    }
+
+    /// <param name="wantsTricks"> Whether to put in several balls at a time, with spin, instead of the safest way. </param>
     /// <returns> Null if there is nothing to hit. </returns>
     /// <exception cref="OperationCanceledException" />
-    public static PoolAdvice? Solve(IPoolRules rules, PoolLayout layout, TimeSpan time, int threads, CancellationToken token)
-        => new PoolSolver(rules, time, threads, token).Solve(layout);
+    public static PoolAdvice? Solve(IPoolRules rules, PoolLayout layout, TimeSpan time, int threads, bool wantsTricks, CancellationToken token)
+    {
+        var solver = new PoolSolver(rules, time, threads, token);
+        return wantsTricks ? solver.SolveTrick(layout) : solver.Solve(layout);
+    }
 
     private PoolAdvice? Solve(PoolLayout layout)
     {
@@ -67,6 +135,15 @@ public sealed class PoolSolver
         if (plans.Count == 0)
             return null;
 
+        var best = Follow(plans);
+        var result = _rules.Play(layout, best.First, true);
+        return new PoolAdvice(best.First, best.PutsWhite, result, best.Count, best.End is PoolEnd.Won or PoolEnd.Cleared);
+    }
+
+    /// <summary> Plans the next shots after these, as far as possible. </summary>
+    /// <returns> The one with the best end. </returns>
+    private Plan Follow(List<Plan> plans)
+    {
         var best = Best(plans);
         for (var count = 2; count <= MostPlanned && best.End == PoolEnd.GoesOn && !IsTimeUp; count++)
         {
@@ -74,15 +151,64 @@ public sealed class PoolSolver
             var kept = plans.Where(plan => plan.End == PoolEnd.GoesOn).OrderByDescending(plan => plan.Value)
                 .GroupBy(plan => BallsOf(plan.Layout)).SelectMany(group => group.Take(PlanCount / 3)).OrderByDescending(plan => plan.Value).Take(PlanCount).ToArray();
             plans = Play(kept.SelectMany(plan => FindShots(plan.Layout, plan, 2)));
-            var next = plans.Where(plan => plan.End is PoolEnd.GoesOn or PoolEnd.Won or PoolEnd.Cleared).ToList();
+            var next = plans.Where(Succeeds).ToList();
             // The plans so far end here. The best one is still good.
             if (next.Count == 0)
                 break;
             best = Best(next);
         }
 
-        var result = _rules.Play(layout, best.First, true);
-        return new PoolAdvice(best.First, best.PutsWhite, result, best.Count, best.End is PoolEnd.Won or PoolEnd.Cleared);
+        return best;
+    }
+
+    private static bool Succeeds(Plan plan)
+        => plan.End is PoolEnd.GoesOn or PoolEnd.Won or PoolEnd.Cleared;
+
+    /// <summary> Puts in as many balls as possible with one hit, as long as it can still go on after that. </summary>
+    private PoolAdvice? SolveTrick(PoolLayout layout)
+    {
+        var plans = FindTrickPlans(layout);
+        if (plans.Count == 0)
+            return null;
+
+        Plan? best = null;
+        foreach (var group in plans.Where(Succeeds).GroupBy(plan => plan.Show).OrderByDescending(group => group.Key))
+        {
+            var found = Follow([.. group]);
+            best ??= found;
+            if (found.Count == 1 && found.End == PoolEnd.GoesOn && !IsTimeUp)
+                continue;
+
+            // This one also leaves a good next shot.
+            if (found.Count > 1 || found.End != PoolEnd.GoesOn)
+                best = found;
+            break;
+        }
+
+        best ??= Best(plans);
+        return new PoolAdvice(best.First, best.PutsWhite, _rules.Play(layout, best.First, true), best.Count, best.End is PoolEnd.Won or PoolEnd.Cleared);
+    }
+
+    /// <summary> The normal shots with every spin, and many others over cushions and other balls. </summary>
+    private List<Plan> FindTrickPlans(PoolLayout layout)
+    {
+        // The rest of the time is for what comes after it.
+        var until = Stopwatch.GetTimestamp() + (_end - Stopwatch.GetTimestamp()) * 6 / 10;
+        if (!layout.IsBroken)
+            return Play(FindBreaks(layout), until);
+
+        // Mixed, so that there is some of everything when the time is up.
+        var shots = FindShots(layout, null, 1).ToArray();
+        new Random(1).Shuffle(shots);
+        return Play(shots.Zip(FindTricks(layout)).SelectMany(pair => new[] { pair.First, pair.Second }).Concat(shots.Skip(6000)).Concat(FindTricks(layout).Skip(shots.Length)), until);
+    }
+
+    /// <summary> How much there is to see in a shot. Every ball counts, the own ones twice, and then the spin. </summary>
+    private static int ShowOf(PoolLayout layout, PoolShot shot, PoolResult result)
+    {
+        var target = layout.Target == PoolTarget.Open ? result.After.Target : layout.Target;
+        var balls = result.Potted.Where(potted => potted.Ball != 0).Sum(potted => PoolLayout.IsTarget(layout.Target, potted.Ball) && (target == PoolTarget.Black || PoolLayout.IsTarget(target, potted.Ball)) ? 4 : 2);
+        return balls + (shot is { Aside: 0, Up: 0 } ? 0 : 1);
     }
 
     private static Plan Best(IEnumerable<Plan> plans)
@@ -97,13 +223,14 @@ public sealed class PoolSolver
         return balls;
     }
 
-    private List<Plan> Play(IEnumerable<Candidate> candidates)
+    /// <param name="until"> When to stop, if that is before the end of all. </param>
+    private List<Plan> Play(IEnumerable<Candidate> candidates, long until = long.MaxValue)
     {
         var plans = new ConcurrentBag<Plan>();
         Parallel.ForEach(candidates, new ParallelOptions { CancellationToken = _token, MaxDegreeOfParallelism = _threads }, (candidate, state) =>
         {
             // The first few are always played, so that there is something to say on a slow computer as well.
-            if (IsTimeUp && plans.Count > 60)
+            if ((IsTimeUp || Stopwatch.GetTimestamp() >= until) && plans.Count > 60)
             {
                 state.Stop();
                 return;
@@ -111,7 +238,7 @@ public sealed class PoolSolver
 
             var result = _rules.Play(candidate.Layout, candidate.Shot);
             plans.Add(new Plan(candidate.Before?.First ?? candidate.Shot, candidate.Before?.PutsWhite ?? candidate.Layout.CanPlace, result.End, result.After,
-                (candidate.Before?.Count ?? 0) + 1, ValueOf(result)));
+                (candidate.Before?.Count ?? 0) + 1, ValueOf(result), candidate.Before?.Show ?? ShowOf(candidate.Layout, candidate.Shot, result)));
         });
         // The order in which the threads have finished must not change the choice.
         return [.. plans.OrderBy(plan => plan.First.Way).ThenBy(plan => plan.First.Speed).ThenBy(plan => plan.First.Up).ThenBy(plan => plan.First.Aside)];

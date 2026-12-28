@@ -1,4 +1,5 @@
 using System.Threading;
+using Dalamud.Game.ClientState.Keys;
 using Dalamud.Interface.Windowing;
 using Dellow.Services;
 using Dellow.Services.PoolGames;
@@ -16,6 +17,11 @@ public sealed class PoolHelperWindow : DellowWindow, IDisposable
     private const long ShortestTurnMs = 1_500;
     private static readonly TimeSpan ThinkingTime = TimeSpan.FromSeconds(2.5);
     private static readonly Vector4 MarkColor = new(1f, 0.8f, 0.5f, 1f);
+    private static readonly Vector4 GoodColor = new(0.62f, 0.95f, 0.66f, 1f);
+    /// <summary> So close to the right strength is good enough. </summary>
+    private const float StrengthTolerance = 0.02f;
+    /// <summary> The same for the direction, in degrees. </summary>
+    private const double AimTolerance = 0.12;
     private static readonly Vector4 ButtonColor = new(0.1f, 0.1f, 0.12f, 0.9f);
 
     /// <summary> The white ball, then the balls from 1 to 8. The striped ones have the colors of 1 to 7 again. </summary>
@@ -42,17 +48,29 @@ public sealed class PoolHelperWindow : DellowWindow, IDisposable
     private string _searchedKey = string.Empty;
     private long _turnStart;
     private PoolAdvice? _advice;
+    private float _strength;
+    private PoolAim _aim;
+    private PoolAimZone _zone;
+    private int _turn;
+    private bool _isAimCorrected;
     private bool _hasFailed;
     /// <summary> Whether Dellow takes the shots. Always off when the window opens, so that it never plays unexpectedly. </summary>
     private bool _playsAlone;
     private bool _hasPlayed;
     private bool _haveLinesFailed;
 
+    /// <summary> A key that is held down comes again and again. </summary>
+    private const long KeyPauseMs = 800;
+    private long _nextKey;
+    private bool _picksKey;
+    /// <summary> Whether the key was pressed for this turn. The shot may not be found yet. </summary>
+    private bool _wantsShot;
+
     internal PoolHelperWindow(Dellow dellow)
         : base("Dellow Pool Helper")
     {
         _dellow = dellow;
-        Size = new Vector2(320, 260);
+        Size = new Vector2(320, 340);
         SizeCondition = ImGuiCond.FirstUseEver;
         SizeConstraints = new WindowSizeConstraints
         {
@@ -62,10 +80,22 @@ public sealed class PoolHelperWindow : DellowWindow, IDisposable
     }
 
     public void Dispose()
-        => StopSearch();
+    {
+        Svc.Framework.Update -= WatchKey;
+        StopSearch();
+    }
+
+    public override void OnOpen()
+    {
+        base.OnOpen();
+        Svc.Framework.Update -= WatchKey;
+        Svc.Framework.Update += WatchKey;
+    }
 
     public override void OnClose()
     {
+        Svc.Framework.Update -= WatchKey;
+        _picksKey = false;
         StopSearch();
         _table = new PoolTable(PoolTableState.NoTable);
         _problem = null;
@@ -85,6 +115,12 @@ public sealed class PoolHelperWindow : DellowWindow, IDisposable
 
         _dellow.GameHelper.Follow();
         var now = Environment.TickCount64;
+        if (_wantsShot && _advice != null && _table.State == PoolTableState.OwnTurn)
+        {
+            _wantsShot = false;
+            Shoot();
+        }
+
         if (now >= _nextRead)
         {
             _nextRead = now + ReadIntervalMs;
@@ -93,7 +129,30 @@ public sealed class PoolHelperWindow : DellowWindow, IDisposable
                 Shoot();
         }
 
+        ReadAim();
         DrawLines();
+    }
+
+    /// <summary> In every frame, because the user watches it while the cue is drawn back. </summary>
+    private void ReadAim()
+    {
+        (_aim, _isAimCorrected) = (default, false);
+        if (_advice is not { } advice || _table.State is not (PoolTableState.OwnTurn or PoolTableState.Shooting) || _plugin.Current is not { } plugin)
+            return;
+
+        try
+        {
+            // Dellow itself has already set everything for its own shots.
+            if (_dellow.Configuration is { PoolHelperIsForHand: true, PoolHelperCorrectsAim: true } && !advice.PutsWhite)
+                _isAimCorrected = SlappyPoolReader.CorrectAim(plugin, _turn, advice.Shot, _zone);
+            _aim = SlappyPoolReader.ReadAim(plugin);
+        }
+        catch (Exception ex)
+        {
+            if (!_haveLinesFailed)
+                PluginLog.Warning($"Could not read the aim at the pool table: {ex}");
+            _haveLinesFailed = true;
+        }
     }
 
     private void Look()
@@ -136,7 +195,7 @@ public sealed class PoolHelperWindow : DellowWindow, IDisposable
         _search?.Cancel();
         _search = null;
         _searchedKey = string.Empty;
-        (_advice, _hasFailed, _hasPlayed) = (null, false, false);
+        (_advice, _hasFailed, _hasPlayed, _wantsShot) = (null, false, false, false);
     }
 
     private void StartSearch(string key, PoolLayout layout)
@@ -147,12 +206,18 @@ public sealed class PoolHelperWindow : DellowWindow, IDisposable
         var token = search.Token;
         // The game itself needs the rest.
         var threads = Math.Clamp(Environment.ProcessorCount / 2, 1, 8);
+        var isForHand = _dellow.Configuration.PoolHelperIsForHand;
+        var isAimCorrected = _dellow.Configuration.PoolHelperCorrectsAim;
+        var wantsTricks = _dellow.Configuration.PoolHelperWantsTricks;
+        var turn = _table.Turn;
         _dellow.ExecuteBackgroundTask(() =>
         {
             PoolAdvice? advice = null;
             try
             {
-                advice = PoolSolver.Solve(new SlappyPoolRules(layout.Source), layout, ThinkingTime, threads, token);
+                var rules = new SlappyPoolRules(layout.Source);
+                advice = isForHand ? PoolSolver.SolveForHand(rules, layout, ThinkingTime, threads, isAimCorrected, wantsTricks, token)
+                    : PoolSolver.Solve(rules, layout, ThinkingTime, threads, wantsTricks, token);
             }
             catch (Exception) when (token.IsCancellationRequested)
             {
@@ -165,11 +230,100 @@ public sealed class PoolHelperWindow : DellowWindow, IDisposable
 
             _dellow.QueueAction(() =>
             {
-                if (_search == search)
-                    (_advice, _hasFailed) = (advice, advice == null);
+                if (_search != search)
+                    return;
+
+                (_advice, _hasFailed) = (advice, advice == null);
+                if (advice == null)
+                    return;
+
+                (_zone, _turn) = (PoolAimZone.Find(layout, advice.Shot), turn);
+                ReadStrength(advice);
             });
             return Task.CompletedTask;
         });
+    }
+
+    /// <summary> Runs before the game looks at its keys, so that the key does nothing else there in the own turn. </summary>
+    private void WatchKey(Dalamud.Plugin.Services.IFramework _)
+    {
+        if (IsTyping())
+            return;
+
+        if (_picksKey)
+        {
+            PickKey();
+            return;
+        }
+
+        var key = _dellow.Configuration.PoolHelperKey;
+        if (key == VirtualKey.NO_KEY || !Svc.KeyState.IsVirtualKeyValid(key))
+            return;
+
+        if (!Svc.KeyState[key] || _table.State != PoolTableState.OwnTurn || _problem != null)
+            return;
+
+        Svc.KeyState[key] = false;
+        var now = Environment.TickCount64;
+        if (now >= _nextKey)
+            _wantsShot = true;
+        _nextKey = now + KeyPauseMs;
+    }
+
+    private void PickKey()
+    {
+        foreach (var key in Svc.KeyState.GetValidVirtualKeys())
+        {
+            // These only change what other keys do, or are part of the mouse.
+            if (!Svc.KeyState[key] || key is VirtualKey.NO_KEY or VirtualKey.LBUTTON or VirtualKey.RBUTTON or VirtualKey.MBUTTON or VirtualKey.SHIFT
+                    or VirtualKey.CONTROL or VirtualKey.MENU or VirtualKey.LSHIFT or VirtualKey.RSHIFT or VirtualKey.LCONTROL or VirtualKey.RCONTROL or VirtualKey.LMENU or VirtualKey.RMENU)
+                continue;
+
+            Svc.KeyState[key] = false;
+            // It is still held down, and must not take a shot already.
+            (_picksKey, _nextKey) = (false, Environment.TickCount64 + KeyPauseMs);
+            if (key == VirtualKey.ESCAPE)
+                return;
+
+            _dellow.Configuration.PoolHelperKey = key == VirtualKey.BACK ? VirtualKey.NO_KEY : key;
+            _dellow.Configuration.Save();
+            return;
+        }
+    }
+
+    /// <summary> Whether the keys go to the chat or to another text. </summary>
+    private static unsafe bool IsTyping()
+    {
+        if (ImGui.GetIO().WantTextInput)
+            return true;
+
+        var module = FFXIVClientStructs.FFXIV.Client.UI.RaptureAtkModule.Instance();
+        return module != null && module->AtkModule.IsTextInputActive();
+    }
+
+    private void DrawKey()
+    {
+        var key = _dellow.Configuration.PoolHelperKey;
+        var name = _picksKey ? "Press a key..." : key == VirtualKey.NO_KEY ? "No key" : key.GetFancyName();
+        if (AlbumUi.Button($"{name}##Key", FontAwesomeIcon.Keyboard,
+                "Click here, and then press the key that takes the shot.\nIt works while this window is open and it is your turn.\nEscape changes nothing, and Backspace turns the key off."))
+            _picksKey = !_picksKey;
+        ImGui.SameLine();
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted("takes the shot");
+    }
+
+    private void ReadStrength(PoolAdvice advice)
+    {
+        try
+        {
+            _strength = _plugin.Current is { } plugin ? SlappyPoolReader.FindStrength(plugin, advice.Shot) : 0f;
+        }
+        catch (Exception ex)
+        {
+            _strength = 0f;
+            PluginLog.Warning($"Could not find out how strong the shot is: {ex}");
+        }
     }
 
     /// <summary> Does nothing if there is no shot yet, or if the table has changed. </summary>
@@ -216,9 +370,45 @@ public sealed class PoolHelperWindow : DellowWindow, IDisposable
 
         ImGui.Spacing();
         ImGui.Separator();
-        ImGui.Checkbox("Play for me", ref _playsAlone);
+        DrawKey();
+        if (ImGui.Checkbox("Play for me", ref _playsAlone) && _playsAlone)
+            SetForHand(false);
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Dellow takes every shot by itself when it is your turn, until you untick this or close the window.");
+        var isForHand = _dellow.Configuration.PoolHelperIsForHand;
+        if (ImGui.Checkbox("I hit it myself", ref isForHand))
+        {
+            SetForHand(isForHand);
+            _playsAlone = false;
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Looks for shots that also work when you are a little off, and helps you to aim them.");
+        if (isForHand)
+        {
+            using var _ = ImRaii.PushIndent();
+            var corrects = _dellow.Configuration.PoolHelperCorrectsAim;
+            if (ImGui.Checkbox("Correct my aim", ref corrects))
+            {
+                _dellow.Configuration.PoolHelperCorrectsAim = corrects;
+                _dellow.Configuration.Save();
+                SearchAgain();
+            }
+
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Point at the right ball, and Dellow turns the cue to exactly the right direction.");
+        }
+
+        var wantsTricks = _dellow.Configuration.PoolHelperWantsTricks;
+        if (ImGui.Checkbox("Trick shots", ref wantsTricks))
+        {
+            _dellow.Configuration.PoolHelperWantsTricks = wantsTricks;
+            _dellow.Configuration.Save();
+            SearchAgain();
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Puts in several balls at a time and uses spin where it can. Without this, Dellow takes the safest way.");
         var lines = _dellow.Configuration.PoolHelperShowsLines;
         if (ImGui.Checkbox("Show the shot on the table", ref lines))
         {
@@ -234,7 +424,7 @@ public sealed class PoolHelperWindow : DellowWindow, IDisposable
     {
         if (_advice is not { } advice)
         {
-            DellowTheme.DrawTitle(_hasFailed ? "No shot found" : "One moment...");
+            DellowTheme.DrawTitle(_hasFailed ? "No shot found" : _wantsShot ? "It comes in a moment..." : "One moment...");
             if (_hasFailed)
                 DrawText("Take this one yourself. The next turn is looked at again.");
             return;
@@ -242,7 +432,9 @@ public sealed class PoolHelperWindow : DellowWindow, IDisposable
 
         DrawText(DescribeResult(advice));
         ImGui.Spacing();
-        if (_table.State == PoolTableState.Shooting)
+        if (_dellow.Configuration.PoolHelperIsForHand)
+            DrawAim(advice);
+        else if (_table.State == PoolTableState.Shooting)
         {
             DellowTheme.DrawTitle("Here it goes...");
             DrawText("Your character walks to the right place and hits the ball. A click on the table stops it.");
@@ -253,10 +445,111 @@ public sealed class PoolHelperWindow : DellowWindow, IDisposable
         }
 
         ImGui.Spacing();
+        DrawStrength(advice);
+        ImGui.Spacing();
         using (ImRaii.PushColor(ImGuiCol.Text, DellowTheme.MutedText))
             DrawText(DescribePlan(advice));
         if (_table.IsDrunk)
             DrawText("Your character is drunk and can't aim well. The ball may go somewhere else.");
+    }
+
+    private void SetForHand(bool isForHand)
+    {
+        if (_dellow.Configuration.PoolHelperIsForHand == isForHand)
+            return;
+
+        _dellow.Configuration.PoolHelperIsForHand = isForHand;
+        _dellow.Configuration.Save();
+        SearchAgain();
+    }
+
+    /// <summary> The next look at the table starts a new search. Not while the cue already moves. </summary>
+    private void SearchAgain()
+    {
+        if (_table.State != PoolTableState.Shooting)
+            StopSearch();
+    }
+
+    /// <summary> Tells somebody who aims with the mouse which way to turn. </summary>
+    private void DrawAim(PoolAdvice advice)
+    {
+        if (_table.Layout is { CanPlace: true })
+        {
+            DellowTheme.DrawTitle("Put down the white ball");
+            DrawText(_dellow.Configuration.PoolHelperShowsLines
+                ? "Click on the ring on the table. Dellow then looks again from where it really lies."
+                : "Tick \"Show the shot on the table\" to see where.");
+            return;
+        }
+
+        if (_dellow.Configuration.PoolHelperCorrectsAim)
+        {
+            using (ImRaii.PushColor(ImGuiCol.Text, _isAimCorrected ? GoodColor : MarkColor))
+                DellowTheme.DrawTitle(_isAimCorrected ? "Your aim is right" : _zone.Ball == 0 ? "Point along the white line" : $"Point at the {NameOf(_zone.Ball)} ball");
+            DrawText(_isAimCorrected ? "Dellow holds it for you. Now draw back until the bar is green, and let go." : "Dellow then turns the cue to exactly the right direction.");
+            return;
+        }
+
+        var off = PoolAimZone.OffOf(advice.Shot, _aim.Way);
+        var isGood = Math.Abs(off) <= AimTolerance;
+        using (ImRaii.PushColor(ImGuiCol.Text, isGood ? GoodColor : MarkColor))
+            DellowTheme.DrawTitle(isGood ? "Your aim is good" : $"Aim {(Math.Abs(off) > 5 ? "far" : Math.Abs(off) > 1 ? "more" : "a tiny bit")} to the {(off > 0 ? "left" : "right")}");
+        DrawText(isGood ? "Now draw back until the bar is green, and let go."
+            : Math.Abs(off) > 1 ? "Point the mouse along the white line on the table."
+            : "Turn the mouse wheel for this. Hold Shift to turn it in tiny steps.");
+        using (ImRaii.PushColor(ImGuiCol.Text, DellowTheme.MutedText))
+            DrawText(advice.Safety > 0.85 ? "This one is easy." : advice.Safety > 0.5 ? "Aim well for this one." : "This one is hard. Aim as well as you can.");
+    }
+
+    /// <summary> How far to draw the cue back, and how far it is now. </summary>
+    private void DrawStrength(PoolAdvice advice)
+    {
+        if (_strength <= 0f)
+            return;
+
+        var isGood = Math.Abs(_aim.Strength - _strength) <= StrengthTolerance;
+        ImGui.TextUnformatted($"Strength: {100 * _strength:0}% ({NameOfStrength(_strength)})");
+        if (_aim.Strength > 0f)
+        {
+            ImGui.SameLine();
+            using var _ = ImRaii.PushColor(ImGuiCol.Text, isGood ? GoodColor : MarkColor);
+            ImGui.TextUnformatted(isGood ? "Let go!" : _aim.Strength < _strength ? $"{100 * _aim.Strength:0}%, more" : $"{100 * _aim.Strength:0}%, less");
+        }
+
+        var scale = ImGuiHelpers.GlobalScale;
+        var size = new Vector2(ImGui.GetContentRegionAvail().X, 12 * scale);
+        var start = ImGui.GetCursorScreenPos();
+        var draw = ImGui.GetWindowDrawList();
+        var rounding = 3 * scale;
+        draw.AddRectFilled(start, start + size, ImGui.GetColorU32(DellowTheme.Control), rounding);
+        // The place to stop at can be seen before the cue is drawn back.
+        draw.AddRectFilled(start + new Vector2(size.X * Math.Max(0f, _strength - StrengthTolerance), 0),
+            start + new Vector2(size.X * Math.Min(1f, _strength + StrengthTolerance), size.Y), ImGui.GetColorU32(GoodColor with { W = 0.45f }));
+        if (_aim.Strength > 0f)
+            draw.AddRectFilled(start, start + size with { X = Math.Max(2 * rounding, size.X * Math.Min(1f, _aim.Strength)) }, ImGui.GetColorU32(isGood ? GoodColor : MarkColor), rounding);
+        var mark = start.X + size.X * _strength;
+        draw.AddLine(new Vector2(mark, start.Y - 2 * scale), new Vector2(mark, start.Y + size.Y + 2 * scale), ImGui.GetColorU32(GoodColor), 2 * scale);
+        ImGui.Dummy(size);
+
+        if (advice.Shot is not { Aside: 0, Up: 0 })
+            DrawText(_isAimCorrected ? $"Spin: {DescribeSpin(advice.Shot)}. Dellow has set it for you." : $"Spin: put the red dot on the small ball {DescribeSpin(advice.Shot)}.");
+    }
+
+    private static string NameOfStrength(float strength)
+        => strength switch
+        {
+            < 0.25f => "very soft",
+            < 0.42f => "soft",
+            < 0.62f => "medium",
+            < 0.85f => "hard",
+            _ => "as hard as you can"
+        };
+
+    private static string DescribeSpin(PoolShot shot)
+    {
+        var up = shot.Up == 0 ? null : $"{(Math.Abs(shot.Up) > 20 ? "far " : "a bit ")}{(shot.Up > 0 ? "up" : "down")}";
+        var aside = shot.Aside == 0 ? null : $"{(Math.Abs(shot.Aside) > 20 ? "far " : "a bit ")}to the {(shot.Aside > 0 ? "right" : "left")}";
+        return string.Join(" and ", new[] { up, aside }.Where(part => part != null));
     }
 
     private static string DescribeResult(PoolAdvice advice)
