@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798469343,
-    "Changelog": "Board hints: chess hints can come from Stockfish (press Get Stockfish in the /dellow chess window), and Play for me makes the moves in chess and checkers by itself. This version adds a test mode for playing against your own second character.",
+    "Changelog": "Board hints: chess hints can come from Stockfish (press Get Stockfish in the /dellow chess window), and Play for me makes the moves in chess and checkers by itself.",
     "DownloadCount": 186
   }
 ]

@@ -98,6 +98,8 @@ public class Configuration
     public bool BoardHintsOnlyShowPiece { get; set; }
     /// <summary> Whether hints for chess come from Stockfish once it was downloaded. </summary>
     public bool BoardHintsUseStockfish { get; set; } = true;
+    /// <summary> Only the developer has the right one, see <see cref="Services.BoardGames.DeveloperKey"/>. </summary>
+    public string DeveloperKey { get; set => field = value ?? string.Empty; } = string.Empty;
     /// <summary> How long a hint for a board game may take, in seconds. </summary>
     public float BoardHintSeconds { get; set => field = float.IsFinite(value) ? Math.Clamp(value, 0.5f, 60f) : 1.5f; } = 1.5f;
     public ShortcutSettings Shortcuts { get; set => field = value ?? new ShortcutSettings(); } = new();

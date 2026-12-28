@@ -78,6 +78,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             MaximumSize = new Vector2(float.MaxValue, float.MaxValue)
         };
         _isStockfishInstalled = _stockfishFiles.IsInstalled;
+        _ownPlayers.IsDeveloper = DeveloperKey.IsRight(dellow.Configuration.DeveloperKey);
     }
 
     internal static bool IsAvailable
@@ -142,6 +143,22 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         Notify.Info(_isTesting
             ? "Test mode is on until the window closes. Turn it on in your other game on this computer as well. \"Play for me\" then also works for gil between your two characters."
             : "Test mode is off.");
+    }
+
+    /// <param name="key"> Is remembered if it is the right one. "off" forgets it. </param>
+    internal void SetDeveloperKey(string key)
+    {
+        var isRight = DeveloperKey.IsRight(key);
+        if (!isRight && key != "off")
+        {
+            Notify.Error("This is not the right key.");
+            return;
+        }
+
+        _ownPlayers.IsDeveloper = isRight;
+        _dellow.Configuration.DeveloperKey = isRight ? key : string.Empty;
+        _dellow.Configuration.Save();
+        Notify.Info(isRight ? "\"Play for me\" now also works in games for gil on this computer." : "\"Play for me\" is off in games for gil again.");
     }
 
     private void PlayAlone(long now)
