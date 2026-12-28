@@ -3,6 +3,8 @@ using Dellow.Common;
 using Dellow.Features.Packaging;
 using Dellow.Features.Pmp;
 using Dellow.Features.Pmp.Models;
+using Dellow.Services.ModelViewer;
+using Dellow.Services.OutfitLab;
 using Dellow.Services.RaceConversion;
 using Dellow.Services.SnapshotManager;
 using Newtonsoft.Json.Linq;
@@ -26,8 +28,8 @@ internal sealed record MovedPiece(Dictionary<string, string> Files, Dictionary<s
     NewFiles NewFiles, IReadOnlyList<string> Notes);
 
 /// <summary>
-/// Puts a modded piece of gear or an accessory of a look onto another item of the same slot. The files get the paths of the
-/// other item, so that the mod of the piece and another mod for its original item can be used at the same time.
+/// Puts a modded piece of gear or an accessory of a look onto another item, also one of another slot. The files get the paths
+/// of the other item, so that the mod of the piece and another mod for its original item can be used at the same time.
 /// </summary>
 internal sealed partial class ItemMover
 {
@@ -38,6 +40,11 @@ internal sealed partial class ItemMover
         EquipSlot.Head, EquipSlot.Body, EquipSlot.Hands, EquipSlot.Legs, EquipSlot.Feet, EquipSlot.Ears, EquipSlot.Neck,
         EquipSlot.Wrists, EquipSlot.RFinger, EquipSlot.LFinger
     ];
+
+    /// <summary> The slots whose models have a part of the body in them, which is not there without them. </summary>
+    private static readonly EquipSlot[] SkinSlots = [EquipSlot.Body, EquipSlot.Hands, EquipSlot.Legs, EquipSlot.Feet];
+
+    private const string SkinShader = "skin.shpk";
 
     private readonly GameRaceData _game;
     private readonly LookFiles _look;
@@ -54,10 +61,15 @@ internal sealed partial class ItemMover
     // Where each moved texture went.
     private readonly Dictionary<string, string> _textures = new(StringComparer.OrdinalIgnoreCase);
     private bool _hasModdedFiles;
+    // Only needed to add the body, and then the look has to say which race it is.
+    private GenderRace Race => _raceOfLook ??= SnapshotRaceConverter.GetGenderRace(_look.Look.Design);
+    private GenderRace? _raceOfLook;
+    private byte _materialVersion;
+    private readonly byte[]? _skin;
 
-    private ItemMover(GameRaceData game, Look look, MovableItem source, MovableItem target, NewFiles newFiles)
+    private ItemMover(GameRaceData game, Look look, MovableItem source, MovableItem target, NewFiles newFiles, byte[]? skin)
     {
-        (_game, _source, _target, _newFiles) = (game, source, target, newFiles);
+        (_game, _source, _target, _newFiles, _skin) = (game, source, target, newFiles, skin);
         _look = new LookFiles(game, look with { NewFiles = newFiles });
         _sourceFolder = GetFolder(source);
         _targetFolder = GetFolder(target);
@@ -77,18 +89,28 @@ internal sealed partial class ItemMover
             && (path.Contains(tag, StringComparison.OrdinalIgnoreCase) || !SlotTagRegex().IsMatch(path)));
     }
 
+    /// <summary> Whether the new item draws a part of the body that the piece does not have, so that it has to be added. </summary>
+    public static bool NeedsSkin(MovableItem source, MovableItem target)
+        => source.Slot != target.Slot && SkinSlots.Contains(target.Slot);
+
     /// <param name="newFiles"> Gets the changed files. </param>
+    /// <param name="skin">
+    /// The body of the character without gear for the slot of the target, if <see cref="NeedsSkin"/>. Without one, the model of
+    /// the look or the game is used.
+    /// </param>
     /// <exception cref="InvalidOperationException"> The piece cannot be moved there. </exception>
-    public static MovedPiece Move(GameRaceData game, Look look, MovableItem source, MovableItem target, NewFiles? newFiles = null)
+    public static MovedPiece Move(GameRaceData game, Look look, MovableItem source, MovableItem target, NewFiles? newFiles = null,
+        byte[]? skin = null)
     {
-        if (!Slots.Contains(source.Slot) || source.Slot != target.Slot)
-            throw new InvalidOperationException("A piece can only go to another item of the same slot. Weapons cannot be moved.");
+        if (!Slots.Contains(source.Slot) || !Slots.Contains(target.Slot))
+            throw new InvalidOperationException("Only gear and accessories can be moved, not weapons.");
         if (source.Model.Id == 0 || target.Model.Id == 0)
             throw new InvalidOperationException("One of the two items has nothing to show.");
-        if (source.Model == target.Model)
+        // Gear and accessories number their models on their own.
+        if (source.Model == target.Model && source.Slot == target.Slot)
             throw new InvalidOperationException($"'{target.Name}' uses the same model as '{source.Name}', so nothing would change.");
 
-        var mover = new ItemMover(game, look, source, target, newFiles ?? new NewFiles());
+        var mover = new ItemMover(game, look, source, target, newFiles ?? new NewFiles(), skin);
         mover.Run();
         if (!mover._hasModdedFiles)
             throw new InvalidOperationException($"No mod of this look changes the files of '{source.Name}', so there is nothing to move.");
@@ -96,15 +118,13 @@ internal sealed partial class ItemMover
         return new MovedPiece(mover._files, mover._swaps, mover._manipulations, mover._newFiles, [.. mover._notes]);
     }
 
-    /// <summary> The look with the piece on the other item. The character wears that item instead. </summary>
-    public static Look Wear(Look look, MovableItem target, MovedPiece moved)
+    /// <summary>
+    /// The look with the piece on the other item. The character wears that item instead, with the dyes of the piece, and
+    /// nothing in its old slot.
+    /// </summary>
+    public static Look Wear(Look look, MovableItem source, MovableItem target, MovedPiece moved)
     {
-        var design = (JObject)look.Design.DeepClone();
-        if ((design["Equipment"] as JObject)?[target.Slot.ToString()] is not JObject item)
-            throw new InvalidOperationException("The Glamourer look has no entry for this slot.");
-
-        item["ItemId"] = target.ItemId;
-        item["Apply"] = true;
+        var design = MoveDesign(look.Design, source.Slot, target);
 
         var files = new Dictionary<string, string>(look.Files, StringComparer.OrdinalIgnoreCase);
         var swaps = new Dictionary<string, string>(look.Swaps, StringComparer.OrdinalIgnoreCase);
@@ -193,9 +213,13 @@ internal sealed partial class ItemMover
     {
         var entry = ReadImc(_source, _source.Variant)
                     ?? throw new InvalidOperationException($"The game has no settings for '{_source.Name}'.");
+        _materialVersion = entry.MaterialId;
         MoveModels(entry);
         MoveEffect(entry);
         MoveSettings(entry);
+        // Without a mod of the piece, this fails anyway.
+        if (NeedsSkin(_source, _target) && _hasModdedFiles)
+            AddSkin(entry);
     }
 
     private void MoveModels(ImcEntry entry)
@@ -220,18 +244,7 @@ internal sealed partial class ItemMover
                 continue;
             }
 
-            var model = new MdlFile(data);
-            var names = Array.ConvertAll(model.Materials, name => MoveMaterial(name, entry.MaterialId));
-            if (names.SequenceEqual(model.Materials))
-            {
-                Keep(path, target);
-            }
-            else
-            {
-                model.Materials = names;
-                Change(path, target, model.Write());
-            }
-
+            Change(path, target, PrepareModel(new MdlFile(data), race, entry.MaterialId).Write());
             ++count;
         }
 
@@ -239,20 +252,173 @@ internal sealed partial class ItemMover
             throw new InvalidOperationException($"No model of '{_source.Name}' was found.");
     }
 
-    /// <returns> The name that the moved model has for the material. </returns>
-    private string MoveMaterial(string name, byte version)
+    /// <summary> Changes a model of the piece for its new item. </summary>
+    private MdlFile PrepareModel(MdlFile model, GenderRace race, byte version)
     {
+        if (_source.Slot != _target.Slot)
+        {
+            // The old slot is empty then, so the body is there anyway, and a second one would come through other gear.
+            if (SkinSlots.Contains(_source.Slot))
+                model = RemoveSkin(model, race);
+            MoveExtraBones(model, race);
+            RenameParts(model);
+        }
+
+        model.Materials = Array.ConvertAll(model.Materials, name => MoveMaterial(name, _source, version));
+        return model;
+    }
+
+    /// <summary> The options of a mod that show and hide parts are named after the slot. </summary>
+    private void RenameParts(MdlFile model)
+    {
+        var prefixes = PmpToggleBuilder.GetVariantPrefixes(_source.Slot);
+        var prefix = PmpToggleBuilder.GetVariantPrefixes(_target.Slot)[0];
+        model.Attributes = Array.ConvertAll(model.Attributes, attribute => prefixes.FirstOrDefault(old
+            => attribute.Length == old.Length + 1 && attribute.StartsWith(old, StringComparison.Ordinal)) is { } found
+            ? prefix + attribute[found.Length..]
+            : attribute);
+    }
+
+    private MdlFile RemoveSkin(MdlFile model, GenderRace race)
+    {
+        var lod = model.Lods[0];
+        var skin = Enumerable.Range(lod.MeshIndex, lod.MeshCount)
+            .Where(mesh => IsSkin(model.Materials[model.Meshes[mesh].MaterialIndex], race)).ToHashSet();
+        // Some pieces are only drawn onto the skin, and nothing of them would be left.
+        if (skin.Count == 0 || skin.Count == lod.MeshCount)
+            return model;
+
+        var data = BodyModelWriter.Write(model,
+            [(model, mesh => Enumerable.Repeat(!skin.Contains(mesh), model.Meshes[mesh].VertexCount).ToArray())]);
+        return data == null ? model : new MdlFile(data);
+    }
+
+    private bool IsSkin(string material, GenderRace race)
+    {
+        var name = GamePathUtil.Normalize(material);
+        if (!OutfitFiles.SkinMaterialNameRegex().IsMatch(name))
+            return false;
+
+        var path = _look.Look.Files.Keys.FirstOrDefault(file => SnapshotMixer.IsSharedBodyMaterial(file)
+                                                               && file.EndsWith($"/{name}", StringComparison.OrdinalIgnoreCase))
+                   ?? $"chara/human/c{race.ToRaceCode()}/obj/body/b{name.Substring(9, 4)}/material/v0001/{name}";
+        // Body mods bring materials that other mods do not have. Those are nearly always skin.
+        return _look.Read(path) is not { } data
+               || new MtrlFile(data).ShaderPackage.Name.Equals(SkinShader, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Only head and body gear can bring bones of their own, each in another place. Without them, their parts move with the
+    /// bones that they hang on.
+    /// </summary>
+    private void MoveExtraBones(MdlFile model, GenderRace race)
+    {
+        if (_source.Slot is not (EquipSlot.Head or EquipSlot.Body))
+            return;
+
+        var identifier = new EstIdentifier(_source.Model, _source.Slot == EquipSlot.Head ? EstType.Head : EstType.Body, race);
+        var skeleton = _look.Look.Manipulations.TryGetValue(identifier, out var modded) ? modded : _game.GetEst(identifier);
+        var letter = _source.Slot == EquipSlot.Head ? 'm' : 't';
+        var folder = _source.Slot == EquipSlot.Head ? "met" : "top";
+        if (skeleton.Value == 0
+            || _look.Read($"chara/human/c{race.ToRaceCode()}/skeleton/{folder}/{letter}{skeleton.Value:D4}/"
+                          + $"skl_c{race.ToRaceCode()}{letter}{skeleton.Value:D4}.sklb") is not { } data
+            || _look.Read(GamePaths.Sklb.Customization(race, "base", new PrimaryId(1))) is not { } baseData)
+            return;
+
+        var (extra, body) = (SkeletonFile.Read(data), SkeletonFile.Read(baseData));
+        for (var i = 0; i < model.Bones.Length; ++i)
+            if (!body.Has(model.Bones[i]) && extra.GetParents(model.Bones[i]).FirstOrDefault(body.Has) is { } parent)
+            {
+                model.Bones[i] = parent;
+                _notes.Add("Cloth or hair that moves on its own does not move in this slot.");
+            }
+    }
+
+    /// <summary> Gives the race of the character the piece together with the part of the body that the new item draws. </summary>
+    private void AddSkin(ImcEntry entry)
+    {
+        var identifier = new EqdpIdentifier(_source.Model, _source.Slot, Race);
+        var ownRace = _look.IsModded(GamePaths.Mdl.Gear(_source.Model, Race, _source.Slot))
+                      || ReadEqdp(identifier.SetId, Race)?.Model == true
+            ? Race
+            : new[] { Race.Fallback(), GenderRace.MidlanderMale }.First(race => race == GenderRace.MidlanderMale
+                || _look.IsModded(GamePaths.Mdl.Gear(_source.Model, race, _source.Slot))
+                || ReadEqdp(_source.Model, race)?.Model == true);
+        var piecePath = GamePaths.Mdl.Gear(_source.Model, ownRace, _source.Slot);
+        if (_look.Read(piecePath) is not { } pieceData)
+        {
+            _notes.Add("The body of this part could not be added, so it is missing below the piece.");
+            return;
+        }
+
+        var piece = new MdlFile(pieceData);
+        Reshape(piece, ownRace, _source.Slot);
+        piece = PrepareModel(piece, Race, entry.MaterialId);
+
+        var body = _skin == null ? ReadSkin() : new MdlFile(_skin);
+        if (body == null)
+        {
+            _notes.Add("The body of this part could not be added, so it is missing below the piece.");
+            return;
+        }
+
+        var naked = new MovableItem(0, _target.Slot, default, new Variant(1), "Body");
+        body.Materials = Array.ConvertAll(body.Materials, name => IsSkin(name, Race) ? name : MoveMaterial(name, naked, 1));
+        var content = BodyModelWriter.Write(body, new[] { body, piece }.Select(model => (model,
+            (Func<int, bool[]>)(mesh => Enumerable.Repeat(true, model.Meshes[mesh].VertexCount).ToArray()))));
+        if (content == null)
+            return;
+
+        _files[GamePaths.Mdl.Gear(_target.Model, Race, _target.Slot)] = _newFiles.Add(content, _look.Look.Files.GetValueOrDefault(piecePath));
+        _swaps.Remove(GamePaths.Mdl.Gear(_target.Model, Race, _target.Slot));
+        var own = new EqdpIdentifier(_target.Model, _target.Slot, Race);
+        if (Race != GenderRace.MidlanderMale && own.Validate())
+        {
+            _manipulations.Remove(own);
+            _manipulations.TryAdd(own, new EqdpEntryInternal(true, true));
+        }
+
+        _notes.Add($"The model has your body in it, so it is made for your character's race. Small gaps are possible.");
+    }
+
+    /// <summary> The body without gear as the look or the game has it, in the shape of the character. </summary>
+    private MdlFile? ReadSkin()
+    {
+        foreach (var race in new[] { Race, Race.Fallback(), GenderRace.MidlanderMale })
+        {
+            if (_look.Read(GamePaths.Mdl.Gear(default, race, _target.Slot)) is not { } data)
+                continue;
+
+            var model = new MdlFile(data);
+            Reshape(model, race, _target.Slot);
+            return model;
+        }
+
+        return null;
+    }
+
+    private void Reshape(MdlFile model, GenderRace from, EquipSlot slot)
+    {
+        if (from != Race)
+            new RacialModelDeformer(_look.ReadDeformers(), from, Race).Apply(model, SnapshotRaceConverter.GetDefaultBone(slot));
+    }
+
+    /// <returns> The name that the moved model has for the material. </returns>
+    private string MoveMaterial(string name, MovableItem item, byte version)
+    {
+        var sourceFolder = GetFolder(item);
         var normalized = GamePathUtil.Normalize(name);
         if (SnapshotMixer.IsFullPath(normalized))
         {
-            if (!normalized.StartsWith(_sourceFolder, StringComparison.OrdinalIgnoreCase))
+            if (!normalized.StartsWith(sourceFolder, StringComparison.OrdinalIgnoreCase))
             {
                 if (_look.IsModded(normalized))
                     CopyMaterial(normalized, normalized);
                 return name;
             }
 
-            var moved = _targetFolder + Rename(normalized[_sourceFolder.Length..]);
+            var moved = _targetFolder + Rename(normalized[sourceFolder.Length..]);
             CopyMaterial(normalized, moved);
             return moved;
         }
@@ -262,14 +428,14 @@ internal sealed partial class ItemMover
             return name;
 
         var newName = Rename(name);
-        var path = $"{_sourceFolder}material/v{version:D4}/{normalized}";
+        var path = $"{sourceFolder}material/v{version:D4}/{normalized}";
         // Some mods only have the material for another version of the item than the one that the game asks for.
         if (!_look.Exists(path))
             path = _look.Look.Files.Keys.Concat(_look.Look.Swaps.Keys).FirstOrDefault(file
-                       => file.StartsWith($"{_sourceFolder}material/", StringComparison.OrdinalIgnoreCase)
+                       => file.StartsWith($"{sourceFolder}material/", StringComparison.OrdinalIgnoreCase)
                           && file.EndsWith($"/{normalized}", StringComparison.OrdinalIgnoreCase))
                    ?? path;
-        CopyMaterial(path, $"{_targetFolder}material/v{version:D4}/{GamePathUtil.Normalize(newName)}");
+        CopyMaterial(path, $"{_targetFolder}material/v{_materialVersion:D4}/{GamePathUtil.Normalize(newName)}");
         return newName;
     }
 
@@ -333,9 +499,9 @@ internal sealed partial class ItemMover
         if (entry.VfxId == 0)
             return;
 
-        var file = $"vfx/eff/v{(_source.Slot.IsAccessory() ? 'a' : 'e')}{entry.VfxId:D4}.avfx";
+        var file = $"vfx/eff/v{GetLetter(_source)}{entry.VfxId:D4}.avfx";
         if (_look.Exists(_sourceFolder + file))
-            Keep(_sourceFolder + file, _targetFolder + file);
+            Keep(_sourceFolder + file, $"{_targetFolder}vfx/eff/v{GetLetter(_target)}{entry.VfxId:D4}.avfx");
 
         // Effects name their textures themselves, so these have to stay.
         var effectFolder = $"{_sourceFolder}vfx/";
@@ -353,8 +519,11 @@ internal sealed partial class ItemMover
         foreach (var variant in Enumerable.Range(1, Math.Min(count, byte.MaxValue)).Append(_target.Variant.Id).Distinct())
             _manipulations.TryAdd(new GearModel(_target.Model, _target.Slot).ToImc((Variant)variant), entry);
 
-        if (!_source.Slot.IsAccessory())
-            _manipulations.TryAdd(new EqpIdentifier(_target.Model, _target.Slot), _look.GetEqp(_source.Model, _source.Slot));
+        // What gear hides is different for each slot, so in another one, it hides nothing.
+        if (!_target.Slot.IsAccessory())
+            _manipulations.TryAdd(new EqpIdentifier(_target.Model, _target.Slot), _source.Slot == _target.Slot
+                ? _look.GetEqp(_source.Model, _source.Slot)
+                : Eqp.DefaultEntry & Eqp.Mask(_target.Slot));
 
         foreach (var race in Enum.GetValues<GenderRace>())
         {
@@ -364,18 +533,21 @@ internal sealed partial class ItemMover
                 _manipulations.TryAdd(identifier, eqdp);
         }
 
-        if (_source.Slot is EquipSlot.Head or EquipSlot.Body)
+        if (_source.Slot == _target.Slot && _source.Slot is EquipSlot.Head or EquipSlot.Body)
             MoveSkeletons(_source.Slot == EquipSlot.Head ? EstType.Head : EstType.Body);
-        if (_source.Slot == EquipSlot.Head)
+        if (_source.Slot == EquipSlot.Head && _target.Slot == EquipSlot.Head)
             MoveVisor();
 
-        HumanSlot[] slots = _source.Slot == EquipSlot.Head ? [HumanSlot.Head, HumanSlot.Glasses] : [_source.Slot.ToHumanSlot()];
-        foreach (var (identifier, value) in _look.Look.Manipulations.Shp)
-            if (identifier.Id == _source.Model && slots.Contains(identifier.Slot))
-                _manipulations.TryAdd(identifier with { Id = _target.Model }, value);
-        foreach (var (identifier, value) in _look.Look.Manipulations.Atr)
-            if (identifier.Id == _source.Model && slots.Contains(identifier.Slot))
-                _manipulations.TryAdd(identifier with { Id = _target.Model }, value);
+        var slots = GetModelSlots(_source.Slot);
+        foreach (var slot in GetModelSlots(_target.Slot))
+        {
+            foreach (var (identifier, value) in _look.Look.Manipulations.Shp)
+                if (identifier.Id == _source.Model && slots.Contains(identifier.Slot))
+                    _manipulations.TryAdd(identifier with { Id = _target.Model, Slot = slot }, value);
+            foreach (var (identifier, value) in _look.Look.Manipulations.Atr)
+                if (identifier.Id == _source.Model && slots.Contains(identifier.Slot))
+                    _manipulations.TryAdd(identifier with { Id = _target.Model, Slot = slot }, value);
+        }
     }
 
     /// <summary> Extra bones, for example for cloth that moves. </summary>
@@ -485,10 +657,68 @@ internal sealed partial class ItemMover
 
     private string Rename(string name)
     {
-        var letter = _source.Slot.IsAccessory() ? 'a' : 'e';
-        var suffix = _source.Slot.ToSuffix();
-        return name.Replace($"{letter}{_source.Model.Id:D4}_{suffix}", $"{letter}{_target.Model.Id:D4}_{suffix}",
-            StringComparison.OrdinalIgnoreCase);
+        return name.Replace($"{GetLetter(_source)}{_source.Model.Id:D4}_{_source.Slot.ToSuffix()}",
+            $"{GetLetter(_target)}{_target.Model.Id:D4}_{_target.Slot.ToSuffix()}", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static char GetLetter(MovableItem item)
+        => item.Slot.IsAccessory() ? 'a' : 'e';
+
+    private static HumanSlot[] GetModelSlots(EquipSlot slot)
+        => slot == EquipSlot.Head ? [HumanSlot.Head, HumanSlot.Glasses] : [slot.ToHumanSlot()];
+
+    /// <summary> Puts the item into its slot with the dyes of the old one, and takes the old one off. </summary>
+    private static JObject MoveDesign(JObject look, EquipSlot from, MovableItem target)
+    {
+        var design = (JObject)look.DeepClone();
+        if (design["Equipment"] is not JObject equipment || equipment[from.ToString()] is not JObject source
+                                                         || equipment[target.Slot.ToString()] is not JObject item)
+            throw new InvalidOperationException("The Glamourer look has no entry for this slot.");
+
+        var dyes = new[] { "Stain", "Stain2" }.Select(key => (Key: key, Value: source[key]?.DeepClone())).ToArray();
+        if (from != target.Slot)
+        {
+            source["ItemId"] = OutfitLabComposer.GetNothingId(from);
+            source["Apply"] = true;
+            foreach (var (key, value) in dyes)
+            {
+                if (value == null)
+                    continue;
+
+                source[key] = 0;
+                item[key] = value;
+            }
+
+            item["ApplyStain"] = true;
+            MoveAdvancedDyes(design, from, target.Slot);
+        }
+
+        item["ItemId"] = target.ItemId;
+        item["Apply"] = true;
+        return design;
+    }
+
+    /// <summary> The keys of single colors start with the number of the slot. </summary>
+    private static void MoveAdvancedDyes(JObject design, EquipSlot from, EquipSlot to)
+    {
+        if (design["Materials"] is not JObject materials)
+            return;
+
+        var (old, next) = (0x100u | from.ToIndex(), 0x100u | to.ToIndex());
+        var moved = new List<(string Key, JToken Value)>();
+        foreach (var property in materials.Properties().ToArray())
+        {
+            if (!uint.TryParse(property.Name, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var key))
+                continue;
+
+            if (key >> 16 == old)
+                moved.Add(((next << 16 | key & 0xFFFF).ToString($"X{property.Name.Length}", CultureInfo.InvariantCulture), property.Value));
+            if (key >> 16 == old || key >> 16 == next)
+                property.Remove();
+        }
+
+        foreach (var (key, value) in moved)
+            materials[key] = value;
     }
 
     private static string GetFolder(MovableItem item)

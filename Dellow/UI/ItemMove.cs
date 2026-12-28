@@ -1,9 +1,10 @@
 using Dellow.Common;
 using Dellow.Services.LookTools;
+using Dellow.Services.ModelViewer;
 using Dellow.Services.OutfitLab;
 using Dellow.Services.RaceConversion;
 using Dellow.Services.SnapshotManager;
-using Lumina.Excel.Sheets;
+using Item = Lumina.Excel.Sheets.Item;
 using Newtonsoft.Json.Linq;
 using Penumbra.GameData.Enums;
 using Penumbra.GameData.Structs;
@@ -28,23 +29,35 @@ internal sealed class ItemMove(Dellow dellow)
     private Task<State>? _reading;
     private string _readKey = string.Empty;
     private EquipSlot _slot = EquipSlot.Unknown;
+    // Where the piece goes, or unknown for the slot that it is in.
+    private EquipSlot _newSlot = EquipSlot.Unknown;
+    private Func<SnapshotMixer.Look, Task<SnapshotModelReader>>? _open;
+    private Action? _saved;
     private MovableItem? _target;
     private string _search = string.Empty;
 
     /// <param name="name"> The name of the look. </param>
     /// <param name="key"> Changes when another look or version is shown. </param>
     /// <param name="read"> Reads that version of the look. </param>
-    public void Draw(string name, string key, Func<Task<SnapshotMixer.Look>> read, Vector2 size = default)
+    /// <param name="prepare">
+    /// Is called on the click, and gives what reads a changed look, to find the body of the character.
+    /// </param>
+    /// <param name="problem"> Why it does not work at the moment, or null. </param>
+    /// <param name="saved"> Is called after a version was added to the look. </param>
+    public void Draw(string name, string key, Func<Task<SnapshotMixer.Look>> read,
+        Func<Func<SnapshotMixer.Look, Task<SnapshotModelReader>>> prepare, string? problem = null, Action? saved = null,
+        Vector2 size = default)
     {
         using var id = ImRaii.PushId("ItemMove");
-        var problem = _isWorking ? "A piece is being moved..." : null;
+        problem = _isWorking ? "A piece is being moved..." : problem;
         if (AlbumUi.Button(ButtonText, FontAwesomeIcon.ExchangeAlt,
                 problem ?? "Puts a modded piece onto another item, so that you can use its mod and another mod for the old item at the same time.",
                 size, disabled: problem != null))
         {
             _readKey = key;
             _reading = Task.Run(async () => ReadState(await read().ConfigureAwait(false)));
-            (_slot, _target, _search) = (EquipSlot.Unknown, null, string.Empty);
+            (_slot, _newSlot, _target, _search) = (EquipSlot.Unknown, EquipSlot.Unknown, null, string.Empty);
+            (_open, _saved) = (prepare(), saved);
             ImGui.OpenPopup(PopupId);
         }
 
@@ -81,7 +94,19 @@ internal sealed class ItemMove(Dellow dellow)
             if (combo)
                 foreach (var other in state.Pieces)
                     if (ImGui.Selectable($"{Describe(other)}##{other.Slot}", other.Slot == piece.Slot))
-                        (_slot, _target) = (other.Slot, null);
+                        (_slot, _newSlot, _target) = (other.Slot, EquipSlot.Unknown, null);
+        }
+
+        var newSlot = _newSlot == EquipSlot.Unknown ? piece.Slot : _newSlot;
+        ImGui.Spacing();
+        Im.Text("Slot that it moves to"u8);
+        ImGui.SetNextItemWidth(width);
+        using (var combo = ImRaii.Combo("##Slot", GetSlotName(newSlot), ImGuiComboFlags.HeightLargest))
+        {
+            if (combo)
+                foreach (var slot in ItemMover.Slots)
+                    if (ImGui.Selectable(GetSlotName(slot), slot == newSlot))
+                        (_newSlot, _target) = (slot, null);
         }
 
         ImGui.Spacing();
@@ -89,16 +114,16 @@ internal sealed class ItemMove(Dellow dellow)
         ImGui.SetNextItemWidth(width);
         ImGui.InputTextWithHint("##Search", "Search for an item...", ref _search, 100);
 
-        var items = state.Items.GetValueOrDefault(GetListSlot(piece.Slot)) ?? [];
+        var items = state.Items.GetValueOrDefault(GetListSlot(newSlot)) ?? [];
         using (var list = ImRaii.Child("##Items", new Vector2(width, ImGui.GetTextLineHeightWithSpacing() * 10), true))
         {
             if (list)
             {
-                var found = items.Where(item => item.Model != piece.Model && item.Name.Contains(_search, StringComparison.OrdinalIgnoreCase))
+                var found = items.Where(item => (newSlot != piece.Slot || item.Model != piece.Model) && item.Name.Contains(_search, StringComparison.OrdinalIgnoreCase))
                     .Take(ListedCount + 1).ToArray();
                 foreach (var item in found.Take(ListedCount))
                     if (ImGui.Selectable($"{item.Name}##{item.ItemId}", _target?.ItemId == item.ItemId, ImGuiSelectableFlags.DontClosePopups))
-                        _target = item with { Slot = piece.Slot };
+                        _target = item with { Slot = newSlot };
                 if (found.Length == 0)
                     Im.Text("No item has this name."u8);
                 else if (found.Length > ListedCount)
@@ -114,6 +139,19 @@ internal sealed class ItemMove(Dellow dellow)
                 ? $"Only {chosen.Name} will look like this."
                 : $"These items share their model and will look like this too: {string.Join(", ", others.Take(5))}"
                   + (others.Length > 5 ? $" and {others.Length - 5} more." : "."));
+        }
+
+        if (newSlot != piece.Slot)
+        {
+            using var wrap = ImRaii.TextWrapPos(ImGui.GetCursorPosX() + width);
+            var wornThere = state.Look.Design["Equipment"]?[newSlot.ToString()]?["ItemId"]?.Value<ulong>() is { } id
+                            && state.Items.GetValueOrDefault(GetListSlot(newSlot))?.FirstOrDefault(item => item.ItemId == id) is { } worn
+                ? $" It takes the place of {worn.Name}."
+                : string.Empty;
+            ImGui.TextWrapped($"The {GetSlotName(piece.Slot)} slot is empty afterwards.{wornThere}"
+                              + (ItemMover.NeedsSkin(piece, piece with { Slot = newSlot })
+                                  ? $" Your body is added to the piece, so that the {GetSlotName(newSlot).ToLowerInvariant()} stay there."
+                                  : string.Empty));
         }
 
         ImGui.Spacing();
@@ -176,7 +214,9 @@ internal sealed class ItemMove(Dellow dellow)
     }
 
     private void Export(string name, SnapshotMixer.Look look, MovableItem piece, MovableItem target)
-        => dellow.FileDialogManager.SaveFileDialog("Save Mod", Extension,
+    {
+        var open = _open!;
+        dellow.FileDialogManager.SaveFileDialog("Save Mod", Extension,
             PathSanitizer.SanitizeFileSystemName($"{piece.Name} on {target.Name} - {name}", "Moved piece") + Extension,
             Extension, (isChosen, path) =>
             {
@@ -188,22 +228,53 @@ internal sealed class ItemMove(Dellow dellow)
                     path += Extension;
                 Run("Moving a piece", () =>
                 {
-                    var moved = ItemMover.Move(GameRaceData.FromGame(), look, piece, target);
-                    ItemMover.WriteMod(path, look, moved);
-                    Report($"Saved '{Path.GetFileName(path)}'. Turn it on in Penumbra and wear {target.Name}.", moved);
-                    return Task.CompletedTask;
+                    return ExportAsync(path, look, piece, target, open);
                 });
             }, Directory.Exists(_lastFolder) ? _lastFolder : null);
+    }
+
+    private static async Task ExportAsync(string path, SnapshotMixer.Look look, MovableItem piece, MovableItem target,
+        Func<SnapshotMixer.Look, Task<SnapshotModelReader>> open)
+    {
+        var moved = await MoveAsync(look, piece, target, open).ConfigureAwait(false);
+        ItemMover.WriteMod(path, look, moved);
+        var emptied = piece.Slot == target.Slot ? string.Empty : $" Take off what you wear in the {GetSlotName(piece.Slot)} slot.";
+        Report($"Saved '{Path.GetFileName(path)}'. Turn it on in Penumbra and wear {target.Name}.{emptied}", moved);
+    }
+
+    /// <summary> Moves the piece, with the body of the character if the new slot draws some of it. </summary>
+    private static async Task<MovedPiece> MoveAsync(SnapshotMixer.Look look, MovableItem piece, MovableItem target,
+        Func<SnapshotMixer.Look, Task<SnapshotModelReader>> open)
+    {
+        byte[]? skin = null;
+        if (ItemMover.NeedsSkin(piece, target))
+        {
+            // The body under the gear, found like for the 3D viewer.
+            var design = (JObject)look.Design.DeepClone();
+            foreach (var slot in new[] { piece.Slot, target.Slot })
+                if (design["Equipment"]?[slot.ToString()] is JObject item)
+                    item["ItemId"] = OutfitLabComposer.GetNothingId(slot);
+            var reader = await open(look with { Design = design }).ConfigureAwait(false);
+            skin = reader.GetBodiesWithoutGear(out _).FirstOrDefault(body => body.Slot == target.Slot)?.Content;
+        }
+
+        return ItemMover.Move(GameRaceData.FromGame(), look, piece, target, skin: skin);
+    }
 
     private void Save(SnapshotMixer.Look look, MovableItem piece, MovableItem target)
-        => Run("Moving a piece", async () =>
+    {
+        var (open, saved) = (_open!, _saved);
+        Run("Moving a piece", async () =>
         {
-            var moved = ItemMover.Move(GameRaceData.FromGame(), look, piece, target);
-            var changed = new OutfitLabLook(ItemMover.Wear(look, target, moved), moved.NewFiles, []);
+            var moved = await MoveAsync(look, piece, target, open).ConfigureAwait(false);
+            var changed = new OutfitLabLook(ItemMover.Wear(look, piece, target, moved), moved.NewFiles, []);
             await LookVersionWriter.SaveAsync(dellow.SnapshotFileService, changed, $"{piece.Name} on {target.Name}").ConfigureAwait(false);
             dellow.InvokeSnapshotsUpdated();
             Report($"Added a version that wears {piece.Name} on {target.Name}.", moved);
+            if (saved != null)
+                dellow.QueueAction(saved);
         });
+    }
 
     private void Run(string label, Func<Task> action)
     {
