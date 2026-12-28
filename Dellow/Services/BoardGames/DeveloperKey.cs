@@ -9,8 +9,8 @@ namespace Dellow.Services.BoardGames;
 public static class DeveloperKey
 {
     private const int Rounds = 3_000_000;
-    private const string Salt = "4F0F8AAAC5FCF22412D74A2438B4D6BA";
-    private const string Checksum = "020D4B56B71088CF24E5AA824AF30BCFF77EDC7F690057B00FF0E98FB6E9F961";
+    private const string Salt = "6E99D3AF9BD6F6FB7AA697A6E2F577B6";
+    private const string Checksum = "641493FD5E84EF1F796274AE401EBEDA9B8335CE1282BA1A342F7F11289C708C";
 
     /// <summary> Takes about a second, so it should not run while the game waits. </summary>
     public static bool IsRight(string key)
