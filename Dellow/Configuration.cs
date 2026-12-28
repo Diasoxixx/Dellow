@@ -124,8 +124,50 @@ public class Configuration
         return !string.IsNullOrEmpty(WorkingDirectory) && Directory.Exists(WorkingDirectory);
     }
 
+    // Long enough that dragging a slider writes the file only once.
+    private const long SaveDelayMs = 500;
+    private const long LongestSaveDelayMs = 3000;
+    private readonly object _saveLock = new();
+    // When something was changed that is not in the file yet, or zero.
+    private long _firstChange;
+    private long _lastChange;
+
+    /// <summary> Writes the settings a moment later, together with other changes. Can be called from any thread. </summary>
     public void Save()
     {
+        lock (_saveLock)
+        {
+            _lastChange = Environment.TickCount64;
+            if (_firstChange == 0)
+                _firstChange = _lastChange;
+        }
+    }
+
+    /// <summary> For what has to be in the file before the game could close. Only for the main thread. </summary>
+    public void SaveNow()
+    {
+        lock (_saveLock)
+            _firstChange = 0;
         EzConfig.Save();
+    }
+
+    /// <summary> Called every frame, and with <paramref name="isClosing"/> when nothing comes after it. </summary>
+    internal void SaveIfDue(bool isClosing = false)
+    {
+        lock (_saveLock)
+        {
+            var now = Environment.TickCount64;
+            if (_firstChange == 0 || (!isClosing && now - _lastChange < SaveDelayMs && now - _firstChange < LongestSaveDelayMs))
+                return;
+        }
+
+        try
+        {
+            SaveNow();
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Error($"The settings could not be saved: {ex}");
+        }
     }
 }

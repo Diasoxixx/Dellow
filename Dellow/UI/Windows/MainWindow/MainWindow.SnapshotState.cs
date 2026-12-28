@@ -38,7 +38,7 @@ public partial class MainWindow
     }
 
     private void LoadSnapshots()
-        => LoadSnapshots(EnumerateSnapshots());
+        => LoadSnapshots(EnumerateSnapshots() ?? []);
 
     private void RefreshSnapshotsInBackground()
     {
@@ -48,7 +48,8 @@ public partial class MainWindow
             var snapshots = EnumerateSnapshots();
             _dellow.QueueAction(() =>
             {
-                if (refreshVersion != _snapshotRefreshVersion)
+                // The looks are most likely still there if the folder could not be read for a moment.
+                if (refreshVersion != _snapshotRefreshVersion || snapshots == null)
                     return;
 
                 var loadVersion = _historyLoadVersion;
@@ -63,7 +64,8 @@ public partial class MainWindow
         });
     }
 
-    private IReadOnlyList<Snapshot> EnumerateSnapshots()
+    /// <summary> Returns null if the folder is there, but could not be read. </summary>
+    private IReadOnlyList<Snapshot>? EnumerateSnapshots()
     {
         var directory = _dellow.Configuration.WorkingDirectory;
         if (!Directory.Exists(directory))
@@ -86,7 +88,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             PluginLog.Warning($"Failed to enumerate snapshots in '{directory}': {ex.Message}");
-            return [];
+            return null;
         }
     }
 

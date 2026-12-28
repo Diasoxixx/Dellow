@@ -141,9 +141,11 @@ public partial class MainWindow
         var tags = GetTags();
         if (tags.Count > 0)
         {
+            // Reads each note only once, and not again for every tag.
+            var used = LookTags.Count(looks.Select(look => look.Note)).ToDictionary(item => item.Tag, item => item.Count, StringComparer.OrdinalIgnoreCase);
             DrawTagRows(tags, new Vector2(width, ImGui.GetFrameHeightWithSpacing()), item =>
             {
-                var count = looks.Count(look => LookTags.Has(look.Note, item.Tag));
+                var count = used.GetValueOrDefault(item.Tag);
                 var hasTag = count == looks.Length;
                 if (ImGui.Checkbox($"#{item.Tag}", ref hasTag))
                     ChangeTag(looks, item.Tag, hasTag);

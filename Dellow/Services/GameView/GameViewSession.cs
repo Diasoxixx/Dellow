@@ -76,7 +76,7 @@ internal sealed class GameViewSession : IDisposable
         configuration.ViewerUsesGameGraphics = false;
         configuration.Photo.UsesGameGraphics = false;
         configuration.ViewerGameGraphicsFailed = true;
-        configuration.Save();
+        configuration.SaveNow();
     }
 
     /// <summary> Why there is no picture and will not be one, or null. </summary>

@@ -55,7 +55,7 @@ public sealed partial class Dellow : IDalamudPlugin
         {
             Configuration.WorkingDirectory = Svc.PluginInterface.GetPluginConfigDirectory();
             Directory.CreateDirectory(Configuration.WorkingDirectory);
-            Configuration.Save();
+            Configuration.SaveNow();
             PluginLog.Information(
                 $"Snapshot directory has been defaulted to: {Configuration.WorkingDirectory}"
             );
@@ -239,6 +239,8 @@ public sealed partial class Dellow : IDalamudPlugin
             return;
 
         ActiveSnapshotManager.IsClosing = true;
+        // Again at the end, but something in between could go wrong.
+        Configuration.SaveIfDue(true);
         // Revert while Penumbra/Glamourer/C+ IPC is still available. Otherwise
         // temp collections and locks would stick around after disable/update.
         try
@@ -279,6 +281,7 @@ public sealed partial class Dellow : IDalamudPlugin
         Svc.PluginInterface.UiBuilder.OpenMainUi -= ToggleMainUI;
         Svc.PluginInterface.UiBuilder.DisableGposeUiHide = false;
         _imSharpContext.Dispose();
+        Configuration.SaveIfDue(true);
         ECommonsMain.Dispose();
     }
 

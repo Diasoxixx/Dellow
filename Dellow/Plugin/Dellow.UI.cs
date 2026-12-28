@@ -105,6 +105,7 @@ public sealed partial class Dellow
         DellowTheme.Push();
         FileDialogManager.Draw();
         DellowTheme.Pop();
+        Configuration.SaveIfDue();
     }
 
     public void DrawConfigUI()

@@ -420,7 +420,7 @@ public sealed partial class ModelViewerWindow
         PluginLog.Warning("[Viewer] The game closed while it read a pose, so the viewer starts without one.");
         configuration.ViewerIsReadingPose = false;
         configuration.ViewerStartsWithAnimation = false;
-        configuration.Save();
+        configuration.SaveNow();
     }
 
     private AnimationEntry? FindDefaultAnimation()

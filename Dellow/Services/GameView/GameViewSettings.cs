@@ -37,7 +37,7 @@ internal sealed class GameViewSettings(Configuration configuration)
         var values = Names.ToDictionary(name => name, name => Svc.GameConfig.System.GetUInt(name));
         PluginLog.Information($"[Game view] Settings of the game before: {string.Join(", ", values.Select(pair => $"{pair.Key} {pair.Value}"))}");
         configuration.ChangedGameSettings = values;
-        configuration.Save();
+        configuration.SaveNow();
         foreach (var (name, _) in values.Where(pair => pair.Value != 0))
             Svc.GameConfig.System.Set(name, 0u);
     }
@@ -49,6 +49,6 @@ internal sealed class GameViewSettings(Configuration configuration)
             if (value != 0 && Svc.GameConfig.System.GetUInt(name) == 0)
                 Svc.GameConfig.System.Set(name, value);
         configuration.ChangedGameSettings = [];
-        configuration.Save();
+        configuration.SaveNow();
     }
 }
