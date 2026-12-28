@@ -8,9 +8,7 @@ namespace Dellow.UI.Windows;
 /// <summary> Shows the best next move while the user plays chess or checkers with the plugin Slappy and Grabby. </summary>
 public sealed class BoardHintWindow : DellowWindow, IDisposable
 {
-    private const string PluginTitle = "Slappy & Grabby";
     private const long ReadIntervalMs = 200;
-    private const long FindIntervalMs = 2_000;
     /// <summary> The move of the other player is still shown on the board for a moment. </summary>
     private const long ShortestTurnMs = 1_500;
     private static readonly (float Seconds, string Name)[] ThinkingTimes =
@@ -26,9 +24,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     private static readonly Vector4 BlackPiece = new(0.08f, 0.07f, 0.09f, 1f);
 
     private readonly Dellow _dellow;
-    /// <summary> Not kept alive by this, so that the plugin can be updated. </summary>
-    private readonly WeakReference<object?> _plugin = new(null);
-    private long _nextFind;
+    private readonly SlappyPlugin _plugin = new();
     private long _nextRead;
     private SlappyBoard? _board;
     private string? _problem;
@@ -87,8 +83,9 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             });
     }
 
-    internal static bool IsAvailable
-        => IpcSubscriber.IsPluginLoaded(SlappyBoardReader.PluginName);
+    /// <summary> Whether the right developer key was given. </summary>
+    internal bool IsDeveloper
+        => _ownPlayers.IsDeveloper;
 
     public void Dispose()
     {
@@ -111,8 +108,8 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         _earlier.Clear();
         _round = -1;
         _board = null;
-        _nextRead = _nextFind = 0;
-        _plugin.SetTarget(null);
+        _nextRead = 0;
+        _plugin.Forget();
     }
 
     /// <summary> Also goes on while the window is folded up. </summary>
@@ -123,7 +120,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             return;
 
         _nextRead = now + ReadIntervalMs;
-        ReadBoard(now);
+        ReadBoard();
         try
         {
             _ownPlayers.Show(_isTesting ? _board?.OwnName ?? string.Empty : string.Empty);
@@ -186,7 +183,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     {
         if (_hasPlayed || _hint is not { } hint || now - _turnStart < ShortestTurnMs
             || _board is not { IsOwnTurn: true, Position: { } position } board || _searchedKey != position.Key
-            || !_plugin.TryGetTarget(out var plugin) || plugin == null)
+            || _plugin.Current is not { } plugin)
             return;
 
         try
@@ -197,7 +194,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         {
             _playsAlone = false;
             PluginLog.Warning($"Could not make a move: {ex}");
-            Notify.Error($"Dellow can't make moves in this version of {PluginTitle}. The hints still work.");
+            Notify.Error($"Dellow can't make moves in this version of {SlappyPlugin.Title}. The hints still work.");
         }
     }
 
@@ -214,7 +211,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             AlbumUi.DrawMessage(board.State switch
             {
                 SlappyBoardState.Waiting => "Hints start with the game.",
-                _ => $"Sit down to chess or checkers in {PluginTitle}, and the best next move is shown here."
+                _ => $"Sit down to chess or checkers in {SlappyPlugin.Title}, and the best next move is shown here."
             });
             return;
         }
@@ -415,26 +412,19 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         }
     }
 
-    private void ReadBoard(long now)
+    private void ReadBoard()
     {
         try
         {
-            if (!IsAvailable)
+            if (!SlappyPlugin.IsAvailable)
             {
-                Fail($"This needs the plugin {PluginTitle}. It is not installed or turned off.");
+                Fail($"This needs the plugin {SlappyPlugin.Title}. It is not installed or turned off.");
                 return;
             }
 
-            if (!_plugin.TryGetTarget(out var plugin) || plugin == null || now >= _nextFind)
+            if (_plugin.Find() is not { } plugin)
             {
-                _nextFind = now + FindIntervalMs;
-                IpcSubscriber.TryGetLoadedPluginInstance(SlappyBoardReader.PluginName, out plugin);
-                _plugin.SetTarget(plugin);
-            }
-
-            if (plugin == null)
-            {
-                Fail($"{PluginTitle} is still starting.");
+                Fail($"{SlappyPlugin.Title} is still starting.");
                 return;
             }
 
@@ -445,7 +435,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         {
             if (_problem == null || _board != null)
                 PluginLog.Warning($"Could not read the board: {ex}");
-            Fail($"Dellow can't read the board of this version of {PluginTitle}.");
+            Fail($"Dellow can't read the board of this version of {SlappyPlugin.Title}.");
             return;
         }
 
