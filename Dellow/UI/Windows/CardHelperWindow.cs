@@ -11,7 +11,12 @@ namespace Dellow.UI.Windows;
 /// </summary>
 public sealed class CardHelperWindow : DellowWindow, IDisposable
 {
-    private const long ReadIntervalMs = 200;
+    private const long ReadIntervalMs = 100;
+    /// <summary> The colors of the other plugin, so that both look like they belong together. </summary>
+    private static readonly Vector4 MarkColor = new(1f, 0.8f, 0.5f, 1f);
+    private static readonly Vector4 GoodColor = new(0.62f, 0.95f, 0.66f, 1f);
+    private static readonly Vector4 BadColor = new(1f, 0.55f, 0.46f, 1f);
+    private static readonly Vector4 ButtonColor = new(0.1f, 0.1f, 0.12f, 0.9f);
 
     private readonly Dellow _dellow;
     private readonly SlappyPlugin _plugin = new();
@@ -22,14 +27,17 @@ public sealed class CardHelperWindow : DellowWindow, IDisposable
     private CancellationTokenSource? _search;
     private string _searchedKey = string.Empty;
     private BlackjackAdvice? _blackjack;
-    private PokerChances? _poker;
+    private PokerAdvice? _poker;
+    /// <summary> How the others play. Forgotten when the plugin closes. </summary>
+    private readonly PokerMemory _memory = new();
     private bool _hasFailed;
+    private bool _hasMarkFailed;
 
     internal CardHelperWindow(Dellow dellow)
         : base("Dellow Card Helper")
     {
         _dellow = dellow;
-        Size = new Vector2(320, 300);
+        Size = new Vector2(320, 380);
         SizeCondition = ImGuiCond.FirstUseEver;
         SizeConstraints = new WindowSizeConstraints
         {
@@ -46,6 +54,7 @@ public sealed class CardHelperWindow : DellowWindow, IDisposable
         StopSearch();
         _table = new CardTable(CardTableState.NoTable);
         _problem = null;
+        _memory.Pause();
         _nextRead = 0;
         _plugin.Forget();
     }
@@ -59,6 +68,12 @@ public sealed class CardHelperWindow : DellowWindow, IDisposable
             return;
         }
 
+        Look();
+        DrawMark();
+    }
+
+    private void Look()
+    {
         var now = Environment.TickCount64;
         if (now < _nextRead)
             return;
@@ -83,7 +98,7 @@ public sealed class CardHelperWindow : DellowWindow, IDisposable
             else if (_plugin.Find() is not { } plugin)
                 Fail($"{SlappyPlugin.Title} is still starting.");
             else
-                (_table, _problem) = (SlappyCardReader.Read(plugin), null);
+                (_table, _problem) = (SlappyCardReader.Read(plugin, _memory), null);
         }
         catch (Exception ex)
         {
@@ -113,7 +128,7 @@ public sealed class CardHelperWindow : DellowWindow, IDisposable
         _dellow.ExecuteBackgroundTask(() =>
         {
             BlackjackAdvice? blackjack = null;
-            PokerChances? poker = null;
+            PokerAdvice? poker = null;
             try
             {
                 if (table.Blackjack is { } blackjackSpot)
@@ -146,79 +161,246 @@ public sealed class CardHelperWindow : DellowWindow, IDisposable
     public override void Draw()
     {
         if (_problem != null)
+        {
             AlbumUi.DrawMessage(_problem);
-        else if (_hasFailed)
+            return;
+        }
+
+        if (_hasFailed)
+        {
             AlbumUi.DrawMessage("Dellow could not work this out. The log says why.");
-        else if (_table.Blackjack is { } blackjack)
-            DrawBlackjack(blackjack);
-        else if (_table.Poker is { } poker)
-            DrawPoker(poker);
-        else
-            AlbumUi.DrawMessage(_table.State switch
-            {
-                CardTableState.Dealer => "You are the dealer. There is nothing to decide.",
-                CardTableState.Waiting => "The help comes when you have your cards and can decide something.",
-                _ => $"Sit down to blackjack or poker in {SlappyPlugin.Title}, and the best move is shown here."
-            });
+            return;
+        }
+
+        switch (_table)
+        {
+            case { Blackjack: { } spot }:
+                DrawBlackjack(spot);
+                DrawOptions(CardWords.BlackjackRules);
+                break;
+            case { Poker: { } spot }:
+                DrawPoker(spot);
+                DrawOptions(CardWords.PokerRules);
+                break;
+            case { State: CardTableState.BlackjackBets }:
+                DrawBlackjackBets(_table.Rules);
+                DrawOptions(CardWords.BlackjackRules);
+                break;
+            default:
+                AlbumUi.DrawMessage(_table.State switch
+                {
+                    CardTableState.Dealer => "You are the dealer. There is nothing to decide.",
+                    CardTableState.Waiting => "Nothing to do for you now. Wait until it is your turn.",
+                    _ => $"Sit down to blackjack or poker in {SlappyPlugin.Title}. Dellow then tells you what to press."
+                });
+                break;
+        }
     }
 
     private void DrawBlackjack(BlackjackSpot spot)
     {
+        var (total, isSoft) = BlackjackSolver.Count(spot.Hand);
         if (_blackjack is not { } advice)
         {
-            DellowTheme.DrawTitle("Thinking...");
+            DellowTheme.DrawTitle("One moment...");
             return;
         }
 
-        DellowTheme.DrawTitle(advice.Moves[0].Move.ToString());
-        var (total, isSoft) = BlackjackSolver.Count(spot.Hand);
-        DrawText($"You have {(isSoft ? "a soft " : string.Empty)}{total}. The dealer shows the {CardTable.NameOf(spot.DealerCard)} and goes over 21 in {advice.DealerBust:P0} of all cases.");
+        DrawPress(CardWords.ButtonOf(advice.Moves[0].Move));
+        DrawText(CardWords.WhyOf(spot, advice));
         ImGui.Spacing();
-        ImGui.TextUnformatted("Average for a bet of 100:");
+        using (ImRaii.PushColor(ImGuiCol.Text, DellowTheme.MutedText))
+            DrawText($"You have {(isSoft && total < 21 ? $"{total - 10} or {total}" : total)}. The dealer shows {CardTable.NameOf(spot.DealerCard)}. {CardWords.OutlookOf(advice)}");
+        if (!_dellow.Configuration.CardHelperShowsNumbers)
+            return;
+
+        ImGui.Spacing();
+        ImGui.TextUnformatted("On average, for a bet of 100:");
         using var table = ImRaii.Table("##Moves", 2, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg);
         if (!table)
             return;
 
         foreach (var (move, value) in advice.Moves)
-            DrawRow(move.ToString(), $"{100 * value:+0.0;-0.0;0.0}");
+            DrawRow(CardWords.ButtonOf(move), $"{100 * value:+0.0;-0.0;0.0}");
+    }
+
+    private void DrawBlackjackBets(BlackjackRules rules)
+    {
+        DrawPress("Bet");
+        DrawText("Choose how much with the slider. Every round is a new game with new cards, so a small bet is always fine. Bet only what you can lose.");
+        if (!_dellow.Configuration.CardHelperShowsNumbers)
+            return;
+
+        var edge = 100 * BlackjackSolver.EdgeOf(rules);
+        ImGui.Spacing();
+        DrawText($"With the rules of this table you {(edge > 0 ? "win" : "lose")} {Math.Abs(edge):0.0} for every 100 you bet on average, if you always make the best move and can pay to double and split.");
     }
 
     private void DrawPoker(PokerSpot spot)
     {
-        if (_poker is not { } chances)
+        if (_poker is not { } advice)
         {
-            DellowTheme.DrawTitle("Thinking...");
+            DellowTheme.DrawTitle("One moment...");
             return;
         }
 
-        var advice = PokerSolver.Advise(spot, chances.Share);
-        DellowTheme.DrawTitle(_table.IsOwnTurn
-            ? advice.Move switch
-            {
-                PokerMove.Raise when advice.RaiseTo == spot.MostRaise => "All in",
-                PokerMove.Raise => $"Raise to {advice.RaiseTo:N0}",
-                PokerMove.Call => $"Call {spot.ToCall:N0}",
-                var move => move.ToString()
-            }
-            : "Not your turn");
-        DrawText($"You win {chances.Share:P0} of the pot on average against {spot.Opponents} other{(spot.Opponents == 1 ? string.Empty : "s")}.");
-        Im.Tooltip.OnHover("If everybody stays in until the end. Dellow does not know the cards of the others, so it tries out random ones.\nFor somebody who has raised it takes the better one of two hands. It can't tell when somebody bluffs."u8);
-        if (_table.IsOwnTurn && spot.ToCall > 0)
-            DrawText($"Staying in costs {spot.ToCall:N0} for a pot of {spot.Pot:N0}. That pays off from {advice.NeededShare:P0}.");
+        if (_table.IsOwnTurn)
+        {
+            DrawPress(CardWords.ButtonOf(spot, advice.Options[0]));
+            DrawText(CardWords.WhyOf(spot, advice));
+        }
+        else
+        {
+            DellowTheme.DrawTitle("Wait for your turn");
+        }
 
-        DrawText($"You have now: {PokerHand.NameOf(chances.Current)}");
+        ImGui.Spacing();
+        DrawChance(advice.Share, spot.Opponents.Length);
+        if (!_dellow.Configuration.CardHelperShowsNumbers)
+            return;
+
+        if (_table.IsOwnTurn)
+        {
+            ImGui.Spacing();
+            ImGui.TextUnformatted("On average from now on:");
+            Im.Tooltip.OnHover("What each move wins or loses. What you have already paid is not counted, so folding is 0.\nA raise has to be clearly better to come first, because the others can raise again."u8);
+            using var table = ImRaii.Table("##Options", 2, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg);
+            if (table)
+                foreach (var option in advice.Options)
+                    DrawRow(CardWords.ButtonOf(spot, option), $"{option.Value:+#,0;-#,0;0}");
+        }
+
         if (spot.Board.Length == 5)
             return;
 
         ImGui.Spacing();
-        ImGui.TextUnformatted("At the end you have:");
-        using var table = ImRaii.Table("##Kinds", 2, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg);
-        if (!table)
+        ImGui.TextUnformatted("What you have at the end:");
+        using var kinds = ImRaii.Table("##Kinds", 2, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg);
+        if (!kinds)
             return;
 
-        for (var kind = chances.Kinds.Length - 1; kind >= 0; kind--)
-            if (chances.Kinds[kind] >= 0.0005)
-                DrawRow(PokerHand.NameOf((PokerHandKind)kind), $"{chances.Kinds[kind]:P1}");
+        for (var kind = advice.Kinds.Length - 1; kind >= 0; kind--)
+            if (advice.Kinds[kind] >= 0.0005)
+                DrawRow(PokerHand.NameOf((PokerHandKind)kind), $"{advice.Kinds[kind]:P1}");
+    }
+
+    /// <summary> The button to press, looking like the one in the other plugin. </summary>
+    private static void DrawPress(string button)
+    {
+        var padding = new Vector2(16, 7) * ImGuiHelpers.GlobalScale;
+        var press = DellowTheme.GetTitleSize("Press");
+        var text = DellowTheme.GetTitleSize(button);
+        var start = ImGui.GetCursorScreenPos();
+        var draw = ImGui.GetWindowDrawList();
+        // A long one gets its own line in a narrow window.
+        var isWide = press.X + text.X + 3 * padding.X <= ImGui.GetContentRegionAvail().X;
+        var min = start + (isWide ? new Vector2(press.X + padding.X, 0) : new Vector2(0, press.Y + padding.Y / 2));
+        var max = min + text + 2 * padding;
+        draw.AddRectFilled(min, max, ImGui.GetColorU32(ButtonColor), 6 * ImGuiHelpers.GlobalScale);
+        draw.AddRect(min, max, ImGui.GetColorU32(MarkColor), 6 * ImGuiHelpers.GlobalScale, ImDrawFlags.None, 1.5f * ImGuiHelpers.GlobalScale);
+        ImGui.SetCursorScreenPos(start + new Vector2(0, isWide ? padding.Y : 0));
+        DellowTheme.DrawTitle("Press");
+        ImGui.SetCursorScreenPos(min + padding);
+        using (ImRaii.PushColor(ImGuiCol.Text, MarkColor))
+            DellowTheme.DrawTitle(button);
+        ImGui.SetCursorScreenPos(new Vector2(start.X, max.Y));
+        ImGui.Dummy(new Vector2(1, padding.Y / 2));
+    }
+
+    private static void DrawChance(double share, int others)
+    {
+        ImGui.TextUnformatted($"You win about {100 * share:0} of 100 times");
+        const string tip = "If everybody stays in until the end. Dellow does not know the cards of the others. It guesses them from how they bet in this hand,\nand remembers how often each of them raises and folds until the game closes.";
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip(tip);
+
+        // With this chance, everybody would be equally good.
+        var equal = 1f / (others + 1);
+        var color = share > 1.25 * equal ? GoodColor : share < 0.75 * equal ? BadColor : MarkColor;
+        var start = ImGui.GetCursorScreenPos();
+        var size = new Vector2(ImGui.GetContentRegionAvail().X, 8 * ImGuiHelpers.GlobalScale);
+        var draw = ImGui.GetWindowDrawList();
+        draw.AddRectFilled(start, start + size, ImGui.GetColorU32(DellowTheme.Control), size.Y / 2);
+        draw.AddRectFilled(start, start + size with { X = Math.Max(size.Y, size.X * (float)share) }, ImGui.GetColorU32(color), size.Y / 2);
+        ImGui.Dummy(size);
+        using (ImRaii.PushColor(ImGuiCol.Text, DellowTheme.MutedText))
+            DrawText(share > 1.25 * equal ? "Better than the others, probably." : share < 0.75 * equal ? "Worse than the others, probably." : "About as good as the others.");
+    }
+
+    private void DrawOptions(string rules)
+    {
+        ImGui.Spacing();
+        ImGui.Separator();
+        var marks = _dellow.Configuration.CardHelperMarksButtons;
+        if (ImGui.Checkbox("Mark the button on the table", ref marks))
+        {
+            _dellow.Configuration.CardHelperMarksButtons = marks;
+            _dellow.Configuration.Save();
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip($"Shows on the buttons of {SlappyPlugin.Title} which one to press.");
+        var numbers = _dellow.Configuration.CardHelperShowsNumbers;
+        if (ImGui.Checkbox("Show the numbers", ref numbers))
+        {
+            _dellow.Configuration.CardHelperShowsNumbers = numbers;
+            _dellow.Configuration.Save();
+        }
+
+        if (ImGui.CollapsingHeader("How to play"))
+            DrawText(rules);
+    }
+
+    /// <summary> Points at the button on the screen. The mouse goes through it. </summary>
+    private void DrawMark()
+    {
+        if (!_dellow.Configuration.CardHelperMarksButtons || !_table.IsOwnTurn || _problem != null || Svc.ClientState.IsGPosing || _plugin.Current is not { } plugin)
+            return;
+
+        SlappyMark? found;
+        try
+        {
+            found = (_table, _blackjack, _poker) switch
+            {
+                ({ Blackjack: { } spot }, { } advice, _) when SlappyCardReader.ReadControls(plugin) is { } controls
+                    => SlappyButtons.FindBlackjack(controls, spot.Hand.Length, advice.Moves[0].Move),
+                ({ Poker: { } spot }, _, { } advice) when SlappyCardReader.ReadControls(plugin) is { } controls
+                    => SlappyButtons.FindPoker(controls, spot, advice.Options[0]),
+                _ => null
+            };
+        }
+        catch (Exception ex)
+        {
+            if (!_hasMarkFailed)
+                PluginLog.Warning($"Could not find the buttons of the card table: {ex}");
+            _hasMarkFailed = true;
+            return;
+        }
+
+        if (found is not { } mark)
+            return;
+
+        var scale = ImGuiHelpers.GlobalScale;
+        var draw = ImGui.GetForegroundDrawList();
+        // Breathes slowly, so that it is noticed.
+        var glow = 0.5f + 0.5f * MathF.Sin(Environment.TickCount64 % 1_200 / 1_200f * MathF.Tau);
+        var half = mark.Size / 2 + new Vector2(3 * scale);
+        for (var ring = 3; ring >= 1; ring--)
+        {
+            var wider = new Vector2(ring * 2.5f * scale);
+            draw.AddRect(mark.Center - half - wider, mark.Center + half + wider, ImGui.GetColorU32(MarkColor with { W = glow * 0.35f / ring }), 8 * scale, ImDrawFlags.None, 3 * scale);
+        }
+
+        draw.AddRect(mark.Center - half, mark.Center + half, ImGui.GetColorU32(MarkColor), 7 * scale, ImDrawFlags.None, 2.5f * scale);
+
+        // Below all buttons, so that it covers none of them.
+        var padding = new Vector2(8, 4) * scale;
+        var textSize = ImGui.CalcTextSize(mark.Text);
+        var top = new Vector2(mark.Center.X, mark.LabelTop + 10 * scale);
+        var min = top - new Vector2(textSize.X / 2 + padding.X, 0);
+        draw.AddTriangleFilled(top - new Vector2(0, 7 * scale), top + new Vector2(7 * scale, 1), top + new Vector2(-7 * scale, 1), ImGui.GetColorU32(MarkColor));
+        draw.AddRectFilled(min, min + textSize + 2 * padding, ImGui.GetColorU32(MarkColor), 5 * scale);
+        draw.AddText(min + padding, ImGui.GetColorU32(ButtonColor with { W = 1 }), mark.Text);
     }
 
     private static void DrawText(string text)
