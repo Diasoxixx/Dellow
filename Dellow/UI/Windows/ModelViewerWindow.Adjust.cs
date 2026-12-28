@@ -146,7 +146,7 @@ public sealed partial class ModelViewerWindow
             return;
 
         problem ??= _labCharacter != null ? "Save the outfit as a look first."
-            : GetUnsavedProblem(snapshot) ?? (HasUnsavedChanges ? "Save or undo your changes first." : null);
+            : HasUnsavedChanges ? "Save or undo your changes first." : null;
         var (path, shown, looks) = (snapshot.FullName, reader.ShownLook, reader.Looks);
         _itemMove ??= new ItemMove(_dellow);
         _itemMove.Draw(GetExportName(), $"{path}|{shown?.Timestamp}|{shown?.FileMapId}",
@@ -163,7 +163,7 @@ public sealed partial class ModelViewerWindow
                 // Shows the new version.
                 _chosenLook = null;
                 OpenSnapshot(path);
-            });
+            }, saveProblem: GetUnsavedProblem(snapshot));
     }
 
     private static void DrawAdjustmentNote(string text)

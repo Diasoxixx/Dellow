@@ -153,7 +153,7 @@ public partial class MainWindow
         var bigHeight = 42f * scale;
         var height = 34f * scale;
         var area = ImGui.GetContentRegionAvail();
-        var buttons = bigHeight + height + spacing.Y * 3f;
+        var buttons = bigHeight + height * 2f + spacing.Y * 4f;
 
         using (var child = ImRaii.Child("FriendLook", new Vector2(area.X, area.Y - buttons), false))
         {
@@ -166,6 +166,11 @@ public partial class MainWindow
                 problem ?? "Copies the files of this look, so that you can wear, mix and export it. It becomes a look of its own in your album, next to the others of this friend.",
                 new Vector2(area.X, bigHeight), AlbumButton.Primary, problem != null || !_dellow.Configuration.IsValid()))
             AddFriendLooks([look]);
+
+        if (AlbumUi.Button("Export parts or move a piece...", FontAwesomeIcon.BoxOpen,
+                problem ?? "Opens this look on the Export page without adding it to your album. There you can make a mod of single parts, or put a piece onto another item.",
+                new Vector2(area.X, height), disabled: problem != null))
+            ExportFriendLook(look);
 
         var third = new Vector2((area.X - spacing.X * 2f) / 3f, height);
         var tryOnProblem = problem ?? GetTryOnProblem();
@@ -576,6 +581,12 @@ public partial class MainWindow
     }
 
     private void ViewFriendLook(SyncedLookEntry entry)
+        => ReadUnsavedFriendLook(entry, "show the look of {0} in 3D", (path, folder) => ShowUnsavedLook(path, folder, entry.Folder));
+
+    /// <summary> Makes a look that only lists where the files are, so that nothing is copied. </summary>
+    /// <param name="purpose"> What could not be done if it fails, with a place for the name of the friend. </param>
+    /// <param name="use"> Gets the look, or null if it could not be read, and the temporary folder that it is in. </param>
+    private void ReadUnsavedFriendLook(SyncedLookEntry entry, string purpose, Action<string?, string> use)
     {
         var folder = Path.Combine(Path.GetTempPath(), "Dellow", "Unsaved", Guid.NewGuid().ToString("N"));
         _isUsingFriendLook = true;
@@ -590,13 +601,13 @@ public partial class MainWindow
             catch (Exception ex)
             {
                 PluginLog.Error($"Could not read the look in '{entry.Folder}': {ex}");
-                Notify.Error($"Could not show the look of {entry.FullName} in 3D.\n{ex.Message}");
+                Notify.Error($"Could not {string.Format(CultureInfo.InvariantCulture, purpose, entry.FullName)}.\n{ex.Message}");
             }
 
             _dellow.QueueAction(() =>
             {
                 _isUsingFriendLook = false;
-                ShowUnsavedLook(path, folder, entry.Folder);
+                use(path, folder);
             });
             return Task.CompletedTask;
         });

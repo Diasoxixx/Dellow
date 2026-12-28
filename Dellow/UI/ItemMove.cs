@@ -33,6 +33,7 @@ internal sealed class ItemMove(Dellow dellow)
     private EquipSlot _newSlot = EquipSlot.Unknown;
     private Func<SnapshotMixer.Look, Task<SnapshotModelReader>>? _open;
     private Action? _saved;
+    private string? _saveProblem;
     private MovableItem? _target;
     private string _search = string.Empty;
 
@@ -44,10 +45,12 @@ internal sealed class ItemMove(Dellow dellow)
     /// </param>
     /// <param name="problem"> Why it does not work at the moment, or null. </param>
     /// <param name="saved"> Is called after a version was added to the look. </param>
+    /// <param name="saveProblem"> Why the look can get no new version, or null. A mod can still be made then. </param>
     public void Draw(string name, string key, Func<Task<SnapshotMixer.Look>> read,
         Func<Func<SnapshotMixer.Look, Task<SnapshotModelReader>>> prepare, string? problem = null, Action? saved = null,
-        Vector2 size = default)
+        Vector2 size = default, string? saveProblem = null)
     {
+        _saveProblem = saveProblem;
         using var id = ImRaii.PushId("ItemMove");
         problem = _isWorking ? "A piece is being moved..." : problem;
         if (AlbumUi.Button(ButtonText, FontAwesomeIcon.ExchangeAlt,
@@ -164,6 +167,7 @@ internal sealed class ItemMove(Dellow dellow)
         }
 
         ImGui.SameLine();
+        problem ??= _saveProblem;
         if (AlbumUi.Button("Add to the look", FontAwesomeIcon.Save,
                 problem ?? "Adds a new version to the look, which wears the piece on the chosen item. The older versions stay.",
                 disabled: problem != null))

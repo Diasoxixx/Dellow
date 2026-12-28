@@ -21,6 +21,9 @@ public partial class MainWindow
         if (_selectedSnapshot == newSnapshot)
             return;
 
+        // Another look was chosen on the Export page.
+        _friendExport = null;
+
         // Saving again gives the same look other dates.
         if (_selectedSnapshot?.FullName != newSnapshot?.FullName)
         {
@@ -204,6 +207,14 @@ public partial class MainWindow
 
     private void ClearSnapshotSelection()
     {
+        // The list does not have this one, so it would not notice.
+        if (_friendExport != null)
+        {
+            _friendExport = null;
+            _selectedSnapshot = null;
+            BeginLoadHistoryForSelectedSnapshot();
+        }
+
         _snapshotCombo.SetSelection(null);
     }
 

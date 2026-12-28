@@ -45,7 +45,9 @@ public partial class MainWindow
                         shownLook, bodies).ConfigureAwait(false);
                 };
             },
-            size: new Vector2(0f, UiHelpers.GetLabeledIconButtonHeight()));
+            size: new Vector2(0f, UiHelpers.GetLabeledIconButtonHeight()),
+            saveProblem: _friendExport == null ? null
+                : "This look is not in your album, so it can get no new version. Save the piece as a mod, or add the look on the Friends page first.");
     }
 
     private void DrawPmpExportButton()
