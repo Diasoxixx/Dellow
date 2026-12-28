@@ -137,6 +137,7 @@ public sealed partial class Dellow : IDalamudPlugin
         WindowSystem.AddWindow(BoardHintWindow);
         CardHelperWindow = new CardHelperWindow(this);
         WindowSystem.AddWindow(CardHelperWindow);
+        GameHelper = new UI.GameHelper(BoardHintWindow, CardHelperWindow);
         ModelViewerWindow = new ModelViewerWindow(this, MainWindow, SnapshotChangedItemService);
         // They are still changed if the game went down while it drew in the viewer.
         if (Configuration.ChangedGameSettings.Count > 0)
@@ -234,6 +235,7 @@ public sealed partial class Dellow : IDalamudPlugin
     internal ShortcutWindow ShortcutWindow { get; }
     internal BoardHintWindow BoardHintWindow { get; }
     internal CardHelperWindow CardHelperWindow { get; }
+    internal UI.GameHelper GameHelper { get; }
     internal ModelViewerWindow ModelViewerWindow { get; }
 
     /// <summary> Has the modded skeletons of all looks and installed mods. </summary>

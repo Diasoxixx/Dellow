@@ -70,6 +70,17 @@ public static class CardWords
         };
     }
 
+    /// <summary> How much to bet before the cards are dealt. </summary>
+    /// <param name="edge"> What the user wins on average for a bet of 100. </param>
+    public static string BetOf(double edge)
+        => edge switch
+        {
+            // Larger bets than this would lose everything too often before the small advantage pays off.
+            > 0.5 => "The rules of this table are a little better for you than for the dealer. Bet about 1 of every 100 you have, the same each round. More than that is too risky.",
+            > 0 => "The rules of this table are fair. Nobody has a real advantage, so a small bet is the safest. Bet only what you can lose.",
+            _ => "The rules of this table are a little better for the dealer. The smallest bet loses the least. Bet only what you can lose."
+        };
+
     /// <summary> So that nobody is surprised when the best move loses. </summary>
     public static string OutlookOf(BlackjackAdvice advice)
         => advice.Moves[0].Value switch
@@ -89,6 +100,7 @@ public static class CardWords
         {
             PokerMove.Fold when advice.Share < needed => $"Staying in costs {Short(spot.ToCall)}. For that price you would have to win {OfHundred(needed)}, and you win about {OfHundred(advice.Share)}.",
             PokerMove.Fold => $"Staying in costs {Short(spot.ToCall)}. That is more than your cards bring in on average, so save your money.",
+            PokerMove.Check when isAhead => "Your cards are good, but a bet would not win more here. It would mostly make worse hands give up.",
             PokerMove.Check => "It costs nothing to go on, and your cards are not good enough to bet more.",
             PokerMove.Call when isAhead => "Your cards are good enough to stay in, but not to bet more.",
             PokerMove.Call when advice.Share < needed => "You are probably behind, but with a good card you can still win a lot in the next rounds.",

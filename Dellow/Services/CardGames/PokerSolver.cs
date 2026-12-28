@@ -40,6 +40,8 @@ public static class PokerSolver
     private const int UsualBoards = 600;
     private const int HandsPerBoard = 40;
     private const int RankTries = 120;
+    /// <summary> How often somebody just follows their habits. With less, too little is won from those who always call. </summary>
+    private const double HabitPart = 0.85;
     /// <summary> All in is only an option for a larger bet than this when all cards are open. </summary>
     private const double MostEarlySize = 2;
     /// <summary> A raise has to be better by this part of the pot, because the others can raise again. </summary>
@@ -54,7 +56,7 @@ public static class PokerSolver
             ? PokerRanges.Rank(spot.Board.AsSpan(0, count), RankTries, token)
             : null).ToArray();
         var nowPlaces = places[spot.Board.Length]!;
-        var ranges = opponents.Select(opponent => new Range(spot, opponent, places)).ToArray();
+        var ranges = opponents.Select(opponent => new Range(spot, opponent.Actions, opponent.Habits, places, true)).ToArray();
 
         var options = FindOptions(spot);
         var values = new double[options.Count];
@@ -119,11 +121,27 @@ public static class PokerSolver
 
         for (var kind = 0; kind < kinds.Length; kind++)
             kinds[kind] /= games;
+        if (opponents.Length == 1 && spot.Board.Length >= 3 && boards > 0)
+            return new PokerAdvice(PlayDuel(spot, options, places, token), share / games, PokerHand.KindOf(PokerHand.Rate(own[..known])), kinds);
+
         var later = CountLaterBets(spot, options, stays, ranges, nowPlaces, boards, token);
         var margin = RaiseMargin * spot.Pot;
         var rated = options.Select((option, index) => option with { Value = values[index] / games + later[index] })
             .OrderByDescending(option => option.Value - (option.Move == PokerMove.Raise ? margin : 0)).ToArray();
         return new PokerAdvice(rated, share / games, PokerHand.KindOf(PokerHand.Rate(own[..known])), kinds);
+    }
+
+    private const int DuelRounds = 600;
+
+    /// <summary> Against only one other player, the best way to play can be worked out much more exactly. </summary>
+    private static PokerOption[] PlayDuel(PokerSpot spot, List<PokerOption> options, float[]?[] places, CancellationToken token)
+    {
+        var own = new Range(spot, spot.OwnActions, spot.OwnHabits, places, false);
+        var other = new Range(spot, spot.Opponents[0].Actions, spot.Opponents[0].Habits, places, false);
+        var duel = new PokerDuel(spot, options, own.Chances, other.Chances, places[spot.Board.Length]!, HabitPart);
+        var values = duel.Solve(PokerRanges.IndexOf(spot.Hand[0], spot.Hand[1]), DuelRounds,
+            Math.Clamp(Environment.ProcessorCount / 2, 1, 4), token);
+        return [.. options.Select((option, index) => option with { Value = values[index] }).OrderByDescending(option => option.Value)];
     }
 
     /// <summary> How much more each option wins with the bets of the later rounds than without them. </summary>
@@ -277,19 +295,23 @@ public static class PokerSolver
     {
         private readonly double[] _sums = new double[PokerRanges.Pairs.Length];
 
-        public Range(PokerSpot spot, PokerOpponent opponent, float[]?[] places)
+        public readonly float[] Chances = new float[PokerRanges.Pairs.Length];
+
+        /// <param name="knowsHand"> Whether the cards of the user are left out. </param>
+        public Range(PokerSpot spot, PokerAction[] actions, PokerHabits habits, float[]?[] places, bool knowsHand)
         {
             var sum = 0d;
             for (var pair = 0; pair < _sums.Length; pair++)
             {
                 var (first, second) = PokerRanges.Pairs[pair];
-                if (!spot.Hand.Contains(first) && !spot.Hand.Contains(second) && !spot.Board.Contains(first) && !spot.Board.Contains(second))
+                if (!(knowsHand && (spot.Hand.Contains(first) || spot.Hand.Contains(second))) && !spot.Board.Contains(first) && !spot.Board.Contains(second))
                 {
                     var chance = 1d;
-                    foreach (var action in opponent.Actions)
+                    foreach (var action in actions)
                         if (action.BoardCount < places.Length && places[action.BoardCount] is { } then)
-                            chance *= PokerRanges.Chance(action, opponent.Habits, then[pair]);
+                            chance *= PokerRanges.Chance(action, habits, then[pair]);
                     sum += chance;
+                    Chances[pair] = (float)chance;
                 }
 
                 _sums[pair] = sum;

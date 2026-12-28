@@ -35,9 +35,15 @@ public sealed partial class Dellow
             return;
         }
 
-        if (args.StartsWith("chess dev ", StringComparison.Ordinal))
+        if (args.StartsWith("dev ", StringComparison.Ordinal))
         {
-            BoardHintWindow.SetDeveloperKey(text["chess dev ".Length..].Trim());
+            BoardHintWindow.SetDeveloperKey(text["dev ".Length..].Trim());
+            return;
+        }
+
+        if (args is "games" or "game")
+        {
+            GameHelper.Toggle();
             return;
         }
 

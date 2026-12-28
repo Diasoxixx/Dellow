@@ -115,6 +115,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     /// <summary> Also goes on while the window is folded up. </summary>
     public override void Update()
     {
+        _dellow.GameHelper.Follow();
         var now = Environment.TickCount64;
         if (now < _nextRead)
             return;
@@ -176,7 +177,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         _ownPlayers.IsDeveloper = isRight;
         _dellow.Configuration.DeveloperKey = key;
         _dellow.Configuration.Save();
-        Notify.Info(isRight ? "\"Play for me\" now also works in games for gil on this computer." : "\"Play for me\" is off in games for gil again.");
+        Notify.Info(isRight ? "Developer mode is on. Open \"Game helper\" in the shortcuts, or type /dellow games." : "Developer mode is off.");
     }
 
     private void PlayAlone(long now)
@@ -211,7 +212,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             AlbumUi.DrawMessage(board.State switch
             {
                 SlappyBoardState.Waiting => "Hints start with the game.",
-                _ => $"Sit down to chess or checkers in {SlappyPlugin.Title}, and the best next move is shown here."
+                _ => $"Sit down to {(IsDeveloper ? "chess, checkers, blackjack or poker" : "chess or checkers")} in {SlappyPlugin.Title}, and the best next move is shown here."
             });
             return;
         }

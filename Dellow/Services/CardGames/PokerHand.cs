@@ -29,8 +29,7 @@ public static class PokerHand
         suits.Clear();
         foreach (var card in cards)
         {
-            var rank = CardTable.RankOf(card);
-            var bit = 1 << (rank == 0 ? 12 : rank - 1);
+            var bit = BitOf(card);
             four |= three & bit;
             three |= twice & bit;
             twice |= once & bit;
@@ -87,6 +86,13 @@ public static class PokerHand
             _ => "Straight flush"
         };
 
+    /// <summary> One bit for each rank, from the two to the ace. </summary>
+    internal static int BitOf(int card)
+    {
+        var rank = CardTable.RankOf(card);
+        return 1 << (rank == 0 ? 12 : rank - 1);
+    }
+
     private static int Of(PokerHandKind kind, int others)
         => ((int)kind << KindShift) | others;
 
@@ -108,7 +114,7 @@ public static class PokerHand
     }
 
     /// <summary> The highest card of a straight, counted from 1. 0 if there is none. </summary>
-    private static int StraightOf(int ranks)
+    internal static int StraightOf(int ranks)
     {
         // The ace also comes before the two.
         var row = (ranks << 1) | (ranks >> 12);
