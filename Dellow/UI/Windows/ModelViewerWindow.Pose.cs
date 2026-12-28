@@ -40,6 +40,7 @@ public sealed partial class ModelViewerWindow
     private volatile int _poseVersion;
     private Task _poseTask = Task.CompletedTask;
     private int _unfinishedPoses;
+    private readonly CrashNote _poseNote = new(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "ReadingPose"));
     private bool _hasCheckedLastStart;
 
     private IReadOnlyList<string> _bones = [];
@@ -378,11 +379,8 @@ public sealed partial class ModelViewerWindow
     /// </summary>
     private void BeginPose()
     {
-        if (++_unfinishedPoses > 1)
-            return;
-
-        _dellow.Configuration.ViewerIsReadingPose = true;
-        _dellow.Configuration.Save();
+        if (++_unfinishedPoses == 1)
+            _poseNote.Write();
     }
 
     /// <summary> The same for something else than the viewer. </summary>
@@ -400,15 +398,13 @@ public sealed partial class ModelViewerWindow
     /// <param name="isStandingFine"> Whether one of the usual poses was read, so that the viewer can start with them again. </param>
     internal void FinishPose(bool isStandingFine)
     {
-        --_unfinishedPoses;
-        var configuration = _dellow.Configuration;
-        var changes = isStandingFine && !configuration.ViewerStartsWithAnimation;
-        configuration.ViewerStartsWithAnimation |= isStandingFine;
-        if (_unfinishedPoses > 0 && !changes)
+        if (--_unfinishedPoses == 0)
+            _poseNote.Remove();
+        if (!isStandingFine || _dellow.Configuration.ViewerStartsWithAnimation)
             return;
 
-        configuration.ViewerIsReadingPose = _unfinishedPoses > 0;
-        configuration.Save();
+        _dellow.Configuration.ViewerStartsWithAnimation = true;
+        _dellow.Configuration.Save();
     }
 
     private void CheckLastStart()
@@ -418,7 +414,7 @@ public sealed partial class ModelViewerWindow
 
         _hasCheckedLastStart = true;
         var configuration = _dellow.Configuration;
-        if (!configuration.ViewerIsReadingPose)
+        if (!_poseNote.TakeLeftover() && !configuration.ViewerIsReadingPose)
             return;
 
         PluginLog.Warning("[Viewer] The game closed while it read a pose, so the viewer starts without one.");

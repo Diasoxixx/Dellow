@@ -236,8 +236,29 @@ public sealed class CharacterAnimator
         if (skeletons.Length == 0)
             throw new FileNotFoundException("The skeleton is missing.");
 
-        var clips = await Svc.Framework.RunOnFrameworkThread(() => HavokReader.ReadAnimations(data, skeletons, name, maxSeconds))
-            .ConfigureAwait(false);
+        var prepared = new List<HavokReader.PreparedFile>();
+        IReadOnlyList<AnimationClip> clips;
+        try
+        {
+            foreach (var skeleton in skeletons)
+                try
+                {
+                    prepared.Add(HavokReader.PreparedFile.FromSkeleton(skeleton));
+                }
+                catch (Exception ex) when (prepared.Count > 0)
+                {
+                    PluginLog.Warning($"[Viewer] The skeleton of another race could not be read: {ex.Message}");
+                }
+
+            using var animation = HavokReader.PreparedFile.FromAnimation(data);
+            clips = await Svc.Framework.RunOnFrameworkThread(() => HavokReader.ReadAnimations(animation, prepared, name, maxSeconds))
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            prepared.ForEach(file => file.Dispose());
+        }
+
         var clip = entry.IsLoop ? clips[0].MakeSeamless() : clips[0];
         Movement = $"'{entry.PapPath}' (modded: {entry.IsModded}) has {string.Join(", ", names)}. "
                    + $"Using {name} with {clips[0].FrameCount} pictures, additive: {clip.IsAdditive}, repeats well: {clips[0].IsSeamless}.";
@@ -378,7 +399,8 @@ public sealed class CharacterAnimator
         foreach (var (index, (path, data)) in _skeletonFiles.Index())
             try
             {
-                parts.Add(new ViewerSkeleton(await Svc.Framework.RunOnFrameworkThread(() => HavokReader.ReadSkeleton(data))
+                using var file = HavokReader.PreparedFile.FromSkeleton(data);
+                parts.Add(new ViewerSkeleton(await Svc.Framework.RunOnFrameworkThread(() => HavokReader.ReadSkeleton(file))
                     .ConfigureAwait(false)));
             }
             catch (Exception ex) when (index > 0)

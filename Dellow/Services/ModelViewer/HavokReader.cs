@@ -56,11 +56,49 @@ internal static unsafe class HavokReader
     /// <summary> One movement in the list of a pap file. </summary>
     private readonly record struct PapEntry(string Name, int HavokIndex);
 
+    /// <summary> A file of the game whose Havok part is on the disk, because the game only reads it from there. </summary>
+    /// <remarks>
+    /// Made before the framework thread is needed, as the game stops until that is done and virus scanners can make writing slow.
+    /// </remarks>
+    public sealed class PreparedFile : IDisposable
+    {
+        private PreparedFile(byte[] source, ReadOnlySpan<byte> havok)
+        {
+            if (!IsHavokData(havok))
+                throw new InvalidDataException("The file has no Havok data that is known.");
+
+            Source = source;
+            try
+            {
+                File.WriteAllBytes(HavokPath, havok);
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
+        }
+
+        public static PreparedFile FromSkeleton(byte[] sklb)
+            => new(sklb, SkeletonData(sklb));
+
+        public static PreparedFile FromAnimation(byte[] pap)
+            => new(pap, ParsePap(pap).Havok.Span);
+
+        /// <summary> The whole file, as the game has it. </summary>
+        public byte[] Source { get; }
+
+        public string HavokPath { get; } = Path.Combine(Path.GetTempPath(), $"dellow_{Guid.NewGuid():N}.hkx");
+
+        public void Dispose()
+            => DeleteQuietly(HavokPath);
+    }
+
     /// <summary> The bones of a sklb file. Only on the framework thread. </summary>
-    public static IReadOnlyList<ViewerBone> ReadSkeleton(byte[] sklb)
+    public static IReadOnlyList<ViewerBone> ReadSkeleton(PreparedFile sklb)
     {
         RequireReady();
-        var resource = Load(SkeletonData(sklb));
+        var resource = Load(sklb);
         try
         {
             return ReadBones(FirstSkeleton(resource));
@@ -82,13 +120,12 @@ internal static unsafe class HavokReader
     /// </param>
     /// <param name="nameFilter"> The whole name of the only movement to read, or null for all of them. </param>
     /// <param name="maxSeconds"> Longer movements are cut off there. </param>
-    public static IReadOnlyList<AnimationClip> ReadAnimations(byte[] pap, IReadOnlyList<byte[]> skeletons, string? nameFilter = null,
+    public static IReadOnlyList<AnimationClip> ReadAnimations(PreparedFile pap, IReadOnlyList<PreparedFile> skeletons, string? nameFilter = null,
         float maxSeconds = MaxShownSeconds)
     {
         RequireReady();
         var start = Stopwatch.GetTimestamp();
-        var (allEntries, papData) = ParsePap(pap);
-        var entries = allEntries
+        var entries = ParsePap(pap.Source).Entries
             .Where(e => nameFilter is null || string.Equals(e.Name, nameFilter, StringComparison.OrdinalIgnoreCase))
             .ToList();
         if (entries.Count == 0)
@@ -97,17 +134,17 @@ internal static unsafe class HavokReader
         var resources = new List<nint>();
         try
         {
-            var race = ReadAnimationRace(pap);
+            var race = ReadAnimationRace(pap.Source);
             var bodies = new List<Body>();
             Body? character = null;
             foreach (var sklb in skeletons)
             {
                 try
                 {
-                    var resource = Load(SkeletonData(sklb));
+                    var resource = Load(sklb);
                     resources.Add((nint)resource);
                     var skeleton = FirstSkeleton(resource);
-                    bodies.AddRange(ReadBodies(resource, sklb, race));
+                    bodies.AddRange(ReadBodies(resource, sklb.Source, race));
                     // Mods can move bones that only the character has, and still have the lengths of the other body.
                     if (character != null)
                         bodies.Add(WithRest(character, ReadBones(skeleton)));
@@ -120,7 +157,7 @@ internal static unsafe class HavokReader
                 }
             }
 
-            var papResource = Load(papData);
+            var papResource = Load(pap);
             resources.Add((nint)papResource);
             var bindings = Items(FindAnimationContainer(papResource)->Bindings, MaxAnimations, "animations");
 
@@ -237,7 +274,7 @@ internal static unsafe class HavokReader
 
     #region Files
 
-    private static (List<PapEntry> Entries, byte[] Havok) ParsePap(byte[] pap)
+    private static (List<PapEntry> Entries, ReadOnlyMemory<byte> Havok) ParsePap(byte[] pap)
     {
         if (pap.Length is < PapHeaderSize or > MaxFileSize || BinaryPrimitives.ReadUInt32LittleEndian(pap) != PapMagic)
             throw new InvalidDataException("This is not a pap file.");
@@ -265,7 +302,7 @@ internal static unsafe class HavokReader
                 BinaryPrimitives.ReadInt16LittleEndian(entry[(PapNameSize + 2)..])));
         }
 
-        return (entries, data[havok..footer].ToArray());
+        return (entries, pap.AsMemory(havok..footer));
     }
 
     private static byte[] SkeletonData(byte[] sklb)
@@ -294,7 +331,7 @@ internal static unsafe class HavokReader
     }
 
     /// <summary> Whether data starts like one of the two kinds of Havok files that the game has. </summary>
-    private static bool IsHavokData(byte[] data)
+    private static bool IsHavokData(ReadOnlySpan<byte> data)
     {
         if (data.Length < 64)
             return false;
@@ -327,51 +364,40 @@ internal static unsafe class HavokReader
             throw new NotSupportedException("The Havok functions were not found in this version of the game.");
     }
 
-    /// <summary> Loads Havok data through a temporary file, like Penumbra. The caller has to release the result. </summary>
-    private static hkResource* Load(byte[] data)
+    /// <summary> Loads Havok data from its temporary file, like Penumbra. The caller has to release the result. </summary>
+    private static hkResource* Load(PreparedFile file)
     {
-        if (!IsHavokData(data))
-            throw new InvalidDataException("The file has no Havok data that is known.");
-
         var registry = hkBuiltinTypeRegistry.Instance();
         Check(registry, "type registry");
         var types = registry->GetTypeInfoRegistry();
         var classes = registry->GetClassNameRegistry();
         Check(types, "type list");
         Check(classes, "class list");
+        if (!File.Exists(file.HavokPath))
+            throw new FileNotFoundException("The temporary file with the Havok data is gone.");
 
-        var file = Path.Combine(Path.GetTempPath(), $"dellow_{Guid.NewGuid():N}.hkx");
-        try
+        var options = stackalloc hkSerializeUtil.LoadOptions[1];
+        *options = default;
+        options->Flags.Storage = (int)hkSerializeUtil.LoadOptionBits.Default;
+        options->ClassNameRegistry = classes;
+        options->TypeInfoRegistry = types;
+
+        hkResource* resource = null;
+        fixed (byte* path = Encoding.UTF8.GetBytes(file.HavokPath + '\0'))
         {
-            File.WriteAllBytes(file, data);
-
-            var options = stackalloc hkSerializeUtil.LoadOptions[1];
-            *options = default;
-            options->Flags.Storage = (int)hkSerializeUtil.LoadOptionBits.Default;
-            options->ClassNameRegistry = classes;
-            options->TypeInfoRegistry = types;
-
-            hkResource* resource = null;
-            fixed (byte* path = Encoding.UTF8.GetBytes(file + '\0'))
-            {
-                var stream = stackalloc hkIstream[1];
-                *stream = default;
-                stream->Ctor2(path);
-                if (stream->StreamReader.ptr != null)
-                    resource = hkSerializeUtil.Load(stream->StreamReader.ptr, null, options);
-                stream->Dtor();
-            }
-
-            if (resource == null)
-                throw new InvalidDataException("The game could not load the Havok data.");
-
-            Check(resource, "resource");
-            return resource;
+            var stream = stackalloc hkIstream[1];
+            *stream = default;
+            stream->Ctor2(path);
+            if (stream->StreamReader.ptr != null)
+                resource = hkSerializeUtil.Load(stream->StreamReader.ptr, null, options);
+            stream->Dtor();
         }
-        finally
-        {
-            DeleteQuietly(file);
-        }
+
+        if (resource == null)
+            throw new InvalidDataException("The game could not load the Havok data.");
+
+        Check(resource, "resource");
+        return resource;
     }
 
     private static void DeleteQuietly(string file)

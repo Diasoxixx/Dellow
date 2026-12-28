@@ -100,7 +100,7 @@ public class Configuration
     public bool ViewerStartsWithAnimation { get; set; } = true;
     /// <summary> Whether the viewer shows what appears around the character in some emotes. </summary>
     public bool ViewerShowsEffects { get; set; } = true;
-    /// <summary> Still set at the next start if the game went down in the meantime. </summary>
+    /// <summary> Only read, for the first start after an update. A <see cref="Services.ModelViewer.CrashNote"/> says it now. </summary>
     public bool ViewerIsReadingPose { get; set; }
     /// <summary> Whether the game itself draws the character in the viewer, where that works. </summary>
     public bool ViewerUsesGameGraphics { get; set; } = true;
