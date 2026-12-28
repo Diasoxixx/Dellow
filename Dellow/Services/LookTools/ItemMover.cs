@@ -45,6 +45,8 @@ internal sealed partial class ItemMover
     private static readonly EquipSlot[] SkinSlots = [EquipSlot.Body, EquipSlot.Hands, EquipSlot.Legs, EquipSlot.Feet];
 
     private const string SkinShader = "skin.shpk";
+    private const string BodyHairShader = "hair.shpk";
+    private const string HeelsAttribute = "heels_offset";
 
     private readonly GameRaceData _game;
     private readonly LookFiles _look;
@@ -259,7 +261,7 @@ internal sealed partial class ItemMover
         {
             // The old slot is empty then, so the body is there anyway, and a second one would come through other gear.
             if (SkinSlots.Contains(_source.Slot))
-                model = RemoveSkin(model, race);
+                RemoveSkin(model, race);
             MoveExtraBones(model, race);
             RenameParts(model);
         }
@@ -279,18 +281,24 @@ internal sealed partial class ItemMover
             : attribute);
     }
 
-    private MdlFile RemoveSkin(MdlFile model, GenderRace race)
+    /// <summary>
+    /// Leaves the meshes of the body in the file, but with nothing to draw. Writing the model anew would lose its shapes, its
+    /// other levels of detail and settings such as the height of heels.
+    /// </summary>
+    private void RemoveSkin(MdlFile model, GenderRace race)
     {
-        var lod = model.Lods[0];
-        var skin = Enumerable.Range(lod.MeshIndex, lod.MeshCount)
-            .Where(mesh => IsSkin(model.Materials[model.Meshes[mesh].MaterialIndex], race)).ToHashSet();
+        var drawn = Enumerable.Range(0, model.Meshes.Length).Where(mesh => model.Meshes[mesh].IndexCount > 0).ToArray();
+        var skin = drawn.Where(mesh => IsSkin(model.Materials[model.Meshes[mesh].MaterialIndex], race)).ToArray();
         // Some pieces are only drawn onto the skin, and nothing of them would be left.
-        if (skin.Count == 0 || skin.Count == lod.MeshCount)
-            return model;
+        if (skin.Length == drawn.Length)
+            return;
 
-        var data = BodyModelWriter.Write(model,
-            [(model, mesh => Enumerable.Repeat(!skin.Contains(mesh), model.Meshes[mesh].VertexCount).ToArray())]);
-        return data == null ? model : new MdlFile(data);
+        foreach (var mesh in skin)
+        {
+            model.Meshes[mesh].IndexCount = 0;
+            for (var i = 0; i < model.Meshes[mesh].SubMeshCount; ++i)
+                model.SubMeshes[model.Meshes[mesh].SubMeshIndex + i].IndexCount = 0;
+        }
     }
 
     private bool IsSkin(string material, GenderRace race)
@@ -303,8 +311,13 @@ internal sealed partial class ItemMover
                                                                && file.EndsWith($"/{name}", StringComparison.OrdinalIgnoreCase))
                    ?? $"chara/human/c{race.ToRaceCode()}/obj/body/b{name.Substring(9, 4)}/material/v0001/{name}";
         // Body mods bring materials that other mods do not have. Those are nearly always skin.
-        return _look.Read(path) is not { } data
-               || new MtrlFile(data).ShaderPackage.Name.Equals(SkinShader, StringComparison.OrdinalIgnoreCase);
+        if (_look.Read(path) is not { } data)
+            return true;
+
+        // Body hair belongs to the body as much as its skin does.
+        var shader = new MtrlFile(data).ShaderPackage.Name;
+        return shader.Equals(SkinShader, StringComparison.OrdinalIgnoreCase)
+               || shader.Equals(BodyHairShader, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -369,6 +382,19 @@ internal sealed partial class ItemMover
             (Func<int, bool[]>)(mesh => Enumerable.Repeat(true, model.Meshes[mesh].VertexCount).ToArray()))));
         if (content == null)
             return;
+
+        // The height of heels is a setting of the model that no part of it has to use, so it is not taken over with the parts.
+        var merged = new MdlFile(content);
+        var heels = piece.Attributes.Where(attribute => attribute.StartsWith(HeelsAttribute, StringComparison.Ordinal))
+            .Except(merged.Attributes).ToArray();
+        if (heels.Length > 0)
+        {
+            merged.Attributes = [.. merged.Attributes, .. heels];
+            content = merged.Write();
+        }
+
+        if (piece.Shapes.Length > 0)
+            _notes.Add("Options of the piece that change its shape do not work in this slot.");
 
         _files[GamePaths.Mdl.Gear(_target.Model, Race, _target.Slot)] = _newFiles.Add(content, _look.Look.Files.GetValueOrDefault(piecePath));
         _swaps.Remove(GamePaths.Mdl.Gear(_target.Model, Race, _target.Slot));
