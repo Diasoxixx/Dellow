@@ -18,7 +18,8 @@ public enum SlappyGame
     None,
     Boards,
     Cards,
-    Pool
+    Pool,
+    Race
 }
 
 /// <summary> The board that the user sits at. </summary>
@@ -165,15 +166,20 @@ public static class SlappyBoardReader
             throw new InvalidDataException("The moves on the board are not the ones that were expected.");
     }
 
+    /// <param name="onlyBoards"> For users who only have hints for board games. </param>
     /// <exception cref="InvalidDataException"> The plugin works differently now. </exception>
-    public static SlappyGame FindGame(object plugin)
+    public static SlappyGame FindGame(object plugin, bool onlyBoards)
     {
         var games = Get<object>(plugin, "games");
+        if (onlyBoards)
+            return Get<string>(Get<object>(games, "Boards"), "boardMine").Length > 0 ? SlappyGame.Boards : SlappyGame.None;
         if (Get<string>(Get<object>(games, "Cards"), "cardMine").Length > 0)
             return SlappyGame.Cards;
         if (Get<string>(Get<object>(games, "Boards"), "boardMine").Length > 0)
             return SlappyGame.Boards;
-        return Get<string>(Get<object>(games, "Pool"), "poolMine").Length > 0 ? SlappyGame.Pool : SlappyGame.None;
+        if (Get<string>(Get<object>(games, "Pool"), "poolMine").Length > 0)
+            return SlappyGame.Pool;
+        return Get<string>(Get<object>(games, "Races"), "raceMine").Length > 0 ? SlappyGame.Race : SlappyGame.None;
     }
 
     internal static T Get<T>(object owner, string name)
