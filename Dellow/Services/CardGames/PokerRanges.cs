@@ -30,6 +30,49 @@ public static class PokerRanges
         return _start ??= RankFresh(board, 500, token);
     }
 
+    /// <summary> The place of two cards in <see cref="Pairs"/>. </summary>
+    public static int IndexOf(int one, int other)
+    {
+        var (first, second) = (Math.Min(one, other), Math.Max(one, other));
+        return second * (second - 1) / 2 + first;
+    }
+
+    /// <summary> How good each pair is with exactly these open cards. What can still come is left out, which makes it fast. </summary>
+    public static float[] RankMade(ReadOnlySpan<int> board)
+    {
+        Span<int> cards = stackalloc int[2 + board.Length];
+        board.CopyTo(cards[2..]);
+        var used = 0ul;
+        foreach (var card in board)
+            used |= 1ul << card;
+        var ratings = new int[Pairs.Length];
+        var order = new int[Pairs.Length];
+        var count = 0;
+        for (var pair = 0; pair < Pairs.Length; pair++)
+        {
+            (cards[0], cards[1]) = Pairs[pair];
+            if ((used & ((1ul << cards[0]) | (1ul << cards[1]))) != 0)
+                continue;
+
+            ratings[count] = PokerHand.Rate(cards);
+            order[count++] = pair;
+        }
+
+        Array.Sort(ratings, order, 0, count);
+        var places = new float[Pairs.Length];
+        for (var start = 0; start < count;)
+        {
+            var end = start + 1;
+            while (end < count && ratings[end] == ratings[start])
+                end++;
+            var place = (start + end) / (2f * count);
+            for (; start < end; start++)
+                places[order[start]] = place;
+        }
+
+        return places;
+    }
+
     private static float[] RankFresh(ReadOnlySpan<int> board, int tries, CancellationToken token)
     {
         var random = new Random(1);

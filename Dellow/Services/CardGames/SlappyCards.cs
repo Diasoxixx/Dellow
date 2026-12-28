@@ -106,10 +106,14 @@ public static class SlappyCardReader
         var most = bet + money;
         var canRaise = !Get<bool>(own, "Acted") && most > highest && others[true].Any(seat => Get<long>(seat, "Money") > 0);
         var staysIn = Math.Min(put + money, put + Math.Max(0, highest - bet));
+        // After the first round, it starts beside the dealer button and goes around from there.
+        var start = Get<int>(game, "Button") + 1;
+        var ownPosition = PositionOf(ownSeat);
         var opponents = others[true].Select(seat =>
         {
             var name = Get<string>(seat, "Who");
-            return new PokerOpponent(Get<long>(seat, "Money"), Get<long>(seat, "Bet"), Get<long>(seat, "Put"), memory.ActionsOf(name), memory.HabitsOf(name));
+            return new PokerOpponent(Get<long>(seat, "Money"), Get<long>(seat, "Bet"), Get<long>(seat, "Put"), memory.ActionsOf(name), memory.HabitsOf(name),
+                PositionOf(Array.IndexOf(seats, seat)) < ownPosition);
         }).ToArray();
         return new CardTable(CardTableState.Poker, isOwnTurn, Poker: new PokerSpot(hand, board, opponents,
             others[false].Sum(seat => Math.Min(Get<long>(seat, "Put"), staysIn)), money, bet, put, highest, canRaise,
@@ -117,6 +121,9 @@ public static class SlappyCardReader
         {
             TablePot = seats.Sum(seat => Get<long>(seat, "Put"))
         });
+
+        int PositionOf(int seat)
+            => (seat - start + seats.Length) % seats.Length;
     }
 
     /// <summary> What everybody at the table sees. </summary>

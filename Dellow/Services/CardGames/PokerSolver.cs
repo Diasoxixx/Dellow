@@ -32,11 +32,13 @@ public sealed record PokerAdvice(IReadOnlyList<PokerOption> Options, double Shar
 
 /// <summary>
 /// Plays the hand to its end many times. The others get cards that fit to what they did, and they fold to a raise as often
-/// as they usually do. What is bet in later rounds is left out.
+/// as they usually do. The bets of later rounds are added from a smaller number of games, because those take longer.
 /// </summary>
 public static class PokerSolver
 {
     private const int UsualGames = 40_000;
+    private const int UsualBoards = 600;
+    private const int HandsPerBoard = 40;
     private const int RankTries = 120;
     /// <summary> All in is only an option for a larger bet than this when all cards are open. </summary>
     private const double MostEarlySize = 2;
@@ -44,7 +46,7 @@ public static class PokerSolver
     private const double RaiseMargin = 0.15;
 
     /// <exception cref="OperationCanceledException" />
-    public static PokerAdvice Solve(PokerSpot spot, CancellationToken token, int games = UsualGames)
+    public static PokerAdvice Solve(PokerSpot spot, CancellationToken token, int games = UsualGames, int boards = UsualBoards)
     {
         var opponents = spot.Opponents;
         var known = 2 + spot.Board.Length;
@@ -117,10 +119,82 @@ public static class PokerSolver
 
         for (var kind = 0; kind < kinds.Length; kind++)
             kinds[kind] /= games;
+        var later = CountLaterBets(spot, options, stays, ranges, nowPlaces, boards, token);
         var margin = RaiseMargin * spot.Pot;
-        var rated = options.Select((option, index) => option with { Value = values[index] / games })
+        var rated = options.Select((option, index) => option with { Value = values[index] / games + later[index] })
             .OrderByDescending(option => option.Value - (option.Move == PokerMove.Raise ? margin : 0)).ToArray();
         return new PokerAdvice(rated, share / games, PokerHand.KindOf(PokerHand.Rate(own[..known])), kinds);
+    }
+
+    /// <summary> How much more each option wins with the bets of the later rounds than without them. </summary>
+    private static double[] CountLaterBets(PokerSpot spot, List<PokerOption> options, double[]?[][] stays, Range[] ranges, float[] nowPlaces,
+        int boards, CancellationToken token)
+    {
+        var sums = new double[options.Count];
+        if (spot.Board.Length == 5 || boards == 0)
+            return sums;
+
+        var free = Enumerable.Range(0, CardTable.DeckSize).Except(spot.Hand).Except(spot.Board).ToArray();
+        Parallel.For(0, boards, new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 1, 4) }, board =>
+        {
+            var random = new Random(board);
+            var cards = new int[5];
+            var used = new bool[CardTable.DeckSize];
+            spot.Board.CopyTo(cards, 0);
+            var count = spot.Board.Length;
+            while (count < 5)
+            {
+                var card = free[random.Next(free.Length)];
+                if (!cards.AsSpan(0, count).Contains(card))
+                    cards[count++] = card;
+            }
+
+            var playout = new PokerPlayout(spot, cards);
+            Span<int> seven = stackalloc int[7];
+            cards.CopyTo(seven[2..]);
+            (seven[0], seven[1]) = (spot.Hand[0], spot.Hand[1]);
+            var ownRating = PokerHand.Rate(seven);
+            var others = ranges.Length;
+            Span<int> pairs = stackalloc int[others];
+            Span<int> ratings = stackalloc int[others];
+            Span<double> luck = stackalloc double[others];
+            Span<bool> staysIn = stackalloc bool[others];
+            var own = new double[options.Count];
+            for (var hand = 0; hand < HandsPerBoard; hand++)
+            {
+                Array.Clear(used);
+                foreach (var card in cards)
+                    used[card] = true;
+                used[spot.Hand[0]] = used[spot.Hand[1]] = true;
+                for (var index = 0; index < others; index++)
+                {
+                    pairs[index] = ranges[index].Pick(random, used);
+                    var (first, second) = PokerRanges.Pairs[pairs[index]];
+                    used[first] = used[second] = true;
+                    (seven[0], seven[1]) = (first, second);
+                    ratings[index] = PokerHand.Rate(seven);
+                    luck[index] = random.NextDouble();
+                }
+
+                var seed = random.Next();
+                for (var option = 0; option < options.Count; option++)
+                {
+                    if (options[option].Move == PokerMove.Fold)
+                        continue;
+                    for (var index = 0; index < others; index++)
+                        staysIn[index] = stays[option][index] is not { } chances
+                                         || luck[index] < chances[Math.Min(Places - 1, (int)(nowPlaces[pairs[index]] * Places))];
+                    // The same luck for every option, so that only the option makes a difference.
+                    own[option] += playout.Play(options[option], staysIn, pairs, ownRating, ratings, true, new Random(seed))
+                                   - playout.Play(options[option], staysIn, pairs, ownRating, ratings, false, random);
+                }
+            }
+
+            lock (sums)
+                for (var option = 0; option < sums.Length; option++)
+                    sums[option] += own[option];
+        });
+        return Array.ConvertAll(sums, sum => sum / ((double)boards * HandsPerBoard));
     }
 
     private static List<PokerOption> FindOptions(PokerSpot spot)

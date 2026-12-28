@@ -93,10 +93,11 @@ public sealed record PokerSpot(int[] Hand, int[] Board, PokerOpponent[] Opponent
 
 /// <summary> Somebody else who is still in the hand. </summary>
 /// <param name="Actions"> What they did in this hand so far. </param>
-public sealed record PokerOpponent(long Money, long Bet, long Put, PokerAction[] Actions, PokerHabits Habits)
+/// <param name="ActsFirst"> Whether they have to decide before the user in the later rounds. </param>
+public sealed record PokerOpponent(long Money, long Bet, long Put, PokerAction[] Actions, PokerHabits Habits, bool ActsFirst)
 {
     public string Key
-        => $"{Money},{Bet},{Put},{Actions.Length},{Habits}";
+        => $"{Money},{Bet},{Put},{Actions.Length},{Habits},{ActsFirst}";
 }
 
 public enum PokerActionKind

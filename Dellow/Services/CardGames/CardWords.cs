@@ -91,6 +91,7 @@ public static class CardWords
             PokerMove.Fold => $"Staying in costs {Short(spot.ToCall)}. That is more than your cards bring in on average, so save your money.",
             PokerMove.Check => "It costs nothing to go on, and your cards are not good enough to bet more.",
             PokerMove.Call when isAhead => "Your cards are good enough to stay in, but not to bet more.",
+            PokerMove.Call when advice.Share < needed => "You are probably behind, but with a good card you can still win a lot in the next rounds.",
             PokerMove.Call => $"You are probably behind, but the price is low for what you can win. It is worth it if you win {OfHundred(needed)} or more.",
             _ when isAhead => "You probably have the best cards. Let the others pay for it.",
             _ => "Your cards alone are not that strong, but the others will often give up when you bet. Then you win at once."
