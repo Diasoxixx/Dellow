@@ -482,7 +482,7 @@ public partial class MainWindow
             _page = AlbumPage.Export;
         if (ImGui.Selectable("Make a copy", false, _isCopyingLook ? ImGuiSelectableFlags.Disabled : ImGuiSelectableFlags.None))
             CopyLook(snapshot);
-        Im.Tooltip.OnHover("Try something out without changing this look. The copy has all versions and its own files, so it needs as much space again.\n"
+        Im.Tooltip.OnHover("Try something out without changing this look. The copy has all versions. Both looks share their mod files if the disk allows it, so it needs little space.\n"
                            + "Saving this character again does not change the copy.");
     }
 

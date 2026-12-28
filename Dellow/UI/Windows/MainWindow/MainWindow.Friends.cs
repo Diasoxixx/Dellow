@@ -187,8 +187,8 @@ public partial class MainWindow
                 "Hold Ctrl to remove this look from the list. The files in the sync folder and your album stay as they are.", third,
                 disabled: _isUsingFriendLook || !ImGui.GetIO().KeyCtrl))
         {
-            ForgetFriendLook(look);
-            _friendLookFolder = GetLooksOfFriend(look.FullName).FirstOrDefault()?.Folder;
+            _friendLookFolder = GetLooksOfFriend(look.FullName).FirstOrDefault(other => other.Folder != look.Folder)?.Folder;
+            ForgetFriendLooks([look]);
         }
     }
 
@@ -510,23 +510,43 @@ public partial class MainWindow
         });
     }
 
-    private void ForgetFriendLook(SyncedLookEntry look)
+    /// <summary> Deletes them in the background, because there can be hundreds. </summary>
+    private void ForgetFriendLooks(IReadOnlyList<SyncedLookEntry> looks)
+        => _dellow.ExecuteBackgroundTask(() =>
+        {
+            var forgotten = new List<SyncedLookEntry>();
+            var problems = new List<string>();
+            foreach (var look in looks)
+                try
+                {
+                    _dellow.SyncedLooks.Delete(look.Folder);
+                    forgotten.Add(look);
+                }
+                catch (Exception ex)
+                {
+                    problems.Add(ex.Message);
+                    PluginLog.Error($"Could not forget the look in '{look.Folder}': {ex}");
+                }
+
+            if (problems.Count > 0)
+                Notify.Error($"Could not remove {(problems.Count == 1 ? "a look" : $"{problems.Count} looks")} from the list.\n{problems[0]}");
+            _dellow.QueueAction(() => OnFriendLooksRemoved(forgotten));
+            return Task.CompletedTask;
+        });
+
+    private void OnFriendLooksRemoved(IReadOnlyList<SyncedLookEntry> looks)
     {
-        try
+        var isChanged = false;
+        foreach (var look in looks)
         {
-            _dellow.SyncedLooks.Delete(look.Folder);
-            // This frame may still draw the picture.
-            _dellow.QueueAction(() => ForgetPhotos(look.Folder));
+            ForgetPhotos(look.Folder);
             _friendFiles.Remove(look.Folder);
-            if (_dellow.Configuration.FavoriteSyncedLooks.Remove(GetFriendLookKey(look))
-                | _dellow.Configuration.SyncedLookNames.Remove(GetFriendLookKey(look)))
-                _dellow.Configuration.Save();
+            isChanged |= _dellow.Configuration.FavoriteSyncedLooks.Remove(GetFriendLookKey(look))
+                         | _dellow.Configuration.SyncedLookNames.Remove(GetFriendLookKey(look));
         }
-        catch (Exception ex)
-        {
-            PluginLog.Error($"Could not forget the look in '{look.Folder}': {ex}");
-            Notify.Error($"Could not remove the look from the list.\n{ex.Message}");
-        }
+
+        if (isChanged)
+            _dellow.Configuration.Save();
     }
 
     private (SyncedLook Look, Dictionary<string, SyncedFile> Files) ReadFriendLook(SyncedLookEntry entry)

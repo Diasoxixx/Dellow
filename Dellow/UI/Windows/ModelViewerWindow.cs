@@ -179,7 +179,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         var selected = _mainWindow.SelectedSnapshot;
         if (_opened is { } opened && opened.SelectedPath == selected?.FullName
             // It can be gone by the time that it is read again. What is there already can still be shown.
-            && (_snapshotPath == opened.Snapshot.FullName || Directory.Exists(opened.Snapshot.FullName)))
+            && (_snapshotPath == opened.Snapshot.FullName || KnownFolders.Exists(opened.Snapshot.FullName)))
             return opened.Snapshot;
 
         _opened = null;

@@ -121,8 +121,8 @@ public sealed partial class Dellow : IDalamudPlugin
         SyncedLookPhotographer = new SyncedLookPhotographer(this, SyncedLooks, SyncedFiles);
         SyncedLookRecorder = new SyncedLookRecorder(this, SyncedLooks, SyncedFiles, SyncedLookPhotographer);
         SyncedLookForgetter = new SyncedLookForgetter(SyncedLooks, SyncedFiles,
-            () => Svc.Framework.RunOnFrameworkThread(() => MainWindow.CanCheckFriendLooks() ? MainWindow.GetForgetSettings() : null),
-            entries => Svc.Framework.RunOnFrameworkThread(() => MainWindow.GetForgettableFriendLooks(entries)),
+            () => AskAboutFriendLooks(() => MainWindow.CanCheckFriendLooks() ? MainWindow.GetForgetSettings() : null),
+            entries => AskAboutFriendLooks(() => MainWindow.GetForgettableFriendLooks(entries)),
             entries => QueueAction(() => MainWindow.OnFriendLooksForgotten(entries)));
         ExecuteBackgroundTask(SyncedLookForgetter.RunAsync);
         SceneWindow = new SceneWindow(this, MainWindow, ActorService, ActiveSnapshotManager, GroupSceneService,

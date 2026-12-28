@@ -444,7 +444,10 @@ internal sealed partial class ItemMover
         var content = BodyModelWriter.Write(body, new[] { body, piece }.Select(model => (model,
             (Func<int, bool[]>)(mesh => Enumerable.Repeat(true, model.Meshes[mesh].VertexCount).ToArray()))));
         if (content == null)
+        {
+            _notes.Add("The body of this part could not be added, so it is missing below the piece.");
             return;
+        }
 
         // The height of heels is a setting of the model that no part of it has to use, so it is not taken over with the parts.
         var merged = new MdlFile(content);

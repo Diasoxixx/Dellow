@@ -134,7 +134,7 @@ public partial class MainWindow
                 isSearching ? searching : "Copy what is on the card as text, with links to the pages of the mods.", half, disabled: isSearching))
             CopyCardText(content);
         ImGui.SameLine();
-        if (AlbumUi.Button("Open the folder", FontAwesomeIcon.FolderOpen, folder, half, disabled: !Directory.Exists(folder)))
+        if (AlbumUi.Button("Open the folder", FontAwesomeIcon.FolderOpen, folder, half, disabled: !KnownFolders.Exists(folder, false)))
             Util.OpenLink(folder);
     }
 

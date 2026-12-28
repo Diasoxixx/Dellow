@@ -45,6 +45,15 @@ public sealed partial class Dellow
         });
     }
 
+    /// <summary> Asks the main window about looks of friends. The disk is read before that, so that the game does not wait for it. </summary>
+    private Task<T> AskAboutFriendLooks<T>(Func<T> ask)
+        => Task.Run(() =>
+        {
+            foreach (var folder in Configuration.SyncFolders.ToArray())
+                KnownFolders.Read(folder);
+            return Svc.Framework.RunOnFrameworkThread(ask);
+        });
+
     /// <summary> Like <see cref="ExecuteBackgroundTask"/>, but shows a loading circle until the task is finished. </summary>
     public RunningTask ExecuteTrackedTask(string label, Func<RunningTask, Task> task)
     {

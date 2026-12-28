@@ -225,7 +225,8 @@ public static class SnapshotBackupService
     public static bool IsAutomaticBackupDue(string workingDirectory, string backupDirectory, DateTime nowUtc)
         => EnumerateSnapshots(workingDirectory).Any()
            && !EnumerateAutomaticBackups(backupDirectory).Any(backup =>
-               nowUtc - backup.CreatedUtc < AutomaticInterval);
+               // One from the future was made with a wrong clock, and would stop all others until then.
+               (nowUtc - backup.CreatedUtc).Duration() < AutomaticInterval);
 
     public static string GetAutomaticBackupPath(string backupDirectory, DateTime nowUtc)
         => Path.Combine(backupDirectory,

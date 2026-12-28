@@ -93,8 +93,7 @@ public partial class MainWindow
                 "Hold Ctrl to remove these looks from the list. The files in the sync folder and your album stay as they are.", third,
                 disabled: _isUsingFriendLook || !ImGui.GetIO().KeyCtrl))
         {
-            foreach (var look in looks)
-                ForgetFriendLook(look);
+            ForgetFriendLooks(looks);
             _chosenFriendLooks.Clear();
         }
     }
