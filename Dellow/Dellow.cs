@@ -131,6 +131,8 @@ public sealed partial class Dellow : IDalamudPlugin
         WindowSystem.AddWindow(SceneWindow);
         WeatherWindow = new WeatherWindow(this);
         WindowSystem.AddWindow(WeatherWindow);
+        ShortcutWindow = new ShortcutWindow(this);
+        WindowSystem.AddWindow(ShortcutWindow);
         ModelViewerWindow = new ModelViewerWindow(this, MainWindow, SnapshotChangedItemService);
         // They are still changed if the game went down while it drew in the viewer.
         if (Configuration.ChangedGameSettings.Count > 0)
@@ -141,7 +143,7 @@ public sealed partial class Dellow : IDalamudPlugin
             CommandName,
             new CommandInfo(OnCommand)
             {
-                HelpMessage = $"Opens the Dellow window. \"{CommandName} config\" opens the settings. "
+                HelpMessage = $"Opens the Dellow window. \"{CommandName} config\" opens the settings, and \"{CommandName} shortcuts\" a small window with buttons for other plugins. "
                               + $"These can be used in macros:\n{MainWindow.CommandHelp}"
             }
         );
@@ -224,6 +226,7 @@ public sealed partial class Dellow : IDalamudPlugin
     internal SceneWindow SceneWindow { get; }
     internal WorldWeather WorldWeather { get; }
     internal WeatherWindow WeatherWindow { get; }
+    internal ShortcutWindow ShortcutWindow { get; }
     internal ModelViewerWindow ModelViewerWindow { get; }
 
     /// <summary> Has the modded skeletons of all looks and installed mods. </summary>

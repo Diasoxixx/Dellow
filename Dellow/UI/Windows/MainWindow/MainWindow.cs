@@ -162,6 +162,15 @@ public partial class MainWindow : DellowWindow, IDisposable
                 ShowTooltip = () => ImGui.SetTooltip("Dellow Settings")
             }
         );
+        TitleBarButtons.Add(
+            new TitleBarButton
+            {
+                Icon = FontAwesomeIcon.ThLarge,
+                IconOffset = new Vector2(2, 1.5f),
+                Click = _ => _dellow.ShortcutWindow.Toggle(),
+                ShowTooltip = () => ImGui.SetTooltip("Shortcuts to other plugins")
+            }
+        );
 
         _dellow.SnapshotsUpdated += OnSnapshotsChanged;
         _dellow.GPoseService.GPoseExited += ClearActorSelection;

@@ -16,6 +16,12 @@ public sealed partial class Dellow
             return;
         }
 
+        if (args == "shortcuts")
+        {
+            ShortcutWindow.Toggle();
+            return;
+        }
+
         if (args == "selftest")
         {
             StartSelfTest();
