@@ -41,6 +41,8 @@ public sealed class RacePlanner(RaceSim sim, float trackLength)
     private const int ActionSteps = 9;
     private const int ActionCount = 14;
     private const int KeptWays = 22;
+    /// <summary> In meters, for letting go of nitro too early. Without this, it would come in many short bursts. </summary>
+    private const float NitroBreak = 0.5f;
     /// <summary> Half as wide as a kart: closer to the edge, its wheels are on the grass. </summary>
     private const float KartHalf = 0.07f;
 
@@ -57,6 +59,12 @@ public sealed class RacePlanner(RaceSim sim, float trackLength)
         => (long)Math.Round(state.Time / RaceSim.StepTime);
 
     public RaceStyle Style { get; set; } = RaceStyle.Pushing;
+
+    /// <summary> How full the tank has to be before nitro is begun, from 0 to 1. </summary>
+    public float LeastNitro { get; set; } = 0.5f;
+
+    /// <summary> With so little left, it may let go of nitro. </summary>
+    public float LeftNitro { get; set; } = 0.1f;
 
     /// <summary> How long before the highest point of a jump the trick is done, in seconds. Up to 0.2 is perfect. </summary>
     public float TrickTime { get; set; } = 0.05f;
@@ -83,7 +91,7 @@ public sealed class RacePlanner(RaceSim sim, float trackLength)
             steps.Add(controls);
         }
 
-        List<Way> ways = [new Way(car, sim.Read(car), null, default, 0f, 0f)];
+        List<Way> ways = [new Way(car, sim.Read(car), null, steps.Count > 0 ? steps[^1] : default, 0f, 0f)];
         for (var count = 0; count < ActionCount; count++)
         {
             token.ThrowIfCancellationRequested();
@@ -91,7 +99,8 @@ public sealed class RacePlanner(RaceSim sim, float trackLength)
             foreach (var way in ways)
                 foreach (var action in Actions)
                 {
-                    if (action.BurnsNitro && way.State.Nitro < 0.1f)
+                    // Once it burns, it is held.
+                    if (action.BurnsNitro && way.State.Nitro < (way.Action.BurnsNitro ? 0.01f : LeastNitro))
                         continue;
 
                     var found = Follow(way, action, lead + count * ActionSteps, things);
@@ -133,6 +142,8 @@ public sealed class RacePlanner(RaceSim sim, float trackLength)
         var state = sim.Read(car);
         if (action.Slides && !way.Action.Slides)
             found -= Style.Slide;
+        if (way.Action.BurnsNitro && !action.BurnsNitro && way.State.Nitro > LeftNitro)
+            found -= NitroBreak;
         // Much on one side and then on the other looks nervous, and nobody can do it for long.
         found -= Style.Steering * Math.Abs(action.Steer - way.Action.Steer);
         return new Way(car, state, way, action, found, found + ValueOf(state));
@@ -165,6 +176,6 @@ public sealed class RacePlanner(RaceSim sim, float trackLength)
         var later = Math.Clamp(left / (3f * state.Top), 0f, 1f);
         var boost = 0.36f * state.Top;
         var charge = state.Slide == 0 ? 0f : state.Charge switch { > 1.7f => 1.5f, > 1f => 0.9f, > 0.42f => 0.4f, _ => 0f } + 0.15f * state.Charge;
-        return state.Run + later * (boost * (state.Boost + charge) + 1.15f * state.Top * state.Nitro) + 0.22f * (state.Along - state.Top) - state.Top * MathF.Max(0f, state.Spin);
+        return state.Run + later * (boost * (state.Boost + charge) + 0.8f * state.Top * state.Nitro) + 0.22f * (state.Along - state.Top) - state.Top * MathF.Max(0f, state.Spin);
     }
 }

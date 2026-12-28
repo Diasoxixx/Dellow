@@ -30,6 +30,7 @@ public sealed class RaceDriver
     private Task<RacePlan>? _planning;
     private CancellationTokenSource _stop = new();
     private double _planSteps = 6;
+    private bool _wasBurning;
     private long _nextItem;
     private readonly long[] _itemSince = new long[2];
     private readonly RaceItem[] _items = new RaceItem[2];
@@ -84,6 +85,7 @@ public sealed class RaceDriver
         }
 
         var step = RacePlanner.StepOf(state);
+        ChooseNitro(_plan?[step] is { BurnsNitro: true });
         SlappyRaceReader.Drive(race.Races!, _planner!.Correct(car, _plan?[step] ?? new RaceControls(1f, 0f, false, false)));
         if (_planning != null && Environment.TickCount64 < _nextItem)
             return;
@@ -105,6 +107,14 @@ public sealed class RaceDriver
                 // Somebody big is as bad as something on the road. The own kart gets through everybody when it is big.
                 state.Big > 0 ? 0f : rival.Size > 1.3f && !state.Umbrella ? -3f : -0.5f, 0f, 1.5f));
         StartPlan(_sim.Copy(car), Lead, things, false);
+    }
+
+    /// <summary> Saves up a different amount for each time, and does not always use all of it. </summary>
+    private void ChooseNitro(bool isBurning)
+    {
+        if (_wasBurning && !isBurning)
+            (_planner!.LeastNitro, _planner.LeftNitro) = (0.35f + 0.35f * Random.Shared.NextSingle(), 0.02f + 0.2f * Random.Shared.NextSingle());
+        _wasBurning = isBurning;
     }
 
     /// <summary> Drives gently with a safe lead, and as fast as possible otherwise. Only between two plans. </summary>
