@@ -79,12 +79,3 @@ There is an issue with Penumbra 1.7.2.1 where Glamourer automation can enable yo
 
 If this happens, turn off **Always Apply Associated Mods** in Glamourer's settings, then disable and reenable Penumbra. You can leave automation enabled, but Glamourer will no longer apply associated mods to any collection.
 
-## Responsible use
-
-Dellow can capture the appearance of other players, including the mods they use. Always ask for permission first. Do not use it to pirate paid mods or to copy characters that are not yours, and support the creators whose mods you use.
-
-## Credits
-
-Dellow includes code by [BeSlightly](https://github.com/BeSlightly), [astrodoobs](https://github.com/astrodoobs), [ViviAshe](https://github.com/ViviAshe) and [eqbot](https://github.com/eqbot).
-
-The shapes of YAB+, Rue+ and related bodies, and of the smooth chest that gear follows from one size to another one, come from Yet Another Devkit by Aleks (Arrenval), with their permission.
