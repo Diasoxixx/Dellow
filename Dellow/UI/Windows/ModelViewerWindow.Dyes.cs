@@ -84,7 +84,8 @@ public sealed partial class ModelViewerWindow
                 }
 
             // What it says and not the color itself, for those who cannot tell them apart.
-            Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled, problem ?? $"{(channel == 0 ? "First" : "Second")} dye: "
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled, problem ?? $"{(channel == 0 ? "First" : "Second")} dye: "
                 + (dyes.Length > 1 ? "different ones" : dye?.Name ?? "none")
                 + (slots.Any(slot => LookDyer.HasAdvancedDyes(design, slot))
                     ? "\nHas advanced dyes from Glamourer. Picking a dye takes them off." : string.Empty));

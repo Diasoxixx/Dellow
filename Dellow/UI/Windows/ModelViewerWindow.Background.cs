@@ -28,6 +28,8 @@ public sealed partial class ModelViewerWindow
     // What the graphics card has. A new renderer starts without a background.
     private ModelRenderer? _backgroundRenderer;
     private ViewerBackground? _shownBackground;
+    // What was sent there ahead for the newest background. The renderer takes it.
+    private UploadedTextures? _backgroundTextures;
 
     private ViewerBackgroundSettings BackgroundSettings
         => _dellow.Configuration.ViewerBackground ??= new ViewerBackgroundSettings();
@@ -319,10 +321,14 @@ public sealed partial class ModelViewerWindow
         _dellow.ExecuteBackgroundTask(async () =>
         {
             ViewerBackground? background = null;
+            UploadedTextures? textures = null;
             string? error = null;
             try
             {
                 background = await ReadBackgroundAsync(kind, path, name, token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                // A place has so many textures that the game would stand still if the renderer had to send them.
+                textures = new UploadedTextures(Svc.PluginInterface.UiBuilder.DeviceHandle, background, texture => _renderer?.Knows(texture) == true);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
@@ -337,13 +343,19 @@ public sealed partial class ModelViewerWindow
             _dellow.QueueAction(() =>
             {
                 if (version != _backgroundVersion)
+                {
+                    textures?.Dispose();
                     return;
+                }
 
                 loading.Dispose();
                 _backgroundLoading = null;
                 _backgroundError = error;
-                if (background != null)
-                    _background = background;
+                if (background == null)
+                    return;
+
+                _backgroundTextures?.Dispose();
+                (_background, _backgroundTextures) = (background, textures);
             });
         });
     }
@@ -372,6 +384,8 @@ public sealed partial class ModelViewerWindow
         CancelBackground();
         _wasBackgroundStarted = false;
         _background = null;
+        _backgroundTextures?.Dispose();
+        _backgroundTextures = null;
         _backgroundError = null;
         _backgroundProblems = [];
         _backgroundRenderer = null;

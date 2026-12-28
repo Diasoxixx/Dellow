@@ -485,7 +485,7 @@ internal sealed partial class SyncedLookPhotographer(Dellow dellow, SyncedLookSt
         await ModelRenderer.PrepareAsync().ConfigureAwait(false);
         ModelRenderer.Measure(model);
         return new LoadedLook(reader, model, pose, background, new PhotoFraming(model, pose),
-            new UploadedTextures(Svc.PluginInterface.UiBuilder.DeviceHandle, model, _ => false));
+            new UploadedTextures(Svc.PluginInterface.UiBuilder.DeviceHandle, model, _ => false, background));
     }
 
     private static int GetLargestTexture(PhotoView view)

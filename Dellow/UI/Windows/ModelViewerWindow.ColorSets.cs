@@ -12,6 +12,8 @@ public sealed partial class ModelViewerWindow
     private ColorSetList? _colorSetList;
     private PictureColorPicker? _pictureColors;
     private LookColorPicker? _lookColors;
+    // The dyes that are shown, and what they were read from. The whole design has to be copied for this.
+    private (JObject? Design, IReadOnlyList<DyeChoice>? Dyes, ColorSet? Set) _shownColors;
 
     /// <summary> All dyes of the game. Empty if they could not be read. </summary>
     internal IReadOnlyList<GameDye> GameDyes
@@ -69,7 +71,12 @@ public sealed partial class ModelViewerWindow
         if (_pictureColors.Draw("Dyes this look in the main colors of a picture, such as a drawing, a flower or a photo.\nWhat is in the middle of it counts more than its edge.", problem))
             UsePictureColors();
         ImGui.Separator();
-        var current = ColorSet.Create(_snapshotPath is { } path ? Path.GetFileName(path) : string.Empty, LookDyer.Apply(design, _adjustments.Dyes), slots);
+        if (!ReferenceEquals(_shownColors.Design, design) || !ReferenceEquals(_shownColors.Dyes, _adjustments.Dyes))
+            _shownColors = (design, _adjustments.Dyes, ColorSet.Create(string.Empty, LookDyer.Apply(design, _adjustments.Dyes), slots));
+        // A new one each time, as it can be kept and get another name.
+        var current = _shownColors.Set is { } shown
+            ? new ColorSet { Name = _snapshotPath is { } path ? Path.GetFileName(path) : string.Empty, Dyes = new Dictionary<EquipSlot, DyePair>(shown.Dyes) }
+            : null;
         // The name of the picture says more than the one of the look.
         if (current != null && _pictureColors.CreateSet(slots) is { } picked && current.HasSameDyes(picked))
             current.Name = picked.Name;
