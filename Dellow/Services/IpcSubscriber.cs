@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using ECommons.EzIpcManager;
 using ECommons.Reflection;
@@ -6,6 +7,11 @@ namespace Dellow.Services;
 
 public abstract class IpcSubscriber
 {
+    // Asking Dalamud takes a while for plugins that are not installed, and this is asked for every single file and person.
+    // A plugin that changes is noticed right away, see ForgetLoadedPlugins.
+    private const long LoadedLifetimeMs = 1_000;
+    private static readonly ConcurrentDictionary<string, (long Time, bool IsLoaded)> LoadedPlugins = new(StringComparer.OrdinalIgnoreCase);
+
     protected readonly string _identifier;
     protected bool _wasAvailable;
     private volatile bool _isNew;
@@ -22,7 +28,22 @@ public abstract class IpcSubscriber
         return IsPluginLoaded(_identifier);
     }
 
+    /// <summary> Dalamud has loaded or unloaded a plugin. </summary>
+    public static void ForgetLoadedPlugins()
+        => LoadedPlugins.Clear();
+
     protected static bool IsPluginLoaded(string identifier)
+    {
+        var now = Environment.TickCount64;
+        if (LoadedPlugins.TryGetValue(identifier, out var known) && now - known.Time < LoadedLifetimeMs)
+            return known.IsLoaded;
+
+        var isLoaded = AskIfPluginIsLoaded(identifier);
+        LoadedPlugins[identifier] = (now, isLoaded);
+        return isLoaded;
+    }
+
+    private static bool AskIfPluginIsLoaded(string identifier)
     {
         var installedPlugin = Svc.PluginInterface.InstalledPlugins
             .Where(plugin => string.Equals(plugin.InternalName, identifier, StringComparison.OrdinalIgnoreCase))

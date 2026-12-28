@@ -212,10 +212,14 @@ public sealed class GlamourerIpc : IpcSubscriber
 
     public override bool IsReady()
     {
+        // Asking a plugin that is not there costs an error each time.
+        if (!IsPluginLoaded())
+            return false;
+
         try
         {
             var version = _version.Invoke();
-            return version is { Major: 1, Minor: >= 8 } && IsPluginLoaded();
+            return version is { Major: 1, Minor: >= 8 };
         }
         catch (Exception ex)
         {

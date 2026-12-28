@@ -133,10 +133,14 @@ public sealed partial class CustomizePlusIpc : IpcSubscriber
 
     public override bool IsReady()
     {
+        // Asking a plugin that is not there costs an error each time.
+        if (!IsPluginLoaded())
+            return false;
+
         try
         {
             var (major, minor) = _getApiVersion.InvokeFunc();
-            return major >= 6 && IsPluginLoaded();
+            return major >= 6;
         }
         catch (Exception ex)
         {

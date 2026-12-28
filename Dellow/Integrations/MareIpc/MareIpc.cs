@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Reflection;
 using Dalamud.Plugin.Ipc;
 using ECommons.Reflection;
@@ -18,11 +17,6 @@ public sealed partial class MareIpc : IpcSubscriber
     private const string SnowcloakHandledAddressesIpc = "Snowcloak.GetHandledAddresses";
     private const string PlayerSyncHandledAddressesIpc = "PlayerSync.GetHandledAddresses";
     private const string LaciHandledAddressesIpc = "LaciSynchroni.GetHandledAddresses";
-
-    // Asking Dalamud takes a while for plugins that are not installed, and this is asked for every single file and person.
-    // A plugin that changes is noticed right away, see HandlePluginListChanged.
-    private const long LoadedLifetimeMs = 1_000;
-    private readonly ConcurrentDictionary<string, (long Time, bool IsLoaded)> _loadedPlugins = new();
 
     private bool _isUiOpen;
 
@@ -74,19 +68,8 @@ public sealed partial class MareIpc : IpcSubscriber
     {
         if (!_marePlugins.TryGetValue(pluginKey, out var pluginInfo)) return false;
 
-        pluginInfo.IsAvailable = IsSyncPluginLoaded(pluginKey);
+        pluginInfo.IsAvailable = IsPluginLoaded(pluginKey);
         return pluginInfo.IsAvailable;
-    }
-
-    private bool IsSyncPluginLoaded(string pluginKey)
-    {
-        var now = Environment.TickCount64;
-        if (_loadedPlugins.TryGetValue(pluginKey, out var known) && now - known.Time < LoadedLifetimeMs)
-            return known.IsLoaded;
-
-        var isLoaded = IsPluginLoaded(pluginKey);
-        _loadedPlugins[pluginKey] = (now, isLoaded);
-        return isLoaded;
     }
 
     public override bool IsReady()
@@ -118,7 +101,7 @@ public sealed partial class MareIpc : IpcSubscriber
 
             if (pluginInfo.Plugin != null) continue; // Already initialized
 
-            if (!IsSyncPluginLoaded(pluginName) || !TryGetLoadedPluginInstance(pluginName, out var marePlugin))
+            if (!TryGetLoadedPluginInstance(pluginName, out var marePlugin))
             {
                 pluginInfo.IsAvailable = false;
                 continue;
@@ -180,7 +163,6 @@ public sealed partial class MareIpc : IpcSubscriber
 
     public override void HandlePluginListChanged(IEnumerable<string> affectedPluginNames)
     {
-        _loadedPlugins.Clear();
         foreach (var name in affectedPluginNames)
         {
             if (_marePlugins.TryGetValue(name, out var info))
@@ -228,7 +210,7 @@ public sealed partial class MareIpc : IpcSubscriber
     private void RefreshPluginAvailability()
     {
         foreach (var (pluginKey, pluginInfo) in _marePlugins)
-            pluginInfo.IsAvailable = IsSyncPluginLoaded(pluginKey);
+            pluginInfo.IsAvailable = IsPluginLoaded(pluginKey);
     }
 
     private static IServiceProvider? GetPluginServiceProvider(object plugin)

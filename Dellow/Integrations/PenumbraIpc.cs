@@ -313,9 +313,13 @@ public sealed class PenumbraIpc : IpcSubscriber
 
     public override bool IsReady()
     {
+        // Asking a plugin that is not there costs an error each time.
+        if (!IsPluginLoaded())
+            return false;
+
         try
         {
-            return _enabled.Invoke() && IsPluginLoaded();
+            return _enabled.Invoke();
         }
         catch (Exception ex)
         {
