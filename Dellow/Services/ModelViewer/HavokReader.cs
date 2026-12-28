@@ -53,6 +53,11 @@ internal static unsafe class HavokReader
     private const int PapEntrySize = 40;
     private const int PapNameSize = 32;
 
+    // How long the game waits for a movement at once, so that a long one is not seen as a freeze.
+    private static readonly TimeSpan LongestTurn = TimeSpan.FromMilliseconds(25);
+    // Looking at the clock after every picture would take longer than some of the pictures.
+    private const int FramesPerCheck = 8;
+
     /// <summary> One movement in the list of a pap file. </summary>
     private readonly record struct PapEntry(string Name, int HavokIndex);
 
@@ -109,27 +114,50 @@ internal static unsafe class HavokReader
         }
     }
 
+    /// <summary> What is known of a movement that takes several turns to read. Has nothing of the game in it. </summary>
+    public sealed class Progress
+    {
+        /// <summary> The one in the list of the file, as several can have the same name. </summary>
+        internal int Entry { get; private set; }
+
+        /// <summary> The bones that it was made for, and how many there were to choose from. </summary>
+        internal (int Number, int Count)? Body { get; set; }
+
+        internal BoneTransform[]? Frames { get; set; }
+        internal int NextFrame { get; set; }
+
+        internal void SkipEntry()
+        {
+            ++Entry;
+            Body = null;
+            Frames = null;
+            NextFrame = 0;
+        }
+    }
+
     /// <summary>
-    /// The movements of a pap file, read out 30 times per second.
-    /// Movements that can not be read are left out, and it only throws if none could be read.
+    /// A movement of a pap file, read out 30 times per second.
+    /// A long one is read in several turns, so that the game can go on in between.
     /// Only on the framework thread.
     /// </summary>
     /// <param name="skeletons">
     /// The skeleton of the character comes first, and then others that the movements may be for. All of them can also have the
     /// bones of races that they share movements with.
     /// </param>
-    /// <param name="nameFilter"> The whole name of the only movement to read, or null for all of them. </param>
+    /// <param name="name"> The whole name of the movement. </param>
     /// <param name="maxSeconds"> Longer movements are cut off there. </param>
-    public static IReadOnlyList<AnimationClip> ReadAnimations(PreparedFile pap, IReadOnlyList<PreparedFile> skeletons, string? nameFilter = null,
-        float maxSeconds = MaxShownSeconds)
+    /// <param name="progress"> The same one with the same files for every turn. </param>
+    /// <returns> Null if it needs another turn. </returns>
+    public static AnimationClip? ReadAnimation(PreparedFile pap, IReadOnlyList<PreparedFile> skeletons, string name, float maxSeconds,
+        Progress progress)
     {
         RequireReady();
         var start = Stopwatch.GetTimestamp();
         var entries = ParsePap(pap.Source).Entries
-            .Where(e => nameFilter is null || string.Equals(e.Name, nameFilter, StringComparison.OrdinalIgnoreCase))
+            .Where(e => string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase))
             .ToList();
         if (entries.Count == 0)
-            return [];
+            throw new InvalidDataException("The movement is not in the file.");
 
         var resources = new List<nint>();
         try
@@ -161,33 +189,33 @@ internal static unsafe class HavokReader
             resources.Add((nint)papResource);
             var bindings = Items(FindAnimationContainer(papResource)->Bindings, MaxAnimations, "animations");
 
-            var clips = new List<AnimationClip>(entries.Count);
-            var room = MaxTransforms;
             Exception? lastError = null;
-            foreach (var entry in entries)
+            while (progress.Entry < entries.Count)
             {
+                var entry = entries[progress.Entry];
                 try
                 {
                     if (entry.HavokIndex < 0 || entry.HavokIndex >= bindings.Length)
                         throw new InvalidDataException("It is not in the Havok data.");
 
                     var binding = bindings[entry.HavokIndex].ptr;
-                    var body = FindBody(entry.Name, binding, bodies);
-                    var clip = Sample(entry.Name, binding, (hkaSkeleton*)body.Skeleton, body.Bones, room, maxSeconds);
-                    room -= clip.Frames.Length;
-                    clips.Add(clip);
+                    // The pictures before would not fit to those of other bones.
+                    if (progress.Body is { } known && known.Count != bodies.Count)
+                        throw new InvalidDataException("The skeletons are not the same anymore.");
+
+                    progress.Body ??= (FindBody(entry.Name, binding, bodies), bodies.Count);
+                    var body = bodies[progress.Body.Value.Number];
+                    return Sample(entry.Name, binding, (hkaSkeleton*)body.Skeleton, body.Bones, maxSeconds, progress);
                 }
                 catch (Exception ex)
                 {
                     lastError = ex;
+                    progress.SkipEntry();
                     PluginLog.Warning($"[Viewer] The movement '{entry.Name}' could not be read: {ex.Message}");
                 }
             }
 
-            if (clips.Count == 0 && lastError is not null)
-                throw new InvalidDataException($"No movement could be read. {lastError.Message}", lastError);
-
-            return clips;
+            throw new InvalidDataException($"The movement could not be read. {lastError?.Message}", lastError);
         }
         finally
         {
@@ -238,22 +266,24 @@ internal static unsafe class HavokReader
     /// Neither the folder of a file nor the race inside is reliable with mods, as many copy one file for all races, and some
     /// skeletons have the races in another order. But most bones only turn, so their distances tell the bodies apart.
     /// </remarks>
-    private static Body FindBody(string name, hkaAnimationBinding* binding, IReadOnlyList<Body> bodies)
+    /// <returns> Its number in the list. </returns>
+    private static int FindBody(string name, hkaAnimationBinding* binding, IReadOnlyList<Body> bodies)
     {
-        Body? best = null;
+        var best = -1;
         var bestCount = -1;
         Exception? problem = null;
-        foreach (var body in bodies)
+        foreach (var (number, body) in bodies.Index())
         {
             try
             {
-                var start = Sample(name, binding, (hkaSkeleton*)body.Skeleton, body.Bones, MaxTransforms, 0f);
+                // Always finished, since it is only one picture.
+                var start = Sample(name, binding, (hkaSkeleton*)body.Skeleton, body.Bones, 0f, new Progress())!;
                 if (start.IsAdditive)
-                    return body;
+                    return number;
 
                 var count = start.CountFittingBones();
                 if (count > bestCount)
-                    (best, bestCount) = (body, count);
+                    (best, bestCount) = (number, count);
             }
             catch (Exception ex)
             {
@@ -261,7 +291,7 @@ internal static unsafe class HavokReader
             }
         }
 
-        return best ?? throw new InvalidDataException(problem?.Message ?? "There is no skeleton for it.", problem);
+        return best >= 0 ? best : throw new InvalidDataException(problem?.Message ?? "There is no skeleton for it.", problem);
     }
 
     /// <summary> The names of the movements in a pap file. Does not use the game, so it works on every thread. </summary>
@@ -496,8 +526,9 @@ internal static unsafe class HavokReader
     }
 
     /// <summary> Reads out one movement. Expects a skeleton that <see cref="ReadBones"/> accepted. </summary>
-    private static AnimationClip Sample(string name, hkaAnimationBinding* binding, hkaSkeleton* skeleton,
-        IReadOnlyList<ViewerBone> bones, int room, float maxSeconds)
+    /// <returns> Null if it is not finished yet. </returns>
+    private static AnimationClip? Sample(string name, hkaAnimationBinding* binding, hkaSkeleton* skeleton,
+        IReadOnlyList<ViewerBone> bones, float maxSeconds, Progress progress)
     {
         Check(binding, "binding");
         var animation = binding->Animation.ptr;
@@ -523,8 +554,8 @@ internal static unsafe class HavokReader
             throw new InvalidDataException("It does not move any bones.");
 
         var frameCount = (int)(MathF.Min(duration, maxSeconds) * SampleRate + 0.01f) + 1;
-        if ((long)frameCount * tracks.Length > room)
-            throw new InvalidDataException("The file has too many movements to read them all at once.");
+        if ((long)frameCount * tracks.Length > MaxTransforms)
+            throw new InvalidDataException("The movement is too long to read.");
 
         var hint = (hkaAnimationBinding.BlendHintEnum)binding->BlendHint.Storage;
         if (hint is < hkaAnimationBinding.BlendHintEnum.Normal or > hkaAnimationBinding.BlendHintEnum.Additive)
@@ -535,8 +566,14 @@ internal static unsafe class HavokReader
         binding->BlendHint.Storage = (sbyte)hkaAnimationBinding.BlendHintEnum.Normal;
         try
         {
-            var frames = new BoneTransform[frameCount * tracks.Length];
-            SampleFrames(binding, skeleton, duration, tracks, bones.Count, floatSlots, frames);
+            var frames = progress.Frames ??= new BoneTransform[frameCount * tracks.Length];
+            if (frames.Length != frameCount * tracks.Length)
+                throw new InvalidDataException("The movement is not the same anymore.");
+
+            progress.NextFrame = SampleFrames(binding, skeleton, duration, tracks, bones.Count, floatSlots, frames, progress.NextFrame);
+            if (progress.NextFrame < frameCount)
+                return null;
+
             return new AnimationClip(name, SampleRate, Array.ConvertAll(tracks, t => bones[t].Name), frames,
                 hint is not hkaAnimationBinding.BlendHintEnum.Normal, Array.ConvertAll(tracks, t => bones[t].Rest));
         }
@@ -546,8 +583,10 @@ internal static unsafe class HavokReader
         }
     }
 
-    private static void SampleFrames(hkaAnimationBinding* binding, hkaSkeleton* skeleton, float duration, short[] tracks,
-        int boneCount, int floatSlots, BoneTransform[] frames)
+    /// <summary> Reads pictures until the turn is over. </summary>
+    /// <returns> The first picture that is still missing. </returns>
+    private static int SampleFrames(hkaAnimationBinding* binding, hkaSkeleton* skeleton, float duration, short[] tracks,
+        int boneCount, int floatSlots, BoneTransform[] frames, int firstFrame)
     {
         // Havok works on four bones at once, so the buffers have some room at the end.
         hkQsTransformf* pose = null;
@@ -589,13 +628,20 @@ internal static unsafe class HavokReader
                 throw new NotSupportedException("The animation player did not take the movement.");
 
             var frameCount = frames.Length / tracks.Length;
-            for (var frame = 0; frame < frameCount; ++frame)
+            var start = Stopwatch.GetTimestamp();
+            var frame = firstFrame;
+            for (; frame < frameCount; ++frame)
             {
+                if (frame > firstFrame && (frame - firstFrame) % FramesPerCheck == 0 && Stopwatch.GetElapsedTime(start) >= LongestTurn)
+                    break;
+
                 control->hkaAnimationControl.LocalTime = MathF.Min(frame / SampleRate, duration);
                 player->sampleAndCombineAnimations(pose, floats);
                 for (var track = 0; track < tracks.Length; ++track)
                     frames[frame * tracks.Length + track] = Convert(pose[tracks[track]]);
             }
+
+            return frame;
         }
         finally
         {

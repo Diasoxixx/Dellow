@@ -237,7 +237,7 @@ public sealed class CharacterAnimator
             throw new FileNotFoundException("The skeleton is missing.");
 
         var prepared = new List<HavokReader.PreparedFile>();
-        IReadOnlyList<AnimationClip> clips;
+        AnimationClip? read;
         try
         {
             foreach (var skeleton in skeletons)
@@ -251,17 +251,23 @@ public sealed class CharacterAnimator
                 }
 
             using var animation = HavokReader.PreparedFile.FromAnimation(data);
-            clips = await Svc.Framework.RunOnFrameworkThread(() => HavokReader.ReadAnimations(animation, prepared, name, maxSeconds))
-                .ConfigureAwait(false);
+            var progress = new HavokReader.Progress();
+            read = await Svc.Framework.RunOnFrameworkThread(ReadOn).ConfigureAwait(false);
+            // The game draws a picture before every other turn.
+            while (read == null)
+                read = await Svc.Framework.RunOnTick(ReadOn, delayTicks: 1).ConfigureAwait(false);
+
+            AnimationClip? ReadOn()
+                => HavokReader.ReadAnimation(animation, prepared, name, maxSeconds, progress);
         }
         finally
         {
             prepared.ForEach(file => file.Dispose());
         }
 
-        var clip = entry.IsLoop ? clips[0].MakeSeamless() : clips[0];
+        var clip = entry.IsLoop ? read.MakeSeamless() : read;
         Movement = $"'{entry.PapPath}' (modded: {entry.IsModded}) has {string.Join(", ", names)}. "
-                   + $"Using {name} with {clips[0].FrameCount} pictures, additive: {clip.IsAdditive}, repeats well: {clips[0].IsSeamless}.";
+                   + $"Using {name} with {read.FrameCount} pictures, additive: {clip.IsAdditive}, repeats well: {read.IsSeamless}.";
         PluginLog.Information($"[Viewer] {Movement}");
         return clip;
     }

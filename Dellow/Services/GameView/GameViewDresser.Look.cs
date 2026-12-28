@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Threading;
 using Dellow.Services.ModelViewer;
 using Dellow.Services.SnapshotManager;
 using FFXIVClientStructs.FFXIV.Client.UI.Misc;
@@ -21,11 +23,16 @@ internal sealed partial class GameViewDresser
         (EquipSlot.LFinger, ViewerPart.LeftRing)
     ];
 
-    private static readonly string TemporaryFolder = Path.Combine(Path.GetTempPath(), "Dellow", "GameView");
+    // Two games can run at once, and one that closes must not delete the files of the other one.
+    private const string TemporaryName = "GameView";
+    private static readonly string TemporaryParent = Path.Combine(Path.GetTempPath(), "Dellow");
+    private static readonly string TemporaryFolder = Path.Combine(TemporaryParent, $"{TemporaryName}-{Environment.ProcessId}");
+    private static int _hasDeletedAbandoned;
 
     /// <summary> Reads what the shown look consists of. Can be called from any thread. </summary>
     public static GameViewLook Read(SnapshotModelReader reader, IReadOnlySet<ViewerPart> hiddenParts)
     {
+        DeleteAbandonedFiles();
         var look = reader.Files.Look;
         var problems = new List<string>();
         var design = (JObject)look.Design.DeepClone();
@@ -133,6 +140,41 @@ internal sealed partial class GameViewDresser
         File.WriteAllBytes(unfinishedPath, content);
         File.Move(unfinishedPath, path, true);
         return path;
+    }
+
+    /// <summary> A game that crashed has left its files behind. </summary>
+    private static void DeleteAbandonedFiles()
+    {
+        if (Interlocked.Exchange(ref _hasDeletedAbandoned, 1) != 0)
+            return;
+
+        try
+        {
+            if (!Directory.Exists(TemporaryParent))
+                return;
+
+            foreach (var folder in Directory.EnumerateDirectories(TemporaryParent, $"{TemporaryName}-*").ToArray())
+                if (int.TryParse(Path.GetFileName(folder)[(TemporaryName.Length + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out var id)
+                    && !IsRunning(id))
+                    Directory.Delete(folder, true);
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Debug($"[GameView] Old temporary files could not be deleted: {ex.Message}");
+        }
+    }
+
+    private static bool IsRunning(int processId)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(processId);
+            return true;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
     }
 
     private static void DeleteTemporaryFiles()
