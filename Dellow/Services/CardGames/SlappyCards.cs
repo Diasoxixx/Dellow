@@ -119,7 +119,9 @@ public static class SlappyCardReader
             others[false].Sum(seat => Math.Min(Get<long>(seat, "Put"), staysIn)), money, bet, put, highest, canRaise,
             Math.Min(highest + Get<long>(game, "Raise"), most), Math.Max(1, Get<long>(game, "Small")))
         {
-            TablePot = seats.Sum(seat => Get<long>(seat, "Put"))
+            TablePot = seats.Sum(seat => Get<long>(seat, "Put")),
+            OwnActions = memory.ActionsOf(Get<string>(own, "Who")),
+            OwnHabits = memory.HabitsOf(Get<string>(own, "Who"))
         });
 
         int PositionOf(int seat)

@@ -74,6 +74,10 @@ public sealed record PokerSpot(int[] Hand, int[] Board, PokerOpponent[] Opponent
     /// <summary> Everything that was bet in this hand, also what the user can't win because they have less. </summary>
     public required long TablePot { get; init; }
 
+    /// <summary> What the user did in this hand so far. The others can guess the cards of the user from that, too. </summary>
+    public PokerAction[] OwnActions { get; init; } = [];
+    public PokerHabits OwnHabits { get; init; } = PokerHabits.Usual;
+
     /// <summary> What the user has to pay to stay in. </summary>
     public long ToCall
         => Math.Clamp(HighestBet - Bet, 0, Money);
@@ -88,7 +92,7 @@ public sealed record PokerSpot(int[] Hand, int[] Board, PokerOpponent[] Opponent
 
     /// <summary> The same for the same cards, bets and guesses about the others. </summary>
     public string Key
-        => $"{string.Join(',', Hand)}|{string.Join(',', Board)}|{FoldedPut}|{Money}|{Bet}|{Put}|{HighestBet}|{CanRaise}|{LeastRaise}|{string.Join(';', Opponents.Select(opponent => opponent.Key))}";
+        => $"{string.Join(',', Hand)}|{string.Join(',', Board)}|{FoldedPut}|{Money}|{Bet}|{Put}|{HighestBet}|{CanRaise}|{LeastRaise}|{OwnActions.Length}|{string.Join(';', Opponents.Select(opponent => opponent.Key))}";
 }
 
 /// <summary> Somebody else who is still in the hand. </summary>

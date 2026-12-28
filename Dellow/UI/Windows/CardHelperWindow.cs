@@ -68,6 +68,7 @@ public sealed class CardHelperWindow : DellowWindow, IDisposable
             return;
         }
 
+        _dellow.GameHelper.Follow();
         Look();
         DrawMark();
     }
@@ -191,7 +192,7 @@ public sealed class CardHelperWindow : DellowWindow, IDisposable
                 {
                     CardTableState.Dealer => "You are the dealer. There is nothing to decide.",
                     CardTableState.Waiting => "Nothing to do for you now. Wait until it is your turn.",
-                    _ => $"Sit down to blackjack or poker in {SlappyPlugin.Title}. Dellow then tells you what to press."
+                    _ => $"Sit down to chess, checkers, blackjack or poker in {SlappyPlugin.Title}. Dellow then tells you what to press."
                 });
                 break;
         }
@@ -227,11 +228,11 @@ public sealed class CardHelperWindow : DellowWindow, IDisposable
     private void DrawBlackjackBets(BlackjackRules rules)
     {
         DrawPress("Bet");
-        DrawText("Choose how much with the slider. Every round is a new game with new cards, so a small bet is always fine. Bet only what you can lose.");
+        var edge = 100 * BlackjackSolver.EdgeOf(rules);
+        DrawText(CardWords.BetOf(edge));
         if (!_dellow.Configuration.CardHelperShowsNumbers)
             return;
 
-        var edge = 100 * BlackjackSolver.EdgeOf(rules);
         ImGui.Spacing();
         DrawText($"With the rules of this table you {(edge > 0 ? "win" : "lose")} {Math.Abs(edge):0.0} for every 100 you bet on average, if you always make the best move and can pay to double and split.");
     }
@@ -263,7 +264,7 @@ public sealed class CardHelperWindow : DellowWindow, IDisposable
         {
             ImGui.Spacing();
             ImGui.TextUnformatted("On average from now on:");
-            Im.Tooltip.OnHover("What each move wins or loses. What you have already paid is not counted, so folding is 0.\nA raise has to be clearly better to come first, because the others can raise again."u8);
+            Im.Tooltip.OnHover("What each move wins or loses. What you have already paid is not counted, so folding is 0.\nAgainst several others, a raise has to be clearly better to come first, because they can raise again."u8);
             using var table = ImRaii.Table("##Options", 2, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg);
             if (table)
                 foreach (var option in advice.Options)

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Threading;
 
 namespace Dellow.Services.CardGames;
@@ -17,6 +18,8 @@ public static class PokerRanges
     private const double Blur = 0.16;
 
     private static float[]? _start;
+    private static readonly ConcurrentDictionary<(ulong Board, int Tries), float[]> Known = new();
+    private const int MostKnown = 100;
 
     /// <summary>
     /// How good each pair is with these open cards, from 0 for the worst to 1 for the best of all.
@@ -25,9 +28,18 @@ public static class PokerRanges
     /// <param name="tries"> How often the missing cards are tried out. </param>
     public static float[] Rank(ReadOnlySpan<int> board, int tries, CancellationToken token)
     {
-        if (board.Length > 0)
-            return RankFresh(board, tries, token);
-        return _start ??= RankFresh(board, 500, token);
+        if (board.Length == 0)
+            return _start ??= RankFresh(board, 500, token);
+
+        var key = (0ul, tries);
+        foreach (var card in board)
+            key.Item1 |= 1ul << card;
+        if (Known.TryGetValue(key, out var known))
+            return known;
+
+        if (Known.Count >= MostKnown)
+            Known.Clear();
+        return Known[key] = RankFresh(board, tries, token);
     }
 
     /// <summary> The place of two cards in <see cref="Pairs"/>. </summary>

@@ -12,6 +12,14 @@ public enum SlappyBoardState
     Playing
 }
 
+/// <summary> What the user sits at. </summary>
+public enum SlappyGame
+{
+    None,
+    Boards,
+    Cards
+}
+
 /// <summary> The board that the user sits at. </summary>
 /// <param name="Position"> Only while a game is on. </param>
 /// <param name="OwnSide"> 1 if the user has the pieces that began, and -1 for the other ones. </param>
@@ -154,6 +162,15 @@ public static class SlappyBoardReader
     {
         if (!Get<IEnumerable>(rules, "Moves").Cast<object>().Select(convert).ToHashSet().SetEquals(expected))
             throw new InvalidDataException("The moves on the board are not the ones that were expected.");
+    }
+
+    /// <exception cref="InvalidDataException"> The plugin works differently now. </exception>
+    public static SlappyGame FindGame(object plugin)
+    {
+        var games = Get<object>(plugin, "games");
+        if (Get<string>(Get<object>(games, "Cards"), "cardMine").Length > 0)
+            return SlappyGame.Cards;
+        return Get<string>(Get<object>(games, "Boards"), "boardMine").Length > 0 ? SlappyGame.Boards : SlappyGame.None;
     }
 
     internal static T Get<T>(object owner, string name)
