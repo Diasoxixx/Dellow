@@ -24,8 +24,11 @@ public sealed record MovableItem(uint ItemId, EquipSlot Slot, PrimaryId Model, V
 /// <summary> What a modded piece needs to be on another item. Only has what belongs to that item. </summary>
 /// <param name="Files"> Game paths and the hashes of their files, which are in the look or in <paramref name="NewFiles"/>. </param>
 /// <param name="Notes"> What the user has to know. </param>
+/// <param name="Materials"> The new number of each material that the model still has. Advanced dyes are saved with these. </param>
+/// <param name="Dyed"> The materials that are dyed in the look, with their colors, for a mod without the look. </param>
 internal sealed record MovedPiece(Dictionary<string, string> Files, Dictionary<string, string> Swaps, MetaDictionary Manipulations,
-    NewFiles NewFiles, IReadOnlyList<string> Notes);
+    NewFiles NewFiles, IReadOnlyList<string> Notes, IReadOnlyDictionary<int, int> Materials,
+    IReadOnlyDictionary<string, byte[]> Dyed);
 
 /// <summary>
 /// Puts a modded piece of gear or an accessory of a look onto another item, also one of another slot. The files get the paths
@@ -68,6 +71,10 @@ internal sealed partial class ItemMover
     private GenderRace? _raceOfLook;
     private byte _materialVersion;
     private readonly byte[]? _skin;
+    // What the materials of the piece are called now, without the ones that nothing shows anymore.
+    private readonly Dictionary<string, string> _newNames = [];
+    private readonly Dictionary<int, int> _materials = [];
+    private readonly Dictionary<string, byte[]> _dyed = new(StringComparer.OrdinalIgnoreCase);
 
     private ItemMover(GameRaceData game, Look look, MovableItem source, MovableItem target, NewFiles newFiles, byte[]? skin)
     {
@@ -117,7 +124,8 @@ internal sealed partial class ItemMover
         if (!mover._hasModdedFiles)
             throw new InvalidOperationException($"No mod of this look changes the files of '{source.Name}', so there is nothing to move.");
 
-        return new MovedPiece(mover._files, mover._swaps, mover._manipulations, mover._newFiles, [.. mover._notes]);
+        return new MovedPiece(mover._files, mover._swaps, mover._manipulations, mover._newFiles, [.. mover._notes],
+            mover._materials, mover._dyed);
     }
 
     /// <summary>
@@ -126,7 +134,7 @@ internal sealed partial class ItemMover
     /// </summary>
     public static Look Wear(Look look, MovableItem source, MovableItem target, MovedPiece moved)
     {
-        var design = MoveDesign(look.Design, source.Slot, target);
+        var design = MoveDesign(look.Design, source.Slot, target, moved.Materials);
 
         var files = new Dictionary<string, string>(look.Files, StringComparer.OrdinalIgnoreCase);
         var swaps = new Dictionary<string, string>(look.Swaps, StringComparer.OrdinalIgnoreCase);
@@ -168,13 +176,22 @@ internal sealed partial class ItemMover
     /// <summary> Writes a mod for Penumbra that only has the moved piece. </summary>
     public static void WriteMod(string outputPath, Look look, MovedPiece moved)
     {
-        var plan = new PmpExportPlan(new Dictionary<string, string>(), moved.Swaps, moved.Manipulations, look.Paths.FilesDirectory);
+        var plan = new PmpExportPlan(new Dictionary<string, string>(),
+            moved.Swaps.Where(swap => !moved.Dyed.ContainsKey(swap.Key)).ToDictionary(StringComparer.OrdinalIgnoreCase), moved.Manipulations, look.Paths.FilesDirectory);
         var temporaryDirectory = Path.Combine(Path.GetTempPath(), $"Dellow-{Guid.NewGuid():N}");
         var temporaryPath = AtomicFileUtil.CreateTemporaryOutputPath(outputPath);
         try
         {
             Directory.CreateDirectory(temporaryDirectory);
-            foreach (var (gamePath, hash) in moved.Files)
+            // The other item is not dyed, and some cannot be, so the mod itself has the colors.
+            foreach (var ((gamePath, content), index) in moved.Dyed.Select((file, index) => (file, index)))
+            {
+                var path = Path.Combine(temporaryDirectory, $"dyed{index}.mtrl");
+                File.WriteAllBytes(path, content);
+                plan.OtherFiles[gamePath] = path;
+            }
+
+            foreach (var (gamePath, hash) in moved.Files.Where(file => !moved.Dyed.ContainsKey(file.Key)))
                 if (moved.NewFiles.TryGetValue(hash, out var content))
                 {
                     var path = Path.Combine(temporaryDirectory, hash);
@@ -228,7 +245,50 @@ internal sealed partial class ItemMover
         // Without a mod of the piece, this fails anyway.
         if (NeedsSkin(_source, _target) && _hasModdedFiles)
             AddSkin(entry);
+        // Without a race, nothing says which of the models is worn.
+        if (_hasModdedFiles && _look.Look.Design["Customize"]?["Race"] != null)
+            MoveDyes();
     }
+
+    /// <summary> Finds the materials of the worn model again, and gives them the colors that they have in the look. </summary>
+    private void MoveDyes()
+    {
+        var ownRace = GetOwnRace();
+        if (_look.Read(GamePaths.Mdl.Gear(_source.Model, ownRace, _source.Slot)) is not { } data)
+            return;
+
+        var path = GamePaths.Mdl.Gear(_target.Model, Race, _target.Slot);
+        if (!_files.ContainsKey(path))
+            path = GamePaths.Mdl.Gear(_target.Model, ownRace, _target.Slot);
+        if (ReadMoved(path) is not { } moved)
+            return;
+
+        var names = new MdlFile(moved).Materials;
+        var dyes = new ViewerDyes(_look);
+        foreach (var (index, name) in new MdlFile(data).Materials.Index())
+        {
+            if (!_newNames.TryGetValue(name, out var newName) || Array.IndexOf(names, newName) is not (>= 0 and var number))
+                continue;
+
+            _materials[index] = number;
+            var normalized = GamePathUtil.Normalize(newName);
+            var material = SnapshotMixer.IsFullPath(normalized) ? normalized : $"{_targetFolder}material/v{_materialVersion:D4}/{normalized}";
+            if (ReadMoved(material) is { } content && dyes.WriteAll(new MtrlFile(content), _source.Slot, index) is { } dyed)
+                _dyed[material] = dyed;
+        }
+    }
+
+    private byte[]? ReadMoved(string path)
+        => _files.TryGetValue(path, out var hash) ? _newFiles.GetValueOrDefault(hash) ?? _look.Look.ReadFile(hash)
+            : _swaps.TryGetValue(path, out var swap) ? _game.ReadFile(swap)
+            : null;
+
+    /// <summary> The race whose model of the piece the character wears. </summary>
+    private GenderRace GetOwnRace()
+        => new[] { Race, Race.Fallback() }.FirstOrDefault(race => race == GenderRace.MidlanderMale
+                || _look.IsModded(GamePaths.Mdl.Gear(_source.Model, race, _source.Slot))
+                || ReadEqdp(_source.Model, race)?.Model == true,
+            GenderRace.MidlanderMale);
 
     private void MoveModels(ImcEntry entry)
     {
@@ -266,14 +326,13 @@ internal sealed partial class ItemMover
         if (_source.Slot != _target.Slot)
         {
             // The old slot is empty then, so the body is there anyway, and a second one would come through other gear.
-            if (SkinSlots.Contains(_source.Slot))
+            if (SkinSlots.Contains(_source.Slot) || _target.Slot.IsAccessory() && !_source.Slot.IsAccessory())
                 RemoveSkin(model, race);
             MoveExtraBones(model, race);
             RenameParts(model);
-            RemoveUnusedMaterials(model);
         }
 
-        model.Materials = Array.ConvertAll(model.Materials, name => MoveMaterial(name, _source, version));
+        model.Materials = Array.ConvertAll(model.Materials, name => _newNames[name] = MoveMaterial(name, _source, version));
         return model;
     }
 
@@ -289,43 +348,15 @@ internal sealed partial class ItemMover
     }
 
     /// <summary>
-    /// Leaves the meshes of the body in the file, but with nothing to draw. Writing the model anew would lose its shapes, its
-    /// other levels of detail and settings such as the height of heels.
-    /// <see cref="RemoveUnusedMaterials"/> has to follow.
+    /// Takes out the meshes of the body. The game loads every material that a model names, and shows nothing of the model if
+    /// one is missing. Accessories do not find the skin, so it must not even be named anymore.
     /// </summary>
     private void RemoveSkin(MdlFile model, GenderRace race)
     {
         var drawn = Enumerable.Range(0, model.Meshes.Length).Where(mesh => model.Meshes[mesh].IndexCount > 0).ToArray();
-        var skin = drawn.Where(mesh => IsSkin(model.Materials[model.Meshes[mesh].MaterialIndex], race)).ToArray();
+        var kept = drawn.Where(mesh => !IsSkin(model.Materials[model.Meshes[mesh].MaterialIndex], race)).ToArray();
         // Some pieces are only drawn onto the skin, and nothing of them would be left.
-        if (skin.Length == drawn.Length)
-            return;
-
-        foreach (var mesh in skin)
-        {
-            for (var i = 0; i < model.ShapeMeshes.Length; ++i)
-                if (model.ShapeMeshes[i].MeshIndexOffset == model.Meshes[mesh].StartIndex)
-                    model.ShapeMeshes[i].ShapeValueCount = 0;
-            model.Meshes[mesh].IndexCount = 0;
-            model.Meshes[mesh].VertexCount = 0;
-            for (var i = 0; i < model.Meshes[mesh].SubMeshCount; ++i)
-                model.SubMeshes[model.Meshes[mesh].SubMeshIndex + i].IndexCount = 0;
-        }
-    }
-
-    /// <summary>
-    /// The game loads every material that a model names, and shows nothing of the model if one is missing. So the ones that
-    /// only empty meshes use must not stay, above all the skin, which accessories do not find.
-    /// </summary>
-    private static void RemoveUnusedMaterials(MdlFile model)
-    {
-        var used = model.Meshes.Where(mesh => mesh.IndexCount > 0).Select(mesh => mesh.MaterialIndex).Distinct().Order().ToArray();
-        if (used.Length == 0)
-            return;
-
-        for (var i = 0; i < model.Meshes.Length; ++i)
-            model.Meshes[i].MaterialIndex = (ushort)Math.Max(Array.IndexOf(used, model.Meshes[i].MaterialIndex), 0);
-        model.Materials = Array.ConvertAll(used, index => model.Materials[index]);
+        MeshRemover.Keep(model, kept.Length == 0 ? drawn : kept);
     }
 
     /// <summary> The game takes the skin of the race that is shown, also when a model names the one of another race. </summary>
@@ -387,13 +418,7 @@ internal sealed partial class ItemMover
     /// <summary> Gives the race of the character the piece together with the part of the body that the new item draws. </summary>
     private void AddSkin(ImcEntry entry)
     {
-        var identifier = new EqdpIdentifier(_source.Model, _source.Slot, Race);
-        var ownRace = _look.IsModded(GamePaths.Mdl.Gear(_source.Model, Race, _source.Slot))
-                      || ReadEqdp(identifier.SetId, Race)?.Model == true
-            ? Race
-            : new[] { Race.Fallback(), GenderRace.MidlanderMale }.First(race => race == GenderRace.MidlanderMale
-                || _look.IsModded(GamePaths.Mdl.Gear(_source.Model, race, _source.Slot))
-                || ReadEqdp(_source.Model, race)?.Model == true);
+        var ownRace = GetOwnRace();
         var piecePath = GamePaths.Mdl.Gear(_source.Model, ownRace, _source.Slot);
         if (_look.Read(piecePath) is not { } pieceData)
         {
@@ -779,7 +804,7 @@ internal sealed partial class ItemMover
         => slot == EquipSlot.Head ? [HumanSlot.Head, HumanSlot.Glasses] : [slot.ToHumanSlot()];
 
     /// <summary> Puts the item into its slot with the dyes of the old one, and takes the old one off. </summary>
-    private static JObject MoveDesign(JObject look, EquipSlot from, MovableItem target)
+    private static JObject MoveDesign(JObject look, EquipSlot from, MovableItem target, IReadOnlyDictionary<int, int> materials)
     {
         var design = (JObject)look.DeepClone();
         if (design["Equipment"] is not JObject equipment || equipment[from.ToString()] is not JObject source
@@ -801,7 +826,7 @@ internal sealed partial class ItemMover
             }
 
             item["ApplyStain"] = true;
-            MoveAdvancedDyes(design, from, target.Slot);
+            MoveAdvancedDyes(design, from, target.Slot, materials);
         }
 
         item["ItemId"] = target.ItemId;
@@ -809,8 +834,8 @@ internal sealed partial class ItemMover
         return design;
     }
 
-    /// <summary> The keys of single colors start with the number of the slot. </summary>
-    private static void MoveAdvancedDyes(JObject design, EquipSlot from, EquipSlot to)
+    /// <summary> The keys of single colors have the number of the slot, then the one of the material and the one of the row. </summary>
+    private static void MoveAdvancedDyes(JObject design, EquipSlot from, EquipSlot to, IReadOnlyDictionary<int, int> numbers)
     {
         if (design["Materials"] is not JObject materials)
             return;
@@ -822,8 +847,8 @@ internal sealed partial class ItemMover
             if (!uint.TryParse(property.Name, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var key))
                 continue;
 
-            if (key >> 16 == old)
-                moved.Add(((next << 16 | key & 0xFFFF).ToString($"X{property.Name.Length}", CultureInfo.InvariantCulture), property.Value));
+            if (key >> 16 == old && numbers.TryGetValue((int)(key >> 8 & 0xFF), out var number))
+                moved.Add(((next << 16 | (uint)number << 8 | key & 0xFF).ToString($"X{property.Name.Length}", CultureInfo.InvariantCulture), property.Value));
             if (key >> 16 == old || key >> 16 == next)
                 property.Remove();
         }
