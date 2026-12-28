@@ -189,7 +189,7 @@ public sealed partial class ConfigWindow
         var choices = BackedUpChoices.From(_configuration);
         RunStorageTask("Backing up", "make the weekly backup", task =>
         {
-            if (!SnapshotBackupService.IsAutomaticBackupDue(workingDirectory, backupDirectory, now))
+            if (!_configuration.IsValid() || !SnapshotBackupService.IsAutomaticBackupDue(workingDirectory, backupDirectory, now))
                 return;
 
             // Retried tomorrow instead of every hour if it fails, for example because the disk is full.

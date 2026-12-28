@@ -133,9 +133,6 @@ public sealed partial class MareIpc : IpcSubscriber
                     continue;
                 }
 
-                pluginInfo.Plugin = marePlugin;
-                pluginInfo.IsAvailable = true;
-
                 var pairManagerType = marePlugin.GetType().Assembly
                     .GetType($"{pluginInfo.NamespacePrefix}.PlayerData.Pairs.PairManager");
                 if (pairManagerType != null)
@@ -167,6 +164,9 @@ public sealed partial class MareIpc : IpcSubscriber
                     pluginInfo.CompressedCopyLookupMethod = FindCompressedCopyLookupMethod(copiesType);
                 }
 
+                // Last, because others can ask for files at the same time and would take it for finished.
+                pluginInfo.IsAvailable = true;
+                pluginInfo.Plugin = marePlugin;
                 PluginLog.Information($"[Mare IPC] {pluginName} initialization complete.");
             }
             catch (Exception e)

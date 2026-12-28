@@ -26,6 +26,7 @@ internal sealed class GameViewSession : IDisposable
     private readonly GameViewFraming _framing = new();
     private readonly GameViewMotion _motion = new();
     private readonly GameViewSettings _settings;
+    private readonly CrashNote _note = new(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "StartingGameGraphics"));
 
     private bool _isUpdating;
     private bool _isWanted;
@@ -67,7 +68,7 @@ internal sealed class GameViewSession : IDisposable
         _configuration = configuration;
         _dresser = new GameViewDresser(ipcManager);
         _settings = new GameViewSettings(configuration);
-        if (!configuration.ViewerIsStartingGameGraphics)
+        if (!_note.TakeLeftover() && !configuration.ViewerIsStartingGameGraphics)
             return;
 
         PluginLog.Warning("[GameView] The game closed while it began to draw a look, so game graphics are turned off.");
@@ -460,11 +461,10 @@ internal sealed class GameViewSession : IDisposable
     /// </summary>
     private void SetGuard(bool isRisky)
     {
-        if (_configuration.ViewerIsStartingGameGraphics == isRisky)
-            return;
-
-        _configuration.ViewerIsStartingGameGraphics = isRisky;
-        _configuration.Save();
+        if (isRisky)
+            _note.Write();
+        else
+            _note.Remove();
     }
 
     public void Dispose()
@@ -505,5 +505,6 @@ internal sealed class GameViewSession : IDisposable
         _motion.Dispose();
         _dresser.Dispose();
         _scene.Dispose();
+        _note.Dispose();
     }
 }

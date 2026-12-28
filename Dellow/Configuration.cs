@@ -108,7 +108,7 @@ public class Configuration
     public bool ViewerTurnsOffSmoothing { get; set; } = true;
     /// <summary> What these settings of the game were before, by name. Empty when they are not changed. </summary>
     public Dictionary<string, uint> ChangedGameSettings { get; set; } = [];
-    /// <summary> Still set at the next start if the game went down while it began to draw or stopped drawing. </summary>
+    /// <summary> Only read, for the first start after an update. A <see cref="Services.ModelViewer.CrashNote"/> says it now. </summary>
     public bool ViewerIsStartingGameGraphics { get; set; }
     /// <summary> Set after that happened, until game graphics are turned on again. </summary>
     public bool ViewerGameGraphicsFailed { get; set; }
