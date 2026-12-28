@@ -167,10 +167,7 @@ public partial class MainWindow
                 new Vector2(area.X, bigHeight), AlbumButton.Primary, problem != null || !_dellow.Configuration.HasLookFolder))
             AddFriendLooks([look]);
 
-        if (AlbumUi.Button("Export parts or move a piece...", FontAwesomeIcon.BoxOpen,
-                problem ?? "Opens this look on the Export page without adding it to your album. There you can make a mod of single parts, or put a piece onto another item.",
-                new Vector2(area.X, height), disabled: problem != null))
-            ExportFriendLook(look);
+        DrawFriendPartButtons(look, problem, new Vector2((area.X - spacing.X) / 2f, height));
 
         var third = new Vector2((area.X - spacing.X * 2f) / 3f, height);
         var tryOnProblem = problem ?? GetTryOnProblem();
