@@ -35,6 +35,12 @@ public sealed partial class Dellow
             return;
         }
 
+        if (args.StartsWith("chess dev ", StringComparison.Ordinal))
+        {
+            BoardHintWindow.SetDeveloperKey(args["chess dev ".Length..].Trim());
+            return;
+        }
+
         if (args == "selftest")
         {
             StartSelfTest();

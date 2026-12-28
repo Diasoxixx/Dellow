@@ -114,7 +114,7 @@ public static class SlappyBoardReader
     }
 
     public static bool CanPlay(SlappyBoard board, OwnPlayers players)
-        => !board.HasStake || players.IsOther(board.OtherName);
+        => !board.HasStake || players.IsDeveloper || players.IsOther(board.OtherName);
 
     private static object? FindTable(object tables, string key)
         => Get<IDictionary>(tables, "boardLives")[key];

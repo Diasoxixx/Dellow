@@ -12,6 +12,9 @@ public sealed class OwnPlayers : IDisposable
     private string _name = string.Empty;
     private Mutex? _sign;
 
+    /// <summary> Whether the developer plays, see <see cref="DeveloperKey"/>. The other player is then on another computer. </summary>
+    public bool IsDeveloper { get; set; }
+
     /// <summary> Puts up the sign for the character of this game. An empty name takes it away. </summary>
     public void Show(string name)
     {
