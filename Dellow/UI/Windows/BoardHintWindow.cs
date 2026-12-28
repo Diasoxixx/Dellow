@@ -11,7 +11,12 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     private const string PluginTitle = "Slappy & Grabby";
     private const long ReadIntervalMs = 200;
     private const long FindIntervalMs = 2_000;
-    private static readonly TimeSpan ThinkingTime = TimeSpan.FromSeconds(1.5);
+    private static readonly (float Seconds, string Name)[] ThinkingTimes =
+    [
+        (1.5f, "Quick (1.5 seconds)"),
+        (5f, "Better (5 seconds)"),
+        (10f, "Best (10 seconds)")
+    ];
 
     private static readonly Vector4 LightSquare = new(0.80f, 0.74f, 0.66f, 1f);
     private static readonly Vector4 DarkSquare = new(0.47f, 0.38f, 0.34f, 1f);
@@ -109,7 +114,32 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             _dellow.Configuration.Save();
         }
 
+        DrawThinkingTime(board, position);
+
         DrawBoard(board, position, hint, isWhole);
+    }
+
+    private void DrawThinkingTime(SlappyBoard board, IBoardPosition position)
+    {
+        var current = _dellow.Configuration.BoardHintSeconds;
+        var name = Array.Find(ThinkingTimes, time => time.Seconds == current).Name ?? $"{current:0.#} seconds";
+        ImGui.SetNextItemWidth(Math.Min(ImGui.GetContentRegionAvail().X, 200f * ImGuiHelpers.GlobalScale));
+        using var combo = ImRaii.Combo("##ThinkingTime", name);
+        Im.Tooltip.OnHover("How long it thinks about a move. With more time it looks further ahead and finds better moves."u8);
+        if (!combo)
+            return;
+
+        foreach (var (seconds, text) in ThinkingTimes)
+        {
+            if (!ImGui.Selectable(text, seconds == current) || seconds == current)
+                continue;
+
+            _dellow.Configuration.BoardHintSeconds = seconds;
+            _dellow.Configuration.Save();
+            // The move that is on now is looked at again.
+            if (board.IsOwnTurn)
+                StartSearch(board, position);
+        }
     }
 
     private void ReadBoard(long now)
@@ -192,6 +222,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         var search = _search = new CancellationTokenSource();
         var token = search.Token;
         var earlier = _earlier.Select(entry => entry.Key).ToArray();
+        var time = TimeSpan.FromSeconds(_dellow.Configuration.BoardHintSeconds);
         var memory = _memory ??= new SearchMemory();
         var last = _lastSearch;
         _lastSearch = Task.Run(async () =>
@@ -201,7 +232,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             BoardHint? hint = null;
             try
             {
-                hint = BoardHint.Find(board, earlier, ThinkingTime, memory, token);
+                hint = BoardHint.Find(board, earlier, time, memory, token);
             }
             catch (OperationCanceledException)
             {
@@ -235,7 +266,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         if (hint == null)
         {
             DellowTheme.DrawTitle(_hasFailed ? "No hint" : "Thinking...");
-            AlbumUi.DrawMessage(_hasFailed ? "Something went wrong. The next move gets a hint again." : "This takes about two seconds.");
+            AlbumUi.DrawMessage(_hasFailed ? "Something went wrong. The next move gets a hint again." : $"This takes up to {_dellow.Configuration.BoardHintSeconds:0.#} seconds.");
             return;
         }
 

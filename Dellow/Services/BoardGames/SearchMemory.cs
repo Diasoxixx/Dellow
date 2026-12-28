@@ -12,7 +12,7 @@ internal enum ScoreBound : byte
 /// <summary> What was found out about positions. It is large, so one is used again for the next search, but never for two at once. </summary>
 public sealed class SearchMemory
 {
-    private const int Bits = 19;
+    private const int Bits = 20;
 
     /// <param name="Move"> The best move, written as a number by the game that is played. </param>
     internal record struct Entry(ulong Key, ushort Move, short Score, sbyte Depth, ScoreBound Bound);
