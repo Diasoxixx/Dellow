@@ -189,21 +189,31 @@ public sealed class KeptPictures(string rootPath)
         lock (_lock)
         {
             var missing = FindMissing(archive);
+            var count = 0;
             foreach (var group in missing)
             {
                 var folder = Path.Combine(rootPath, group.Key);
                 var unfinished = folder + UnfinishedEnding;
-                if (Directory.Exists(unfinished))
-                    Directory.Delete(unfinished, true);
-                Directory.CreateDirectory(unfinished);
-                foreach (var entry in group)
-                    entry.ExtractToFile(Path.Combine(unfinished, entry.Name));
-                Directory.Move(unfinished, folder);
+                try
+                {
+                    if (Directory.Exists(unfinished))
+                        Directory.Delete(unfinished, true);
+                    Directory.CreateDirectory(unfinished);
+                    foreach (var entry in group)
+                        ArchiveUtil.ExtractEntry(entry, Path.Combine(unfinished, entry.Name));
+                    Directory.Move(unfinished, folder);
+                    ++count;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+                {
+                    // The others can still be fine. What is left of this one is replaced the next time.
+                    PluginLog.Warning($"[Stamp] A kept picture of the backup could not be restored: {ex.Message}");
+                }
             }
 
-            if (missing.Length > 0)
+            if (count > 0)
                 Load();
-            return missing.Length;
+            return count;
         }
     }
 

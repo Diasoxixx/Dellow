@@ -95,17 +95,44 @@ public sealed partial class Dellow
             WarnIfSlow(start, () => $"{action.Method.DeclaringType?.Name}.{action.Method.Name}");
         }
 
-        ActiveSnapshotManager.RestoreAfterReload();
-        ConfigWindow.RunAutomaticBackupIfDue();
-        MainWindow.UpdateJobLook();
-        MainWindow.UpdateOwnLook();
-        MainWindow.UpdateSavingPeople();
+        RunStep("putting looks on again", ActiveSnapshotManager.RestoreAfterReload);
+        RunStep("the automatic backup", ConfigWindow.RunAutomaticBackupIfDue);
+        RunStep("the looks for jobs", MainWindow.UpdateJobLook);
+        RunStep("saving your own look", MainWindow.UpdateOwnLook);
+        RunStep("saving several people", MainWindow.UpdateSavingPeople);
         WindowSystem.Draw();
-        SyncedLookPhotographer.Update();
+        RunStep("the photos", SyncedLookPhotographer.Update);
         DellowTheme.Push();
-        FileDialogManager.Draw();
-        DellowTheme.Pop();
-        Configuration.SaveIfDue();
+        try
+        {
+            FileDialogManager.Draw();
+        }
+        finally
+        {
+            DellowTheme.Pop();
+        }
+
+        RunStep("saving the settings", () => Configuration.SaveIfDue());
+    }
+
+    // Something that does not work usually does not work in every frame, and the log should stay readable.
+    private readonly Dictionary<string, string> _failedSteps = [];
+
+    /// <summary> An error in one of these must not keep the windows from being shown. </summary>
+    private void RunStep(string name, Action run)
+    {
+        try
+        {
+            run();
+        }
+        catch (Exception ex)
+        {
+            if (_failedSteps.GetValueOrDefault(name) == ex.Message)
+                return;
+
+            _failedSteps[name] = ex.Message;
+            PluginLog.Error($"Something went wrong with {name}: {ex}");
+        }
     }
 
     public void DrawConfigUI()
