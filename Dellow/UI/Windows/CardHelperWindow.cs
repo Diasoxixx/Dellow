@@ -11,7 +11,7 @@ namespace Dellow.UI.Windows;
 /// </summary>
 public sealed class CardHelperWindow : DellowWindow, IDisposable
 {
-    private const long ReadIntervalMs = 200;
+    private const long ReadIntervalMs = 100;
 
     private readonly Dellow _dellow;
     private readonly SlappyPlugin _plugin = new();
@@ -22,14 +22,16 @@ public sealed class CardHelperWindow : DellowWindow, IDisposable
     private CancellationTokenSource? _search;
     private string _searchedKey = string.Empty;
     private BlackjackAdvice? _blackjack;
-    private PokerChances? _poker;
+    private PokerAdvice? _poker;
+    /// <summary> How the others play. Forgotten when the plugin closes. </summary>
+    private readonly PokerMemory _memory = new();
     private bool _hasFailed;
 
     internal CardHelperWindow(Dellow dellow)
         : base("Dellow Card Helper")
     {
         _dellow = dellow;
-        Size = new Vector2(320, 300);
+        Size = new Vector2(320, 380);
         SizeCondition = ImGuiCond.FirstUseEver;
         SizeConstraints = new WindowSizeConstraints
         {
@@ -46,6 +48,7 @@ public sealed class CardHelperWindow : DellowWindow, IDisposable
         StopSearch();
         _table = new CardTable(CardTableState.NoTable);
         _problem = null;
+        _memory.Pause();
         _nextRead = 0;
         _plugin.Forget();
     }
@@ -83,7 +86,7 @@ public sealed class CardHelperWindow : DellowWindow, IDisposable
             else if (_plugin.Find() is not { } plugin)
                 Fail($"{SlappyPlugin.Title} is still starting.");
             else
-                (_table, _problem) = (SlappyCardReader.Read(plugin), null);
+                (_table, _problem) = (SlappyCardReader.Read(plugin, _memory), null);
         }
         catch (Exception ex)
         {
@@ -113,7 +116,7 @@ public sealed class CardHelperWindow : DellowWindow, IDisposable
         _dellow.ExecuteBackgroundTask(() =>
         {
             BlackjackAdvice? blackjack = null;
-            PokerChances? poker = null;
+            PokerAdvice? poker = null;
             try
             {
                 if (table.Blackjack is { } blackjackSpot)
@@ -153,6 +156,8 @@ public sealed class CardHelperWindow : DellowWindow, IDisposable
             DrawBlackjack(blackjack);
         else if (_table.Poker is { } poker)
             DrawPoker(poker);
+        else if (_table.State == CardTableState.BlackjackBets)
+            DrawBlackjackBets(_table.Rules);
         else
             AlbumUi.DrawMessage(_table.State switch
             {
@@ -183,43 +188,60 @@ public sealed class CardHelperWindow : DellowWindow, IDisposable
             DrawRow(move.ToString(), $"{100 * value:+0.0;-0.0;0.0}");
     }
 
+    private static void DrawBlackjackBets(BlackjackRules rules)
+    {
+        var edge = 100 * BlackjackSolver.EdgeOf(rules);
+        DellowTheme.DrawTitle(edge > 0 ? "A good table" : "Bet little here");
+        DrawText($"With the rules of this table you {(edge > 0 ? "win" : "lose")} {Math.Abs(edge):0.0} for every 100 you bet on average, if you always make the best move and can pay to double and split.");
+        DrawText("The cards are new in every round, so no round is better than another. You can still lose many times in a row.");
+    }
+
     private void DrawPoker(PokerSpot spot)
     {
-        if (_poker is not { } chances)
+        if (_poker is not { } advice)
         {
             DellowTheme.DrawTitle("Thinking...");
             return;
         }
 
-        var advice = PokerSolver.Advise(spot, chances.Share);
-        DellowTheme.DrawTitle(_table.IsOwnTurn
-            ? advice.Move switch
-            {
-                PokerMove.Raise when advice.RaiseTo == spot.MostRaise => "All in",
-                PokerMove.Raise => $"Raise to {advice.RaiseTo:N0}",
-                PokerMove.Call => $"Call {spot.ToCall:N0}",
-                var move => move.ToString()
-            }
-            : "Not your turn");
-        DrawText($"You win {chances.Share:P0} of the pot on average against {spot.Opponents} other{(spot.Opponents == 1 ? string.Empty : "s")}.");
-        Im.Tooltip.OnHover("If everybody stays in until the end. Dellow does not know the cards of the others, so it tries out random ones.\nFor somebody who has raised it takes the better one of two hands. It can't tell when somebody bluffs."u8);
-        if (_table.IsOwnTurn && spot.ToCall > 0)
-            DrawText($"Staying in costs {spot.ToCall:N0} for a pot of {spot.Pot:N0}. That pays off from {advice.NeededShare:P0}.");
+        DellowTheme.DrawTitle(_table.IsOwnTurn ? NameOf(spot, advice.Options[0]) : "Not your turn");
+        DrawText($"You win {advice.Share:P0} of the pot on average against {spot.Opponents.Length} other{(spot.Opponents.Length == 1 ? string.Empty : "s")}.");
+        Im.Tooltip.OnHover("If everybody stays in until the end. Dellow does not know the cards of the others. It guesses them from how they bet in this hand,\nand remembers how often each of them raises and folds until the game closes."u8);
+        DrawText($"You have now: {PokerHand.NameOf(advice.Current)}");
+        if (_table.IsOwnTurn)
+        {
+            ImGui.Spacing();
+            ImGui.TextUnformatted("Average from now on:");
+            Im.Tooltip.OnHover("What each move wins or loses. What you have already paid is not counted, so folding is 0.\nA raise has to be clearly better to come first, because the others can raise again."u8);
+            using var table = ImRaii.Table("##Options", 2, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg);
+            if (table)
+                foreach (var option in advice.Options)
+                    DrawRow(NameOf(spot, option), $"{option.Value:+#,0;-#,0;0}");
+        }
 
-        DrawText($"You have now: {PokerHand.NameOf(chances.Current)}");
         if (spot.Board.Length == 5)
             return;
 
         ImGui.Spacing();
         ImGui.TextUnformatted("At the end you have:");
-        using var table = ImRaii.Table("##Kinds", 2, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg);
-        if (!table)
+        using var kinds = ImRaii.Table("##Kinds", 2, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg);
+        if (!kinds)
             return;
 
-        for (var kind = chances.Kinds.Length - 1; kind >= 0; kind--)
-            if (chances.Kinds[kind] >= 0.0005)
-                DrawRow(PokerHand.NameOf((PokerHandKind)kind), $"{chances.Kinds[kind]:P1}");
+        for (var kind = advice.Kinds.Length - 1; kind >= 0; kind--)
+            if (advice.Kinds[kind] >= 0.0005)
+                DrawRow(PokerHand.NameOf((PokerHandKind)kind), $"{advice.Kinds[kind]:P1}");
     }
+
+    private static string NameOf(PokerSpot spot, PokerOption option)
+        => option.Move switch
+        {
+            PokerMove.Raise when option.To == spot.MostRaise => "All in",
+            PokerMove.Raise when spot.HighestBet == 0 => $"Bet {option.To:N0}",
+            PokerMove.Raise => $"Raise to {option.To:N0}",
+            PokerMove.Call => $"Call {spot.ToCall:N0}",
+            var move => move.ToString()
+        };
 
     private static void DrawText(string text)
     {

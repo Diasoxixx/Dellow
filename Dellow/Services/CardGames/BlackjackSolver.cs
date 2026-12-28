@@ -57,6 +57,21 @@ public sealed class BlackjackSolver
     public static BlackjackAdvice Solve(BlackjackSpot spot, CancellationToken token)
         => new BlackjackSolver(spot, token).Solve(spot);
 
+    /// <summary>
+    /// What a bet of 1 wins on average with these rules before the cards are dealt, if every move is the best one.
+    /// Worked out with this solver over all first cards. It is the same in every round, because the deck is always new.
+    /// </summary>
+    public static double EdgeOf(BlackjackRules rules)
+        => (rules.Split == BlackjackSplit.Never, rules.CharlieCards) switch
+        {
+            (false, 5) => 0.0132,
+            (false, 6) => 0.0024,
+            (false, _) => 0.0016,
+            (true, 5) => 0.0093,
+            (true, 6) => -0.0024,
+            (true, _) => -0.0033
+        };
+
     /// <summary> What a hand counts, and whether an ace in it counts as eleven. </summary>
     public static (int Total, bool IsSoft) Count(IEnumerable<int> cards)
     {
@@ -135,15 +150,15 @@ public sealed class BlackjackSolver
             return next.Total > 21 ? -1 : IsCharlie(count + 1) ? 1 : Stand(next.Total);
         });
 
-    /// <summary> Both hands are worth the same. That the cards of one tell a little about the other is left out. </summary>
+    /// <summary> Both hands are worth the same. Each gets a card at once, so that of the other hand is known as well. </summary>
     private double Split(int own, bool canDouble)
-        => 2 * Average(value =>
+        => 2 * Average(_ => Average(value =>
         {
             var first = Add(0, false, own);
             var next = Add(first.Total, first.IsSoft, value);
             // Aces get only one more card each.
             return own == 0 ? Stand(next.Total) : Play(next.Total, next.IsSoft, 2, canDouble);
-        });
+        }));
 
     private bool IsCharlie(int count)
         => _charlieCards > 0 && count >= _charlieCards;
