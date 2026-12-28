@@ -54,6 +54,12 @@ public sealed partial class Dellow
             return;
         }
 
+        if (args == "pool" && BoardHintWindow.IsDeveloper)
+        {
+            PoolHelperWindow.Toggle();
+            return;
+        }
+
         if (args == "selftest")
         {
             StartSelfTest();

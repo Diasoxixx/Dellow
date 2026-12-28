@@ -5,46 +5,46 @@ using Dellow.UI.Windows;
 namespace Dellow.UI;
 
 /// <summary>
-/// One button for all help in Slappy and Grabby. Opens the window for the game that the user sits at, and changes to the other one
+/// One button for all help in Slappy and Grabby. Opens the window for the game that the user sits at, and changes to another one
 /// when they sit down somewhere else.
 /// </summary>
-internal sealed class GameHelper(BoardHintWindow boards, CardHelperWindow cards)
+internal sealed class GameHelper(BoardHintWindow boards, CardHelperWindow cards, PoolHelperWindow pool)
 {
     private const long LookIntervalMs = 500;
 
+    private readonly (SlappyGame Game, DellowWindow Window)[] _windows = [(SlappyGame.Boards, boards), (SlappyGame.Cards, cards), (SlappyGame.Pool, pool)];
     private readonly SlappyPlugin _plugin = new();
     private long _nextLook;
     private bool _hasFailed;
 
-    private bool IsOpen
-        => boards.IsOpen || cards.IsOpen;
-
     public void Toggle()
     {
-        if (IsOpen)
-        {
-            (boards.IsOpen, cards.IsOpen) = (false, false);
-            return;
-        }
-
-        if (FindGame() == SlappyGame.Cards)
-            cards.IsOpen = true;
+        if (_windows.Any(entry => entry.Window.IsOpen))
+            Show(SlappyGame.None);
+        else if (FindGame() is var game && game != SlappyGame.None)
+            Show(game);
         else
-            boards.IsOpen = true;
+            Show(SlappyGame.Boards);
+    }
+
+    private void Show(SlappyGame game)
+    {
+        foreach (var entry in _windows)
+            entry.Window.IsOpen = entry.Game == game;
     }
 
     /// <summary> Called by the windows while they are open. </summary>
     public void Follow()
     {
         var now = Environment.TickCount64;
-        // Both are only open if the user wanted that.
-        if (now < _nextLook || !boards.IsDeveloper || boards.IsOpen == cards.IsOpen)
+        // Several are only open if the user wanted that.
+        if (now < _nextLook || !boards.IsDeveloper || _windows.Count(entry => entry.Window.IsOpen) != 1)
             return;
 
         _nextLook = now + LookIntervalMs;
         var game = FindGame();
         if (game != SlappyGame.None)
-            (boards.IsOpen, cards.IsOpen) = (game == SlappyGame.Boards, game == SlappyGame.Cards);
+            Show(game);
     }
 
     private SlappyGame FindGame()

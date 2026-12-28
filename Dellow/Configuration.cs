@@ -1,3 +1,4 @@
+using Dalamud.Game.ClientState.Keys;
 using ECommons.Configuration;
 
 namespace Dellow;
@@ -106,6 +107,16 @@ public class Configuration
     public bool CardHelperMarksButtons { get; set; } = true;
     /// <summary> Whether the card helper lists every move with what it wins on average. </summary>
     public bool CardHelperShowsNumbers { get; set; }
+    /// <summary> Whether the pool helper draws on the table where the balls will roll. </summary>
+    public bool PoolHelperShowsLines { get; set; } = true;
+    /// <summary> Whether the user aims and hits, so that the pool helper looks for easy shots. </summary>
+    public bool PoolHelperIsForHand { get; set; }
+    /// <summary> Whether the pool helper looks for shots with spin that put in several balls at a time. </summary>
+    public bool PoolHelperWantsTricks { get; set; } = true;
+    /// <summary> Takes the shot at the pool table. <see cref="VirtualKey.NO_KEY"/> for none. </summary>
+    public VirtualKey PoolHelperKey { get; set; } = VirtualKey.G;
+    /// <summary> Whether the pool helper turns the aim of the user to the exact direction. </summary>
+    public bool PoolHelperCorrectsAim { get; set; } = true;
     public ShortcutSettings Shortcuts { get; set => field = value ?? new ShortcutSettings(); } = new();
     public UI.FileDialogPreferences FileDialogs { get; set; } = new();
     /// <summary> Only turned off after the game went down while it read a pose for the viewer. </summary>
