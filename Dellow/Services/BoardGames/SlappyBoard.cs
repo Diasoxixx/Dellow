@@ -18,7 +18,8 @@ public enum SlappyGame
     None,
     Boards,
     Cards,
-    Pool
+    Pool,
+    Race
 }
 
 /// <summary> The board that the user sits at. </summary>
@@ -173,7 +174,9 @@ public static class SlappyBoardReader
             return SlappyGame.Cards;
         if (Get<string>(Get<object>(games, "Boards"), "boardMine").Length > 0)
             return SlappyGame.Boards;
-        return Get<string>(Get<object>(games, "Pool"), "poolMine").Length > 0 ? SlappyGame.Pool : SlappyGame.None;
+        if (Get<string>(Get<object>(games, "Pool"), "poolMine").Length > 0)
+            return SlappyGame.Pool;
+        return Get<string>(Get<object>(games, "Races"), "raceMine").Length > 0 ? SlappyGame.Race : SlappyGame.None;
     }
 
     internal static T Get<T>(object owner, string name)

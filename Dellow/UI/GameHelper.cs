@@ -8,11 +8,14 @@ namespace Dellow.UI;
 /// One button for all help in Slappy and Grabby. Opens the window for the game that the user sits at, and changes to another one
 /// when they sit down somewhere else.
 /// </summary>
-internal sealed class GameHelper(BoardHintWindow boards, CardHelperWindow cards, PoolHelperWindow pool)
+internal sealed class GameHelper(BoardHintWindow boards, CardHelperWindow cards, PoolHelperWindow pool, RaceHelperWindow race)
 {
     private const long LookIntervalMs = 500;
 
-    private readonly (SlappyGame Game, DellowWindow Window)[] _windows = [(SlappyGame.Boards, boards), (SlappyGame.Cards, cards), (SlappyGame.Pool, pool)];
+    private readonly (SlappyGame Game, DellowWindow Window)[] _windows =
+    [
+        (SlappyGame.Boards, boards), (SlappyGame.Cards, cards), (SlappyGame.Pool, pool), (SlappyGame.Race, race)
+    ];
     private readonly SlappyPlugin _plugin = new();
     private long _nextLook;
     private bool _hasFailed;

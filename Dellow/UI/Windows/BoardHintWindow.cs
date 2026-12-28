@@ -212,7 +212,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             AlbumUi.DrawMessage(board.State switch
             {
                 SlappyBoardState.Waiting => "Hints start with the game.",
-                _ => $"Sit down to {(IsDeveloper ? "chess, checkers, blackjack, poker or pool" : "chess or checkers")} in {SlappyPlugin.Title}, and the best next move is shown here."
+                _ => $"Sit down to {(IsDeveloper ? "chess, checkers, blackjack, poker, pool or a race" : "chess or checkers")} in {SlappyPlugin.Title}, and the best next move is shown here."
             });
             return;
         }

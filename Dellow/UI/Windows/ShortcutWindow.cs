@@ -85,7 +85,7 @@ public sealed class ShortcutWindow : DellowWindow
             NextButton();
             var hasCards = _dellow.BoardHintWindow.IsDeveloper;
             if (AlbumUi.Button(hasCards ? "Game helper" : "Board hints", hasCards ? FontAwesomeIcon.Dice : FontAwesomeIcon.Chess,
-                    $"Show the best next move while you play {(hasCards ? "chess, checkers, blackjack, poker or pool" : "chess or checkers")} in {SlappyPlugin.Title}", size))
+                    $"Show the best next move while you play {(hasCards ? "chess, checkers, blackjack, poker, pool or a race" : "chess or checkers")} in {SlappyPlugin.Title}", size))
                 Run(_dellow.GameHelper.Toggle);
         }
 

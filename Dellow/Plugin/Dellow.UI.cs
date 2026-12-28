@@ -60,6 +60,12 @@ public sealed partial class Dellow
             return;
         }
 
+        if (args == "race" && BoardHintWindow.IsDeveloper)
+        {
+            RaceHelperWindow.Toggle();
+            return;
+        }
+
         if (args == "selftest")
         {
             StartSelfTest();

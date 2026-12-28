@@ -192,7 +192,7 @@ public sealed class CardHelperWindow : DellowWindow, IDisposable
                 {
                     CardTableState.Dealer => "You are the dealer. There is nothing to decide.",
                     CardTableState.Waiting => "Nothing to do for you now. Wait until it is your turn.",
-                    _ => $"Sit down to chess, checkers, blackjack, poker or pool in {SlappyPlugin.Title}. Dellow then tells you what to press."
+                    _ => $"Sit down to chess, checkers, blackjack, poker, pool or a race in {SlappyPlugin.Title}. Dellow then tells you what to press."
                 });
                 break;
         }
