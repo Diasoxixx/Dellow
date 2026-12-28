@@ -17,6 +17,8 @@ public partial class MainWindow
 
     private readonly OwnLookWatch _ownLookWatch = new();
     private long _nextOwnLookCheck;
+    // The last answer of Glamourer, and what is lasting about it. It is mostly the same, and reading it takes a moment.
+    private (string Glamourer, string Lasting) _lastOwnLook = (string.Empty, string.Empty);
 
     /// <summary> Called every frame, also while the window is closed. </summary>
     internal void UpdateOwnLook()
@@ -36,7 +38,9 @@ public partial class MainWindow
         var glamourer = _activeSnapshotManager.GetSnapshotForCharacter(own) == null ? _ipcManager.GetGlamourerState(own) : null;
         if (glamourer?.Length == 0)
             _nextOwnLookCheck = now + OwnLookRetryMs;
-        var worn = string.IsNullOrEmpty(glamourer) ? null : SyncedLookDesign.GetLasting(glamourer);
+        if (!string.IsNullOrEmpty(glamourer) && glamourer != _lastOwnLook.Glamourer)
+            _lastOwnLook = (glamourer, SyncedLookDesign.GetLasting(glamourer));
+        var worn = string.IsNullOrEmpty(glamourer) ? null : _lastOwnLook.Lasting;
         // Another character can wear the same.
         var name = GetActorDisplayNameWithWorld(own);
         if (_ownLookWatch.Update(worn == null ? null : $"{name}\n{worn}", isReady, now) == null)
