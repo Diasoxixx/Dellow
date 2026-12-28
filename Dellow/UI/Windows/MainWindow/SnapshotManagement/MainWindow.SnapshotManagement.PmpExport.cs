@@ -1,4 +1,5 @@
 using Dalamud.Interface.Colors;
+using Dellow.UI;
 
 namespace Dellow.UI.Windows;
 
@@ -25,7 +26,7 @@ public partial class MainWindow
         // Reserve footer for separator, toggle options and export button without guessing oversized multiples of FrameHeight.
         var footerHeight = UiHelpers.GetLabeledIconButtonHeight()
                            + ImGui.GetStyle().ItemSpacing.Y * 6
-                           + ImGui.GetFrameHeight() * 3
+                           + ImGui.GetFrameHeight() * 4
                            + 1f * ImGuiHelpers.GlobalScale;
         var listHeight = Math.Max(0f, ImGui.GetContentRegionAvail().Y - footerHeight);
 
@@ -40,6 +41,10 @@ public partial class MainWindow
         ImGui.Spacing();
         DrawPmpToggleOptions();
         DrawSkinExportButton();
+        ImGui.SameLine();
+        if (ImGui.GetContentRegionAvail().X < AlbumUi.GetButtonWidth(ItemMove.ButtonText, FontAwesomeIcon.ExchangeAlt))
+            ImGui.NewLine();
+        DrawItemMoveButton();
         ImGui.SameLine();
         // Its text would be cut off in a narrow window.
         if (ImGui.GetContentRegionAvail().X < AlbumUi.GetButtonWidth(PmpExportText, FontAwesomeIcon.BoxOpen))

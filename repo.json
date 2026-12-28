@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798380036,
-    "Changelog": "Notifications can be turned off, or set to show only problems: Settings > General > Notifications.",
+    "Changelog": "New: move a modded piece to another item or slot, for example a top onto a ring. You find it on the Export page and on the 3D page. Its dyes come along, and worn gear that would hide a moved accessory is changed to show it.",
     "DownloadCount": 157
   }
 ]

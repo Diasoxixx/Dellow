@@ -54,6 +54,22 @@ internal sealed class ViewerDyes(LookFiles files)
     public byte[]? Write(MtrlFile material, CharacterModel model, int materialIndex)
         => Write(material, [], HumanOwner, GetSlot(model), materialIndex);
 
+    /// <summary>
+    /// Writes all colors into a material of a piece of gear or an accessory, also the ones of the usual dyes. Returns null for
+    /// one that is not dyed.
+    /// </summary>
+    public byte[]? WriteAll(MtrlFile material, EquipSlot slot, int materialIndex)
+    {
+        var stains = GetStains(slot);
+        if (Write(material, stains, HumanOwner, (int)slot.ToIndex(), materialIndex) is { } content)
+            return content;
+        if (material.Table == null || material.DyeTable == null || stains.All(stain => stain.Id == 0))
+            return null;
+
+        ApplyStains(material, stains);
+        return material.Write();
+    }
+
     /// <summary> Where the advanced dyes of a material are in the design: their keys without the number of the row. </summary>
     public static uint GetKey(ViewerPiece piece, int materialIndex)
     {
@@ -161,10 +177,12 @@ internal sealed class ViewerDyes(LookFiles files)
     private StainId[] GetStains(ViewerPiece piece)
     {
         // Glasses are listed as head gear, but have none of its dyes.
-        if (piece.IsGlasses)
-            return [];
+        return piece.IsGlasses ? [] : GetStains(piece.Slot);
+    }
 
-        var item = files.Look.Design["Equipment"]?[piece.Slot.ToString()] as JObject;
+    private StainId[] GetStains(EquipSlot slot)
+    {
+        var item = files.Look.Design["Equipment"]?[slot.ToString()] as JObject;
         return [Read("Stain"), Read("Stain2")];
 
         StainId Read(string key)

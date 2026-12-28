@@ -2,6 +2,8 @@ using Dellow.Common;
 using Dellow.Features.Pmp;
 using Dellow.Services.LookTools;
 using Dellow.Services.MaterialFixes;
+using Dellow.Services.ModelViewer;
+using Dellow.Services.RaceConversion;
 using Dellow.Services.SnapshotManager;
 
 namespace Dellow.UI.Windows;
@@ -9,6 +11,7 @@ namespace Dellow.UI.Windows;
 public partial class MainWindow
 {
     private SkinExport? _skinExport;
+    private ItemMove? _itemMove;
     // Of the chosen version of the look.
     private SkinModParts _exportableSkin;
 
@@ -20,6 +23,28 @@ public partial class MainWindow
         var entry = _pmpHistoryCombo.Selection;
         _skinExport ??= new SkinExport(_dellow);
         _skinExport.Draw(snapshot.Name, _exportableSkin, () => () => SnapshotMixer.ReadLookAsync(snapshot.FullName, entry),
+            size: new Vector2(0f, UiHelpers.GetLabeledIconButtonHeight()));
+    }
+
+    private void DrawItemMoveButton()
+    {
+        if (_selectedSnapshot is not { } snapshot || _selectedSnapshotInfo == null || _pmpChangedItems == null)
+            return;
+
+        var entry = _pmpHistoryCombo.Selection;
+        _itemMove ??= new ItemMove(_dellow);
+        _itemMove.Draw(snapshot.Name, $"{snapshot.FullName}|{entry?.Timestamp}|{entry?.FileMapId}",
+            () => SnapshotMixer.ReadLookAsync(snapshot.FullName, entry), () =>
+            {
+                var bodies = new BodyLibrary(snapshot.FullName, _dellow.Configuration.WorkingDirectory,
+                    _dellow.IpcManager.PenumbraGetModDirectory());
+                return async changed =>
+                {
+                    var (looks, shownLook) = await SnapshotModelReader.ReadLooksAsync(snapshot.FullName, entry).ConfigureAwait(false);
+                    return await SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), _snapshotChangedItemService, changed, looks,
+                        shownLook, bodies).ConfigureAwait(false);
+                };
+            },
             size: new Vector2(0f, UiHelpers.GetLabeledIconButtonHeight()));
     }
 

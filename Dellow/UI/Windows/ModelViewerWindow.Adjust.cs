@@ -2,12 +2,16 @@ using Dellow.Services.BodySwap;
 using Dellow.Services.LookTools;
 using Dellow.Services.ModelViewer;
 using Dellow.Services.OutfitLab;
+using Dellow.Services.RaceConversion;
+using Dellow.Services.SnapshotManager;
 
 namespace Dellow.UI.Windows;
 
 /// <summary> Small changes of the shown look: gear for another body, hair that comes through the hat, and shoes that sink into the floor. </summary>
 public sealed partial class ModelViewerWindow
 {
+    private ItemMove? _itemMove;
+
     private const string AdjustSavePopupId = "Save adjusted look##ModelViewer";
     private const float Centimeters = 100f;
 
@@ -99,6 +103,8 @@ public sealed partial class ModelViewerWindow
         DrawDyes(problem ?? (_isMeasuringHeels ? "The shoes are being measured..." : null));
         DrawHeading("Pictures on skin and gear");
         DrawStamps(problem);
+        DrawHeading("Move a piece to another item");
+        DrawItemMove(snapshot, problem);
         DrawAdjustmentHistory(problem ?? (_isSavingLab ? "The look is being saved..." : null));
         if (_adjustments == LookAdjustments.None)
             return;
@@ -131,6 +137,33 @@ public sealed partial class ModelViewerWindow
 
         DrawSavePopup(AdjustSavePopupId, problem, ShownLabLook, DescribeAdjustments());
         DrawWearButton(problem, () => ShownLabLook!);
+    }
+
+    /// <summary> It works with the saved look, and adds its own version. </summary>
+    private void DrawItemMove(Snapshot snapshot, string? problem)
+    {
+        if (_reader is not { } reader)
+            return;
+
+        problem ??= _labCharacter != null ? "Save the outfit as a look first."
+            : GetUnsavedProblem(snapshot) ?? (HasUnsavedChanges ? "Save or undo your changes first." : null);
+        var (path, shown, looks) = (snapshot.FullName, reader.ShownLook, reader.Looks);
+        _itemMove ??= new ItemMove(_dellow);
+        _itemMove.Draw(GetExportName(), $"{path}|{shown?.Timestamp}|{shown?.FileMapId}",
+            () => SnapshotMixer.ReadLookAsync(path, shown), () =>
+            {
+                var bodies = CreateBodyLibrary(path);
+                return changed => SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), _changedItemService, changed, looks, shown,
+                    bodies);
+            }, problem, () =>
+            {
+                if (_snapshotPath != path)
+                    return;
+
+                // Shows the new version.
+                _chosenLook = null;
+                OpenSnapshot(path);
+            });
     }
 
     private static void DrawAdjustmentNote(string text)

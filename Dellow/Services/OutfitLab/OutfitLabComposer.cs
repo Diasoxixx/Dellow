@@ -209,6 +209,6 @@ public sealed class OutfitLabComposer(Func<GameRaceData> createGameData, ISnapsh
     // Both as Glamourer saves them.
     private const ulong NoGlassesId = 3ul << 48;
 
-    private static uint GetNothingId(EquipSlot slot)
+    internal static uint GetNothingId(EquipSlot slot)
         => uint.MaxValue - 128 - (uint)(slot == EquipSlot.LFinger ? EquipSlot.RFinger : slot);
 }
