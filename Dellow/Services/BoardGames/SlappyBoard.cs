@@ -19,8 +19,10 @@ public enum SlappyBoardState
 /// <param name="MoveCount"> How many moves were made so far. </param>
 /// <param name="QuietMoves"> How many moves in a row brought no change that lasts. Too many of them are a draw. </param>
 /// <param name="HasStake"> Whether the game is played for gil. </param>
+/// <param name="OwnName"> What the plugin calls the user, a few letters. </param>
+/// <param name="OtherName"> What the plugin calls the other player. </param>
 public sealed record SlappyBoard(SlappyBoardState State, IBoardPosition? Position = null, int OwnSide = 1, int Round = 0, int MoveCount = 0,
-    int QuietMoves = 0, bool HasStake = false)
+    int QuietMoves = 0, bool HasStake = false, string OwnName = "", string OtherName = "")
 {
     public bool IsOwnTurn
         => Position?.Side == OwnSide;
@@ -46,11 +48,17 @@ public static class SlappyBoardReader
             return new SlappyBoard(SlappyBoardState.NoBoard);
 
         var ownName = Get<string>(Get<object>(games, "Cards"), "CardMe");
-        var seat = -1;
+        var (seat, otherName) = (-1, string.Empty);
         var seats = Get<Array>(game, "Seats");
         for (var index = 0; index < seats.Length; index++)
-            if (ownName.Length > 0 && Get<string>(seats.GetValue(index)!, "Who") == ownName)
+        {
+            var name = Get<string>(seats.GetValue(index)!, "Who");
+            if (ownName.Length > 0 && name == ownName)
                 seat = index;
+            else
+                otherName = name;
+        }
+
         if (seat < 0)
             return new SlappyBoard(SlappyBoardState.NoBoard);
         var rules = Get<object>(game, "Play");
@@ -64,20 +72,21 @@ public static class SlappyBoardReader
             var kind => throw new InvalidDataException($"The game {kind} is not known.")
         };
         return new SlappyBoard(SlappyBoardState.Playing, position, Get<int>(game, "First") == seat ? 1 : -1, Get<int>(game, "Round"),
-            Get<ICollection>(game, "Moves").Count, quietMoves, Get<long>(game, "Stake") > 0);
+            Get<ICollection>(game, "Moves").Count, quietMoves, Get<long>(game, "Stake") > 0, ownName, otherName);
     }
 
     /// <summary>
-    /// Makes a move for the user, as if it had been clicked on the board. Never in a game for gil: the other player would lose it to
-    /// a program. Has to be called while windows are drawn, too.
+    /// Makes a move for the user, as if it had been clicked on the board. Not in a game for gil, where the other player would lose it
+    /// to a program, unless both players are the user. Has to be called while windows are drawn, too.
     /// </summary>
+    /// <param name="players"> Knows who else is the user. </param>
     /// <param name="expected"> The board for which the move was found. </param>
     /// <returns> False if the board has changed since then, or if it is not allowed there. </returns>
     /// <exception cref="InvalidDataException"> The plugin works differently now. </exception>
-    public static bool Play(object plugin, SlappyBoard expected, BoardHint hint)
+    public static bool Play(object plugin, OwnPlayers players, SlappyBoard expected, BoardHint hint)
     {
         var board = Read(plugin);
-        if (board.HasStake || !board.IsOwnTurn || board.Round != expected.Round || board.MoveCount != expected.MoveCount
+        if (!CanPlay(board, players) || !board.IsOwnTurn || board.Round != expected.Round || board.MoveCount != expected.MoveCount
             || board.Position?.Key != expected.Position?.Key)
             return false;
 
@@ -103,6 +112,9 @@ public static class SlappyBoardReader
 
         return false;
     }
+
+    public static bool CanPlay(SlappyBoard board, OwnPlayers players)
+        => !board.HasStake || players.IsOther(board.OtherName);
 
     private static object? FindTable(object tables, string key)
         => Get<IDictionary>(tables, "boardLives")[key];

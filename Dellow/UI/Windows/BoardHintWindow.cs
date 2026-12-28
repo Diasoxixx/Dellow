@@ -49,6 +49,10 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     private bool _playsAlone;
     private long _turnStart;
     private bool _hasPlayed;
+    private bool _canPlay;
+    /// <summary> Whether this game shows itself to others on this computer, so that two own characters can play for gil. </summary>
+    private bool _isTesting;
+    private readonly OwnPlayers _ownPlayers = new();
 
     private readonly StockfishFiles _stockfishFiles
         = new(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "Stockfish"));
@@ -93,6 +97,9 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         StopSearch();
         StopStockfish();
         _playsAlone = false;
+        _canPlay = false;
+        _isTesting = false;
+        _ownPlayers.Show(string.Empty);
         _memory = null;
         _earlier.Clear();
         _round = -1;
@@ -110,20 +117,43 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
 
         _nextRead = now + ReadIntervalMs;
         ReadBoard(now);
-        if (_playsAlone)
+        try
+        {
+            _ownPlayers.Show(_isTesting ? _board?.OwnName ?? string.Empty : string.Empty);
+            _canPlay = _board is { } board && SlappyBoardReader.CanPlay(board, _ownPlayers);
+        }
+        catch (Exception ex)
+        {
+            // Windows does not let two games see each other if only one of them runs as administrator.
+            (_isTesting, _canPlay) = (false, false);
+            PluginLog.Warning($"The test mode does not work: {ex}");
+            Notify.Error("The test mode does not work here. Start both games in the same way, not only one of them as administrator.");
+        }
+
+        if (_playsAlone && _canPlay)
             PlayAlone(now);
+    }
+
+    /// <summary> For two characters of the user, in two games on this computer. Both have to turn it on. </summary>
+    internal void ToggleTest()
+    {
+        IsOpen = true;
+        _isTesting = !_isTesting;
+        Notify.Info(_isTesting
+            ? "Test mode is on until the window closes. Turn it on in your other game on this computer as well. \"Play for me\" then also works for gil between your two characters."
+            : "Test mode is off.");
     }
 
     private void PlayAlone(long now)
     {
         if (_hasPlayed || _hint is not { } hint || now - _turnStart < ShortestTurnMs
-            || _board is not { IsOwnTurn: true, HasStake: false, Position: { } position } board || _searchedKey != position.Key
+            || _board is not { IsOwnTurn: true, Position: { } position } board || _searchedKey != position.Key
             || !_plugin.TryGetTarget(out var plugin) || plugin == null)
             return;
 
         try
         {
-            _hasPlayed = SlappyBoardReader.Play(plugin, board, hint);
+            _hasPlayed = SlappyBoardReader.Play(plugin, _ownPlayers, board, hint);
         }
         catch (Exception ex)
         {
@@ -162,7 +192,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             _dellow.Configuration.Save();
         }
 
-        DrawPlaysAlone(board);
+        DrawPlaysAlone();
         DrawThinkingTime(board, position);
         if (position is ChessPosition)
             DrawStockfish(board, position);
@@ -170,16 +200,16 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         DrawBoard(board, position, hint, isWhole);
     }
 
-    private void DrawPlaysAlone(SlappyBoard board)
+    private void DrawPlaysAlone()
     {
-        using (ImRaii.Disabled(board.HasStake))
+        using (ImRaii.Disabled(!_canPlay))
         {
-            var playsAlone = _playsAlone && !board.HasStake;
+            var playsAlone = _playsAlone && _canPlay;
             if (ImGui.Checkbox("Play for me", ref playsAlone))
                 _playsAlone = playsAlone;
         }
 
-        Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled, board.HasStake
+        Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled, !_canPlay
             ? "Not in games that are played for gil. There are only hints."
             : "Dellow makes the best move by itself when it is your turn, until you untick this or close the window.");
     }
