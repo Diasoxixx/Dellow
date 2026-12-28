@@ -161,6 +161,12 @@ public sealed class CardHelperWindow : DellowWindow, IDisposable
 
     public override void Draw()
     {
+        DrawHelp();
+        _dellow.GameHelper.DrawOption();
+    }
+
+    private void DrawHelp()
+    {
         if (_problem != null)
         {
             AlbumUi.DrawMessage(_problem);

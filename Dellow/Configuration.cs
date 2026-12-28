@@ -97,6 +97,8 @@ public class Configuration
     public WorldWeatherSettings WorldWeather { get; set => field = value ?? new WorldWeatherSettings(); } = new();
     /// <summary> Whether a hint for a board game only tells the piece at first, and the whole move after a click. </summary>
     public bool BoardHintsOnlyShowPiece { get; set; }
+    /// <summary> Whether the help for a game opens when the user sits down to it, and closes when they leave. </summary>
+    public bool GameHelperOpensAlone { get; set; }
     /// <summary> Whether hints for chess come from Stockfish once it was downloaded. </summary>
     public bool BoardHintsUseStockfish { get; set; } = true;
     /// <summary> Only the developer has the right one, see <see cref="Services.BoardGames.DeveloperKey"/>. </summary>

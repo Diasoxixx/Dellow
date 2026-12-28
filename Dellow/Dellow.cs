@@ -141,7 +141,7 @@ public sealed partial class Dellow : IDalamudPlugin
         WindowSystem.AddWindow(PoolHelperWindow);
         RaceHelperWindow = new RaceHelperWindow(this);
         WindowSystem.AddWindow(RaceHelperWindow);
-        GameHelper = new UI.GameHelper(BoardHintWindow, CardHelperWindow, PoolHelperWindow, RaceHelperWindow);
+        GameHelper = new UI.GameHelper(Configuration, BoardHintWindow, CardHelperWindow, PoolHelperWindow, RaceHelperWindow);
         ModelViewerWindow = new ModelViewerWindow(this, MainWindow, SnapshotChangedItemService);
         // They are still changed if the game went down while it drew in the viewer.
         if (Configuration.ChangedGameSettings.Count > 0)
@@ -281,6 +281,7 @@ public sealed partial class Dellow : IDalamudPlugin
         WindowSystem.RemoveAllWindows();
         Svc.Commands.RemoveHandler(CommandName);
         Svc.Commands.RemoveHandler(ShortCommandName);
+        GameHelper.Dispose();
         BoardHintWindow.Dispose();
         CardHelperWindow.Dispose();
         PoolHelperWindow.Dispose();

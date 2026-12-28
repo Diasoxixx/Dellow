@@ -203,6 +203,8 @@ public sealed class ShortcutWindow : DellowWindow
             _dellow.Configuration.Save();
         }
 
+        if (SlappyPlugin.IsAvailable)
+            _dellow.GameHelper.DrawOption();
         AlbumUi.DrawMessage("/dellow shortcuts opens and closes it.");
     }
 

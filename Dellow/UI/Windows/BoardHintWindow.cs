@@ -204,6 +204,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         if (_problem != null || _board is not { } board)
         {
             AlbumUi.DrawMessage(_problem ?? string.Empty);
+            _dellow.GameHelper.DrawOption();
             return;
         }
 
@@ -214,6 +215,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
                 SlappyBoardState.Waiting => "Hints start with the game.",
                 _ => $"Sit down to {(IsDeveloper ? "chess, checkers, blackjack, poker, pool or a race" : "chess or checkers")} in {SlappyPlugin.Title}, and the best next move is shown here."
             });
+            _dellow.GameHelper.DrawOption();
             return;
         }
 
@@ -232,6 +234,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         DrawThinkingTime(board, position);
         if (position is ChessPosition)
             DrawStockfish(board, position);
+        _dellow.GameHelper.DrawOption();
 
         DrawBoard(board, position, hint, isWhole);
     }
