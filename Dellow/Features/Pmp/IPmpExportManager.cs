@@ -15,4 +15,11 @@ public interface IPmpExportManager
     /// <summary> Makes a mod of everything in the newest version of a look, without any messages. </summary>
     /// <returns> What is missing in it, or null. </returns>
     Task<string?> WritePmpAsync(string snapshotPath, string outputPath, Action<float>? progress = null);
+
+    /// <summary>
+    /// Makes a mod of only these files and changes, without any messages. It gets no options of installed mods or of other looks,
+    /// for example because these are for another race.
+    /// </summary>
+    Task<PmpExportPlan> WritePartsAsync(string snapshotPath, string outputPath, IReadOnlyDictionary<string, string> files,
+        IReadOnlyDictionary<string, string> swaps, string manipulations, string? glamourer, Action<float>? progress = null);
 }

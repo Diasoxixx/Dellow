@@ -16,13 +16,15 @@ internal sealed class PartsExport(Dellow dellow, MainWindow window)
     private const string PopupId = "Export parts##PartsExport";
 
     /// <summary> What can be exported of a look. </summary>
-    private sealed record State(string Path, SnapshotInfo Info, GlamourerHistoryEntry? Version, SnapshotChangedItemSet Items);
+    internal sealed record State(string Path, SnapshotInfo Info, GlamourerHistoryEntry? Version, SnapshotChangedItemSet Items);
 
     private readonly HashSet<string> _chosen = new(StringComparer.OrdinalIgnoreCase);
     private Task<State>? _reading;
     private string _readKey = string.Empty;
     private string _search = string.Empty;
     private string _modName = string.Empty;
+    // Set after the window for the folder, which closes the popup.
+    private bool _opensAgain;
 
     private Configuration Configuration
         => dellow.Configuration;
@@ -42,11 +44,15 @@ internal sealed class PartsExport(Dellow dellow, MainWindow window)
                 size, disabled: problem != null))
         {
             _readKey = key;
-            _reading = Task.Run(() => ReadAsync(findPath(), version));
+            _reading = Task.Run(() => ReadAsync(window, findPath(), version));
             (_search, _modName) = (string.Empty, string.Empty);
             _chosen.Clear();
             ImGui.OpenPopup(PopupId);
         }
+
+        if (_opensAgain)
+            ImGui.OpenPopup(PopupId);
+        _opensAgain = false;
 
         using var popup = ImRaii.Popup(PopupId);
         if (!popup)
@@ -108,19 +114,22 @@ internal sealed class PartsExport(Dellow dellow, MainWindow window)
             : null;
         var count = _chosen.Count;
         var countText = count == 0 ? string.Empty : count == 1 ? "1 part " : $"{count} parts ";
-        if (AlbumUi.Button(dellow.ModExport.IsDirect ? $"Add {countText}to Penumbra###SaveParts" : $"Save {countText}as a mod (.pmp)...###SaveParts", FontAwesomeIcon.FileExport,
-                problem ?? "A mod for Penumbra with only these parts and the files that belong to them.", disabled: problem != null))
+        var isWanted = AlbumUi.Button(dellow.ModExport.IsDirect ? $"Add {countText}to Penumbra###SaveParts" : $"Save {countText}as a mod (.pmp)...###SaveParts", FontAwesomeIcon.FileExport,
+            problem ?? "A mod for Penumbra with only these parts and the files that belong to them.", disabled: problem != null);
+        ImGui.SameLine();
+        var toFolder = dellow.ModExport.DrawFolderButton("Saves a mod (.pmp) with only these parts, without asking where.", problem,
+            onFolderClosed: () => _opensAgain = true);
+        if (isWanted || toFolder)
         {
-            window.ExportPmpItems(state.Path, dellow.ModExport.GetName(_modName, usualName), state.Info,
+            window.ExportPmpItems(state.Path, ModExport.GetName(_modName, usualName), state.Info,
                 state.Version?.FileMapId ?? state.Info.CurrentFileMapId, state.Version?.GlamourerString, state.Items,
-                new HashSet<string>(_chosen, StringComparer.OrdinalIgnoreCase));
+                new HashSet<string>(_chosen, StringComparer.OrdinalIgnoreCase), toFolder);
             ImGui.CloseCurrentPopup();
         }
 
         if (openPage == null)
             return;
 
-        ImGui.SameLine();
         if (AlbumUi.Button("More options...", FontAwesomeIcon.SlidersH,
                 "Opens this look on the Export page. There you can choose which toggles the mod gets, and export the skin or the whole character.",
                 disabled: isPageBusy))
@@ -214,7 +223,9 @@ internal sealed class PartsExport(Dellow dellow, MainWindow window)
         }
     }
 
-    private async Task<State> ReadAsync(string path, GlamourerHistoryEntry? wanted)
+    /// <summary> Reads what can be exported. Not for the main thread. </summary>
+    /// <param name="wanted"> The version of the look, or null for the newest one. </param>
+    internal static async Task<State> ReadAsync(MainWindow window, string path, GlamourerHistoryEntry? wanted)
     {
         var paths = SnapshotPaths.From(path);
         var info = await JsonUtil.DeserializeStateAsync<SnapshotInfo>(paths.SnapshotFile).ConfigureAwait(false)

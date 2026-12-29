@@ -92,11 +92,28 @@ public class PmpExportManager : IPmpExportManager
         }
     }
 
+    public async Task<PmpExportPlan> WritePartsAsync(string snapshotPath, string outputPath, IReadOnlyDictionary<string, string> files,
+        IReadOnlyDictionary<string, string> swaps, string manipulations, string? glamourer, Action<float>? progress = null)
+    {
+        if (Interlocked.CompareExchange(ref _isExporting, 1, 0) != 0)
+            throw new InvalidOperationException("Another export is already in progress.");
+
+        try
+        {
+            return await WriteAsync(snapshotPath, outputPath, null, files, swaps, manipulations, true, glamourer, progress, true);
+        }
+        finally
+        {
+            Volatile.Write(ref _isExporting, 0);
+        }
+    }
+
     /// <summary> Writes the mod without telling the user anything. </summary>
+    /// <param name="isOnlyThis"> Whether the mod gets nothing from installed mods, other looks or the rest of this one. </param>
     /// <exception cref="InvalidDataException"> The look cannot be read. </exception>
     private async Task<PmpExportPlan> WriteAsync(string snapshotPath, string pmpOutputPath, string? fileMapId,
         IReadOnlyDictionary<string, string>? fileMapOverride, IReadOnlyDictionary<string, string>? fileSwapOverride, string? manipulationOverride,
-        bool useReadableArchivePaths, string? glamourer, Action<float>? progress)
+        bool useReadableArchivePaths, string? glamourer, Action<float>? progress, bool isOnlyThis = false)
     {
         string? temporaryOutput = null;
         var temporaryDirectory = Path.Combine(Path.GetTempPath(), $"Dellow-{Guid.NewGuid():N}");
@@ -145,8 +162,8 @@ public class PmpExportManager : IPmpExportManager
                 .Where(path => !exportedPaths.Contains(path) && !resolvedFileSwaps.ContainsKey(path));
 
             var plan = await CreatePlanAsync(snapshotPath, effectiveFileMap, resolvedFileSwaps, resolvedManipulations, used,
-                FileMapUtil.ResolveManipulation(snapshotInfo, fileMapId ?? snapshotInfo.CurrentFileMapId), glamourer, excludedPaths,
-                temporaryDirectory);
+                isOnlyThis ? resolvedManipulations : FileMapUtil.ResolveManipulation(snapshotInfo, fileMapId ?? snapshotInfo.CurrentFileMapId),
+                glamourer, excludedPaths, temporaryDirectory, isOnlyThis);
             if (missingFiles != null)
                 plan.Problems.Add(missingFiles);
 
@@ -196,9 +213,10 @@ public class PmpExportManager : IPmpExportManager
     /// <param name="original"> All changes of the snapshot, which may be more if only some items are exported. </param>
     /// <param name="excludedPaths"> The files of the snapshot that are not exported. </param>
     /// <param name="temporaryDirectory"> A folder for changed models, which is deleted after the export. </param>
+    /// <param name="isOnlyThis"> Whether nothing may be added from installed mods and other looks. </param>
     private async Task<PmpExportPlan> CreatePlanAsync(string snapshotPath, IReadOnlyDictionary<string, string> files,
         IReadOnlyDictionary<string, string> swaps, string exported, MetaDictionary? used, string original, string? glamourer,
-        IEnumerable<string> excludedPaths, string temporaryDirectory)
+        IEnumerable<string> excludedPaths, string temporaryDirectory, bool isOnlyThis)
     {
         // The export changes them, and they are needed again if the options do not work.
         var manipulations = used?.Clone();
@@ -220,14 +238,14 @@ public class PmpExportManager : IPmpExportManager
                 path => Svc.Data.FileExists(path) ? Svc.Data.GetFile(path)?.Data : null);
             var modelNames = builder.AddUsedShapesAndAttributes(plan);
 
-            if (_configuration.UseInstalledModsInPmp)
+            if (_configuration.UseInstalledModsInPmp && !isOnlyThis)
             {
                 var mods = new InstalledModOptions(plan, state, modelNames).Add(_getModDirectory());
                 if (mods.Count > 0)
                     plan.Notes.Add($"It has the options of these installed mods: {string.Join(", ", mods)}.");
             }
 
-            if (_configuration.AddOtherSavesToPmp)
+            if (_configuration.AddOtherSavesToPmp && !isOnlyThis)
             {
                 var count = await new SavedVersionOptions(plan, worn).AddAsync(snapshotPath, _configuration.WorkingDirectory);
                 if (count > 0)

@@ -136,12 +136,13 @@ public sealed partial class SnapshotRaceConverter
         }
     }
 
+    /// <param name="version"> One of the looks that the source has saved, or null for the newest one. </param>
     public static async Task<RaceConversionResult> CreateAsync(GameRaceData game, string workingDirectory,
         string sourcePath, string name, RaceConversionOptions options, SkeletonLibrary? skeletons = null,
-        Action<float>? progress = null)
+        Action<float>? progress = null, GlamourerHistoryEntry? version = null)
     {
         const float convertPart = 0.7f;
-        var source = await SnapshotMixer.ReadLookAsync(sourcePath).ConfigureAwait(false);
+        var source = await SnapshotMixer.ReadLookAsync(sourcePath, version).ConfigureAwait(false);
         var wearer = options.WearerPath == null
             ? null
             : await SnapshotMixer.ReadLookAsync(options.WearerPath).ConfigureAwait(false);
@@ -207,15 +208,42 @@ public sealed partial class SnapshotRaceConverter
             converter.PickHairstyle(clan, female);
         if (options.Parts.HasFlag(RaceConversionParts.Tail))
             converter.ConvertTail(clan, female, wearer != null, options.TailSlot);
-        if (wearer != null && (options.Parts & (RaceConversionParts.Hair | RaceConversionParts.Tail)) != 0)
+        if ((options.Parts & (RaceConversionParts.Hair | RaceConversionParts.Tail)) != 0)
             converter.RemoveDoubleEars(source, wearer, options.Parts);
 
         var result = converter.CreateResult(wearer);
-        if (ExtraBones.Keep(game, skeletons, source, wearer, result, newFiles) is { } problem)
+        if (ExtraBones.Keep(game, skeletons, source, wearer, result, newFiles,
+                options.Parts.HasFlag(RaceConversionParts.Animations)) is { } problem)
             converter._problems.Add(problem);
         if (options.Parts.HasFlag(RaceConversionParts.Animations))
             converter.ConvertAnimations(source, new LookFiles(game, result), wearer != null);
+        if (wearer == null)
+            converter.RemoveLeftovers(clan, female, new LookFiles(game, result));
         return converter;
+    }
+
+    /// <summary> The face, the old hair and the like would only make the new look and mods made from it larger. </summary>
+    private void RemoveLeftovers(SubRace clan, bool female, LookFiles result)
+    {
+        // The second clan of some races has faces and tails with numbers of their own.
+        const int maximumFaceCount = 8;
+        try
+        {
+            var models = GetHairSlots(_game, clan, female).Select(id => GetHairModelPath(_to, new PrimaryId(id)))
+                .Concat(Enumerable.Range(1, maximumFaceCount).SelectMany(id => GetTailIds((byte)id))
+                    .SelectMany(id => new[]
+                    {
+                        GamePaths.Mdl.Customization(_to, BodySlot.Face, id, CustomizationType.Face), GetTailModelPath(_to, id)
+                    }));
+            var removed = RaceLeftovers.Remove(_files, _swaps, _manipulations, _to, result.Read,
+                (id, slot) => result.FindGearRace(_to, id, slot), models);
+            PluginLog.Debug($"Removed {removed.Count} files that only {_from} uses.");
+        }
+        catch (Exception ex)
+        {
+            // They do no harm, so the look is still fine with them.
+            PluginLog.Warning($"Could not remove what only {_from} uses: {ex}");
+        }
     }
 
     /// <summary> The look as it is so far. Changes to its files are changes to this one. </summary>
@@ -941,10 +969,10 @@ public sealed partial class SnapshotRaceConverter
     }
 
     /// <summary>
-    /// Tails with ears of their own go with hair and faces that have none. If the ones of the wearer do, or a new hairstyle
-    /// does, there would be two pairs.
+    /// Tails with ears of their own go with hair and faces that have none. If the ones of the wearer or a new face do, or a new
+    /// hairstyle does, there would be two pairs.
     /// </summary>
-    private void RemoveDoubleEars(Look source, Look wearer, RaceConversionParts parts)
+    private void RemoveDoubleEars(Look source, Look? wearer, RaceConversionParts parts)
     {
         try
         {
@@ -953,7 +981,7 @@ public sealed partial class SnapshotRaceConverter
                 return;
 
             // The look that the ears are from shows what goes with them.
-            var owner = parts.HasFlag(RaceConversionParts.Tail) && HasTailEars(source) ? source : wearer;
+            var owner = parts.HasFlag(RaceConversionParts.Tail) && HasTailEars(source) ? source : wearer ?? source;
             var hidesEars = owner.Manipulations.GlobalEqp.Any(item => item.Type == GlobalEqpType.HideMiqoteEars);
             foreach (var slot in new[] { BodySlot.Hair, BodySlot.Face })
             {
@@ -1026,7 +1054,7 @@ public sealed partial class SnapshotRaceConverter
     }
 
     /// <summary> The second clan of a race can have its own tails, with numbers above 100. </summary>
-    private static PrimaryId[] GetTailIds(byte shape)
+    internal static PrimaryId[] GetTailIds(byte shape)
         => [new PrimaryId(shape), new PrimaryId((ushort)(shape + SecondClanOffset))];
 
     private PrimaryId FindTail(Look look, GenderRace race, SubRace clan)
@@ -1252,7 +1280,9 @@ public sealed partial class SnapshotRaceConverter
     private MdlFile ReadModel(string gamePath)
     {
         var data = Read(gamePath) ?? throw new FileNotFoundException("The model is missing.");
-        return new MdlFile(data);
+        var model = new MdlFile(data);
+        // Files that only have zeros can be read, but nothing would be shown.
+        return model.Version is MdlFile.V5 or MdlFile.V6 ? model : throw new InvalidDataException("The file is not a model.");
     }
 
     /// <param name="source"> The path of the model that this one was made from. </param>
@@ -1410,7 +1440,7 @@ public sealed partial class SnapshotRaceConverter
     private static partial Regex GearFileRegex();
 
     [GeneratedRegex(@"^chara/human/c\d{4}/animation/(?<key>a\d{4}/.+\.pap)$", RegexOptions.IgnoreCase)]
-    private static partial Regex AnimationRegex();
+    internal static partial Regex AnimationRegex();
 
     [GeneratedRegex("^(chara/action|vfx|sound)/", RegexOptions.IgnoreCase)]
     private static partial Regex AnimationEffectRegex();

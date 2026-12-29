@@ -1,3 +1,4 @@
+using System.Threading;
 using Dellow.Common;
 using Dellow.Services.RaceConversion;
 using Penumbra.GameData.Enums;
@@ -15,6 +16,9 @@ public partial class MainWindow
     // The races of them. Read again when the list of looks was, since they can have new versions then.
     private Dictionary<string, (SubRace Clan, bool Female)> _severalRaces = [];
     private (string Paths, object? List) _severalRacesSource = (string.Empty, null);
+
+    // Only while several looks are converted.
+    private CancellationTokenSource? _severalRacesStop;
 
     private bool ConvertsSeveral
         => _raceLooks.Length > 1;
@@ -48,11 +52,19 @@ public partial class MainWindow
 
         var problem = _raceConversionInProgress ? "Other looks are being converted..."
             : GetRaceParts() == RaceConversionParts.None ? "Select what to convert first."
-            : _raceUseWearer && _raceWearerCombo.Selection == null ? "Select the look of the character first."
+            : _raceUseWearer && GetRaceWearerProblem() is { } wearerProblem ? wearerProblem
             : !_dellow.Configuration.HasLookFolder ? "Choose a folder for your looks in the settings first."
             : Array.TrueForAll(_raceLooks, HasTargetRace) ? "All of these looks have this race and gender already."
             : null;
-        if (AlbumUi.Button("Convert all", FontAwesomeIcon.PeopleArrows, problem ?? "Make a converted look of each. The originals stay as they are.",
+        if (_severalRacesStop is { } stop)
+        {
+            var isStopping = stop.IsCancellationRequested;
+            if (AlbumUi.Button(isStopping ? "Stopping..." : "Stop", FontAwesomeIcon.Stop,
+                    "The look that is being converted now is still finished. The others stay as they are.",
+                    new Vector2(area.X, convertHeight), disabled: isStopping))
+                stop.Cancel();
+        }
+        else if (AlbumUi.Button(GetConvertLabel("Convert all", area.X), FontAwesomeIcon.PeopleArrows, problem ?? "Make a converted look of each. The originals stay as they are.",
                 new Vector2(area.X, convertHeight), AlbumButton.Primary, problem != null))
             ConvertSeveral(_raceLooks);
         AlbumUi.DrawMessage("The new looks are called like the old ones, with \"converted\" behind it. Looks that have this race and gender already are left out. "
@@ -115,15 +127,23 @@ public partial class MainWindow
         var options = GetRaceOptions();
         var skeletons = _dellow.CreateSkeletonLibrary();
         _raceConversionInProgress = true;
+        var stop = _severalRacesStop = new CancellationTokenSource();
         _dellow.ExecuteTrackedTask($"Converting {looks.Length} looks", async task =>
         {
             var problems = new List<string>();
-            var (created, skipped) = (0, 0);
+            var (created, skipped, left) = (0, 0, 0);
             try
             {
                 var target = options.WearerPath == null ? (options.Clan, options.Female) : await ReadRaceAsync(options.WearerPath).ConfigureAwait(false)
                     ?? throw new InvalidDataException("The look of the character has no complete Glamourer design.");
                 foreach (var (index, (path, name, newName)) in looks.Index())
+                {
+                    if (stop.IsCancellationRequested)
+                    {
+                        left = looks.Length - index;
+                        break;
+                    }
+
                     try
                     {
                         if (await ReadRaceAsync(path).ConfigureAwait(false) is not { } race)
@@ -153,6 +173,7 @@ public partial class MainWindow
                         PluginLog.Error($"Could not convert '{path}': {ex}");
                         problems.Add($"{name}: {ex.Message}");
                     }
+                }
             }
             catch (Exception ex)
             {
@@ -161,18 +182,19 @@ public partial class MainWindow
             }
             finally
             {
-                _dellow.QueueAction(() => _raceConversionInProgress = false);
+                _dellow.QueueAction(() => (_raceConversionInProgress, _severalRacesStop) = (false, null));
             }
 
             if (created > 0)
                 _dellow.InvokeSnapshotsUpdated();
-            NotifySeveralConverted(created, skipped, problems);
+            NotifySeveralConverted(created, skipped, left, problems);
         });
     }
 
-    private static void NotifySeveralConverted(int created, int skipped, IReadOnlyList<string> problems)
+    private static void NotifySeveralConverted(int created, int skipped, int left, IReadOnlyList<string> problems)
     {
-        var text = $"Converted {created} look(s)." + (skipped > 0 ? $" Left out {skipped}, because there was nothing to convert." : string.Empty);
+        var text = $"Converted {created} look(s)." + (skipped > 0 ? $" Left out {skipped}, because there was nothing to convert." : string.Empty)
+                   + (left > 0 ? $" Stopped before the other {left}." : string.Empty);
         if (problems.Count == 0)
         {
             if (created > 0)

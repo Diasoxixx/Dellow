@@ -8,6 +8,18 @@ public sealed class RaceConversionSettings
     public SubRace Clan { get; set; } = SubRace.Raen;
     public bool Refine { get; set; } = true;
 
+    /// <summary> Whether to make a mod of the converted parts, instead of a whole look. </summary>
+    public bool OnlyParts { get; set; }
+
+    /// <summary> The gender to convert to, or null for the one of the look as long as none was picked. </summary>
+    public bool? Female { get; set; }
+
+    public bool Hair { get; set; } = true;
+    public bool Tail { get; set; } = true;
+    public bool Gear { get; set; } = true;
+    public bool Accessories { get; set; } = true;
+    public bool Animations { get; set; } = true;
+
     /// <summary> Whether to load the new snapshot on the selected actor. </summary>
     public bool Load { get; set; }
 

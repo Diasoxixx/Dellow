@@ -64,26 +64,32 @@ public partial class MainWindow
 
         var selectedKeys = GetSelectedPmpItemKeys();
         var exportDisabled = selectedKeys.Count == 0 || _pmpExportManager.IsExporting;
-        var tooltip = _pmpExportManager.IsExporting
+        var problem = _pmpExportManager.IsExporting
             ? "An export is already in progress..."
-            : selectedKeys.Count == 0
-                ? "Select at least one item first."
-                : _dellow.ModExport.IsDirect ? "Adds a mod with only the selected items to your mods in Penumbra."
-                : "Export a PMP containing only the selected items.";
+            : selectedKeys.Count == 0 ? "Select at least one item first." : null;
+        var tooltip = problem ?? (_dellow.ModExport.IsDirect
+            ? "Adds a mod with only the selected items to your mods in Penumbra."
+            : "Export a PMP containing only the selected items.");
 
         // It fills the rest of the line, which reads better than a short centered button in a wide panel.
-        if (UiHelpers.DrawStretchedIconButtonWithText(FontAwesomeIcon.BoxOpen, PmpExportText,
-                tooltip, exportDisabled))
+        var height = UiHelpers.GetLabeledIconButtonHeight();
+        var width = ImGui.GetContentRegionAvail().X - ImGui.GetStyle().ItemSpacing.X - ModExport.GetFolderButtonWidth(height);
+        var isWanted = UiHelpers.DrawStretchedIconButtonWithText(FontAwesomeIcon.BoxOpen, PmpExportText,
+            tooltip, exportDisabled, width);
+        ImGui.SameLine();
+        var toFolder = _dellow.ModExport.DrawFolderButton("Saves a mod (.pmp) with only the selected items, without asking where.", problem, height);
+        if (isWanted || toFolder)
         {
-            ExportPmpItems(_selectedSnapshot.FullName, _dellow.ModExport.GetName(_pmpModName, GetExportName(_selectedSnapshot)), _selectedSnapshotInfo,
-                PmpSelectedFileMapId ?? _selectedSnapshotInfo.CurrentFileMapId, PmpSelectedGlamourerBase64, _pmpChangedItems, selectedKeys);
+            ExportPmpItems(_selectedSnapshot.FullName, ModExport.GetName(_pmpModName, GetExportName(_selectedSnapshot)), _selectedSnapshotInfo,
+                PmpSelectedFileMapId ?? _selectedSnapshotInfo.CurrentFileMapId, PmpSelectedGlamourerBase64, _pmpChangedItems, selectedKeys, toFolder);
         }
     }
 
     /// <summary> Asks for a place if there is none, and makes a mod there out of the chosen items of a look. </summary>
     /// <param name="snapshotName"> What the mod is called, or the file at first. </param>
+    /// <param name="toFolder"> Whether it goes into the folder for mods, without asking. </param>
     internal void ExportPmpItems(string snapshotPath, string snapshotName, SnapshotInfo info, string? fileMapId, string? glamourer,
-        SnapshotChangedItemSet items, HashSet<string> selectedKeys)
+        SnapshotChangedItemSet items, HashSet<string> selectedKeys, bool toFolder = false)
     {
         var resolvedFileMap = FileMapUtil.ResolveFileMap(info, fileMapId);
         var resolvedFileSwaps = FileMapUtil.ResolveFileSwaps(info, fileMapId);
@@ -132,10 +138,10 @@ public partial class MainWindow
                     }
                 });
             },
-            _dellow.Configuration.WorkingDirectory);
+            _dellow.Configuration.WorkingDirectory, toFolder);
     }
 
-    /// <summary> Whether the mod goes straight into Penumbra, and what it is called there. </summary>
+    /// <summary> Whether the mod goes straight into Penumbra, and what it is called. </summary>
     private void DrawPmpTargetOption()
     {
         _dellow.ModExport.DrawOption();
@@ -145,9 +151,6 @@ public partial class MainWindow
         // What was typed for one look does not fit another one.
         if (_pmpModNameLook != snapshot.FullName)
             (_pmpModName, _pmpModNameLook) = (string.Empty, snapshot.FullName);
-        if (!_dellow.ModExport.IsDirect)
-            return;
-
         ImGui.SameLine();
         _dellow.ModExport.DrawName(ref _pmpModName, GetExportName(snapshot), ImGui.GetContentRegionAvail().X);
     }

@@ -43,6 +43,8 @@ internal sealed class ItemMove(Dellow dellow)
     private MovableItem? _target;
     private string _search = string.Empty;
     private string _modName = string.Empty;
+    // Set after the window for the folder, which closes the popup.
+    private bool _opensAgain;
 
     /// <param name="name"> The name of the look. </param>
     /// <param name="key"> Changes when another look or version is shown. </param>
@@ -71,6 +73,10 @@ internal sealed class ItemMove(Dellow dellow)
             (_open, _saved) = (prepare(), saved);
             ImGui.OpenPopup(PopupId);
         }
+
+        if (_opensAgain)
+            ImGui.OpenPopup(PopupId);
+        _opensAgain = false;
 
         using var popup = ImRaii.Popup(PopupId);
         if (!popup)
@@ -173,14 +179,17 @@ internal sealed class ItemMove(Dellow dellow)
         dellow.ModExport.DrawOption();
         dellow.ModExport.DrawName(ref _modName, usualName, width);
         var problem = _target == null ? "Choose the item first." : _isWorking ? "A piece is being moved..." : null;
-        if (AlbumUi.Button(dellow.ModExport.IsDirect ? "Add to Penumbra###SaveMod" : "Save as a mod (.pmp)...###SaveMod", FontAwesomeIcon.FileExport,
-                problem ?? "A mod for Penumbra with only this piece, on the chosen item.", disabled: problem != null))
+        var isWanted = AlbumUi.Button(dellow.ModExport.IsDirect ? "Add to Penumbra###SaveMod" : "Save as a mod (.pmp)...###SaveMod", FontAwesomeIcon.FileExport,
+            problem ?? "A mod for Penumbra with only this piece, on the chosen item.", disabled: problem != null);
+        ImGui.SameLine();
+        var toFolder = dellow.ModExport.DrawFolderButton("Saves a mod (.pmp) with only this piece, without asking where.", problem,
+            onFolderClosed: () => _opensAgain = true);
+        if (isWanted || toFolder)
         {
-            Export(dellow.ModExport.GetName(_modName, usualName), state.Look, piece, _target!);
+            Export(ModExport.GetName(_modName, usualName), state.Look, piece, _target!, toFolder);
             ImGui.CloseCurrentPopup();
         }
 
-        ImGui.SameLine();
         problem ??= _saveProblem;
         if (AlbumUi.Button("Add to the look", FontAwesomeIcon.Save,
                 problem ?? "Adds a new version to the look, which wears the piece on the chosen item. The older versions stay.",
@@ -232,10 +241,10 @@ internal sealed class ItemMove(Dellow dellow)
         => new(row.RowId, ((EquipSlot)row.EquipSlotCategory.RowId).ToSlot(), new PrimaryId((ushort)row.ModelMain),
             new Variant((byte)(row.ModelMain >> 16)), row.Name.ExtractText());
 
-    private void Export(string name, SnapshotMixer.Look look, MovableItem piece, MovableItem target)
+    private void Export(string name, SnapshotMixer.Look look, MovableItem piece, MovableItem target, bool toFolder)
     {
         var open = _open!;
-        dellow.ModExport.Choose("Save Mod", name, file => Run("Moving a piece", () => ExportAsync(file, look, piece, target, open)));
+        dellow.ModExport.Choose("Save Mod", name, file => Run("Moving a piece", () => ExportAsync(file, look, piece, target, open)), toFolder: toFolder);
     }
 
     private static async Task ExportAsync(ModTarget file, SnapshotMixer.Look look, MovableItem piece, MovableItem target,

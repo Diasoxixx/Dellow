@@ -112,7 +112,7 @@ public partial class MainWindow
         });
 
     private void ExportLooks(Snapshot[] looks, string folder, string extension, Func<string, string, Action<float>, Task<string?>> write)
-        => ExportLooks(looks, (look, progress) => write(look.FullName, GetFreeFile(folder, look.Name, extension), progress),
+        => ExportLooks(looks, (look, progress) => write(look.FullName, ModTarget.GetFreeFile(folder, look.Name, extension), progress),
             count => $"Saved {count} of {looks.Length} looks in {folder}.");
 
     private void AddToPenumbra(Snapshot[] looks)
@@ -158,14 +158,5 @@ public partial class MainWindow
                 Notify.Warning($"{text}\n{string.Join('\n', problems.Take(MaximumListedExportProblems))}"
                                + (problems.Count > MaximumListedExportProblems ? $"\nand {problems.Count - MaximumListedExportProblems} more" : string.Empty));
         });
-    }
-
-    /// <summary> Nobody was asked about files that are there already, so they stay. </summary>
-    private static string GetFreeFile(string folder, string name, string extension)
-    {
-        var path = Path.Combine(folder, name + extension);
-        for (var number = 2; File.Exists(path); ++number)
-            path = Path.Combine(folder, $"{name} ({number}){extension}");
-        return path;
     }
 }
