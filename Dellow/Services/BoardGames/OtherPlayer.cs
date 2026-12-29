@@ -12,6 +12,7 @@ public sealed class OtherPlayer
     private const int LargestMistake = 300;
     private const int StrongMistake = 25;
     private const int Won = 300;
+    private const int Decided = 700;
 
     private readonly List<int> _mistakes = [];
     private ulong _expected;
@@ -36,8 +37,9 @@ public sealed class OtherPlayer
     /// <param name="before"> The position before the last move of the other player, or 0 if it is not known. </param>
     public void Learn(int moveCount, BoardHint hint, ulong before)
     {
-        // Only if the user made the move of the last hint, its score can be compared.
-        if (moveCount == _moveCount + 2 && before == _expected)
+        // Only if the user made the move of the last hint, its score can be compared. Once a game is as good as decided, the scores say
+        // nothing anymore about how good a move is.
+        if (moveCount == _moveCount + 2 && before == _expected && Math.Abs(_score) < Decided)
             _mistakes.Add(Math.Clamp(hint.BestScore - _score, 0, LargestMistake));
         (_moveCount, _score, _expected) = (moveCount, hint.Score, hint.NextKey);
     }

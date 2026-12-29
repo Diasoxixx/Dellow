@@ -27,6 +27,7 @@ public sealed class CheckersEngine
     private readonly HashSet<ulong> _earlier;
     private TimeSpan _time;
     private readonly SearchMemory _memory;
+    private readonly CheckersEndings? _endings;
     private readonly CancellationToken _token;
     private readonly long _start = Stopwatch.GetTimestamp();
     private readonly ulong[] _line = new ulong[MaximumPly + 1];
@@ -46,6 +47,7 @@ public sealed class CheckersEngine
         _earlier.Remove(position.Key);
         _time = time;
         _memory = memory;
+        _endings = CheckersEndings.Find(position);
         // Whether a position was on the board already is part of the scores in it, and that changes with each move.
         _memory.Clear();
         _token = token;
@@ -62,6 +64,8 @@ public sealed class CheckersEngine
         var count = position.FindMoves(moves);
         if (count == 0)
             return null;
+        if (CheckersEndings.Find(position)?.FindBestMove(position, moves[..count], earlier) is { } known)
+            return known;
         if (style == PlayStyle.Normal || count == 1)
             return new CheckersEngine(position, earlier, time, memory, token).Run(position, quietMoves, moves[..count]);
 
@@ -184,6 +188,15 @@ public sealed class CheckersEngine
             beta = Math.Min(beta, WinScore.Win - ply - 1);
             if (alpha >= beta)
                 return alpha;
+
+            // Where it is known how the game ends, nothing has to be looked at, unless there are too few moves left for a win.
+            if (_endings != null && _endings.TryFind(position, out var steps) && quietMoves + Math.Abs(steps ?? 0) <= MaximumQuietMoves)
+                return steps switch
+                {
+                    null => 0,
+                    > 0 and var left => WinScore.Win - ply - left,
+                    var left => -WinScore.Win + ply - left.Value
+                };
         }
 
         Span<CheckersMove> moves = _moves[ply] ??= new CheckersMove[CheckersPosition.MaximumMoves];
