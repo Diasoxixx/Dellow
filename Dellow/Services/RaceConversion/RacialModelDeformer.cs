@@ -77,6 +77,10 @@ public sealed class RacialModelDeformer
         DeformMeshes(model, meshes, matrices, fitter);
     }
 
+    /// <summary> How the game moves what follows one bone. Null if it has no data for this bone. </summary>
+    internal TransformMatrix? GetMatrix(string bone)
+        => IsKnown(bone) ? Blend([(bone, 1f)], new Dictionary<string, string> { [bone] = bone }, bone) : null;
+
     /// <summary> How each point of each mesh would be reshaped, by the number of the mesh. </summary>
     internal IReadOnlyDictionary<int, TransformMatrix[]> GetMatrices(MdlFile model, string defaultBone)
     {

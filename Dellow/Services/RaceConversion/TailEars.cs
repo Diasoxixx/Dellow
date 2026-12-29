@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using Dellow.Services.ModelViewer;
+using Penumbra.GameData.Data;
 using Penumbra.GameData.Files;
 using Penumbra.GameData.Files.ModelStructs;
 
@@ -12,12 +13,13 @@ namespace Dellow.Services.RaceConversion;
 public static class TailEars
 {
     private const string EarBone = "j_mimi";
+    private const string HeadBone = "j_kao";
     // Ears also follow the head where they start.
     private const float SmallestShare = 0.25f;
     private const float SmallestWeight = 0.3f;
 
     // The ears, and what else can be on a head.
-    private static readonly string[] HeadBones = [EarBone, "j_kao", "j_kubi", "j_kami", "j_zer", "j_f_", "j_ago", "j_ex_h", "j_ear", "n_ear"];
+    private static readonly string[] HeadBones = [EarBone, HeadBone, "j_kubi", "j_kami", "j_zer", "j_f_", "j_ago", "j_ex_h", "j_ear", "n_ear"];
 
     /// <summary> Whether anything that is shown in the most detailed level of the model follows the ears. </summary>
     /// <param name="isShown"> Whether something with this attribute is shown. </param>
@@ -41,6 +43,15 @@ public static class TailEars
             return false;
         }
     }
+
+    /// <summary>
+    /// The ears of some races are at another place on the head, and the game moves the bones there. Ears of a tail start on the
+    /// head, so these would pull them apart. This keeps them in one piece, on the same place of the head.
+    /// </summary>
+    internal static IEnumerable<KeyValuePair<string, TransformMatrix>> GetMatrices(MdlFile model, RacialModelDeformer deformer)
+        => model.Bones.Contains(HeadBone) && deformer.GetMatrix(HeadBone) is { } matrix
+            ? model.Bones.Where(bone => bone.StartsWith(EarBone, StringComparison.Ordinal)).Distinct().Select(bone => KeyValuePair.Create(bone, matrix))
+            : [];
 
     /// <summary> A part is hidden if any of its attributes is. These are bits by their place in the list. </summary>
     private static bool IsShown(MdlFile model, uint mask, Func<string, bool> isShown)

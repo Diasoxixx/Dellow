@@ -88,8 +88,9 @@ public partial class MainWindow
     /// <summary> Asks for a place if there is none, and makes a mod there out of the chosen items of a look. </summary>
     /// <param name="snapshotName"> What the mod is called, or the file at first. </param>
     /// <param name="toFolder"> Whether it goes into the folder for mods, without asking. </param>
+    /// <param name="onCancelled"> Is called if the user closes the window for the place. </param>
     internal void ExportPmpItems(string snapshotPath, string snapshotName, SnapshotInfo info, string? fileMapId, string? glamourer,
-        SnapshotChangedItemSet items, HashSet<string> selectedKeys, bool toFolder = false)
+        SnapshotChangedItemSet items, HashSet<string> selectedKeys, bool toFolder = false, Action? onCancelled = null)
     {
         var resolvedFileMap = FileMapUtil.ResolveFileMap(info, fileMapId);
         var resolvedFileSwaps = FileMapUtil.ResolveFileSwaps(info, fileMapId);
@@ -138,7 +139,7 @@ public partial class MainWindow
                     }
                 });
             },
-            _dellow.Configuration.WorkingDirectory, toFolder);
+            _dellow.Configuration.WorkingDirectory, toFolder, onCancelled: onCancelled);
     }
 
     /// <summary> Whether the mod goes straight into Penumbra, and what it is called. </summary>

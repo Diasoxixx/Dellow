@@ -917,7 +917,10 @@ public sealed partial class SnapshotRaceConverter
         }
 
         CopyTailMaterials(model, null, _from, sourceId, id, materials);
-        _deformer.Apply(model, "j_kosi", GetTailMatrices(sourceId, target));
+        var matrices = new Dictionary<string, TransformMatrix>(GetTailMatrices(sourceId, target) ?? new Dictionary<string, TransformMatrix>());
+        foreach (var (bone, matrix) in TailEars.GetMatrices(model, _deformer))
+            matrices[bone] = matrix;
+        _deformer.Apply(model, "j_kosi", matrices);
         _tailAdjustment.Apply(model, TailFitter.FirstBone, TailFitter.IsTailBone);
         AddModel(target, ears == null ? model : TailEars.Combine(model, ears), path);
         KeepParts(model, HumanSlot.Ear, _from, sourceId, id);
