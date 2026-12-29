@@ -656,6 +656,7 @@ public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state
         foreach (var container in containers)
             UseFullPaths(container, directory);
         RemoveExcluded(containers);
+        RemoveCustomization(containers);
         RemoveOtherGear(containers);
         return new Mod(mod.Info.Name, directory, mod.Default, mod.Groups.FindAll(IsKnownType));
     }
@@ -696,6 +697,69 @@ public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state
 
         static bool IsAnimation(string path)
             => path.EndsWith(".pap", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".tmb", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Mods for clothes can come with a skin or hair, also for other races. The options only have these if the export has
+    /// something of that kind.
+    /// </summary>
+    private void RemoveCustomization(IReadOnlyList<JObject> containers)
+    {
+        var exported = _files.Keys.Concat(_swaps.Keys).Select(CustomizationFiles.GetKind).OfType<string>().ToHashSet();
+        foreach (var manipulation in containers.Select(container => container["Manipulations"]).OfType<JArray>()
+                     .SelectMany(manipulations => manipulations.OfType<JObject>()).ToArray())
+            if (manipulation["Type"]?.ToString() is "Rsp" or "Est"
+                && Flatten(new JArray(manipulation.DeepClone()).ToObject<MetaDictionary>()!).Keys.Any(IsLeftOut))
+                manipulation.Remove();
+
+        var files = containers.SelectMany(container => new[] { container["Files"], container["FileSwaps"] }).OfType<JObject>()
+            .SelectMany(files => files.Properties()).ToArray();
+        var kept = new List<JProperty>();
+        var removed = new List<JProperty>();
+        foreach (var file in files)
+        {
+            var path = GamePathUtil.Normalize(file.Name);
+            if (CustomizationFiles.GetKind(path) is { } kind && !exported.Contains(kind)
+                                                             && !CustomizationFiles.IsMadeForGear(path, ReadShader(file)))
+                removed.Add(file);
+            else
+                kept.Add(file);
+        }
+
+        // The textures of the skin can be in other folders. Those next to it can also be for nails and the like.
+        var skin = ReadUsed(removed);
+        var others = ReadUsed(kept);
+        foreach (var file in kept.Where(file => IsTexture(file) && GetName(file) is var name && skin.Contains(name) && !others.Contains(name)
+                                                && !_files.ContainsKey(name) && !_swaps.ContainsKey(name)))
+            file.Remove();
+        foreach (var file in removed.Where(file => !IsTexture(file) || !others.Contains(GetName(file))))
+            file.Remove();
+        return;
+
+        bool IsLeftOut(IMetaIdentifier change)
+            => change switch
+            {
+                RspIdentifier => plan.Manipulations.Rsp.Count == 0,
+                EstIdentifier { Slot: EstType.Hair or EstType.Face } bones => !plan.Manipulations.Est.ContainsKey(bones)
+                                                                             && !exported.Contains(bones.Slot == EstType.Hair ? "hair" : "face"),
+                _ => false
+            };
+
+        static string GetName(JProperty file)
+            => GamePathUtil.Normalize(file.Name);
+
+        static bool IsTexture(JProperty file)
+            => file.Name.EndsWith(".tex", StringComparison.OrdinalIgnoreCase);
+
+        static bool IsMaterial(JProperty file)
+            => file.Name.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase);
+
+        static IEnumerable<string> ReadShader(JProperty file)
+            => IsMaterial(file) ? ReadNames(file.Value.ToString(), data => [new MtrlFile(data).ShaderPackage.Name]) : [];
+
+        static HashSet<string> ReadUsed(IEnumerable<JProperty> files)
+            => files.Where(IsMaterial).Select(file => file.Value.ToString()).Distinct().SelectMany(path => ReadNames(path, ReadTextures))
+                .Select(GamePathUtil.Normalize).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary> Mods for a whole outfit often have options that change all of its items at once. Only the exported ones are needed. </summary>

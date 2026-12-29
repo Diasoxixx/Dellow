@@ -15,6 +15,13 @@ internal sealed unsafe partial class GameViewComposer : IDisposable
     private const DXGI_FORMAT Format = DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM;
     private const int MeasureSize = 64;
     private const byte MinimumOpacity = 6;
+    private const DXGI_FORMAT CutFormat = DXGI_FORMAT.DXGI_FORMAT_R16G16B16A16_FLOAT;
+    private const DXGI_FORMAT SlopeFormat = DXGI_FORMAT.DXGI_FORMAT_R32G32B32A32_FLOAT;
+    // The picture that was cut out can only be kept if there surely was one.
+    private const int FramesUntilKept = 4;
+    private const int ProbeCount = 4;
+    // The background cannot be removed if nothing was found until then.
+    private const int LongestPreparation = 90;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Constants
@@ -35,6 +42,16 @@ internal sealed unsafe partial class GameViewComposer : IDisposable
         public Vector4 Slopes;
         public Vector2 SolidEnd;
         public Vector2 SoftEnd;
+        public float ChoosesPart;
+        public float KeepsLast;
+        public Vector2 Unused;
+    }
+
+    private sealed class Probe
+    {
+        public ComPtr<ID3D11Texture2D> Copy;
+        // Null if it is not in use.
+        public int? Number;
     }
 
     private ComPtr<ID3D11Device> _device;
@@ -47,6 +64,25 @@ internal sealed unsafe partial class GameViewComposer : IDisposable
     private ComPtr<ID3D11RenderTargetView> _target;
     private ComPtr<ID3D11ShaderResourceView> _view;
     private (int Width, int Height) _size;
+
+    // The character without anything behind it, and how wide and high the part of the view is that it was drawn with.
+    private ComPtr<ID3D11PixelShader> _cutShader;
+    private ComPtr<ID3D11PixelShader> _cutSlopeShader;
+    private ComPtr<ID3D11PixelShader> _probeShader;
+    private ComPtr<ID3D11RenderTargetView> _cutTarget;
+    private ComPtr<ID3D11ShaderResourceView> _cutView;
+    private ComPtr<ID3D11RenderTargetView> _cutSlopeTarget;
+    private ComPtr<ID3D11ShaderResourceView> _cutSlopeView;
+    private (int Width, int Height) _cutSize;
+    private (GameViewLens Lens, GameViewLens LastLens, bool ChoosesPart, GameViewCutoutKind Kind) _cut;
+    private int _cutFrames;
+
+    // Small copies that tell what the game shows, without waiting for the graphics card.
+    private readonly GameViewLensProbe _lensProbe = new();
+    private readonly Probe[] _probes = [.. Enumerable.Range(0, ProbeCount).Select(_ => new Probe())];
+    private ComPtr<ID3D11Texture2D> _probe;
+    private ComPtr<ID3D11RenderTargetView> _probeTarget;
+    private int _preparationFrames;
 
     // Tells where in the picture of the game the character is.
     private ComPtr<ID3D11Texture2D> _measure;
@@ -72,21 +108,15 @@ internal sealed unsafe partial class GameViewComposer : IDisposable
             fixed (ID3D11VertexShader** pointer = &_vertexShader.GetPinnableReference())
                 ModelRenderer.Check(_device.Get()->CreateVertexShader(vertexCode.Pointer,
                     vertexCode.Size, null, pointer));
-            var pixelCode = ShaderCache.Get(source, "ComposeMain", "ps_5_0");
-            fixed (ID3D11PixelShader** pointer = &_pixelShader.GetPinnableReference())
-                ModelRenderer.Check(_device.Get()->CreatePixelShader(pixelCode.Pointer,
-                    pixelCode.Size, null, pointer));
-
-            var measureCode = ShaderCache.Get(source, "MeasureMain", "ps_5_0");
-            fixed (ID3D11PixelShader** pointer = &_measureShader.GetPinnableReference())
-                ModelRenderer.Check(_device.Get()->CreatePixelShader(measureCode.Pointer,
-                    measureCode.Size, null, pointer));
-            var sampleCode = ShaderCache.Get(source, "SampleMain", "ps_5_0");
-            fixed (ID3D11PixelShader** pointer = &_sampleShader.GetPinnableReference())
-                ModelRenderer.Check(_device.Get()->CreatePixelShader(sampleCode.Pointer,
-                    sampleCode.Size, null, pointer));
+            CreatePixelShader(source, "ComposeMain", ref _pixelShader);
+            CreatePixelShader(source, "MeasureMain", ref _measureShader);
+            CreatePixelShader(source, "SampleMain", ref _sampleShader);
+            CreatePixelShader(source, "CutMain", ref _cutShader);
+            CreatePixelShader(source, "CutSlopeMain", ref _cutSlopeShader);
+            CreatePixelShader(source, "ProbeMain", ref _probeShader);
             CreateMeasure();
             CreateSamples();
+            CreateProbes();
 
             var sampler = new D3D11_SAMPLER_DESC
             {
@@ -118,91 +148,175 @@ internal sealed unsafe partial class GameViewComposer : IDisposable
     public nint Picture
         => (nint)_view.Get();
 
-    /// <summary> Changes whenever there is a new picture, and not only the last one again. </summary>
-    public int PictureNumber { get; private set; }
+    /// <summary>
+    /// What the game was asked for when it drew the picture that is shown. It is a bit behind, and everything around the
+    /// character has to be as well, or the character would slide over the ground when the camera moves.
+    /// </summary>
+    public GameViewCamera? ShownCamera { get; private set; }
 
-    public bool HasPicture(int width, int height)
-        => _size == (width, height) && _view.Get() != null;
+    /// <summary> Whether the character can be shown in front of a background, or it is clear that this will not work. </summary>
+    public bool IsPrepared { get; private set; }
 
-    /// <summary> Has to be called once in every frame in which the game shows something, before it is needed for a photo. </summary>
+    /// <summary> Whether another window with a character gets in the way. </summary>
+    public bool IsDisturbed
+        => _lensProbe.IsDisturbed;
+
+    /// <summary> Has to be called once in every frame in which the game shows something. </summary>
     /// <returns> What the game shows now in front of the background. </returns>
     public nint Compose(GameViewSession game, (int Width, int Height) size, nint background, GameViewCamera camera, float brightness)
+    {
+        Update(game, camera);
+        return Compose(size, background, brightness);
+    }
+
+    /// <summary> Cuts out the character. Has to be called once in every frame before a picture is composed. </summary>
+    public void Update(GameViewSession game, GameViewCamera camera)
     {
         var framing = game.Framing;
         if (TryMeasure(out var filled, out var lens))
             framing.Measure(filled, lens);
+        ReadProbes(game.Shots);
         FindCutout(game.Picture, game.Buffers, camera, framing.Lens, framing.IsChanging);
         game.HasBrightWall = WantsBrightWall;
-        // The game needs a moment to show another part. The last picture is good enough until then.
-        if (((framing.IsChanging && !KnowsLens) || HasBrightWall) && HasPicture(size.Width, size.Height))
-            return Picture;
+        IsPrepared |= Cutout is { Kind: not GameViewCutoutKind.None } && !HasBrightWall || ++_preparationFrames > LongestPreparation;
+        // The game needs a moment to show another part. What was cut out last is good enough until then.
+        if (((framing.IsChanging && !KnowsLens) || HasBrightWall) && _cutFrames > 0)
+            return;
 
-        return Compose(game, size, background, brightness);
+        Cut(game.Picture, game.Buffers, framing, game.Shots);
     }
 
-    /// <summary> The same again in another size or in front of another background, in the same frame. </summary>
-    public nint Compose(GameViewSession game, (int Width, int Height) size, nint background, float brightness)
+    private void Cut(GameViewPicture character, GameViewPicture[] buffers, GameViewFraming framing, IReadOnlyList<GameViewShot> shots)
     {
-        Draw(size.Width, size.Height, background, game.Picture, game.Buffers, brightness, game.Framing.Lens, game.Framing.LastLens);
-        return Picture;
-    }
+        if (character.View == 0)
+            return;
 
-    /// <param name="background"> The picture behind the character, as a shader resource view. </param>
-    /// <param name="character"> The picture of the game. </param>
-    /// <param name="buffers"> The other pictures of the game, which can tell where the character is. </param>
-    /// <param name="lens"> Which part of the view the picture of the game shows. </param>
-    /// <param name="lastLens"> The picture can also still be drawn with this one. </param>
-    public void Draw(int width, int height, nint background, GameViewPicture character, IReadOnlyList<GameViewPicture> buffers,
-        float brightness, GameViewLens lens, GameViewLens lastLens)
-    {
-        if (_size != (width, height))
-            CreateTarget(width, height);
+        var size = GetUsedSize(character);
+        if (_cutSize != size)
+            CreateCut(size.Width, size.Height);
 
         var cutout = Cutout ?? default;
         var (solid, soft) = (GetBuffer(cutout.Solid), GetBuffer(cutout.Soft));
         // Without it, everything would be missing.
-        var kind = background == 0 || (cutout.Kind == GameViewCutoutKind.Buffers && solid.View == 0) ? GameViewCutoutKind.None : cutout.Kind;
-        var (x, y, w) = lens.GetRows();
-        var (lastX, lastY, lastW) = (lastLens with { ViewSlope = lens.ViewSlope }).GetRows();
+        var kind = cutout.Kind == GameViewCutoutKind.Buffers && solid.View == 0 ? GameViewCutoutKind.None : cutout.Kind;
+        var hasPositions = kind == GameViewCutoutKind.Buffers && cutout.HasPositions;
+        var (lens, lastLens) = (framing.Lens, framing.LastLens);
+        var newest = shots.Count > 0 ? shots[^1].Number : 0;
+        // After another shape of the window, there can be pictures with other lenses than these two.
+        var isExpected = shots.Count > FramesUntilKept && shots.All(shot => newest - shot.Number > FramesUntilKept
+                                                                  || GameViewLensProbe.Matches(shot.Lens.Slope, lens.Slope)
+                                                                  || GameViewLensProbe.Matches(shot.Lens.Slope, lastLens.Slope));
         var constants = new Constants
         {
-            ToPictureX = new Vector4(x, 0f),
-            ToPictureY = new Vector4(y, 0f),
-            ToPictureW = new Vector4(w, 0f),
             PictureEnd = character.End,
-            Brightness = brightness,
             Cutout = (float)kind,
             SolidLow = cutout.SolidLow,
             SolidHigh = cutout.SolidHigh,
             SoftLow = cutout.SoftLow,
             SoftHigh = cutout.SoftHigh,
-            LastToPictureX = new Vector4(lastX, 0f),
-            LastToPictureY = new Vector4(lastY, 0f),
-            LastToPictureW = new Vector4(lastW, 0f),
-            Slopes = kind == GameViewCutoutKind.Buffers && cutout.HasPositions && lens != lastLens
-                ? new Vector4(lens.Slope, lastLens.Slope.X, lastLens.Slope.Y) : Vector4.Zero,
+            Slopes = new Vector4(lens.Slope, lastLens.Slope.X, lastLens.Slope.Y),
             SolidEnd = solid.View == 0 ? Vector2.Zero : solid.End,
-            SoftEnd = soft.View == 0 ? Vector2.Zero : soft.End
+            SoftEnd = soft.View == 0 ? Vector2.Zero : soft.End,
+            KeepsLast = hasPositions && _lensProbe.IsReliable && isExpected && _cutFrames >= FramesUntilKept ? 1f : 0f
         };
         var context = _recorder.Get();
         context->UpdateSubresource((ID3D11Resource*)_constants.Get(), 0, null, &constants, 0, 0);
-        DrawScreen(context, width, height, 0, _target.Get(), _pixelShader.Get(), background, character.View, solid.View, soft.View);
-        var measures = kind != GameViewCutoutKind.None && _measuredLens == null;
+        DrawScreen(context, size.Width, size.Height, 0, _cutTarget.Get(), _cutShader.Get(), 0, character.View, solid.View, soft.View);
+        if (hasPositions)
+        {
+            DrawScreen(context, 1, 1, 0, _cutSlopeTarget.Get(), _cutSlopeShader.Get(), 0, 0, solid.View);
+            if (Array.Find(_probes, probe => probe.Number == null) is { } free)
+            {
+                DrawScreen(context, 1, 1, 0, _probeTarget.Get(), _probeShader.Get(), 0, 0, solid.View);
+                context->CopyResource((ID3D11Resource*)free.Copy.Get(), (ID3D11Resource*)_probe.Get());
+                free.Number = newest;
+            }
+        }
+
+        // While the lens changes, it is not sure which one this was.
+        var measures = kind != GameViewCutoutKind.None && _measuredLens == null && !framing.IsChanging;
         if (measures)
         {
-            DrawScreen(context, MeasureSize, MeasureSize, 0, _measureTarget.Get(), _measureShader.Get(), 0, character.View, solid.View,
-                soft.View);
+            DrawScreen(context, MeasureSize, MeasureSize, 0, _measureTarget.Get(), _measureShader.Get(), 0, (nint)_cutView.Get());
             context->CopyResource((ID3D11Resource*)_measureCopy.Get(), (ID3D11Resource*)_measure.Get());
         }
 
         Execute(context);
-        ++PictureNumber;
         if (measures)
             _measuredLens = lens;
+        ++_cutFrames;
+        _cut = (lens, lastLens, hasPositions && KnowsLens && lens != lastLens, kind);
+        ShownCamera = shots.LastOrDefault(shot => newest - shot.Number >= _lensProbe.Delay, shots.Count > 0 ? shots[0] : default) is { Number: > 0 } shown
+            ? shown.Camera : null;
         return;
 
         GameViewPicture GetBuffer(int number)
-            => number >= 0 && number < buffers.Count ? buffers[number] : default;
+            => number >= 0 && number < buffers.Length ? buffers[number] : default;
+    }
+
+    /// <summary> Puts what was cut out in front of a background. Can be called again for another size or background. </summary>
+    public nint Compose((int Width, int Height) size, nint background, float brightness)
+    {
+        if (_cutFrames == 0)
+            return Picture;
+        if (_size != size)
+            CreateTarget(size.Width, size.Height);
+
+        var (x, y, w) = _cut.Lens.GetRows();
+        var (lastX, lastY, lastW) = (_cut.LastLens with { ViewSlope = _cut.Lens.ViewSlope }).GetRows();
+        var constants = new Constants
+        {
+            ToPictureX = new Vector4(x, 0f),
+            ToPictureY = new Vector4(y, 0f),
+            ToPictureW = new Vector4(w, 0f),
+            PictureEnd = Vector2.One,
+            Brightness = brightness,
+            Cutout = (float)(background == 0 ? GameViewCutoutKind.None : _cut.Kind),
+            LastToPictureX = new Vector4(lastX, 0f),
+            LastToPictureY = new Vector4(lastY, 0f),
+            LastToPictureW = new Vector4(lastW, 0f),
+            Slopes = new Vector4(_cut.Lens.Slope, _cut.LastLens.Slope.X, _cut.LastLens.Slope.Y),
+            ChoosesPart = _cut.ChoosesPart ? 1f : 0f
+        };
+        var context = _recorder.Get();
+        context->UpdateSubresource((ID3D11Resource*)_constants.Get(), 0, null, &constants, 0, 0);
+        DrawScreen(context, size.Width, size.Height, 0, _target.Get(), _pixelShader.Get(), background, (nint)_cutView.Get(), 0, 0,
+            (nint)_cutSlopeView.Get());
+        Execute(context);
+        return Picture;
+    }
+
+    private void ReadProbes(IReadOnlyList<GameViewShot> shots)
+    {
+        using var immediate = new ComPtr<ID3D11DeviceContext>();
+        _device.Get()->GetImmediateContext(immediate.GetAddressOf());
+        foreach (var probe in _probes.Where(probe => probe.Number != null).OrderBy(probe => probe.Number))
+        {
+            D3D11_MAPPED_SUBRESOURCE map;
+            var result = immediate.Get()->Map((ID3D11Resource*)probe.Copy.Get(), 0, D3D11_MAP.D3D11_MAP_READ,
+                (uint)D3D11_MAP_FLAG.D3D11_MAP_FLAG_DO_NOT_WAIT, &map);
+            if (result == DXGI.DXGI_ERROR_WAS_STILL_DRAWING)
+                return;
+
+            var number = probe.Number!.Value;
+            probe.Number = null;
+            ModelRenderer.Check(result);
+            var slope = *(Vector2*)map.pData;
+            immediate.Get()->Unmap((ID3D11Resource*)probe.Copy.Get(), 0);
+            _lensProbe.Add(slope, number, shots);
+        }
+    }
+
+    /// <summary> The size of the part of the texture that is used. </summary>
+    private static (int Width, int Height) GetUsedSize(GameViewPicture picture)
+    {
+        using var resource = new ComPtr<ID3D11Resource>();
+        ((ID3D11ShaderResourceView*)picture.View)->GetResource(resource.GetAddressOf());
+        using var texture = new ComPtr<ID3D11Texture2D>();
+        ModelRenderer.Check(resource.Get()->QueryInterface(__uuidof<ID3D11Texture2D>(), (void**)texture.GetAddressOf()));
+        D3D11_TEXTURE2D_DESC description;
+        texture.Get()->GetDesc(&description);
+        return (Math.Max(1, (int)MathF.Round(description.Width * picture.End.X)), Math.Max(1, (int)MathF.Round(description.Height * picture.End.Y)));
     }
 
     private void Execute(ID3D11DeviceContext* context)
@@ -262,7 +376,8 @@ internal sealed unsafe partial class GameViewComposer : IDisposable
     }
 
     private void DrawScreen(ID3D11DeviceContext* context, int width, int height, int top, ID3D11RenderTargetView* target,
-        ID3D11PixelShader* shader, nint background, nint character, nint solid = 0, nint soft = 0)
+        ID3D11PixelShader* shader, nint background, nint character, nint solid = 0, nint soft = 0,
+        nint cutSlope = 0)
     {
         var viewport = new D3D11_VIEWPORT { TopLeftY = top, Width = width, Height = height, MaxDepth = 1f };
         context->RSSetViewports(1, &viewport);
@@ -277,9 +392,9 @@ internal sealed unsafe partial class GameViewComposer : IDisposable
         var pictures = stackalloc ID3D11ShaderResourceView*[]
         {
             (ID3D11ShaderResourceView*)background, (ID3D11ShaderResourceView*)character, (ID3D11ShaderResourceView*)solid,
-            (ID3D11ShaderResourceView*)soft
+            (ID3D11ShaderResourceView*)soft, (ID3D11ShaderResourceView*)cutSlope
         };
-        context->PSSetShaderResources(0, 4, pictures);
+        context->PSSetShaderResources(0, 5, pictures);
         context->Draw(3, 0);
     }
 
@@ -316,33 +431,88 @@ internal sealed unsafe partial class GameViewComposer : IDisposable
 
     private void CreateTarget(int width, int height)
     {
-        _size = default;
-        _view.Dispose();
-        _target.Dispose();
-        (_view, _target) = (default, default);
+        ForgetPicture();
+        CreatePicture(width, height, Format, ref _target, ref _view);
+        _size = (width, height);
+    }
+
+    private void CreateCut(int width, int height)
+    {
+        (_cutSize, _cutFrames) = (default, 0);
+        _cutView.Dispose();
+        _cutTarget.Dispose();
+        (_cutView, _cutTarget) = (default, default);
+        CreatePicture(width, height, CutFormat, ref _cutTarget, ref _cutView);
+        _cutSize = (width, height);
+    }
+
+    private void CreatePicture(int width, int height, DXGI_FORMAT format, ref ComPtr<ID3D11RenderTargetView> target,
+        ref ComPtr<ID3D11ShaderResourceView> view)
+    {
         var description = new D3D11_TEXTURE2D_DESC
         {
             Width = (uint)width,
             Height = (uint)height,
             MipLevels = 1,
             ArraySize = 1,
-            Format = Format,
+            Format = format,
             SampleDesc = new DXGI_SAMPLE_DESC { Count = 1 },
             BindFlags = (uint)(D3D11_BIND_FLAG.D3D11_BIND_RENDER_TARGET | D3D11_BIND_FLAG.D3D11_BIND_SHADER_RESOURCE)
         };
         using var texture = new ComPtr<ID3D11Texture2D>();
         ModelRenderer.Check(_device.Get()->CreateTexture2D(&description, null, texture.GetAddressOf()));
-        fixed (ID3D11RenderTargetView** pointer = &_target.GetPinnableReference())
+        fixed (ID3D11RenderTargetView** pointer = &target.GetPinnableReference())
             ModelRenderer.Check(_device.Get()->CreateRenderTargetView((ID3D11Resource*)texture.Get(), null, pointer));
-        fixed (ID3D11ShaderResourceView** pointer = &_view.GetPinnableReference())
+        fixed (ID3D11ShaderResourceView** pointer = &view.GetPinnableReference())
             ModelRenderer.Check(_device.Get()->CreateShaderResourceView((ID3D11Resource*)texture.Get(), null, pointer));
-        _size = (width, height);
+    }
+
+    private void CreatePixelShader(byte[] source, string entryPoint, ref ComPtr<ID3D11PixelShader> shader)
+    {
+        var code = ShaderCache.Get(source, entryPoint, "ps_5_0");
+        fixed (ID3D11PixelShader** pointer = &shader.GetPinnableReference())
+            ModelRenderer.Check(_device.Get()->CreatePixelShader(code.Pointer, code.Size, null, pointer));
+    }
+
+    private void CreateProbes()
+    {
+        CreatePicture(1, 1, SlopeFormat, ref _cutSlopeTarget, ref _cutSlopeView);
+        var description = new D3D11_TEXTURE2D_DESC
+        {
+            Width = 1,
+            Height = 1,
+            MipLevels = 1,
+            ArraySize = 1,
+            Format = SlopeFormat,
+            SampleDesc = new DXGI_SAMPLE_DESC { Count = 1 },
+            BindFlags = (uint)D3D11_BIND_FLAG.D3D11_BIND_RENDER_TARGET
+        };
+        fixed (ID3D11Texture2D** pointer = &_probe.GetPinnableReference())
+            ModelRenderer.Check(_device.Get()->CreateTexture2D(&description, null, pointer));
+        fixed (ID3D11RenderTargetView** pointer = &_probeTarget.GetPinnableReference())
+            ModelRenderer.Check(_device.Get()->CreateRenderTargetView((ID3D11Resource*)_probe.Get(), null, pointer));
+        (description.BindFlags, description.Usage) = (0, D3D11_USAGE.D3D11_USAGE_STAGING);
+        description.CPUAccessFlags = (uint)D3D11_CPU_ACCESS_FLAG.D3D11_CPU_ACCESS_READ;
+        foreach (var probe in _probes)
+            fixed (ID3D11Texture2D** pointer = &probe.Copy.GetPinnableReference())
+                ModelRenderer.Check(_device.Get()->CreateTexture2D(&description, null, pointer));
     }
 
     public void Dispose()
     {
         _view.Dispose();
         _target.Dispose();
+        foreach (var probe in _probes)
+            probe.Copy.Dispose();
+        _probeTarget.Dispose();
+        _probe.Dispose();
+        _probeShader.Dispose();
+        _cutSlopeView.Dispose();
+        _cutSlopeTarget.Dispose();
+        _cutSlopeShader.Dispose();
+        _cutView.Dispose();
+        _cutTarget.Dispose();
+        _cutShader.Dispose();
         _measureCopy.Dispose();
         _measureTarget.Dispose();
         _measure.Dispose();

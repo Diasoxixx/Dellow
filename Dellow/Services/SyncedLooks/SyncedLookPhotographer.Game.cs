@@ -206,7 +206,7 @@ internal sealed partial class SyncedLookPhotographer
 
         renderer.DrawPhoto(size.Width, size.Height, camera, (background, _) =>
         {
-            var picture = _gameComposer.Compose(game, size, background, camera.Brightness);
+            var picture = _gameComposer.Compose(size, background, camera.Brightness);
             photos.Pictures.Add(CopyWithEffects(picture, size, settings));
             _gameComposer.ForgetPicture();
         });

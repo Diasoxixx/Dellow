@@ -62,6 +62,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
     private ModelRenderer? _renderer;
     private bool _needsDrawing;
     private (int Width, int Height) _drawnSize;
+    private ViewerCamera _drawnCamera;
 
     // The view turns around the target. Without zoom, all of the frame fits into the window.
     private ViewerBounds _frame;
@@ -594,12 +595,15 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         }
 
         var camera = new ViewerCamera(_target + GetBackward() * GetDistance(area), _target, _brightness);
+        if (_showsGamePicture && _gameComposer?.ShownCamera is { } shown)
+            camera = new ViewerCamera(shown.Target + PhotoFraming.GetBackward(shown.Yaw, shown.Pitch) * shown.Distance, shown.Target, _brightness);
         var isNew = _showsGamePicture || showedGame || _photoSettingsChanged || _shownPicture.View == 0;
-        if (_needsDrawing || size != _drawnSize)
+        // Also goes on for a moment after the camera stopped, since the picture of the game is a bit behind.
+        if (_needsDrawing || size != _drawnSize || camera != _drawnCamera)
             try
             {
                 _renderer.Draw(size.Item1, size.Item2, camera);
-                _drawnSize = size;
+                (_drawnSize, _drawnCamera) = (size, camera);
                 _needsDrawing = false;
                 isNew = true;
             }

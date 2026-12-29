@@ -30,8 +30,14 @@ internal sealed unsafe partial class GameViewComposer
     // The game shows another wall a few frames after it was asked to.
     private const int FramesUntilWall = 6;
     private const int FramesUntilRetry = 60;
+    private const int FramesUntilEarlyRetry = 10;
+    // The character is often there a moment later, and looking for positions cannot be seen.
+    private const int TriesBeforeComparing = 2;
     private const int MaximumComparisons = 3;
     private const int FramesUntilStill = 20;
+
+    // The game always puts them in the same place, so the next character can be cut out right away.
+    private static GameViewCutout? _knownPositions;
 
     private ComPtr<ID3D11PixelShader> _sampleShader;
     private ComPtr<ID3D11Texture2D> _samples;
@@ -47,11 +53,11 @@ internal sealed unsafe partial class GameViewComposer
     private int _cutoutTries;
 
     /// <summary> How the character is cut out, or null if that is not known yet. </summary>
-    public GameViewCutout? Cutout { get; private set; }
+    public GameViewCutout? Cutout { get; private set; } = _knownPositions;
 
     /// <summary> Whether it can be seen from a picture of the game which of two lenses it was drawn with. </summary>
     public bool KnowsLens
-        => Cutout is { HasPositions: true };
+        => Cutout is { HasPositions: true } && _lensProbe.IsReliable;
 
     /// <summary> Whether the game has to show the bright wall now. </summary>
     public bool WantsBrightWall
@@ -81,11 +87,11 @@ internal sealed unsafe partial class GameViewComposer
                 if (GameViewCutout.FindPositions(samples[2..]) is { } positions)
                 {
                     PluginLog.Information($"[Game view] Cutting out the character with the positions in {positions.Solid}.");
-                    Cutout = positions;
+                    Cutout = _knownPositions = positions;
                 }
 
                 // Comparing walls stops the picture for a moment, so that is not done again and again.
-                var compares = Cutout is not { HasPositions: true } && _cutoutTries <= MaximumComparisons;
+                var compares = Cutout is not { HasPositions: true } && _cutoutTries is > TriesBeforeComparing and <= TriesBeforeComparing + MaximumComparisons;
                 (_cutoutStep, _cutoutFrames) = (compares ? CutoutStep.Dark : CutoutStep.Over, compares ? 0 : FramesUntilWall);
                 break;
             case CutoutStep.Dark or CutoutStep.Bright when isChanging || lens != _cutoutLens || camera != _cutoutCamera:
@@ -112,7 +118,7 @@ internal sealed unsafe partial class GameViewComposer
                 PluginLog.Information($"[Game view] Cutting out the character: {report}");
                 (_cutoutStep, _cutoutFrames) = (CutoutStep.Over, 0);
                 break;
-            case CutoutStep.Over when Cutout is not { HasPositions: true } && _cutoutFrames >= FramesUntilRetry
+            case CutoutStep.Over when Cutout is not { HasPositions: true } && _cutoutFrames >= (Cutout == null ? FramesUntilEarlyRetry : FramesUntilRetry)
                                       && (Cutout is not { Kind: GameViewCutoutKind.Buffers } || _stillFrames >= FramesUntilStill):
                 // The character can still have been loading, or can have filled all of the picture.
                 (_cutoutStep, _cutoutFrames) = (CutoutStep.Positions, 0);
