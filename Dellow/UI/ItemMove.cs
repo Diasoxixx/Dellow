@@ -1,5 +1,6 @@
 using System.Threading;
 using Dellow.Common;
+using Dellow.Services;
 using Dellow.Services.LookTools;
 using Dellow.Services.ModelViewer;
 using Dellow.Services.OutfitLab;
@@ -18,7 +19,6 @@ internal sealed class ItemMove(Dellow dellow)
     public const string ButtonText = "Move a piece to another item...";
 
     private const string PopupId = "Move a piece##ItemMove";
-    private const string Extension = ".pmp";
     private const int ListedCount = 100;
 
     /// <summary> What is known about the shown look. </summary>
@@ -28,7 +28,6 @@ internal sealed class ItemMove(Dellow dellow)
     // The items of the game never change, and reading all of them takes a moment.
     private static readonly Lazy<IReadOnlyDictionary<EquipSlot, MovableItem[]>> GameItems = new(ReadItems, LazyThreadSafetyMode.PublicationOnly);
 
-    private static string? _lastFolder;
     // What the search found, so that not all items are searched in every frame.
     private (MovableItem[] Items, string Search, EquipSlot Slot, MovableItem Piece) _foundFor;
     private MovableItem[] _found = [];
@@ -43,6 +42,7 @@ internal sealed class ItemMove(Dellow dellow)
     private string? _saveProblem;
     private MovableItem? _target;
     private string _search = string.Empty;
+    private string _modName = string.Empty;
 
     /// <param name="name"> The name of the look. </param>
     /// <param name="key"> Changes when another look or version is shown. </param>
@@ -67,7 +67,7 @@ internal sealed class ItemMove(Dellow dellow)
         {
             _readKey = key;
             _reading = Task.Run(async () => ReadState(await read().ConfigureAwait(false)));
-            (_slot, _newSlot, _target, _search) = (EquipSlot.Unknown, EquipSlot.Unknown, null, string.Empty);
+            (_slot, _newSlot, _target, _search, _modName) = (EquipSlot.Unknown, EquipSlot.Unknown, null, string.Empty, string.Empty);
             (_open, _saved) = (prepare(), saved);
             ImGui.OpenPopup(PopupId);
         }
@@ -169,11 +169,14 @@ internal sealed class ItemMove(Dellow dellow)
         }
 
         ImGui.Spacing();
+        var usualName = _target == null ? "Moved piece" : $"{piece.Name} on {_target.Name} - {name}";
+        dellow.ModExport.DrawOption();
+        dellow.ModExport.DrawName(ref _modName, usualName, width);
         var problem = _target == null ? "Choose the item first." : _isWorking ? "A piece is being moved..." : null;
-        if (AlbumUi.Button("Save as a mod (.pmp)...", FontAwesomeIcon.FileExport,
+        if (AlbumUi.Button(dellow.ModExport.IsDirect ? "Add to Penumbra###SaveMod" : "Save as a mod (.pmp)...###SaveMod", FontAwesomeIcon.FileExport,
                 problem ?? "A mod for Penumbra with only this piece, on the chosen item.", disabled: problem != null))
         {
-            Export(name, state.Look, piece, _target!);
+            Export(dellow.ModExport.GetName(_modName, usualName), state.Look, piece, _target!);
             ImGui.CloseCurrentPopup();
         }
 
@@ -232,30 +235,18 @@ internal sealed class ItemMove(Dellow dellow)
     private void Export(string name, SnapshotMixer.Look look, MovableItem piece, MovableItem target)
     {
         var open = _open!;
-        dellow.FileDialogManager.SaveFileDialog("Save Mod", Extension,
-            PathSanitizer.SanitizeFileSystemName($"{piece.Name} on {target.Name} - {name}", "Moved piece") + Extension,
-            Extension, (isChosen, path) =>
-            {
-                if (!isChosen || string.IsNullOrEmpty(path))
-                    return;
-
-                _lastFolder = Path.GetDirectoryName(path);
-                if (!path.EndsWith(Extension, StringComparison.OrdinalIgnoreCase))
-                    path += Extension;
-                Run("Moving a piece", () =>
-                {
-                    return ExportAsync(path, look, piece, target, open);
-                });
-            }, Directory.Exists(_lastFolder) ? _lastFolder : null);
+        dellow.ModExport.Choose("Save Mod", name, file => Run("Moving a piece", () => ExportAsync(file, look, piece, target, open)));
     }
 
-    private static async Task ExportAsync(string path, SnapshotMixer.Look look, MovableItem piece, MovableItem target,
+    private static async Task ExportAsync(ModTarget file, SnapshotMixer.Look look, MovableItem piece, MovableItem target,
         Func<SnapshotMixer.Look, Task<SnapshotModelReader>> open)
     {
+        using var _ = file;
         var moved = await MoveAsync(look, piece, target, open).ConfigureAwait(false);
-        ItemMover.WriteMod(path, look, moved);
+        ItemMover.WriteMod(file.Path, look, moved);
+        var saved = await file.CompleteAsync().ConfigureAwait(false);
         var emptied = piece.Slot == target.Slot ? string.Empty : $" Take off what you wear in the {GetSlotName(piece.Slot)} slot.";
-        Report($"Saved '{Path.GetFileName(path)}'. Turn it on in Penumbra and wear {target.Name}.{emptied}", moved);
+        Report($"{saved} Turn it on in Penumbra and wear {target.Name}.{emptied}", moved);
     }
 
     /// <summary> Moves the piece, with the body of the character if the new slot draws some of it. </summary>

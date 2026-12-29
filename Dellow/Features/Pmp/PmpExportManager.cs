@@ -29,13 +29,14 @@ public class PmpExportManager : IPmpExportManager
     public bool IsExporting => Volatile.Read(ref _isExporting) != 0;
 
     public Task SnapshotToPMPAsync(string snapshotPath, string? outputPath = null, string? fileMapId = null,
-        string? glamourer = null, Action<float>? progress = null)
-        => SnapshotToPMPAsync(snapshotPath, outputPath, fileMapId, null, null, null, false, glamourer, progress);
+        string? glamourer = null, Action<float>? progress = null, Func<Task<string>>? complete = null)
+        => SnapshotToPMPAsync(snapshotPath, outputPath, fileMapId, null, null, null, false, glamourer, progress, complete: complete);
 
     public async Task SnapshotToPMPAsync(string snapshotPath, string? outputPath, string? fileMapId,
         IReadOnlyDictionary<string, string>? fileMapOverride,
         IReadOnlyDictionary<string, string>? fileSwapOverride, string? manipulationOverride,
-        bool useReadableArchivePaths = false, string? glamourer = null, Action<float>? progress = null, string? note = null)
+        bool useReadableArchivePaths = false, string? glamourer = null, Action<float>? progress = null, string? note = null,
+        Func<Task<string>>? complete = null)
     {
         if (Interlocked.CompareExchange(ref _isExporting, 1, 0) != 0)
         {
@@ -114,9 +115,10 @@ public class PmpExportManager : IPmpExportManager
             AtomicFileUtil.Complete(temporaryOutput, pmpOutputPath);
             temporaryOutput = null;
 
+            var saved = complete == null ? $"Saved '{Path.GetFileName(pmpOutputPath)}'." : await complete().ConfigureAwait(false);
             var options = plan.Groups.Sum(group => (group["Options"] as JArray)?.Count ?? 0);
             var message = string.Join('\n',
-                plan.Notes.Prepend($"Exported '{Path.GetFileName(pmpOutputPath)}' with {options} option(s) in {plan.Groups.Count} group(s)."));
+                plan.Notes.Prepend($"{saved} It has {options} option(s) in {plan.Groups.Count} group(s)."));
             if (plan.IsIncomplete || missingFiles != null)
                 Notify.Warning(message);
             else

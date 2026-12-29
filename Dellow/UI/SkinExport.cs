@@ -8,10 +8,8 @@ namespace Dellow.UI;
 internal sealed class SkinExport(Dellow dellow)
 {
     private const string PopupId = "Skin export##SkinExport";
-    private const string Extension = ".pmp";
     private const SkinModParts AllParts = SkinModParts.Body | SkinModParts.Face;
 
-    private static string? _lastFolder;
     private volatile bool _isExporting;
 
     /// <param name="name"> The name of the look. </param>
@@ -39,6 +37,8 @@ internal sealed class SkinExport(Dellow dellow)
             Export(name, "face", SkinModParts.Face, prepare());
         if (available == AllParts && DrawItem("Body and face (.pmp)", "Both in one mod."))
             Export(name, "skin", AllParts, prepare());
+        ImGui.Separator();
+        dellow.ModExport.DrawOption();
     }
 
     private static bool DrawItem(string text, string tooltip, string? problem = null)
@@ -51,23 +51,20 @@ internal sealed class SkinExport(Dellow dellow)
     }
 
     private void Export(string name, string kind, SkinModParts parts, Func<Task<SnapshotMixer.Look>> getLook)
-        => dellow.FileDialogManager.SaveFileDialog("Export Skin", Extension, PathSanitizer.SanitizeFileSystemName($"{name} - {kind}", "Skin") + Extension,
-            Extension, (isChosen, path) =>
+        => dellow.ModExport.Choose("Export Skin", $"{name} - {kind}", target =>
             {
-                if (!isChosen || string.IsNullOrEmpty(path) || _isExporting)
+                if (_isExporting)
                     return;
 
-                _lastFolder = Path.GetDirectoryName(path);
-                if (!path.EndsWith(Extension, StringComparison.OrdinalIgnoreCase))
-                    path += Extension;
                 _isExporting = true;
                 dellow.ExecuteTrackedTask("Exporting the skin", async _ =>
                 {
+                    using var file = target;
                     try
                     {
                         var look = await getLook().ConfigureAwait(false);
-                        var note = await Task.Run(() => new SkinModWriter(new LookFiles(GameRaceData.FromGame(), look)).Write(path, parts)).ConfigureAwait(false);
-                        var message = $"Exported '{Path.GetFileName(path)}'.\nIf you have another skin mod, give this one a higher priority in Penumbra.";
+                        var note = await Task.Run(() => new SkinModWriter(new LookFiles(GameRaceData.FromGame(), look)).Write(target.Path, parts)).ConfigureAwait(false);
+                        var message = $"{await target.CompleteAsync().ConfigureAwait(false)}\nIf you have another skin mod, give this one a higher priority in Penumbra.";
                         if (note == null)
                             Notify.Success(message);
                         else
@@ -83,5 +80,5 @@ internal sealed class SkinExport(Dellow dellow)
                         _isExporting = false;
                     }
                 });
-            }, Directory.Exists(_lastFolder) ? _lastFolder : null);
+            });
 }

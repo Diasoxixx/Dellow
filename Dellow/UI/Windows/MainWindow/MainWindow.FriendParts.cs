@@ -14,8 +14,8 @@ public partial class MainWindow
     private void DrawFriendPartButtons(SyncedLookEntry look, string? problem, Vector2 size)
     {
         using var id = ImRaii.PushId("FriendParts");
-        _friendPartsExport ??= new PartsExport(this);
-        _friendPartsExport.Draw("Look", look.Folder, () => ReadFriendLookForExport(look), null, problem, size, () => ExportFriendLook(look),
+        _friendPartsExport ??= new PartsExport(_dellow, this);
+        _friendPartsExport.Draw(UnnamedLook, look.Folder, () => ReadFriendLookForExport(look), null, problem, size, () => ExportFriendLook(look),
             _isUsingFriendLook);
         ImGui.SameLine();
 
@@ -23,7 +23,7 @@ public partial class MainWindow
         var path = new Lazy<Task<string>>(() => Task.Run(() => ReadFriendLookForExport(look)));
         _friendItemMove ??= new ItemMove(_dellow);
         const string moveText = "Move to another item...";
-        _friendItemMove.Draw("Look", look.Folder, async () => await SnapshotMixer.ReadLookAsync(await path.Value.ConfigureAwait(false)).ConfigureAwait(false),
+        _friendItemMove.Draw(UnnamedLook, look.Folder, async () => await SnapshotMixer.ReadLookAsync(await path.Value.ConfigureAwait(false)).ConfigureAwait(false),
             () =>
             {
                 var (workingDirectory, modDirectory) = (_dellow.Configuration.WorkingDirectory, _dellow.IpcManager.PenumbraGetModDirectory());

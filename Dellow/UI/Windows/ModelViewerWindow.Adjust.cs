@@ -170,7 +170,7 @@ public sealed partial class ModelViewerWindow
         // In a narrow window, it goes below.
         if (ImGui.GetContentRegionAvail().X < AlbumUi.GetButtonWidth(PartsExport.ButtonText, FontAwesomeIcon.BoxOpen))
             ImGui.NewLine();
-        _partsExport ??= new PartsExport(_mainWindow);
+        _partsExport ??= new PartsExport(_dellow, _mainWindow);
         _partsExport.Draw(GetExportName(), $"{path}|{shown?.Timestamp}|{shown?.FileMapId}", () => path, shown, problem);
     }
 

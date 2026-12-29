@@ -13,6 +13,12 @@ public interface IIpcManager : IDisposable
     bool PenumbraRemoveTemporaryCollection(Guid collectionId);
     void PenumbraRedraw(int objIdx);
     string PenumbraGetModDirectory();
+    /// <summary> Whether Penumbra runs, also while its mods are turned off. </summary>
+    bool PenumbraIsLoaded();
+    /// <summary> Lets Penumbra install a mod. Only for the main thread. </summary>
+    /// <param name="installed"> Is called when the mod is there and the file is not needed anymore. </param>
+    /// <returns> Whether Penumbra took it. It installs the mod a little later, and tells the user itself if something is wrong with it. </returns>
+    bool PenumbraInstallMod(string path, string name, Action installed);
 
     /// <summary> Shows an installed mod in the window of Penumbra. Returns false if that is not possible. </summary>
     bool PenumbraOpenMod(string folder, string name);
