@@ -51,6 +51,9 @@ public partial class MainWindow
                 : "This look is not in your album, so it can get no new version. Save the piece as a mod, or add the look on the Friends page first.");
     }
 
+    internal bool IsExportingPmp
+        => _pmpExportManager.IsExporting;
+
     private void DrawPmpExportButton()
     {
         if (_selectedSnapshot == null || _selectedSnapshotInfo == null || _pmpChangedItems == null)
@@ -75,7 +78,7 @@ public partial class MainWindow
 
     /// <summary> Asks for a place, and makes a mod there out of the chosen items of a look. </summary>
     /// <param name="snapshotName"> What the file is called at first. </param>
-    private void ExportPmpItems(string snapshotPath, string snapshotName, SnapshotInfo info, string? fileMapId, string? glamourer,
+    internal void ExportPmpItems(string snapshotPath, string snapshotName, SnapshotInfo info, string? fileMapId, string? glamourer,
         SnapshotChangedItemSet items, HashSet<string> selectedKeys)
     {
         var resolvedFileMap = FileMapUtil.ResolveFileMap(info, fileMapId);

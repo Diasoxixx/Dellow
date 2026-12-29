@@ -98,7 +98,7 @@ public partial class MainWindow
     }
 
     /// <summary> The modded things of a look that the character shows or uses. </summary>
-    private async Task<SnapshotChangedItemSet> FindPmpItemsAsync(IReadOnlyCollection<string> gamePaths, string manipulations,
+    internal async Task<SnapshotChangedItemSet> FindPmpItemsAsync(IReadOnlyCollection<string> gamePaths, string manipulations,
         IReadOnlyDictionary<string, string> files, string? filesDirectory, string? glamourer)
     {
         var service = _snapshotChangedItemService;
