@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798575958,
-    "Changelog": "Better exports: mods, character packs and moved pieces no longer change items that the look does not wear, and effects only come with the piece that has them. Options of your installed mods are found again for looks from friends, and versions that look the same are no longer added twice. Several looks can be exported as mods at once, also straight into Penumbra, and the toggles can be chosen right where you export parts.",
+    "Changelog": "Race page: choose \"Only the parts, as a mod\" to convert just a tail, hair or a piece of gear. It goes straight into Penumbra or a folder, with nothing else of the look. Tails between Miqo'te, Au Ra and Hrothgar keep their shape now, so please convert squashed ones again. Converted looks no longer keep the old face and other files of the old race, retextured gear no longer turns invisible, and hair, physics and shapes come out better. Export: a new button saves mods straight into a folder of your choice.",
     "DownloadCount": 239
   }
 ]

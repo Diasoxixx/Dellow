@@ -88,13 +88,16 @@ internal sealed class HavokTagFile
     public IReadOnlyList<HavokObject> Objects
         => _objects;
 
-    /// <summary> Finds the object of a reference. Some files count the empty one too. </summary>
+    /// <summary>
+    /// Finds the object of a reference. The first one has the number one, because zero stands for none. Skeletons are often
+    /// next to each other, so the wrong number would find the one of another race.
+    /// </summary>
     public HavokObject? Find(object? reference, string type)
     {
         if (reference is not ObjectReference { Number: var number })
             return null;
 
-        foreach (var index in new[] { number, number - 1 })
+        foreach (var index in new[] { number - 1, number })
             if (index >= 0 && index < _objects.Count && _objects[index].Type == type)
                 return _objects[index];
         return null;

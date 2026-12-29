@@ -127,6 +127,8 @@ public class Configuration
     public ShortcutSettings Shortcuts { get; set => field = value ?? new ShortcutSettings(); } = new();
     /// <summary> Whether exported mods are installed in Penumbra right away, instead of being saved as files. </summary>
     public bool ExportsIntoPenumbra { get; set; }
+    /// <summary> Where mods go that are saved without asking for a place. Empty until a folder is chosen. </summary>
+    public string ModFolder { get; set => field = value ?? string.Empty; } = string.Empty;
     /// <summary> The kinds of parts that are folded up where parts of a look are chosen for a mod. </summary>
     public HashSet<string> FoldedPartGroups { get; set => field = value ?? []; } = [];
     public UI.FileDialogPreferences FileDialogs { get; set; } = new();

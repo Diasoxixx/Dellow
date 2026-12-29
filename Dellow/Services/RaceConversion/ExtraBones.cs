@@ -26,10 +26,13 @@ internal sealed class ExtraBones
     private readonly LookFiles _files;
     private readonly GenderRace _from;
     private readonly GenderRace _to;
+    private readonly bool _hasAnimations;
 
-    private ExtraBones(GameRaceData game, SkeletonLibrary? library, Look source, Look? wearer, Look result, NewFiles newFiles)
+    private ExtraBones(GameRaceData game, SkeletonLibrary? library, Look source, Look? wearer, Look result, NewFiles newFiles,
+        bool hasAnimations)
     {
         (_game, _library, _source, _wearer, _result, _newFiles) = (game, library, source, wearer, result, newFiles);
+        _hasAnimations = hasAnimations;
         _sourceFiles = new LookFiles(game, source);
         _files = new LookFiles(game, result);
         _from = SnapshotRaceConverter.GetGenderRace(source.Design);
@@ -42,13 +45,14 @@ internal sealed class ExtraBones
     /// <param name="library"> Where to find skeletons for the race of the character, or null to only use those of the looks. </param>
     /// <param name="wearer"> The look of the character, or null if all of it is from the source. </param>
     /// <param name="result"> The combined look. Gets the changed files. </param>
+    /// <param name="hasAnimations"> Whether the result will also get the animations of the source. </param>
     /// <returns> What the user should know, or null if there is nothing. </returns>
     public static string? Keep(GameRaceData game, SkeletonLibrary? library, Look source, Look? wearer, Look result,
-        NewFiles newFiles)
+        NewFiles newFiles, bool hasAnimations = false)
     {
         try
         {
-            return new ExtraBones(game, library, source, wearer, result, newFiles).Keep();
+            return new ExtraBones(game, library, source, wearer, result, newFiles, hasAnimations).Keep();
         }
         catch (Exception ex)
         {
@@ -73,17 +77,18 @@ internal sealed class ExtraBones
         // The character may also have some of its own.
         var wanted = new HashSet<string>(extra, StringComparer.Ordinal);
         wanted.UnionWith(FindModded(current, _to));
+        var used = FindUsedBones();
+        used.IntersectWith(wanted);
+        // Another skeleton also brings other physics, so something has to need it. Animations can move bones that no model uses.
+        if (used.All(current.Has) && (_wearer != null || !ShowsAnimations()))
+            return null;
+
         var candidates = FindCandidates().ToArray();
         var best = _wearer == null
             ? candidates.Where(item => wanted.All(item.Skeleton.Has)).MinBy(item => GetDifference(item.Skeleton, source))
             : null;
         if (best == null)
         {
-            var used = FindUsedBones();
-            used.IntersectWith(wanted);
-            if (_wearer != null && used.All(current.Has))
-                return null;
-
             best = candidates.MinBy(GetRank);
             // Skeletons of others can also be slightly different, so there has to be a reason to use one.
             if (best != null && GetRank(best).CompareTo(GetRank(current)) >= 0)
@@ -131,6 +136,15 @@ internal sealed class ExtraBones
             yield return stored;
     }
 
+    /// <summary> Whether the character uses modded animations. Those of races that it shares none with do not matter. </summary>
+    private bool ShowsAnimations()
+    {
+        var races = (_hasAnimations ? _to.Dependencies().Concat(_from.Dependencies()) : _to.Dependencies())
+            .Select(race => $"chara/human/c{race.ToRaceCode()}/animation/").ToArray();
+        return _result.Files.Keys.Any(path => path.EndsWith(".pap", StringComparison.OrdinalIgnoreCase)
+                                              && races.Any(folder => path.StartsWith(folder, StringComparison.OrdinalIgnoreCase)));
+    }
+
     /// <summary> The bones of all models that the character shows. </summary>
     private HashSet<string> FindUsedBones()
         => FindModels().AsParallel().WithDegreeOfParallelism(MaximumThreads).SelectMany(path => ReadModel(path)?.Bones ?? [])
@@ -166,12 +180,14 @@ internal sealed class ExtraBones
         if (_wearer != null && _files.IsModded(path) && Fits(_files.Read(path), current))
             return;
 
-        // The body of a Lalafell is much smaller than all others, so what moves would hit something else.
-        if (IsLalafell(_from) == IsLalafell(_to) && _sourceFiles.IsModded(GetPhysicsPath(_from))
-            && _sourceFiles.Read(GetPhysicsPath(_from)) is { } data && Fits(data, source))
-            Set(path, _newFiles.Add(data, null));
-        else if (skeleton.PhysicsPaths.Select(TryRead).FirstOrDefault(found => found != null) is { } physics)
+        // How hair, chest and tail move is different for each race, and so is the size of what they hit. So physics that were
+        // made for the new race come first, and those of the source only help if both have about the same body.
+        var physics = ReadFromSource(path) ?? FindPhysics(skeleton)
+            ?? (IsLalafell(_from) == IsLalafell(_to) && IsFemale(_from) == IsFemale(_to) ? ReadFromSource(GetPhysicsPath(_from)) : null);
+        if (physics != null)
+        {
             Set(path, _newFiles.Add(physics, null));
+        }
         else
         {
             _result.Files.Remove(path);
@@ -180,18 +196,38 @@ internal sealed class ExtraBones
 
         return;
 
+        byte[]? ReadFromSource(string file)
+            => _sourceFiles.IsModded(file) && _sourceFiles.Read(file) is { } data && Fits(data, source) ? data : null;
+
         // Physics can only move bones that are there, but mods also have some for bones that never were.
         bool Fits(byte[]? physics, SkeletonFile original)
+            => TryFindBones(physics)?.All(bone => skeleton.Skeleton.Has(bone) || !original.Has(bone)) ?? false;
+    }
+
+    /// <summary> Mods can have different physics to pick from. The ones that move the same as those of the source are the best. </summary>
+    private byte[]? FindPhysics(StoredSkeleton skeleton)
+    {
+        var found = skeleton.PhysicsPaths.Select(TryRead).OfType<byte[]>().ToArray();
+        if (found.Length < 2)
+            return found.FirstOrDefault();
+
+        var wanted = TryFindBones(_sourceFiles.Read(GetPhysicsPath(_from))) ?? [];
+        return found.MinBy(data => TryFindBones(data) is { } bones
+            ? bones.Except(wanted).Count() + wanted.Except(bones).Count()
+            : int.MaxValue);
+    }
+
+    /// <summary> The bones that physics need, or null if they cannot be read. </summary>
+    private static string[]? TryFindBones(byte[]? physics)
+    {
+        try
         {
-            try
-            {
-                return physics != null && FindBones(new PhybFile(physics)).All(bone => skeleton.Skeleton.Has(bone) || !original.Has(bone));
-            }
-            catch (Exception ex)
-            {
-                PluginLog.Debug($"The physics of a skeleton could not be read: {ex.Message}");
-                return false;
-            }
+            return physics == null ? null : FindBones(new PhybFile(physics)).ToArray();
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Debug($"The physics of a skeleton could not be read: {ex.Message}");
+            return null;
         }
     }
 
@@ -211,6 +247,9 @@ internal sealed class ExtraBones
 
     private static bool IsLalafell(GenderRace race)
         => race is GenderRace.LalafellMale or GenderRace.LalafellFemale;
+
+    private static bool IsFemale(GenderRace race)
+        => race.Split().Item1 is Gender.Female or Gender.FemaleNpc;
 
     private static IEnumerable<string> FindBones(PhybFile physics)
         => physics.Simulators.SelectMany(simulator => simulator.Chains.SelectMany(chain => chain.Nodes.Select(node => node.BoneName))

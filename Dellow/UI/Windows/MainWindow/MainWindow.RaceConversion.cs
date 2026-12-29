@@ -13,12 +13,17 @@ public partial class MainWindow
         Enum.GetValues<SubRace>().Where(clan => clan != SubRace.Unknown).ToArray();
 
     private readonly SnapshotCombo _raceWearerCombo;
+    private readonly HistoryEntryCombo<GlamourerHistoryEntry> _raceVersionCombo;
     private string? _racePath;
     private GlamourerHistory? _raceHistory;
     private RaceResult? _raceKnownResult;
+    private object? _raceKnownList;
+    private bool _hasRaceSettings;
     private bool _raceConversionInProgress;
     private SubRace _raceClan = SubRace.Raen;
     private bool _raceFemale;
+    // Until one was picked for the first time.
+    private bool _raceFollowsGender;
     private (SubRace Clan, bool Female)? _raceSource;
     private bool _raceUseWearer;
     private bool _raceHair = true;
@@ -28,7 +33,9 @@ public partial class MainWindow
     private bool _raceAnimations = true;
     private bool _raceRefine = true;
     private string _raceName = string.Empty;
+    private string _raceSuggestedName = string.Empty;
     private (SubRace Clan, bool Female)? _raceWearer;
+    private bool _raceWearerIsUnreadable;
     private RaceSlots? _raceSlots;
     private ushort? _raceHairSlot;
     private ushort? _raceTailSlot;
@@ -48,6 +55,8 @@ public partial class MainWindow
     /// <summary> Another look starts over, but reading the same one again keeps the choices. </summary>
     private void PrepareRacePages()
     {
+        // Also without an open look, since several can be chosen then.
+        ReadRaceSettings();
         _raceLooks = GetChosenLooks();
         var path = _selectedSnapshot?.FullName;
         if (path != _racePath)
@@ -55,14 +64,18 @@ public partial class MainWindow
             _racePath = path;
             _raceSource = null;
             _raceHistory = null;
+            _raceVersionCombo.SetSelection(null);
             PrepareRaceChoices();
         }
-        else if (_raceKnownResult != _lastRaceConversion)
+        // The last result or another look with the same name can be new, renamed or deleted if the list was read again.
+        else if (!ReferenceEquals(_raceKnownResult, _lastRaceConversion) || !ReferenceEquals(_raceKnownList, _snapshotList))
         {
+            var isNewResult = !ReferenceEquals(_raceKnownResult, _lastRaceConversion);
             FindLastRaceResult();
             // Another name was typed while the conversion was running, maybe even for another look.
-            if (string.Equals(_raceName.Trim(), Path.GetFileName(_lastRaceConversion?.ResultPath), StringComparison.OrdinalIgnoreCase))
-                _raceName = GetFreeRaceName();
+            if (_raceName == _raceSuggestedName || isNewResult
+                && string.Equals(_raceName.Trim(), Path.GetFileName(_lastRaceConversion?.ResultPath), StringComparison.OrdinalIgnoreCase))
+                _raceName = _raceSuggestedName = GetFreeRaceName();
         }
 
         // The list may have been read again, and the look may be gone or have another name since then.
@@ -72,13 +85,21 @@ public partial class MainWindow
         if (ReferenceEquals(_raceHistory, _glamourerHistory) || _glamourerHistory.Entries.Count == 0)
             return;
 
+        // An older version stays chosen if the same look was read again.
+        var older = _raceVersionCombo.Selection is { } version && !ReferenceEquals(version, _raceHistory?.Entries.LastOrDefault())
+            ? _glamourerHistory.Entries.LastOrDefault(entry => entry.Timestamp == version.Timestamp && entry.GlamourerString == version.GlamourerString)
+            : null;
         _raceHistory = _glamourerHistory;
-        var hadSource = _raceSource != null;
-        _raceSource = SnapshotRaceConverter.TryGetRace(_glamourerHistory.Entries[^1].GlamourerString, out var clan, out var female)
+        _raceVersionCombo.SetSelection(older ?? _glamourerHistory.Entries[^1]);
+    }
+
+    private void ReadRaceSource(GlamourerHistoryEntry? version)
+    {
+        _raceSource = version != null && SnapshotRaceConverter.TryGetRace(version.GlamourerString, out var clan, out var female)
             ? (clan, female)
             : null;
-        if (!hadSource && _lastRaceConversion?.SourcePath != path)
-            _raceFemale = _raceSource?.Female ?? false;
+        if (_raceFollowsGender && _raceSource is { } source)
+            _raceFemale = source.Female;
     }
 
     /// <summary> The left page: what to convert, and to what. </summary>
@@ -94,8 +115,11 @@ public partial class MainWindow
             if (_selectedSnapshot == null)
                 return;
 
-            if (_raceSource is { } race)
+            if (_selectedSnapshotError != null)
+                AlbumUi.DrawMessage(_selectedSnapshotError);
+            else if (_raceSource is { } race)
                 ImGui.TextDisabled($"Made for {GetRaceName(race.Clan, race.Female)}");
+            DrawRaceVersion();
         }
 
         ImGui.Separator();
@@ -115,10 +139,15 @@ public partial class MainWindow
             _raceWearerCombo.Draw("##RaceWearer", _raceWearerCombo.Selection?.Value.Name ?? "Choose a look...", width);
         else
             DrawRaceSelection(width);
+        if (_raceUseWearer && _raceWearerIsUnreadable)
+            AlbumUi.DrawMessage(GetRaceWearerProblem()!);
 
         ImGui.Spacing();
         Im.Text("What to convert"u8);
-        DrawRaceParts();
+        if (MakesRaceParts)
+            DrawRacePartList(width);
+        else
+            DrawRaceParts();
         DrawRaceSlots(width);
         DrawRaceAdjustments(width);
 
@@ -126,6 +155,15 @@ public partial class MainWindow
         ImGui.Checkbox("Refine the fit with the game's own models", ref _raceRefine);
         Im.Tooltip.OnHover(
             "Fits hair to the shape of the new head, and gear between male and female characters. Dellow compares models that the game has for both, and only uses this if it makes them match better. Turn it off if something looks distorted.");
+    }
+
+    private void DrawRaceVersion()
+    {
+        if (_selectedSnapshotError != null || _raceHistory is not { Entries.Count: > 1 } history)
+            return;
+
+        _raceVersionCombo.Draw("##RaceVersion", _raceVersionCombo.PreviewLabel, ImGui.GetContentRegionAvail().X);
+        Im.Tooltip.OnHover($"{_raceVersionCombo.PreviewLabel}\n\nWhich of the {history.Entries.Count} saved versions to convert. The newest is the first.");
     }
 
     /// <summary> The right page: the look, and what happens with the new one. </summary>
@@ -143,16 +181,23 @@ public partial class MainWindow
             return;
         }
 
+        if (MakesRaceParts)
+        {
+            DrawRacePartsResultPage(source);
+            return;
+        }
+
         var area = ImGui.GetContentRegionAvail();
         var convertHeight = 42f * ImGuiHelpers.GlobalScale;
         // The hint below the button takes up to five lines.
-        var controls = ImGui.GetFrameHeightWithSpacing() * (_canReplaceRaceResult ? 4f : 3f) + convertHeight
+        var controls = ImGui.GetFrameHeightWithSpacing() * (_canReplaceRaceResult ? 5f : 4f) + convertHeight
                        + ImGui.GetTextLineHeightWithSpacing() * 2f + ImGui.GetTextLineHeight() * 5f + ImGui.GetStyle().ItemSpacing.Y * 2f;
         var size = new Vector2(area.X, Math.Clamp(area.Y - controls, 60f * ImGuiHelpers.GlobalScale, area.X));
         if ((_racePhotoView ??= new LookPhotoView(_previewCache)).Draw(source.FullName, size, "No picture yet"))
             ShowLargePhoto(source.FullName, source.Name);
 
         ImGui.Spacing();
+        DrawRaceResultKind();
         Im.Text("Name of the new look"u8);
         var replace = _canReplaceRaceResult && _replaceRaceResult;
         using (ImRaii.Disabled(replace))
@@ -168,41 +213,98 @@ public partial class MainWindow
             ImGui.Checkbox("Replace the last result", ref _replaceRaceResult);
             Im.Tooltip.OnHover(
                 $"Useful to try other settings. '{Path.GetFileName(_lastRaceConversion!.ResultPath)}' moves to the recycle bin, where you can restore it.");
+            DrawShowRaceResult();
         }
 
         DrawResultOptions();
         var problem = _raceConversionInProgress ? "Another look is being converted..." : GetRaceProblem(source);
-        if (AlbumUi.Button("Convert", FontAwesomeIcon.PeopleArrows, problem ?? "Make the converted look. The original stays as it is.",
+        if (AlbumUi.Button(GetConvertLabel("Convert", area.X), FontAwesomeIcon.PeopleArrows, problem ?? "Make the converted look. The original stays as it is.",
                 new Vector2(area.X, convertHeight), AlbumButton.Primary, problem != null))
             ConvertRace(source, _raceName.Trim());
 
         AlbumUi.DrawMessage((_raceUseWearer
                                 ? "The character keeps their own version of what is not selected."
-                                : "What is not selected stays as it is, so mods made only for the old race do not show there.")
+                                : "What is not selected is not converted, and mods made only for the old race are left out.")
                             + " Faces, horns and ears that are not part of a tail mod are not converted. Small gaps or clipping are possible, most of all around horns and between genders.");
+    }
+
+    /// <summary> At the end of the line that has the last result. </summary>
+    private void DrawShowRaceResult()
+    {
+        const string text = "Show in the album";
+        var path = _lastRaceConversion!.ResultPath;
+        ImGui.SameLine();
+        var room = ImGui.GetContentRegionAvail().X;
+        var buttonWidth = AlbumUi.GetButtonWidth(text, FontAwesomeIcon.BookOpen);
+        // A small window only has room for the icon.
+        var hasRoom = buttonWidth <= room;
+        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + Math.Max(0f, room - (hasRoom ? buttonWidth : ImGui.GetFrameHeight())));
+        var tooltip = $"Opens '{Path.GetFileName(path)}'.";
+        if ((hasRoom ? AlbumUi.Button(text, FontAwesomeIcon.BookOpen, tooltip) : AlbumUi.IconButton(FontAwesomeIcon.BookOpen, tooltip))
+            && Array.Find(_snapshotList, item => item.Value.FullName == path) is { } look)
+            ShowInAlbum(look);
+    }
+
+    /// <summary> Says what the look is converted to, if there is room for it. </summary>
+    private string GetConvertLabel(string text, float width)
+    {
+        if ((_raceUseWearer ? _raceWearer : (_raceClan, _raceFemale)) is not { } target)
+            return $"{text}##ConvertRace";
+
+        // Only the clans of the Hyur have their own models.
+        var race = target.Clan.ToRace();
+        var full = $"{text} to {(race == Race.Hyur ? target.Clan.ToName() : race.ToName())}, {(target.Female ? "Female" : "Male")}";
+        return $"{(AlbumUi.GetButtonWidth(full, FontAwesomeIcon.PeopleArrows) <= width ? full : text)}##ConvertRace";
     }
 
     private void FindLastRaceResult()
     {
         _raceKnownResult = _lastRaceConversion;
+        _raceKnownList = _snapshotList;
         _canReplaceRaceResult = _lastRaceConversion is { } last && last.SourcePath == _racePath && Directory.Exists(last.ResultPath);
+        _replaceRaceResult &= _canReplaceRaceResult;
     }
 
-    /// <summary> Keeps the choices if the same snapshot is converted again, since that is to change some of them. </summary>
-    private void PrepareRaceChoices()
+    private void ReadRaceSettings()
     {
+        if (_hasRaceSettings)
+            return;
+
+        _hasRaceSettings = true;
         var settings = _dellow.Configuration.RaceConversion;
         _raceClan = settings.Clan;
+        _raceFemale = settings.Female ?? false;
+        _raceFollowsGender = settings.Female == null;
         _raceRefine = settings.Refine;
-        _raceName = GetFreeRaceName();
+        _raceHair = settings.Hair;
+        _raceTail = settings.Tail;
+        _raceGear = settings.Gear;
+        _raceAccessories = settings.Accessories;
+        _raceAnimations = settings.Animations;
+    }
+
+    /// <summary>
+    /// The race stays as it is chosen. If the same look is converted again, that is to change some of the choices, so all of them
+    /// come back.
+    /// </summary>
+    private void PrepareRaceChoices()
+    {
+        _raceName = _raceSuggestedName = GetFreeRaceName();
 
         // Another look may have been selected since then, with other choices.
         var last = _lastRaceConversion?.SourcePath == _racePath ? _lastRaceConversion?.Options : null;
         FindLastRaceResult();
-        _raceWearerCombo.SetSelection(Array.Find(_snapshotList, item => item.Value.FullName == last?.WearerPath));
-        _raceFemale = last?.Female ?? _raceFemale;
-        _raceHairSlot = last?.HairSlot;
-        _raceTailSlot = last?.TailSlot;
+        if (last != null)
+        {
+            (_raceClan, _raceFemale) = (last.Clan, last.Female);
+            _raceUseWearer = last.WearerPath != null;
+            if (_raceUseWearer)
+                _raceWearerCombo.SetSelection(Array.Find(_snapshotList, item => item.Value.FullName == last.WearerPath));
+            _raceHairSlot = last.HairSlot;
+            _raceTailSlot = last.TailSlot;
+        }
+
+        // These only fit the hair and tail of one look.
         _raceHairAdjustment = last?.Hair ?? PartAdjustment.None;
         _raceTailAdjustment = last?.Tail ?? PartAdjustment.None;
         _replaceRaceResult = false;
@@ -210,18 +312,21 @@ public partial class MainWindow
 
     private void DrawRaceAdjustments(float width)
     {
-        var hasTail = _raceTail && GetTailProblem() == null;
-        if (!_raceHair && !hasTail)
+        var parts = GetRaceParts();
+        var hasHair = parts.HasFlag(RaceConversionParts.Hair);
+        var hasTail = parts.HasFlag(RaceConversionParts.Tail);
+        if (!hasHair && !hasTail)
             return;
 
         ImGui.Spacing();
-        using var tree = ImRaii.TreeNode("Adjust by hand");
+        var isChanged = hasHair && _raceHairAdjustment != PartAdjustment.None || hasTail && _raceTailAdjustment != PartAdjustment.None;
+        using var tree = ImRaii.TreeNode($"Adjust by hand{(isChanged ? " (changed)" : string.Empty)}###RaceAdjustments");
         Im.Tooltip.OnHover(
             "Changes the size and position after the conversion, for example if hair floats above the head or goes into it. Convert once without changes to see if you need this.");
         if (!tree)
             return;
 
-        if (_raceHair)
+        if (hasHair)
             DrawAdjustment("Hair", ref _raceHairAdjustment, width);
         if (hasTail)
             DrawAdjustment("Tail", ref _raceTailAdjustment, width);
@@ -297,10 +402,25 @@ public partial class MainWindow
         }
 
         if (ImGui.RadioButton("Female", _raceFemale))
-            _raceFemale = true;
+            (_raceFemale, _raceFollowsGender) = (true, false);
         ImGui.SameLine();
         if (ImGui.RadioButton("Male", !_raceFemale))
-            _raceFemale = false;
+            (_raceFemale, _raceFollowsGender) = (false, false);
+
+        if (ECommons.GameHelpers.Player.Object is not { } player)
+            return;
+
+        ImGui.SameLine();
+        if (ImGui.SmallButton("My character"))
+        {
+            var customize = player.Customize;
+            var clan = (SubRace)customize[(int)Dalamud.Game.ClientState.Objects.Enums.CustomizeIndex.Tribe];
+            if (Clans.Contains(clan))
+                (_raceClan, _raceFemale, _raceFollowsGender) =
+                    (clan, customize[(int)Dalamud.Game.ClientState.Objects.Enums.CustomizeIndex.Gender] == 1, false);
+        }
+
+        Im.Tooltip.OnHover("Takes the race and gender of the character that you are playing.");
     }
 
     private void DrawRaceParts()
@@ -327,15 +447,17 @@ public partial class MainWindow
 
     private void DrawRaceSlots(float width)
     {
-        var hair = _raceHair;
-        var tail = _raceTail && GetTailProblem() == null;
+        var parts = GetRaceParts();
+        var hair = parts.HasFlag(RaceConversionParts.Hair);
+        var tail = parts.HasFlag(RaceConversionParts.Tail);
         if (!hair && !tail)
             return;
 
         ImGui.Spacing();
         if (GetRaceSlots() is not { } slots)
         {
-            Im.Text("Select the character to choose what to replace."u8);
+            if (_raceWearerCombo.Selection == null)
+                Im.Text("Select the character to choose what to replace."u8);
             return;
         }
 
@@ -411,33 +533,39 @@ public partial class MainWindow
     }
 
     /// <summary> Reads the race of a snapshot that was just selected. It is null until then, or if there is none. </summary>
+    /// <param name="setUnreadable"> Learns whether it was read, but has no race. </param>
     private void ReadRace(SnapshotCombo combo, IFileSystemData<Snapshot>? selection,
-        Action<(SubRace Clan, bool Female)?> setRace)
+        Action<(SubRace Clan, bool Female)?> setRace, Action<bool>? setUnreadable = null)
     {
         setRace(null);
+        setUnreadable?.Invoke(false);
         if (selection == null)
             return;
 
         var path = SnapshotPaths.From(selection.Value.FullName).GlamourerHistoryFile;
         _ = Task.Run(async () =>
         {
+            (SubRace Clan, bool Female)? race = null;
             try
             {
                 var history = await JsonUtil.DeserializeStateAsync<GlamourerHistory>(path).ConfigureAwait(false);
-                if (history?.Entries.LastOrDefault() is not { } entry
-                    || !SnapshotRaceConverter.TryGetRace(entry.GlamourerString, out var clan, out var female))
-                    return;
-
-                _dellow.QueueAction(() =>
-                {
-                    if (ReferenceEquals(combo.Selection, selection))
-                        setRace((clan, female));
-                });
+                if (history?.Entries.LastOrDefault() is { } entry
+                    && SnapshotRaceConverter.TryGetRace(entry.GlamourerString, out var clan, out var female))
+                    race = (clan, female);
             }
             catch (Exception ex)
             {
                 PluginLog.Warning($"Could not read the race of '{path}': {ex}");
             }
+
+            _dellow.QueueAction(() =>
+            {
+                if (!ReferenceEquals(combo.Selection, selection))
+                    return;
+
+                setRace(race);
+                setUnreadable?.Invoke(race == null);
+            });
         });
     }
 
@@ -455,11 +583,13 @@ public partial class MainWindow
     }
 
     private RaceConversionParts GetRaceParts()
-        => (_raceHair ? RaceConversionParts.Hair : RaceConversionParts.None)
-           | (_raceTail && GetTailProblem() == null ? RaceConversionParts.Tail : RaceConversionParts.None)
-           | (_raceGear ? RaceConversionParts.Gear : RaceConversionParts.None)
-           | (_raceAccessories ? RaceConversionParts.Accessories : RaceConversionParts.None)
-           | (_raceAnimations ? RaceConversionParts.Animations : RaceConversionParts.None);
+        => MakesRaceParts
+            ? RacePartsMod.GetConversionParts(GetChosenRaceParts())
+            : (_raceHair ? RaceConversionParts.Hair : RaceConversionParts.None)
+              | (_raceTail && GetTailProblem() == null ? RaceConversionParts.Tail : RaceConversionParts.None)
+              | (_raceGear ? RaceConversionParts.Gear : RaceConversionParts.None)
+              | (_raceAccessories ? RaceConversionParts.Accessories : RaceConversionParts.None)
+              | (_raceAnimations ? RaceConversionParts.Animations : RaceConversionParts.None);
 
     private static string GetClanName(SubRace clan)
         => $"{clan.ToRace().ToName()} ({clan.ToName()})";
@@ -473,17 +603,27 @@ public partial class MainWindow
     private string GetFreeRaceName(string source, IReadOnlySet<string>? others = null)
         => GetFreeLookName($"{source} converted", others);
 
+    private string? GetRaceWearerProblem()
+        => _raceWearerCombo.Selection == null ? "Select the look of the character first."
+            : _raceWearerIsUnreadable ? "The look of the character has no complete Glamourer design. Select another one."
+            : _raceWearer == null ? "Reading the look of the character..."
+            : null;
+
     private string? GetRaceProblem(Snapshot? source)
     {
+        if (_selectedSnapshotError != null)
+            return _selectedSnapshotError;
         if (source == null || _raceSource is not { } race)
-            return _raceHistory != null || _selectedSnapshotInfo != null ? "This look has no complete Glamourer design." : "Reading the look...";
+            return _raceHistory is { Entries.Count: > 1 } ? "This version has no complete Glamourer design. Choose another one."
+                : _raceHistory != null || _selectedSnapshotInfo != null ? "This look has no complete Glamourer design."
+                : "Reading the look...";
         if (GetRaceParts() == RaceConversionParts.None)
             return "Select what to convert first.";
         if (_raceUseWearer)
         {
-            if (_raceWearerCombo.Selection == null)
-                return "Select the look of the character first.";
-            if (_raceWearerCombo.Selection.Value.FullName == source.FullName)
+            if (GetRaceWearerProblem() is { } wearerProblem)
+                return wearerProblem;
+            if (_raceWearerCombo.Selection!.Value.FullName == source.FullName)
                 return "Select another look than the one to convert.";
             if (_raceWearer is { } wearer && SnapshotRaceConverter.GetGenderRace(race.Clan, race.Female)
                 == SnapshotRaceConverter.GetGenderRace(wearer.Clan, wearer.Female))
@@ -492,9 +632,13 @@ public partial class MainWindow
         else if (SnapshotRaceConverter.GetGenderRace(race.Clan, race.Female)
                  == SnapshotRaceConverter.GetGenderRace(_raceClan, _raceFemale))
         {
-            return "The look already has this race and gender.";
+            return race.Clan == _raceClan
+                ? "The look already has this race and gender."
+                : "Both clans use the same models, so nothing has to be converted. You can change the clan in Glamourer.";
         }
 
+        if (MakesRaceParts)
+            return null;
         if (!_canReplaceRaceResult || !_replaceRaceResult)
             return GetNewSnapshotNameProblem(_raceName);
         return _raceUseWearer && _raceWearerCombo.Selection!.Value.FullName == _lastRaceConversion!.ResultPath
@@ -562,11 +706,67 @@ public partial class MainWindow
         }
     }
 
+    /// <summary> Puts a finished look in the place of the last result, which moves to the recycle bin. </summary>
+    /// <returns> Where the new look is. It keeps its own name if the last result could not be replaced. </returns>
+    private string ReplaceRaceResult(string lastPath, string newPath)
+    {
+        RecycledSnapshot? replaced = null;
+        try
+        {
+            if (Directory.Exists(lastPath))
+            {
+                replaced = SnapshotRecycleBin.MoveToBin(lastPath, DateTime.UtcNow);
+                var binPath = replaced.SnapshotPath;
+                _dellow.QueueAction(() => _activeSnapshotManager.OnSnapshotMoved(lastPath, binPath));
+            }
+
+            Directory.Move(newPath, lastPath);
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Error($"Could not replace '{lastPath}': {ex}");
+            Notify.Warning($"The last result could not be replaced, so the new look is called '{Path.GetFileName(newPath)}'.\n{ex.Message}");
+            if (replaced != null)
+                RestoreRaceResult(replaced, Path.GetDirectoryName(lastPath)!);
+            return newPath;
+        }
+
+        if (replaced != null)
+            KeepNote(replaced.SnapshotPath, lastPath);
+        return lastPath;
+    }
+
+    private void RestoreRaceResult(RecycledSnapshot replaced, string workingDirectory)
+    {
+        try
+        {
+            var restoredPath = SnapshotRecycleBin.Restore(workingDirectory, replaced);
+            _dellow.QueueAction(() => _activeSnapshotManager.OnSnapshotMoved(replaced.SnapshotPath, restoredPath));
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Error($"Could not restore '{replaced.SnapshotPath}': {ex}");
+            Notify.Warning($"'{replaced.Name}' is in the recycle bin now, where you can restore it.\n{ex.Message}");
+        }
+    }
+
     private void RememberRaceChoices()
     {
         var settings = _dellow.Configuration.RaceConversion;
         settings.Clan = _raceClan;
         settings.Refine = _raceRefine;
+        settings.Hair = _raceHair;
+        settings.Tail = _raceTail;
+        settings.Gear = _raceGear;
+        settings.Accessories = _raceAccessories;
+        settings.Animations = _raceAnimations;
+        // With the character of another look, nobody picked one.
+        if (!_raceUseWearer)
+        {
+            settings.Female = _raceFemale;
+            _raceFollowsGender = false;
+        }
+
         _dellow.Configuration.Save();
     }
 
@@ -583,8 +783,10 @@ public partial class MainWindow
     {
         RememberRaceChoices();
         var replacedPath = _canReplaceRaceResult && _replaceRaceResult ? _lastRaceConversion!.ResultPath : null;
+        // It gets the name of the last result as soon as it is finished.
         if (replacedPath != null)
-            name = Path.GetFileName(replacedPath);
+            name = GetFreeLookName(Path.GetFileName(replacedPath));
+        var version = _raceVersionCombo.Selection;
         var workingDirectory = _dellow.Configuration.WorkingDirectory;
         var options = GetRaceOptions();
         var skeletons = _dellow.CreateSkeletonLibrary();
@@ -595,33 +797,16 @@ public partial class MainWindow
             try
             {
                 RaceConversionResult result;
+                var resultPath = Path.Combine(workingDirectory, name);
                 using (_snapshotFileService.BlockChanges())
                 {
-                    var replaced = replacedPath != null && Directory.Exists(replacedPath)
-                        ? SnapshotRecycleBin.MoveToBin(replacedPath, DateTime.UtcNow)
-                        : null;
-                    if (replaced != null)
-                        _dellow.QueueAction(() =>
-                            _activeSnapshotManager.OnSnapshotMoved(replacedPath!, replaced.SnapshotPath));
-                    try
-                    {
-                        result = await SnapshotRaceConverter.CreateAsync(GameRaceData.FromGame(), workingDirectory,
-                            source.FullName, name, options, skeletons, task.Report).ConfigureAwait(false);
-                    }
-                    catch when (replaced != null)
-                    {
-                        var restoredPath = SnapshotRecycleBin.Restore(workingDirectory, replaced);
-                        _dellow.QueueAction(() =>
-                            _activeSnapshotManager.OnSnapshotMoved(replaced.SnapshotPath, restoredPath));
-                        throw;
-                    }
-
-                    if (replaced != null)
-                        KeepNote(replaced.SnapshotPath, Path.Combine(workingDirectory, name));
+                    result = await SnapshotRaceConverter.CreateAsync(GameRaceData.FromGame(), workingDirectory,
+                        source.FullName, name, options, skeletons, task.Report, version).ConfigureAwait(false);
+                    if (replacedPath != null)
+                        resultPath = ReplaceRaceResult(replacedPath, resultPath);
                 }
 
-                var resultPath = Path.Combine(workingDirectory, name);
-                NotifyConverted(name, result);
+                NotifyConverted(Path.GetFileName(resultPath), result);
                 _dellow.InvokeSnapshotsUpdated();
                 useResult(resultPath);
                 _dellow.QueueAction(() => _lastRaceConversion = new RaceResult(source.FullName, resultPath, options));

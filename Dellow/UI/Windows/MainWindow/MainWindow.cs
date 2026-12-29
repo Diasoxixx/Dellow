@@ -134,7 +134,9 @@ public partial class MainWindow : DellowWindow, IDisposable
             => ReadRace(_mixCharacterCombo, selection, race => _mixCharacterRace = race);
         _raceWearerCombo = new SnapshotCombo(() => _snapshotList, _previewCache);
         _raceWearerCombo.SelectionChanged += (_, selection)
-            => ReadRace(_raceWearerCombo, selection, race => _raceWearer = race);
+            => ReadRace(_raceWearerCombo, selection, race => _raceWearer = race, isUnreadable => _raceWearerIsUnreadable = isUnreadable);
+        _raceVersionCombo = new HistoryEntryCombo<GlamourerHistoryEntry>(() => _raceHistory == null ? [] : _raceHistory.Entries);
+        _raceVersionCombo.SelectionChanged += ReadRaceSource;
 
         _pcpGlamourerCombo = new HistoryEntryCombo<GlamourerHistoryEntry>(
             () => _glamourerHistory.Entries, "Use latest entry");

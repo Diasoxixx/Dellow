@@ -11,7 +11,7 @@ namespace Dellow.Features.Pmp.ChangedItems;
 
 public sealed partial class SnapshotChangedItemService : ISnapshotChangedItemService, IDisposable
 {
-    private const string UnidentifiedKey = "Misc / Unknown Files";
+    internal const string UnidentifiedKey = "Misc / Unknown Files";
     private const string CustomizationPrefix = "Customization:";
     private const string FaceDecalPrefix = "Customization: Face Decal ";
     private static readonly HashSet<ChangedItemIconFlag> AlwaysIncludeCategories = BuildAlwaysIncludeCategories();

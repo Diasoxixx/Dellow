@@ -11,6 +11,7 @@ internal sealed class SkeletonFile
 
     private readonly byte[] _data;
     private readonly Dictionary<string, string?> _parents = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Vector3> _positions = new(StringComparer.Ordinal);
 
     private SkeletonFile(byte[] data)
         => _data = data;
@@ -33,6 +34,7 @@ internal sealed class SkeletonFile
         catch (Exception ex)
         {
             result._parents.Clear();
+            result._positions.Clear();
             PluginLog.Debug($"The bones of a skeleton could not be read: {ex.Message}");
         }
 
@@ -53,7 +55,40 @@ internal sealed class SkeletonFile
         var parents = (object[])skeleton["parentIndices"];
         for (var i = 0; i < names.Length; ++i)
             _parents.TryAdd(names[i], i < parents.Length && parents[i] is int parent and >= 0 && parent < names.Length ? names[parent] : null);
+        ReadPositions(names, parents, skeleton.GetValueOrDefault("referencePose") as object[]);
     }
+
+    /// <summary> Every bone is saved relative to the one that it hangs on. </summary>
+    private void ReadPositions(string[] names, object[] parents, object[]? pose)
+    {
+        // Position, rotation and scale, with four numbers each.
+        const int rotationStart = 4, scaleStart = 8, length = 12;
+        if (pose == null || pose.Length != names.Length)
+            return;
+
+        var matrices = new Matrix4x4[names.Length];
+        for (var i = 0; i < names.Length; ++i)
+        {
+            // Parents always come first. Without a whole pose, it is better to know nothing.
+            if (pose[i] is not float[] { Length: >= length } values || i >= parents.Length || parents[i] is not int parent || parent >= i)
+            {
+                _positions.Clear();
+                return;
+            }
+
+            matrices[i] = Matrix4x4.CreateScale(values[scaleStart], values[scaleStart + 1], values[scaleStart + 2])
+                          * Matrix4x4.CreateFromQuaternion(new Quaternion(values[rotationStart], values[rotationStart + 1],
+                              values[rotationStart + 2], values[rotationStart + 3]))
+                          * Matrix4x4.CreateTranslation(values[0], values[1], values[2]);
+            if (parent >= 0)
+                matrices[i] *= matrices[parent];
+            _positions.TryAdd(names[i], matrices[i].Translation);
+        }
+    }
+
+    /// <summary> Where a bone is on a character that does not move, or null if that is not known. </summary>
+    public Vector3? GetPosition(string bone)
+        => _positions.TryGetValue(bone, out var position) && float.IsFinite(position.LengthSquared()) ? position : null;
 
     /// <summary> The part of a skeleton file that Havok can read. </summary>
     internal static byte[] GetHavokData(byte[] data)

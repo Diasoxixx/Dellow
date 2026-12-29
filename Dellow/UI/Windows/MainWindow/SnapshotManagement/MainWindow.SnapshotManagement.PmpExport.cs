@@ -51,8 +51,9 @@ public partial class MainWindow
             ImGui.NewLine();
         DrawItemMoveButton();
         ImGui.SameLine();
-        // Its text would be cut off in a narrow window.
-        if (ImGui.GetContentRegionAvail().X < AlbumUi.GetButtonWidth(PmpExportText, FontAwesomeIcon.BoxOpen))
+        // The texts would be cut off in a narrow window.
+        if (ImGui.GetContentRegionAvail().X < AlbumUi.GetButtonWidth(PmpExportText, FontAwesomeIcon.BoxOpen) + ImGui.GetStyle().ItemSpacing.X
+            + ModExport.GetFolderButtonWidth(UiHelpers.GetLabeledIconButtonHeight()))
             ImGui.NewLine();
         DrawPmpExportButton();
     }

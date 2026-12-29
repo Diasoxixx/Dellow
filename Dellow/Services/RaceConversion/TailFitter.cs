@@ -4,9 +4,8 @@ using Penumbra.GameData.Files;
 namespace Dellow.Services.RaceConversion;
 
 /// <summary>
-/// Tails hang differently on each race, and the game has no data that leads from one to another. The unmodded tails show
-/// where the bones of a race are, because the skin bends where two bones meet. This moves each part of a tail from the
-/// bones of the old race to those of the new one.
+/// Tails hang differently on each race, and the game has no data that leads from one to another. This moves each part of a
+/// tail from the bones of the old race to those of the new one. The skeletons say where these are.
 /// </summary>
 public static class TailFitter
 {
@@ -17,22 +16,60 @@ public static class TailFitter
     internal static bool IsTailBone(string bone)
         => bone.StartsWith(BonePrefix, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary> The matrix for each bone that moves the tail. Empty if the tails cannot be compared. </summary>
+    /// <summary> The matrix for each bone that moves the tail. Null if one of the skeletons does not say where they are. </summary>
+    internal static IReadOnlyDictionary<string, TransformMatrix>? GetMatrices(SkeletonFile from, SkeletonFile to)
+    {
+        var bones = from.Bones.Where(IsTailBone).Intersect(to.Bones, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        if (bones.Length < 2 || FindJoints(from, bones) is not { } fromJoints || FindJoints(to, bones) is not { } toJoints)
+            return null;
+
+        var result = Align(bones, fromJoints, toJoints);
+        // The part inside of the body stays connected to the tail.
+        foreach (var bone in from.GetParents(bones[0]))
+            result[bone] = result[bones[0]];
+        return result;
+    }
+
+    private static Dictionary<string, TransformMatrix> Align(string[] bones, Vector3[] from, Vector3[] to)
+    {
+        // Thickness changes with the length of the whole tail, so that it stays even.
+        var thickness = Math.Clamp(GetLength(to) / GetLength(from), 0.5f, 2f);
+        return Enumerable.Range(0, bones.Length)
+            .ToDictionary(i => bones[i], i => Align(from[i], from[i + 1], to[i], to[i + 1], thickness));
+    }
+
+    /// <summary> The start of each bone, and the end of the last one, which is as long as the one before. </summary>
+    private static Vector3[]? FindJoints(SkeletonFile skeleton, string[] bones)
+    {
+        var result = new Vector3[bones.Length + 1];
+        for (var i = 0; i < bones.Length; ++i)
+        {
+            if (skeleton.GetPosition(bones[i]) is not { } position)
+                return null;
+            result[i] = position;
+        }
+
+        result[^1] = 2f * result[^2] - result[^3];
+        return HasLength(result) ? result : null;
+    }
+
+    private static bool HasLength(Vector3[] joints)
+        => !joints.Zip(joints.Skip(1), Vector3.Distance).Any(length => length < MinimumLength);
+
+    /// <summary>
+    /// The same without skeletons, which is less exact. The skin of the unmodded tails bends where two bones meet, but it can
+    /// be much thicker on one side of them. Empty if the tails cannot be compared.
+    /// </summary>
     public static IReadOnlyDictionary<string, TransformMatrix> GetMatrices(MdlFile from, MdlFile to)
     {
         var fromVertices = RacialModelDeformer.ReadVertices(from);
         var toVertices = RacialModelDeformer.ReadVertices(to);
         var bones = GetBones(fromVertices).Intersect(GetBones(toVertices)).Order(StringComparer.Ordinal).ToArray();
-        var result = new Dictionary<string, TransformMatrix>();
         if (bones.Length == 0 || FindJoints(fromVertices, bones) is not { } fromJoints
                               || FindJoints(toVertices, bones) is not { } toJoints)
-            return result;
+            return new Dictionary<string, TransformMatrix>();
 
-        // Thickness changes with the length of the whole tail, so that it stays even.
-        var thickness = Math.Clamp(GetLength(toJoints) / GetLength(fromJoints), 0.5f, 2f);
-        for (var i = 0; i < bones.Length; ++i)
-            result[bones[i]] = Align(fromJoints[i], fromJoints[i + 1], toJoints[i], toJoints[i + 1], thickness);
-
+        var result = Align(bones, fromJoints, toJoints);
         // The part inside of the body stays connected to the tail.
         foreach (var bone in fromVertices.SelectMany(vertex => vertex.Weights).Select(item => item.Bone).Distinct())
             if (!IsTailBone(bone))
@@ -63,7 +100,7 @@ public static class TailFitter
             return null;
 
         result[0] = start ?? 2f * centers[0] - result[1];
-        return result.Zip(result.Skip(1), Vector3.Distance).Any(length => length < MinimumLength) ? null : result;
+        return HasLength(result) ? result : null;
     }
 
     private static float GetLength(Vector3[] joints)
