@@ -52,6 +52,7 @@ public static class SlappyPoolReader
     public static PoolTable Read(object plugin)
     {
         var tables = Get<object>(Get<object>(plugin, "games"), "Pool");
+        var aim = PartOf(tables, "Aim");
         if (FindTable(tables) is not { } table)
             return new PoolTable(PoolTableState.NoTable);
 
@@ -60,21 +61,21 @@ public static class SlappyPoolReader
             return new PoolTable(PoolTableState.Over);
         // At the start of a turn, the plugin first gets everything ready for it.
         var turn = Get<int>(game, "Shots") * 4096 + Get<int>(game, "Turn");
-        if (!(bool)Call(tables, "PoolTurnMine", table)! || Get<int>(tables, "poolTurnFor") != turn)
+        if (!(bool)Call(aim, "PoolTurnMine", table)! || Get<int>(aim, "poolTurnFor") != turn)
             return new PoolTable(PoolTableState.Waiting);
-        if (Get<float>(tables, "poolSet") > 0 || Get<bool>(tables, "poolHeld"))
+        if (Get<float>(aim, "poolSet") > 0 || Get<bool>(aim, "poolHeld"))
             return new PoolTable(PoolTableState.Shooting);
 
         var layout = SlappyPoolRules.ReadLayout(game);
-        if (!Get<bool>(tables, "poolPlacing") && layout.CanPlace)
+        if (!Get<bool>(aim, "poolPlacing") && layout.CanPlace)
         {
             // The user has already put down the white ball.
-            var white = Get<Vector2>(tables, "poolWhite");
+            var white = Get<Vector2>(aim, "poolWhite");
             (layout.X[0], layout.Y[0]) = (white.X, white.Y);
             layout = layout with { CanPlace = false };
         }
 
-        return new PoolTable(PoolTableState.OwnTurn, KeyOf(layout, turn), layout, Get<float>(Get<object>(tables, "tipsy"), "Drunk") > 0.05f, turn);
+        return new PoolTable(PoolTableState.OwnTurn, KeyOf(layout, turn), layout, Get<float>(Get<object>(aim, "tipsy"), "Drunk") > 0.05f, turn);
     }
 
     /// <summary> Where the table is that the user plays at. </summary>
@@ -85,7 +86,7 @@ public static class SlappyPoolReader
         if (Get<string>(tables, "poolMine") is not { Length: > 0 } key || Call(tables, "PoolItem", key) is not { } item)
             return null;
 
-        var frame = Call(tables, "PoolFrameOf", Get<object>(item, "P"))!;
+        var frame = Call(PartOf(tables, "Bodies"), "PoolFrameOf", Get<object>(item, "P"))!;
         return new PoolPlace(Get<Vector3>(frame, "At"), Get<Quaternion>(frame, "Turn"), Get<float>(frame, "Size"), Get<float>(frame, "Bed"));
     }
 
@@ -93,8 +94,9 @@ public static class SlappyPoolReader
     public static PoolAim ReadAim(object plugin)
     {
         var tables = Get<object>(Get<object>(plugin, "games"), "Pool");
-        var way = Get<Vector2>(tables, "poolWay");
-        return new PoolAim(PoolShot.WayOf(way.X, way.Y), Get<float>(tables, "poolPower"));
+        var aim = PartOf(tables, "Aim");
+        var way = Get<Vector2>(aim, "poolWay");
+        return new PoolAim(PoolShot.WayOf(way.X, way.Y), Get<float>(aim, "poolPower"));
     }
 
     /// <summary>
@@ -107,13 +109,14 @@ public static class SlappyPoolReader
     public static bool CorrectAim(object plugin, int turn, PoolShot shot, PoolAimZone zone)
     {
         var tables = Get<object>(Get<object>(plugin, "games"), "Pool");
-        if (FindTable(tables) is not { } table || Get<int>(tables, "poolTurnFor") != turn || Get<bool>(tables, "poolPlacing"))
+        var aim = PartOf(tables, "Aim");
+        if (FindTable(tables) is not { } table || Get<int>(aim, "poolTurnFor") != turn || Get<bool>(aim, "poolPlacing"))
             return false;
 
         // With the wheel, the user can turn the aim away from the mouse. The plugin does the same for this correction.
-        var fine = Get<float>(tables, "poolFine");
-        var way = Get<Vector2>(tables, "poolWay");
-        var isFixed = Get<bool>(tables, "poolHeld") || Get<float>(tables, "poolSet") > 0;
+        var fine = Get<float>(aim, "poolFine");
+        var way = Get<Vector2>(aim, "poolWay");
+        var isFixed = Get<bool>(aim, "poolHeld") || Get<float>(aim, "poolSet") > 0;
         var (sin, cos) = MathF.SinCos(isFixed ? 0f : -fine);
         var off = PoolAimZone.OffOf(shot, PoolShot.WayOf(way.X * cos - way.Y * sin, way.X * sin + way.Y * cos));
         // The plugin itself forgets the correction when the mouse goes away from the ball.
@@ -123,16 +126,16 @@ public static class SlappyPoolReader
         if (isFixed)
         {
             // From here on the direction stays, so it can be set to exactly the right one.
-            Set(tables, "poolWay", FindWay(Get<object>(table, "Game"), shot.Way));
+            Set(aim, "poolWay", FindWay(Get<object>(table, "Game"), shot.Way));
         }
         else
         {
-            Set(tables, "poolFine", (float)(off * (Math.PI / 180)));
+            Set(aim, "poolFine", (float)(off * (Math.PI / 180)));
             // Otherwise the plugin forgets the correction as soon as the mouse moves a bit.
-            Set(tables, "poolAimAt", ImGui.GetMousePos());
+            Set(aim, "poolAimAt", ImGui.GetMousePos());
         }
 
-        Set(tables, "poolSpin", new Vector2(shot.Aside / 60f, shot.Up / 60f));
+        Set(aim, "poolSpin", new Vector2(shot.Aside / 60f, shot.Up / 60f));
         return true;
     }
 
@@ -151,6 +154,7 @@ public static class SlappyPoolReader
             return false;
 
         var tables = Get<object>(Get<object>(plugin, "games"), "Pool");
+        var aim = PartOf(tables, "Aim");
         var shot = advice.Shot;
         var way = FindWay(layout.Source, shot.Way);
         var pull = FindPull(tables, shot.Speed);
@@ -158,15 +162,15 @@ public static class SlappyPoolReader
         if (layout.CanPlace)
         {
             var white = new Vector2((float)(shot.WhiteX * PoolShot.Step), (float)(shot.WhiteY * PoolShot.Step));
-            Set(tables, "poolWhite", white);
-            Set(tables, "poolPlacing", false);
+            Set(aim, "poolWhite", white);
+            Set(aim, "poolPlacing", false);
             Call(tables, "PoolPutDown", FindTable(tables)!, white);
         }
 
-        Set(tables, "poolWay", way);
-        Set(tables, "poolSpin", new Vector2(shot.Aside / 60f, shot.Up / 60f));
-        Set(tables, "poolSetFor", 0f);
-        Set(tables, "poolSet", pull);
+        Set(aim, "poolWay", way);
+        Set(aim, "poolSpin", new Vector2(shot.Aside / 60f, shot.Up / 60f));
+        Set(PartOf(tables, "Walk"), "poolSetFor", 0f);
+        Set(aim, "poolSet", pull);
         return true;
     }
 
@@ -212,13 +216,5 @@ public static class SlappyPoolReader
         var method = type.GetMethod(name, AllMembers, [.. arguments.Select(argument => argument.GetType())])
                      ?? throw new InvalidDataException($"{type.Name} has no {name} of the expected kind.");
         return method.Invoke(method.IsStatic ? null : owner, arguments);
-    }
-
-    private static void Set(object owner, string name, object value)
-    {
-        var field = owner.GetType().GetField(name, Members);
-        if (field == null || field.FieldType != value.GetType())
-            throw new InvalidDataException($"{owner.GetType().Name} has no {name} of the expected kind.");
-        field.SetValue(owner, value);
     }
 }

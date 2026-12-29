@@ -16,7 +16,6 @@ public sealed class SlappyPoolRules : IPoolRules
     private readonly MethodInfo _played;
     private readonly MethodInfo _after;
     private readonly ConstructorInfo _shot;
-    private readonly FieldInfo _balls;
 
     /// <param name="game"> The game that will be played on. </param>
     /// <exception cref="InvalidDataException"> The plugin works differently now. </exception>
@@ -25,9 +24,8 @@ public sealed class SlappyPoolRules : IPoolRules
         var type = game.GetType();
         var run = FindType(game, "PoolRun");
         var shot = FindType(game, "PoolShot");
-        _balls = type.GetField("Balls", AllMembers) ?? throw Missing("Balls");
         _shot = shot.GetConstructor(AllMembers, [typeof(int), typeof(int), typeof(int), typeof(int)]) ?? throw Missing("PoolShot");
-        _run = run.GetMethod("Of", AllMembers, [_balls.FieldType, shot]) ?? throw Missing("Of");
+        _run = run.GetMethod("Of", AllMembers, [Get<Array>(game, "Balls").GetType(), shot]) ?? throw Missing("Of");
         _played = type.GetMethod("Played", AllMembers, [shot, typeof(int), typeof(int)]) ?? throw Missing("Played");
         _after = type.GetMethod("After", AllMembers, [run]) ?? throw Missing("After");
     }
@@ -72,7 +70,7 @@ public sealed class SlappyPoolRules : IPoolRules
     {
         var hit = _shot.Invoke([shot.Way, shot.Speed, shot.Aside, shot.Up]);
         var game = _played.Invoke(layout.Source, [hit, shot.WhiteX, shot.WhiteY])!;
-        var run = _run.Invoke(null, [_balls.GetValue(game), hit])!;
+        var run = _run.Invoke(null, [Get<Array>(game, "Balls"), hit])!;
         var after = _after.Invoke(game, [run])!;
         var layoutAfter = ReadLayout(after);
         var potted = new List<PoolPotted>();

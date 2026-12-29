@@ -162,7 +162,8 @@ public static class SlappyBoardReader
             var takes = Get<int[]>(move, "Takes").Aggregate(0UL, (all, square) => all | 1UL << square);
             return new CheckersMove(Get<int>(move, "From"), Get<int>(move, "To"), steps, path.Length, takes, Get<int>(move, "Becomes") != 0);
         }, moves[..position.FindMoves(moves)]);
-        return (position, Get<int>(rules, "dull"));
+        // Newer versions write it large.
+        return (position, TryFind(rules, "dull", out var quiet) && quiet is int quietMoves ? quietMoves : Get<int>(rules, "Dull"));
     }
 
     private static int[] ReadSquares(object rules)
@@ -197,6 +198,19 @@ public static class SlappyBoardReader
     /// <summary> Nothing about the types is kept, because the plugin could not be unloaded then. </summary>
     internal static object? Find(object owner, string name)
         => TryFind(owner, name, out var value) ? value : throw new InvalidDataException($"{owner.GetType().Name} has no {name}.");
+
+    /// <summary> Changes a value of the plugin. In newer versions many of them are properties. </summary>
+    /// <exception cref="InvalidDataException"> There is none with this name and kind. </exception>
+    internal static void Set(object owner, string name, object value)
+    {
+        var type = owner.GetType();
+        if (type.GetField(name, Members) is { } field && field.FieldType == value.GetType())
+            field.SetValue(owner, value);
+        else if (type.GetProperty(name, Members) is { CanWrite: true } property && property.PropertyType == value.GetType())
+            property.SetValue(owner, value);
+        else
+            throw new InvalidDataException($"{type.Name} has no {name} of the expected kind.");
+    }
 
     private static bool TryFind(object owner, string name, out object? value)
     {
