@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798549400,
-    "Changelog": "Mix: choose one or several parts at once, or take parts out of All. Export: choosing only clothing no longer brings skin, hair or face files along. 3D viewer with game graphics: no dark line around the character, and the background no longer slides, flickers or starts out black.",
+    "Changelog": "Hints for chess and checkers are now also drawn on the board of Slappy & Grabby, on the flat one or on the one on the table. Turn it off with \"Show hints on Slappy's board\" in the hint window. The hints work with the newest version of Slappy & Grabby again.",
     "DownloadCount": 221
   }
 ]
