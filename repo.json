@@ -3,7 +3,7 @@
     "Author": "Diasoxixx, Eqbot, ViviAshe, astrodoobs, BeSlightly",
     "Name": "Dellow",
     "InternalName": "Dellow",
-    "AssemblyVersion": "0.54.22.0",
+    "AssemblyVersion": "0.54.23.0",
     "Description": "Want to export your character and mods exactly as-is in a single collection *without* Mare? This plugin saves and loads your character's current appearance, and allows you to share modded characters without relying on MCDF.",
     "RepoUrl": "https://github.com/Diasoxixx/Dellow",
     "ApplicableVersion": "any",
@@ -22,12 +22,12 @@
     "Punchline": "Plugin to save current appearance and applied mods of a character",
     "AcceptsFeedback": false,
     "IsTestingExclusive": "False",
-    "DownloadLinkInstall": "https://github.com/Diasoxixx/Dellow/releases/download/v0.54.22.0/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/Diasoxixx/Dellow/releases/download/v0.54.22.0/latest.zip",
+    "DownloadLinkInstall": "https://github.com/Diasoxixx/Dellow/releases/download/v0.54.23.0/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/Diasoxixx/Dellow/releases/download/v0.54.23.0/latest.zip",
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
-    "LastUpdate": 1798554546,
+    "LastUpdate": 1798565971,
     "Changelog": "Hints for chess and checkers often show up as soon as the other player has moved, because Dellow already thinks during their turn. Hints for Russian checkers and for checkers with long kings are stronger.",
-    "DownloadCount": 224
+    "DownloadCount": 228
   }
 ]
