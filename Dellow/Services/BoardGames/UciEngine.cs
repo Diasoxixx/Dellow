@@ -95,6 +95,10 @@ public sealed class UciEngine : IDisposable
     }
 
     /// <summary> Finds the best moves, the very best one first. Empty if there is none. </summary>
+    public List<ChessMove> FindBestMoves(ChessHistory game, int count, TimeSpan time, CancellationToken token)
+        => Search(game, count, time, token).Select(line => line.Moves[0]).ToList();
+
+    /// <summary> The same with what the program says about them. </summary>
     private List<ChessLine> Search(ChessHistory game, int lineCount, TimeSpan time, CancellationToken token)
     {
         var position = game.Position;

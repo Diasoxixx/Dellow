@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798554546,
-    "Changelog": "Hints for chess and checkers are now also drawn on the board of Slappy & Grabby, on the flat one or on the one on the table. Turn it off with \"Show hints on Slappy's board\" in the hint window. The hints work with the newest version of Slappy & Grabby again.",
+    "Changelog": "Hints for chess and checkers often show up as soon as the other player has moved, because Dellow already thinks during their turn. Hints for Russian checkers and for checkers with long kings are stronger.",
     "DownloadCount": 224
   }
 ]
