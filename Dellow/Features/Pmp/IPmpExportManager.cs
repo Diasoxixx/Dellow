@@ -11,4 +11,8 @@ public interface IPmpExportManager
         IReadOnlyDictionary<string, string>? fileSwapOverride, string? manipulationOverride,
         bool useReadableArchivePaths = false, string? glamourer = null, Action<float>? progress = null, string? note = null,
         Func<Task<string>>? complete = null);
+
+    /// <summary> Makes a mod of everything in the newest version of a look, without any messages. </summary>
+    /// <returns> What is missing in it, or null. </returns>
+    Task<string?> WritePmpAsync(string snapshotPath, string outputPath, Action<float>? progress = null);
 }

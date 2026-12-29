@@ -2,11 +2,13 @@ using System.IO.Compression;
 using Newtonsoft.Json.Linq;
 using Dellow.Common;
 using Dellow.Features.Packaging;
+using Dellow.Features.Pmp;
+using Dellow.Features.Pmp.ChangedItems;
 using Dellow.Services.MaterialFixes;
 
 namespace Dellow.Features.Pcp;
 
-internal sealed class PcpExportService
+internal sealed class PcpExportService(ISnapshotChangedItemService changedItemService)
 {
     public async Task ExportPcp(
         string snapshotPath,
@@ -17,7 +19,7 @@ internal sealed class PcpExportService
         int? homeWorldIdOverride,
         Action<float>? progress)
     {
-        var pcpOutputPath = Path.ChangeExtension(outputPath, ".pcp");
+        var pcpOutputPath = outputPath.EndsWith(".pcp", StringComparison.OrdinalIgnoreCase) ? outputPath : $"{outputPath}.pcp";
         try
         {
             var missingFiles = await WritePcpAsync(snapshotPath, pcpOutputPath, selectedGlamourer, selectedCustomize,
@@ -64,8 +66,15 @@ internal sealed class PcpExportService
             foreach (var gamePath in resolvedFileSwaps.Keys)
                 resolvedFileMap.Remove(gamePath);
             MaterialFixStore.Apply(paths, resolvedFileMap, resolvedFileSwaps);
-            var missingFiles = SnapshotBlobUtil.RemoveMissingFiles(paths.FilesDirectory, resolvedFileMap);
             var resolvedManipulations = FileMapUtil.ResolveManipulation(snapshotInfo, fileMapId);
+            var worn = await changedItemService.GetWornItemsAsync(glamourerEntry?.GlamourerString);
+            foreach (var leftover in LeftoverEffects.FromGame(worn, resolvedManipulations).Find(resolvedFileMap, paths.FilesDirectory))
+                resolvedFileMap.Remove(leftover);
+            var manipulations = PenumbraMetaCodec.TryParse(resolvedManipulations, out var changes) && changes != null
+                ? PenumbraMetaCodec.ConvertToJObjects(UnusedChanges.RemoveFrom(changes, resolvedFileMap.Keys.Concat(resolvedFileSwaps.Keys), worn,
+                    await changedItemService.GetCustomizationFilterAsync(glamourerEntry?.GlamourerString)))
+                : ModPackageBuilder.BuildManipulations(resolvedManipulations);
+            var missingFiles = SnapshotBlobUtil.RemoveMissingFiles(paths.FilesDirectory, resolvedFileMap);
 
             temporaryOutput = AtomicFileUtil.CreateTemporaryOutputPath(outputPath);
             using (var archive = new ZipWriter(temporaryOutput))
@@ -132,7 +141,7 @@ internal sealed class PcpExportService
 
                 var modData = new PcpModData
                 {
-                    Manipulations = ModPackageBuilder.BuildManipulations(resolvedManipulations),
+                    Manipulations = manipulations,
                     FileSwaps = new Dictionary<string, string>(resolvedFileSwaps, StringComparer.OrdinalIgnoreCase)
                 };
                 ModPackageBuilder.AddSnapshotFiles(archive, snapshotInfo, paths.FilesDirectory, modData.Files,

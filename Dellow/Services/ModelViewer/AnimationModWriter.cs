@@ -22,6 +22,12 @@ internal sealed partial class AnimationModWriter(LookFiles files, GenderRace rac
     private static readonly GenderRace[] Races = Enum.GetValues<GenderRace>().Where(race => race != GenderRace.Unknown && (ushort)race % 100 == 1)
         .ToArray();
 
+    /// <summary> How many files the look only knows by name. That happens with looks of friends that were not downloaded completely. </summary>
+    public int MissingCount
+        => _missing.Count;
+
+    private readonly HashSet<string> _missing = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary> What one emote or pose changes, as game path and full path or other game path. </summary>
     private sealed record Option(string Name, Dictionary<string, string> Files, Dictionary<string, string> Swaps)
     {
@@ -210,13 +216,18 @@ internal sealed partial class AnimationModWriter(LookFiles files, GenderRace rac
                 continue;
             }
 
-            if (!files.Look.Files.TryGetValue(path, out var hash) || files.Look.FindFile(hash) is not { } file)
+            if (!files.Look.Files.TryGetValue(path, out var hash))
                 continue;
+            if (files.Look.FindFile(hash) is not { } file)
+            {
+                _missing.Add(path);
+                continue;
+            }
 
             option.Files[path] = file;
             if (Path.GetExtension(path).ToLowerInvariant() is ".pap" or ".tmb" or ".avfx")
                 foreach (var name in PmpFileDependencyGraph.NamedFiles(File.ReadAllBytes(file)))
-                    pending.Enqueue(PmpFileDependencyGraph.NormalizeGamePath(name));
+                    pending.Enqueue(PmpFileDependencyGraph.NormalizeGamePath(name).ToLowerInvariant());
         }
     }
 

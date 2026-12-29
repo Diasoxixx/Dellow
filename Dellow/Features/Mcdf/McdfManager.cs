@@ -93,7 +93,7 @@ public class McdfManager : IMcdfManager
     public async Task ExportMcdf(string snapshotPath, string outputPath, GlamourerHistoryEntry? selectedGlamourer,
         CustomizeHistoryEntry? selectedCustomize, Action<float>? progress = null)
     {
-        var mcdfOutputPath = Path.ChangeExtension(outputPath, ".mcdf");
+        var mcdfOutputPath = outputPath.EndsWith(".mcdf", StringComparison.OrdinalIgnoreCase) ? outputPath : $"{outputPath}.mcdf";
         try
         {
             var missingFiles = await WriteMcdfAsync(snapshotPath, mcdfOutputPath, selectedGlamourer, selectedCustomize, progress);

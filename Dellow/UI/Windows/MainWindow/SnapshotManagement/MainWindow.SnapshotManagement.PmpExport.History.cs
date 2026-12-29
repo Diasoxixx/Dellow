@@ -104,8 +104,10 @@ public partial class MainWindow
     {
         var service = _snapshotChangedItemService;
         var wornItems = await service.GetWornItemsAsync(glamourer).ConfigureAwait(false);
-        var leftover = LeftoverEffects.Find(files, filesDirectory, wornItems);
+        var effects = LeftoverEffects.FromGame(wornItems, manipulations);
+        var leftover = effects.Find(files, filesDirectory);
         var result = await service.BuildChangedItemsAsync(gamePaths.Where(path => !leftover.Contains(path)), manipulations, files, filesDirectory).ConfigureAwait(false);
+        effects.Assign(result);
         var worn = await service.GetEquippedItemKeysAsync(glamourer).ConfigureAwait(false);
         var customization = await service.GetCustomizationFilterAsync(glamourer).ConfigureAwait(false);
         var overrides = await service.GetCustomizationKeysFromManipulationsAsync(manipulations, customization).ConfigureAwait(false);

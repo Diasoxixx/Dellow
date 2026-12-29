@@ -15,10 +15,15 @@ public sealed class SavedVersionOptions(PmpExportPlan plan, IReadOnlyDictionary<
 {
     private const int MaximumVersionCount = 24;
 
+    private readonly Dictionary<(string Left, string Right), bool> _comparisons = [];
+
     private sealed record Save(string Name, SnapshotPaths Paths, bool IsExported, Dictionary<string, string> Files);
 
     private sealed record Item(GearModel Gear, Dictionary<string, string> Files)
     {
+        /// <summary> Where the exported files are. </summary>
+        public required Dictionary<string, string> FilePaths { get; init; }
+
         public readonly List<(string Name, Dictionary<string, string> Files)> Versions = [];
     }
 
@@ -38,8 +43,12 @@ public sealed class SavedVersionOptions(PmpExportPlan plan, IReadOnlyDictionary<
         shared.UnionWith(plan.ClaimedPaths);
 
         var exported = items.Where(item => !claimed.Contains(item.Key))
-            .Select(item => new Item(item.Key, item.Value.Where(path => !shared.Contains(path))
+            .Select(item => (Gear: item.Key, Files: item.Value.Where(path => !shared.Contains(path))
                 .ToDictionary(path => path, path => plan.Files[path], StringComparer.OrdinalIgnoreCase)))
+            .Select(item => new Item(item.Gear, item.Files)
+            {
+                FilePaths = item.Files.ToDictionary(file => file.Key, file => plan.GetSnapshotFile(file.Value, file.Key), StringComparer.OrdinalIgnoreCase)
+            })
             .Where(item => item.Files.Count > 0).ToArray();
         if (exported.Length == 0)
             return 0;
@@ -100,12 +109,12 @@ public sealed class SavedVersionOptions(PmpExportPlan plan, IReadOnlyDictionary<
             .Where(path => File.Exists(save.Paths.ResolveHashedFilePath(candidates[path], path)))
             .ToDictionary(path => path, path => candidates[path], StringComparer.OrdinalIgnoreCase);
         var hasModel = files.Keys.Any(IsModel);
-        if (files.Count == 0 || hasModel != item.Files.Keys.Any(IsModel) || IsSameVersion(files, item.Files))
+        if (files.Count == 0 || hasModel != item.Files.Keys.Any(IsModel))
             return;
 
         var filePaths = files.ToDictionary(file => file.Key, file => save.Paths.ResolveHashedFilePath(file.Value, file.Key),
             StringComparer.OrdinalIgnoreCase);
-        if (item.Versions.All(version => !IsSameVersion(version.Files, filePaths, Path.GetFileNameWithoutExtension)))
+        if (item.Versions.Select(version => version.Files).Prepend(item.FilePaths).All(version => !LooksSame(version, filePaths)))
             item.Versions.Add((save.Name, filePaths));
         return;
 
@@ -115,8 +124,7 @@ public sealed class SavedVersionOptions(PmpExportPlan plan, IReadOnlyDictionary<
 
     private void AddGroup(Item item)
     {
-        var current = item.Files.ToDictionary(file => file.Key, file => plan.GetSnapshotFile(file.Value, file.Key),
-            StringComparer.OrdinalIgnoreCase);
+        var current = item.FilePaths;
         var options = new JArray(CreateOption("Version 1 - as exported", current));
         // Without the name of the other character, since the mod may be shared.
         foreach (var (index, (name, files)) in item.Versions.Index())
@@ -209,11 +217,31 @@ public sealed class SavedVersionOptions(PmpExportPlan plan, IReadOnlyDictionary<
     private static string GetDateName(string timestamp)
         => DateTime.TryParse(timestamp, CultureInfo.InvariantCulture, out var date) ? $"saved {date:yyyy-MM-dd}" : "saved earlier";
 
-    private static bool IsSameVersion(Dictionary<string, string> left, Dictionary<string, string> right,
-        Func<string, string?>? getKey = null)
-        => left.Count == right.Count && left.All(file => right.TryGetValue(file.Key, out var other)
-                                                         && string.Equals(getKey?.Invoke(file.Value) ?? file.Value,
-                                                             getKey?.Invoke(other) ?? other, StringComparison.OrdinalIgnoreCase));
+    /// <summary>
+    /// Whether nobody could see a difference. Sync plugins compress textures again, so the same version can have other files.
+    /// One save can also have the model for another race as well, if someone changed their character.
+    /// </summary>
+    private bool LooksSame(Dictionary<string, string> left, Dictionary<string, string> right)
+    {
+        var shared = left.Keys.Where(right.ContainsKey).ToArray();
+        return shared.Any(IsModel) == left.Keys.Concat(right.Keys).Any(IsModel)
+               && left.Keys.Concat(right.Keys).All(path => IsModel(path) || (left.ContainsKey(path) && right.ContainsKey(path)))
+               // Those that are quick to compare first.
+               && shared.OrderBy(TextureContent.IsTexture).All(path => LooksSame(path, left[path], right[path]));
+    }
+
+    private bool LooksSame(string gamePath, string left, string right)
+    {
+        // They are named after their content.
+        if (string.Equals(Path.GetFileNameWithoutExtension(left), Path.GetFileNameWithoutExtension(right), StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (!TextureContent.IsTexture(gamePath))
+            return false;
+
+        if (!_comparisons.TryGetValue((left, right), out var result))
+            _comparisons[(left, right)] = result = TextureContent.LooksSame(left, right);
+        return result;
+    }
 
     private static bool IsModel(string path)
         => path.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase);

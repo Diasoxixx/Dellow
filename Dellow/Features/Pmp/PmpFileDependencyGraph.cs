@@ -257,6 +257,22 @@ public sealed class PmpFileDependencyGraph
         return names;
     }
 
+    /// <summary> The game paths of everything that an effect names. </summary>
+    public static IEnumerable<string> FindNamedFiles(byte[] effect)
+    {
+        var names = NamedFiles(effect);
+        try
+        {
+            names.AddRange(new AvfxFile(effect).Textures);
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Verbose($"[PMP] Failed to read the textures of an effect: {ex.Message}");
+        }
+
+        return names.Select(NormalizeGamePath).Distinct(StringComparer.OrdinalIgnoreCase);
+    }
+
     private void AddResolvedDependency(string parent, string dependency,
         IReadOnlyDictionary<string, FileEntry> files)
     {

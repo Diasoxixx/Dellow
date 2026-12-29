@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798569865,
-    "Changelog": "Exported mods can go straight into your Penumbra mods: tick \"Straight into Penumbra\" next to an export, or turn it on in the settings. Categories can be folded up when you choose which parts to export. Exported mods no longer come with gear that the look does not wear, and other versions of the gear from your other looks are only added if you ask for them.",
+    "Changelog": "Better exports: mods, character packs and moved pieces no longer change items that the look does not wear, and effects only come with the piece that has them. Options of your installed mods are found again for looks from friends, and versions that look the same are no longer added twice. Several looks can be exported as mods at once, also straight into Penumbra, and the toggles can be chosen right where you export parts.",
     "DownloadCount": 233
   }
 ]

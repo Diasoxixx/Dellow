@@ -152,7 +152,7 @@ public partial class MainWindow
         _dellow.ModExport.DrawName(ref _pmpModName, GetExportName(snapshot), ImGui.GetContentRegionAvail().X);
     }
 
-    private void DrawPmpToggleOptions()
+    internal void DrawPmpToggleOptions()
     {
         var useInstalledMods = _dellow.Configuration.UseInstalledModsInPmp;
         if (Im.Checkbox("Options of installed mods", ref useInstalledMods))

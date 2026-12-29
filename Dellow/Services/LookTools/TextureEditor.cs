@@ -79,6 +79,14 @@ internal sealed class TextureEditor
     public static TextureEditor? OpenNumbers(byte[] data)
         => Open(data, GetNumberFormat(data), 0);
 
+    /// <summary> The size of one row of blocks of the largest level in bytes, or null if the texture has a format that is not known. </summary>
+    /// <param name="header"> The start of the texture. </param>
+    /// <param name="height"> How many rows of pixels these blocks have. </param>
+    public static int? GetRowSize(byte[] header, int height = BlockSize)
+        => GetNumberFormat(header) is not var (compression, unitSize) ? null
+            : BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(8)) is var width && compression == null ? width * height * unitSize
+            : (width + BlockSize - 1) / BlockSize * unitSize;
+
     /// <summary> The pixels of the largest level. Null if the texture has a format that is not known. </summary>
     public static (int Width, int Height, ColorRgba32[] Pixels)? ReadPixels(byte[] data)
     {
@@ -123,7 +131,7 @@ internal sealed class TextureEditor
 
     /// <summary> This also has the format with two exact channels, which colors cannot be put into. </summary>
     private static (CompressionFormat?, int)? GetNumberFormat(byte[] data)
-        => data.Length > HeaderSize && (TexFile.TextureFormat)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4)) == TexFile.TextureFormat.BC5
+        => data.Length >= HeaderSize && (TexFile.TextureFormat)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4)) == TexFile.TextureFormat.BC5
             ? (CompressionFormat.Bc5, Bc5BlockEncoder.Size)
             : GetFormat(data);
 

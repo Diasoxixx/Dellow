@@ -1,5 +1,6 @@
 using Dalamud.Interface.Textures;
 using Dellow.Common;
+using Dellow.Services;
 using Dellow.Services.LookCards;
 using Dellow.Services.ModelViewer;
 using Dellow.Services.SnapshotManager;
@@ -30,6 +31,19 @@ public partial class MainWindow
         if (ImGui.Selectable("A Penumbra character pack for each look (.pcp)"))
             AskWhereToExport(looks, ".pcp", _pcpManager.WritePcpAsync);
         Im.Tooltip.OnHover("The newest version of each look, to import in Penumbra.");
+        var isDirect = _dellow.ModExport.IsDirect;
+        if (ImGui.Selectable(isDirect ? "Add a mod for each look to Penumbra" : "A mod for each look (.pmp)", false,
+                _isExportingLooks || IsExportingPmp ? ImGuiSelectableFlags.Disabled : ImGuiSelectableFlags.None))
+        {
+            if (isDirect)
+                AddToPenumbra(looks);
+            else
+                AskWhereToExport(looks, ModTarget.Extension, _pmpExportManager.WritePmpAsync);
+        }
+
+        Im.Tooltip.OnHover("The newest version of each look, with the toggles that are chosen on the Export page.\n"
+                           + (isDirect ? "To save files instead, turn off \"Straight into Penumbra\" there."
+                               : "They can also go straight into Penumbra if you turn that on there."));
         var hasTooMany = looks.Length > LookSheet.MaximumPhotos;
         if (ImGui.Selectable("One picture with all photos (.png)", false,
                 hasTooMany || _isMakingSheet ? ImGuiSelectableFlags.Disabled : ImGuiSelectableFlags.None))
@@ -98,6 +112,21 @@ public partial class MainWindow
         });
 
     private void ExportLooks(Snapshot[] looks, string folder, string extension, Func<string, string, Action<float>, Task<string?>> write)
+        => ExportLooks(looks, (look, progress) => write(look.FullName, GetFreeFile(folder, look.Name, extension), progress),
+            count => $"Saved {count} of {looks.Length} looks in {folder}.");
+
+    private void AddToPenumbra(Snapshot[] looks)
+        => ExportLooks(looks, async (look, progress) =>
+        {
+            using var target = ModTarget.ToPenumbra(_dellow.IpcManager, PathSanitizer.SanitizeFileSystemName(GetExportName(look), "Look"));
+            var problem = await _pmpExportManager.WritePmpAsync(look.FullName, target.Path, progress).ConfigureAwait(false);
+            await target.CompleteAsync().ConfigureAwait(false);
+            return problem;
+        }, count => $"Penumbra is adding {count} of {looks.Length} looks to your mods.");
+
+    /// <param name="export"> Gives what is missing in the export of a look, or null. </param>
+    /// <param name="describe"> Says what happened to that many looks. </param>
+    private void ExportLooks(Snapshot[] looks, Func<Snapshot, Action<float>, Task<string?>> export, Func<int, string> describe)
     {
         if (_isExportingLooks)
             return;
@@ -110,8 +139,7 @@ public partial class MainWindow
             foreach (var (index, look) in looks.Index())
                 try
                 {
-                    var missingFiles = await write(look.FullName, GetFreeFile(folder, look.Name, extension),
-                        progress => task.Report((index + progress) / looks.Length)).ConfigureAwait(false);
+                    var missingFiles = await export(look, progress => task.Report((index + progress) / looks.Length)).ConfigureAwait(false);
                     ++count;
                     if (missingFiles != null)
                         problems.Add($"{look.Name}: {missingFiles}");
@@ -123,7 +151,7 @@ public partial class MainWindow
                 }
 
             _dellow.QueueAction(() => _isExportingLooks = false);
-            var text = $"Saved {count} of {looks.Length} looks in {folder}.";
+            var text = describe(count);
             if (problems.Count == 0)
                 Notify.Success(text);
             else
