@@ -37,7 +37,7 @@ public partial class MainWindow
             Choose(false);
         Im.Tooltip.OnHover("Saves the whole character with the converted parts as another look in your album.");
         ImGui.SameLine();
-        if (ImGui.RadioButton("Only the converted parts, as a mod", settings.OnlyParts))
+        if (ImGui.RadioButton("Only the parts, as a mod", settings.OnlyParts))
             Choose(true);
         Im.Tooltip.OnHover("Makes a mod for Penumbra with only the parts that you choose, and nothing else of the look. Your album stays as it is.");
         return;
@@ -81,6 +81,8 @@ public partial class MainWindow
         {
             if (_racePartsReading is { IsFaulted: true } failed)
                 ImGui.TextWrapped($"The look could not be read.\n{failed.Exception!.InnerException?.Message}");
+            else if (_racePartsReading == null && (_selectedSnapshotError != null || _selectedSnapshotInfo != null))
+                ImGui.TextWrapped("The parts of this look cannot be read.");
             else
                 UiHelpers.DrawLoadingText("Reading the look...");
             return;
@@ -167,7 +169,8 @@ public partial class MainWindow
 
         var problem = _raceConversionInProgress ? "Another look is being converted..."
             : IsExportingPmp ? "An export is already in progress..."
-            : MakesRaceParts && GetRacePartList() == null && _racePartsReading is not { IsFaulted: true } ? "Reading the look..."
+            : _raceSource != null && MakesRaceParts && GetRacePartList() == null
+                ? _racePartsReading is { IsFaulted: true } ? "The look could not be read." : "Reading the look..."
             : parts.Length == 0 && _raceSource != null ? "Choose at least one part on the left first."
             : GetRaceProblem(source);
         var isLoaded = _dellow.IpcManager.PenumbraIsLoaded();
@@ -211,8 +214,8 @@ public partial class MainWindow
                 return;
             }
 
-            _raceConversionInProgress = true;
             var skeletons = _dellow.CreateSkeletonLibrary();
+            _raceConversionInProgress = true;
             _dellow.ExecuteTrackedTask("Converting parts", task => ConvertRacePartsAsync(target, source.FullName, version, parts, options, skeletons, task.Report));
         }, _dellow.Configuration.WorkingDirectory, toFolder, intoPenumbra);
     }
@@ -229,6 +232,9 @@ public partial class MainWindow
             using (_snapshotFileService.BlockChanges())
                 result = await SnapshotRaceConverter.CreatePartsAsync(GameRaceData.FromGame(), folder, sourcePath, parts, options, skeletons,
                     value => progress(value * convertPart), version).ConfigureAwait(false);
+            // Another export may have been started in the meantime, and the work should not be lost for that.
+            while (_pmpExportManager.IsExporting)
+                await Task.Delay(250).ConfigureAwait(false);
             var plan = await _pmpExportManager.WritePartsAsync(result.SnapshotPath, target.Path, result.Files, result.Swaps, result.Manipulations,
                 result.Design, value => progress(convertPart + value * (1f - convertPart))).ConfigureAwait(false);
             NotifyRaceParts(await target.CompleteAsync().ConfigureAwait(false), result, plan);

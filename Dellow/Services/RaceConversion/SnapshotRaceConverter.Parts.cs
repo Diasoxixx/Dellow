@@ -26,11 +26,17 @@ public sealed partial class SnapshotRaceConverter
         if (GetGenderRace(original.Design) == GetGenderRace(clan, female))
             throw new InvalidOperationException("The look already has this race and gender.");
 
+        var broken = RacePartsMod.FindBroken(game, original, chosen);
+        chosen = chosen.Except(broken.Select(item => item.Part)).ToArray();
+        if (chosen.Count == 0 && broken.Count > 0)
+            throw new InvalidOperationException(string.Join('\n', broken.Select(item => item.Problem)));
+
         var (source, neededHashes) = RacePartsMod.RemoveOthers(game, original, chosen);
         var newFiles = new NewFiles();
         var converter = Convert(game, source, null,
             options with { Clan = clan, Female = female, WearerPath = null, Parts = RacePartsMod.GetConversionParts(chosen) }, newFiles, skeletons,
             value => progress?.Invoke(value * convertPart));
+        converter._problems.InsertRange(0, broken.Select(item => item.Problem));
         if (!GlamourerDesignUtil.TryEncodeDesignJson(converter._design, out var design))
             throw new InvalidDataException("The converted Glamourer look could not be saved.");
 
@@ -54,6 +60,6 @@ public sealed partial class SnapshotRaceConverter
                 converter._problems),
             selection.Made.Any(part => part.Kind == RacePartKind.Hair) ? ReadCustomize(customize, CustomizeIndex.Hairstyle) : null,
             selection.Made.Any(part => part.Kind == RacePartKind.Tail) ? ReadCustomize(customize, CustomizeIndex.TailShape) : null,
-            selection.LeftOut, selection.BoneNote);
+            [.. broken.Select(item => item.Part.Name), .. selection.LeftOut], selection.BoneNote);
     }
 }

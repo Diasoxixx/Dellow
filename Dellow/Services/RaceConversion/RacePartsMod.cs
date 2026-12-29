@@ -74,6 +74,74 @@ internal static partial class RacePartsMod
         });
 
     /// <summary>
+    /// Finds the parts whose model is missing or damaged. The game would show its own model with the materials of the mod, or
+    /// nothing at all.
+    /// </summary>
+    /// <returns> These parts, and what the user should know about them. </returns>
+    public static IReadOnlyList<(RacePart Part, string Problem)> FindBroken(GameRaceData game, Look look, IEnumerable<RacePart> parts)
+    {
+        var files = new LookFiles(game, look);
+        var race = SnapshotRaceConverter.GetGenderRace(look.Design);
+        var result = new List<(RacePart, string)>();
+        foreach (var part in parts)
+        {
+            var models = part.Kind switch
+            {
+                RacePartKind.Hair => [SnapshotRaceConverter.GetHairModelPath(race, new PrimaryId(ReadNumber(look, CustomizeIndex.Hairstyle)))],
+                RacePartKind.Tail => SnapshotRaceConverter.GetTailIds(ReadNumber(look, CustomizeIndex.TailShape))
+                    .Select(id => SnapshotRaceConverter.GetTailModelPath(race, id)),
+                _ => part.Gear.Select(gear => GamePaths.Mdl.Gear(gear.Id, files.FindGearRace(race, gear.Id, gear.Slot), gear.Slot))
+            };
+            foreach (var path in models)
+                if (look.Files.TryGetValue(path, out var hash) && FindModelProblem(look.ReadFile(hash)) is { } problem)
+                {
+                    result.Add((part, $"{part.Name} ({Path.GetFileName(path)}): {problem}"));
+                    break;
+                }
+        }
+
+        return result;
+    }
+
+    private static string? FindModelProblem(byte[]? data)
+    {
+        const string damaged = "The model is damaged.";
+        if (data == null)
+            return "The model is missing.";
+
+        try
+        {
+            var model = new MdlFile(data);
+            // Files that only have zeros can be read, too.
+            if (model.Version is not (MdlFile.V5 or MdlFile.V6))
+                return damaged;
+
+            // Files that were cut off still have a good header.
+            for (var i = 0; i < model.Meshes.Length; ++i)
+            {
+                if (RacialModelDeformer.FindLod(model, i) != 0)
+                    continue;
+
+                const int streamCount = 3;
+                var mesh = model.Meshes[i];
+                var end = model.IndexOffset[0] + sizeof(ushort) * ((long)mesh.StartIndex + mesh.IndexCount);
+                for (var stream = 0; stream < streamCount; ++stream)
+                    if (mesh.VertexBufferStride(stream) is > 0 and var stride)
+                        end = Math.Max(end, (long)model.VertexOffset[0] + mesh.VertexBufferOffset(stream) + (long)mesh.VertexCount * stride);
+                if (end > model.RemainingData.Length)
+                    return damaged;
+            }
+
+            return null;
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Debug($"A model could not be read: {ex.Message}");
+            return damaged;
+        }
+    }
+
+    /// <summary>
     /// Leaves out the gear and animations that were not chosen, so that no time is spent on them and nobody is told about their
     /// problems.
     /// </summary>
@@ -264,14 +332,22 @@ internal static partial class RacePartsMod
                 && (id.GenderRace == to || (id.GenderRace == to.Fallback() && id.GenderRace != GenderRace.MidlanderMale && findRace(model) != to)))
                 result.TryAdd(id, entry);
         foreach (var (id, entry) in all.Est)
-            if (id.GenderRace == to && id.Slot switch
+        {
+            if (id.Slot switch
                 {
-                    EstType.Hair => id.SetId == hair,
-                    EstType.Head => gear.Contains(new GearModel(id.SetId, EquipSlot.Head)),
-                    EstType.Body => gear.Contains(new GearModel(id.SetId, EquipSlot.Body)),
+                    EstType.Hair => id.GenderRace == to && id.SetId == hair,
+                    EstType.Head => IsForGear(new GearModel(id.SetId, EquipSlot.Head)),
+                    EstType.Body => IsForGear(new GearModel(id.SetId, EquipSlot.Body)),
                     _ => false
                 })
                 result.TryAdd(id, entry);
+            continue;
+
+            // The game looks for the bones of gear at the race that the model is from.
+            bool IsForGear(GearModel model)
+                => gear.Contains(model) && (id.GenderRace == to || id.GenderRace == findRace(model));
+        }
+
         foreach (var (id, entry) in all.Shp)
             if (IsIncluded(id.Slot, id.Id, id.GenderRaceCondition, id.Shape.ToString()))
                 result.TryAdd(id, entry);

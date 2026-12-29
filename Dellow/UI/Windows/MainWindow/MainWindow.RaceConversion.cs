@@ -55,6 +55,8 @@ public partial class MainWindow
     /// <summary> Another look starts over, but reading the same one again keeps the choices. </summary>
     private void PrepareRacePages()
     {
+        // Also without an open look, since several can be chosen then.
+        ReadRaceSettings();
         _raceLooks = GetChosenLooks();
         var path = _selectedSnapshot?.FullName;
         if (path != _racePath)
@@ -287,7 +289,6 @@ public partial class MainWindow
     /// </summary>
     private void PrepareRaceChoices()
     {
-        ReadRaceSettings();
         _raceName = _raceSuggestedName = GetFreeRaceName();
 
         // Another look may have been selected since then, with other choices.
@@ -318,7 +319,7 @@ public partial class MainWindow
             return;
 
         ImGui.Spacing();
-        var isChanged = _raceHair && _raceHairAdjustment != PartAdjustment.None || hasTail && _raceTailAdjustment != PartAdjustment.None;
+        var isChanged = hasHair && _raceHairAdjustment != PartAdjustment.None || hasTail && _raceTailAdjustment != PartAdjustment.None;
         using var tree = ImRaii.TreeNode($"Adjust by hand{(isChanged ? " (changed)" : string.Empty)}###RaceAdjustments");
         Im.Tooltip.OnHover(
             "Changes the size and position after the conversion, for example if hair floats above the head or goes into it. Convert once without changes to see if you need this.");

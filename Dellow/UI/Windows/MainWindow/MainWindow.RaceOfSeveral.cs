@@ -67,7 +67,8 @@ public partial class MainWindow
         else if (AlbumUi.Button(GetConvertLabel("Convert all", area.X), FontAwesomeIcon.PeopleArrows, problem ?? "Make a converted look of each. The originals stay as they are.",
                 new Vector2(area.X, convertHeight), AlbumButton.Primary, problem != null))
             ConvertSeveral(_raceLooks);
-        AlbumUi.DrawMessage("The new looks are called like the old ones, with \"converted\" behind it. Looks that have this race and gender already are left out. "
+        AlbumUi.DrawMessage((_dellow.Configuration.RaceConversion.OnlyParts ? "A mod of only the parts can be made of one look at a time. " : string.Empty)
+                            + "The new looks are called like the old ones, with \"converted\" behind it. Looks that have this race and gender already are left out. "
                             + "Faces, horns and ears that are not part of a tail mod are not converted.");
     }
 

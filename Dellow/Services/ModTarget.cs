@@ -60,7 +60,7 @@ public sealed class ModTarget : IDisposable
         _isTaken = await Svc.Framework.RunOnFrameworkThread(() => ipcManager.PenumbraInstallMod(Path, name, DeleteTemporaryFolder)).ConfigureAwait(false);
         return _isTaken
             ? $"Penumbra is adding '{name}' to your mods."
-            : throw new InvalidOperationException("Penumbra did not take the mod. Save it as a file instead, with 'Straight into Penumbra' turned off.");
+            : throw new InvalidOperationException("Penumbra did not take the mod. Save it as a file instead.");
     }
 
     public void Dispose()

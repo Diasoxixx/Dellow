@@ -985,6 +985,10 @@ public sealed partial class SnapshotRaceConverter
             var hidesEars = owner.Manipulations.GlobalEqp.Any(item => item.Type == GlobalEqpType.HideMiqoteEars);
             foreach (var slot in new[] { BodySlot.Hair, BodySlot.Face })
             {
+                // Au Ra have horns on the face. They are no ears and stay.
+                if (slot == BodySlot.Face && GetClan(result.Design).Clan is (SubRace.Raen or SubRace.Xaela))
+                    continue;
+
                 var path = FindModel(result, slot);
                 if (path is not { } shown || (!hidesEars && FindModel(owner, slot) is { } original && HasEars(owner, original.Path,
                         slot == BodySlot.Hair ? HumanSlot.Hair : HumanSlot.Face, original.Id)))
