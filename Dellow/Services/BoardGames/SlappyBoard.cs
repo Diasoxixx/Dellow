@@ -57,7 +57,7 @@ public static class SlappyBoardReader
         if (key.Length == 0 || FindTable(tables, key) is not { } table || Find(table, "Game") is not { } game)
             return new SlappyBoard(SlappyBoardState.NoBoard);
 
-        var ownName = Get<string>(Get<object>(games, "Cards"), "CardMe");
+        var ownName = ReadOwnName(games);
         var (seat, otherName) = (-1, string.Empty);
         var seats = Get<Array>(game, "Seats");
         for (var index = 0; index < seats.Length; index++)
@@ -111,9 +111,10 @@ public static class SlappyBoardReader
             if (Get<int>(move, "From") == hint.From && Get<int[]>(move, "Path").SequenceEqual(hint.Path)
                 && (!isChess || Get<int>(move, "Becomes") == hint.Promotion))
             {
-                var make = tables.GetType().GetMethod("BoardMoves", Members, [table.GetType(), typeof(int)])
+                var hud = PartOf(tables, "Hud");
+                var make = hud.GetType().GetMethod("BoardMoves", Members, [table.GetType(), typeof(int)])
                            ?? throw new InvalidDataException("The plugin has no BoardMoves.");
-                make.Invoke(tables, [table, number]);
+                make.Invoke(hud, [table, number]);
                 return true;
             }
 
@@ -126,7 +127,15 @@ public static class SlappyBoardReader
     public static bool CanPlay(SlappyBoard board, OwnPlayers players)
         => !board.HasStake || players.IsDeveloper || players.IsOther(board.OtherName);
 
-    private static object? FindTable(object tables, string key)
+    /// <summary> A part of the tables that has its own class in newer versions of the plugin. In older ones, the tables did it all. </summary>
+    internal static object PartOf(object tables, string name)
+        => TryFind(tables, name, out var part) && part != null ? part : tables;
+
+    /// <summary> What the plugin calls the user. It is empty while there is no character. </summary>
+    internal static string ReadOwnName(object games)
+        => TryFind(games, "People", out var people) && people != null ? Get<string>(people, "Me") : Get<string>(Get<object>(games, "Cards"), "CardMe");
+
+    internal static object? FindTable(object tables, string key)
         => Get<IDictionary>(tables, "boardLives")[key];
 
     private static (IBoardPosition Position, int QuietMoves) ReadChess(object rules)
@@ -187,15 +196,26 @@ public static class SlappyBoardReader
 
     /// <summary> Nothing about the types is kept, because the plugin could not be unloaded then. </summary>
     internal static object? Find(object owner, string name)
+        => TryFind(owner, name, out var value) ? value : throw new InvalidDataException($"{owner.GetType().Name} has no {name}.");
+
+    private static bool TryFind(object owner, string name, out object? value)
     {
         for (var type = owner.GetType(); type != null; type = type.BaseType)
         {
             if (type.GetField(name, Members) is { } field)
-                return field.GetValue(owner);
+            {
+                value = field.GetValue(owner);
+                return true;
+            }
+
             if (type.GetProperty(name, Members) is { CanRead: true } property)
-                return property.GetValue(owner);
+            {
+                value = property.GetValue(owner);
+                return true;
+            }
         }
 
-        throw new InvalidDataException($"{owner.GetType().Name} has no {name}.");
+        value = null;
+        return false;
     }
 }

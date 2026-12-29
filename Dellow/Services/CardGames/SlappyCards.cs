@@ -49,7 +49,7 @@ public static class SlappyCardReader
     /// <exception cref="InvalidDataException"> The plugin works differently now. </exception>
     public static SlappyControls? ReadControls(object plugin)
     {
-        var tables = Get<object>(Get<object>(plugin, "games"), "Cards");
+        var tables = PartOf(Get<object>(Get<object>(plugin, "games"), "Cards"), "Moves");
         // They are faded in and out.
         if (Get<float>(tables, "cardBar") < 0.6f)
             return null;

@@ -68,6 +68,8 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     private volatile bool _isStockfishInstalled;
     private RunningTask? _stockfishDownload;
     private bool _hasFailed;
+    /// <summary> Whether the board could not be found, so that hints are only in the window. </summary>
+    private bool _hasOverlayFailed;
     /// <summary> The position for which the user wanted to see the whole move. </summary>
     private ulong _revealedKey;
 
@@ -87,7 +89,8 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             dellow.ExecuteBackgroundTask(() =>
             {
                 var isRight = DeveloperKey.IsRight(key);
-                dellow.QueueAction(() => _ownPlayers.IsDeveloper = isRight);
+                // It may have been turned off since then.
+                dellow.QueueAction(() => _ownPlayers.IsDeveloper = isRight && dellow.Configuration.DeveloperKey == key);
                 return Task.CompletedTask;
             });
     }
@@ -119,6 +122,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         _round = -1;
         _board = null;
         _nextRead = 0;
+        _hasOverlayFailed = false;
         _plugin.Forget();
     }
 
@@ -126,6 +130,12 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     public override void Update()
     {
         _dellow.GameHelper.Follow();
+        UpdateBoard();
+        DrawOverlay();
+    }
+
+    private void UpdateBoard()
+    {
         var now = Environment.TickCount64;
         if (now < _nextRead)
             return;
@@ -148,6 +158,29 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         if (_playsAlone && _canPlay)
             PlayAlone(now);
     }
+
+    /// <summary> Shows the hint on the board of the other plugin. </summary>
+    private void DrawOverlay()
+    {
+        if (!_dellow.Configuration.BoardHintsShowOnBoard || _hasOverlayFailed || _hasPlayed || _hint is not { } hint
+            || _board is not { IsOwnTurn: true, Position: { } position } board || _searchedKey != position.Key
+            || _plugin.Current is not { } plugin || !BoardHintOverlay.IsBoardShown)
+            return;
+
+        try
+        {
+            if (SlappyBoardPlace.Find(plugin, board) is { } place)
+                BoardHintOverlay.Draw(place, hint, ShowsWholeMove(position));
+        }
+        catch (Exception ex)
+        {
+            _hasOverlayFailed = true;
+            PluginLog.Warning($"Could not find the board on the screen: {ex}");
+        }
+    }
+
+    private bool ShowsWholeMove(IBoardPosition position)
+        => !_dellow.Configuration.BoardHintsOnlyShowPiece || _revealedKey == position.Key;
 
     /// <summary> For two characters of the user, in two games on this computer. Both have to turn it on. </summary>
     internal void ToggleTest()
@@ -230,7 +263,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         }
 
         var hint = board.IsOwnTurn && _searchedKey == position.Key ? _hint : null;
-        var isWhole = !_dellow.Configuration.BoardHintsOnlyShowPiece || _revealedKey == position.Key;
+        var isWhole = ShowsWholeMove(position);
         DrawHint(board, position, hint, isWhole);
 
         var onlyPiece = _dellow.Configuration.BoardHintsOnlyShowPiece;
@@ -240,6 +273,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             _dellow.Configuration.Save();
         }
 
+        DrawBoardOption();
         DrawPlaysAlone();
         DrawThinkingTime(board, position);
         if (position is ChessPosition)
@@ -249,6 +283,23 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         _dellow.GameHelper.DrawOption();
 
         DrawBoard(board, position, hint, isWhole);
+    }
+
+    private void DrawBoardOption()
+    {
+        using (ImRaii.Disabled(_hasOverlayFailed))
+        {
+            var showsOnBoard = _dellow.Configuration.BoardHintsShowOnBoard && !_hasOverlayFailed;
+            if (ImGui.Checkbox("Show hints on Slappy's board", ref showsOnBoard))
+            {
+                _dellow.Configuration.BoardHintsShowOnBoard = showsOnBoard;
+                _dellow.Configuration.Save();
+            }
+        }
+
+        Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled, _hasOverlayFailed
+            ? $"Dellow can't find the board of this version of {SlappyPlugin.Title}. The hints are still here."
+            : "Marks the move on the flat board on your screen, or on the table if you put that one away.\nOnly you see it. This window has to stay open, but you can fold it up.");
     }
 
     private void DrawPlaysAlone()
