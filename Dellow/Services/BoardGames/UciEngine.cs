@@ -19,6 +19,7 @@ public sealed class UciEngine : IDisposable
     /// <summary> What the program says. Null once it has ended. </summary>
     private readonly BlockingCollection<string?> _lines = new();
     private int _disposed;
+    private int _lineCount = 1;
 
     /// <summary> Starts the program and waits until it is ready. </summary>
     public UciEngine(string path)
@@ -71,24 +72,52 @@ public sealed class UciEngine : IDisposable
         }
     }
 
-    /// <summary> Finds the best move, or null if there is none. </summary>
-    public ChessHint? FindBestMove(ChessPosition position, TimeSpan time, CancellationToken token)
+    /// <summary> Finds the best move for a way to play, or null if there is none. </summary>
+    /// <param name="earlier"> The keys of positions that were on the board already. </param>
+    public ChessHint? FindBestMove(ChessPosition position, PlayStyle style, IReadOnlyCollection<ulong> earlier, TimeSpan time,
+        CancellationToken token)
+    {
+        if (style == PlayStyle.Normal)
+            return Search(position, 1, time, token) is [var best, ..] ? best.ToHint() : null;
+
+        var lines = Search(position, ChessAttack.LineCount, time * ChessAttack.FirstLook, token);
+        var choices = ChessAttack.FindChoices(position, lines, style, earlier);
+        if (choices.Count < 2)
+            return choices is [var only] ? only.ToHint() : null;
+
+        // How hard it is to find a good answer to each of them.
+        var timeForEach = time * (1 - ChessAttack.FirstLook) / choices.Count;
+        var chances = choices.Select(choice =>
+        {
+            var next = new ChessPosition(position);
+            next.TryMove(choice.Moves[0], out _);
+            return ChessAttack.GetChance(Search(next, ChessAttack.AnswerCount, timeForEach, token));
+        }).ToList();
+        return choices[ChessAttack.Choose(position, choices, chances, style)].ToHint();
+    }
+
+    /// <summary> Finds the best moves, the very best one first. Empty if there is none. </summary>
+    private List<ChessLine> Search(ChessPosition position, int lineCount, TimeSpan time, CancellationToken token)
     {
         var moves = position.FindLegalMoves();
         if (moves.Count == 0)
-            return null;
+            return [];
 
         token.ThrowIfCancellationRequested();
+        if (lineCount != _lineCount)
+            Send($"setoption name MultiPV value {lineCount}");
+        _lineCount = lineCount;
         Send($"position fen {position.ToFen()}");
-        Send(string.Create(CultureInfo.InvariantCulture, $"go movetime {(int)time.TotalMilliseconds}"));
-        var (score, mate, depth) = (0, (int?)null, 0);
+        Send(string.Create(CultureInfo.InvariantCulture, $"go movetime {Math.Max(1, (int)time.TotalMilliseconds)}"));
+        var lines = new ChessLine?[lineCount];
+        var looks = new Dictionary<ChessMove, int>();
         var deadline = Stopwatch.GetTimestamp() + (long)((time + ExtraTime).TotalSeconds * Stopwatch.Frequency);
         while (true)
         {
-            string line;
+            string answer;
             try
             {
-                line = Read(deadline, token);
+                answer = Read(deadline, token);
             }
             catch (OperationCanceledException)
             {
@@ -107,13 +136,19 @@ public sealed class UciEngine : IDisposable
                 throw;
             }
 
-            var words = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var words = answer.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             if (words is ["bestmove", var name, ..])
             {
                 var move = moves.FirstOrDefault(move => move.ToUci() == name);
-                return move == default
-                    ? throw new InvalidDataException($"The chess program chose {name}, which is not possible.")
-                    : new ChessHint(move, score, mate, depth);
+                if (move == default)
+                    throw new InvalidDataException($"The chess program chose {name}, which is not possible.");
+
+                // While a round is not complete, a move can be in the list twice, or the best one is not the first yet.
+                var found = lines.OfType<ChessLine>().DistinctBy(line => line.Moves[0])
+                    .Select(line => line with { Looks = looks[line.Moves[0]] }).ToList();
+                var best = found.Find(line => line.Moves[0] == move) ?? new ChessLine([move], found is [var first, ..] ? first.Score : 0, null, 0);
+                found.Remove(best);
+                return [best, ..found];
             }
 
             // Scores with a bound are only a first guess.
@@ -124,12 +159,46 @@ public sealed class UciEngine : IDisposable
             if (scoreIndex < 0 || scoreIndex + 2 >= words.Length || !TryRead(words[scoreIndex + 2], out var value))
                 continue;
 
+            var place = ReadAfter(words, "multipv") ?? 1;
+            var ahead = ReadMoves(position, moves, words);
+            if (place < 1 || place > lineCount || ahead.Count == 0)
+                continue;
+
             var isMate = words[scoreIndex + 1] == "mate";
-            score = isMate ? 0 : value;
-            mate = isMate ? value : null;
-            if (Array.IndexOf(words, "depth") is >= 0 and var depthIndex && depthIndex + 1 < words.Length && TryRead(words[depthIndex + 1], out var newDepth))
-                depth = newDepth;
+            var line = new ChessLine(ahead, isMate ? 0 : value, isMate ? value : null, ReadAfter(words, "depth") ?? 0);
+            lines[place - 1] = line;
+            if (line.Depth <= ChessAttack.ShortLook)
+                looks[ahead[0]] = line.Value;
+            else
+                looks.TryAdd(ahead[0], line.Value);
         }
+    }
+
+    private static int? ReadAfter(string[] words, string name)
+        => Array.IndexOf(words, name) is >= 0 and var index && index + 1 < words.Length && TryRead(words[index + 1], out var value)
+            ? value
+            : null;
+
+    /// <summary> Reads the moves that the program expects. They end at the first one that is not possible. </summary>
+    private static List<ChessMove> ReadMoves(ChessPosition position, List<ChessMove> moves, string[] words)
+    {
+        var result = new List<ChessMove>();
+        var start = Array.IndexOf(words, "pv");
+        if (start < 0)
+            return result;
+
+        var current = new ChessPosition(position);
+        foreach (var name in words.Skip(start + 1).Take(ChessAttack.LookedAhead))
+        {
+            var move = (result.Count == 0 ? moves : current.FindLegalMoves()).FirstOrDefault(move => move.ToUci() == name);
+            if (move == default)
+                break;
+
+            result.Add(move);
+            current.TryMove(move, out _);
+        }
+
+        return result;
     }
 
     private static bool TryRead(string text, out int value)
