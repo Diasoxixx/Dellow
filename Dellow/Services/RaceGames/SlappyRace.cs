@@ -137,10 +137,11 @@ public static class SlappyRaceReader
     /// <exception cref="InvalidDataException"> The plugin works differently now. </exception>
     public static void Drive(object races, RaceControls? controls)
     {
-        var field = races.GetType().GetField("raceTestInput", Members) ?? throw new InvalidDataException("The races have no wheel that can be held.");
+        var keys = PartOf(races, "Keys");
+        var field = keys.GetType().GetField("raceTestInput", Members) ?? throw new InvalidDataException("The races have no wheel that can be held.");
         if (controls is not { } wanted)
         {
-            field.SetValue(races, null);
+            field.SetValue(keys, null);
             return;
         }
 
@@ -150,27 +151,19 @@ public static class SlappyRaceReader
         Set(input, "Steer", wanted.Steer);
         Set(input, "Slide", wanted.Slides);
         Set(input, "Nitro", wanted.BurnsNitro);
-        field.SetValue(races, input);
+        field.SetValue(keys, input);
     }
 
     /// <summary> As if the key for this item was pressed. </summary>
     /// <param name="place"> 0 or 1. </param>
     /// <exception cref="InvalidDataException"> The plugin works differently now. </exception>
     public static void Use(SlappyRace race, int place)
-        => Get<bool[]>(race.Races!, "raceUse")[place] = true;
+        => Get<bool[]>(PartOf(race.Races!, "Keys"), "raceUse")[place] = true;
 
     private static T Call<T>(object owner, string name, params object[] arguments)
     {
         var method = owner.GetType().GetMethod(name, AllMembers, [.. arguments.Select(argument => argument.GetType())])
                      ?? throw new InvalidDataException($"{owner.GetType().Name} has no {name} of the expected kind.");
         return method.Invoke(owner, arguments) is T value ? value : throw new InvalidDataException($"{name} of {owner.GetType().Name} is of another kind.");
-    }
-
-    private static void Set(object owner, string name, object value)
-    {
-        var field = owner.GetType().GetField(name, Members);
-        if (field == null || field.FieldType != value.GetType())
-            throw new InvalidDataException($"{owner.GetType().Name} has no {name} of the expected kind.");
-        field.SetValue(owner, value);
     }
 }

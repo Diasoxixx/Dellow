@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798565971,
-    "Changelog": "Hints for chess and checkers often show up as soon as the other player has moved, because Dellow already thinks during their turn. Hints for Russian checkers and for checkers with long kings are stronger.",
+    "Changelog": "Hints for checkers work with the newest version of Slappy & Grabby again.",
     "DownloadCount": 228
   }
 ]

@@ -65,7 +65,7 @@ public sealed class RaceSim
             _read = Expression.Lambda<Func<object, RaceState>>(Expression.MemberInit(Expression.New(typeof(RaceState)),
                 typeof(RaceState).GetFields().Select(field => Expression.Bind(field, field.Name == nameof(RaceState.Half)
                     ? Expression.Call(track, "HalfAt", null, Expression.PropertyOrField(kart, "S"))
-                    : Expression.Convert(Expression.PropertyOrField(kart, field.Name), field.FieldType)))), from).Compile();
+                    : Expression.Convert(FindMember(kart, field.Name), field.FieldType)))), from).Compile();
             // Not a number if there is no jump, or if the trick was already done.
             _toTop = Expression.Lambda<Func<object, float>>(Expression.Coalesce(Expression.PropertyOrField(kart, "ToTop"), Expression.Constant(float.NaN)), from).Compile();
 
@@ -80,6 +80,20 @@ public sealed class RaceSim
         {
             throw new InvalidDataException("The karts of the plugin work differently now.", ex);
         }
+    }
+
+    /// <summary> In newer versions of the plugin, some of it is in a part of the kart, for example what belongs to a jump. </summary>
+    private static Expression FindMember(Expression kart, string name)
+    {
+        if (Has(kart.Type))
+            return Expression.PropertyOrField(kart, name);
+
+        var part = Array.Find(kart.Type.GetFields(AllMembers), field => !field.IsStatic && field.FieldType is { IsValueType: true, IsPrimitive: false } type
+            && type.Assembly == kart.Type.Assembly && Has(type)) ?? throw new MissingMemberException(kart.Type.Name, name);
+        return Expression.PropertyOrField(Expression.Field(kart, part), name);
+
+        bool Has(Type type)
+            => type.GetField(name, AllMembers) != null || type.GetProperty(name, AllMembers) != null;
     }
 
     private static Expression CreateInput(Type type, Expression controls)
