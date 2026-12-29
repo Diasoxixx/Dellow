@@ -263,6 +263,8 @@ public sealed class CardHelperWindow : DellowWindow, IDisposable
 
         ImGui.Spacing();
         DrawChance(advice.Share, spot.Opponents.Length);
+        if (spot.Opponents is [var other] && CardWords.StyleOf(other.Habits) is { Length: > 0 } style)
+            DrawText(style);
         if (!_dellow.Configuration.CardHelperShowsNumbers)
             return;
 

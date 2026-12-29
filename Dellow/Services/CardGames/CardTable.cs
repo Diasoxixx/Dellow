@@ -114,7 +114,7 @@ public enum PokerActionKind
 
 /// <param name="BoardCount"> How many cards were open then. </param>
 /// <param name="Price"> What it cost to stay in, as a part of the pot after that. 0 if nothing had to be paid. </param>
-public readonly record struct PokerAction(int BoardCount, PokerActionKind Kind, double Price);
+public readonly record struct PokerAction(int BoardCount, PokerActionKind Kind, double Price, int Players = 2);
 
 /// <summary> How often a player does something when they can. </summary>
 /// <param name="StartRaise"> Raises before the first cards are open. </param>
@@ -122,8 +122,12 @@ public readonly record struct PokerAction(int BoardCount, PokerActionKind Kind, 
 /// <param name="Bet"> Bets when nobody has done so. </param>
 /// <param name="Raise"> Raises the bet of somebody else. </param>
 /// <param name="Stay"> Does not fold when somebody has bet. </param>
-public readonly record struct PokerHabits(double StartRaise, double StartStay, double Bet, double Raise, double Stay)
+/// <param name="Bluff"> How many bluffs they make, compared to professionals. 1 is as many. </param>
+public readonly record struct PokerHabits(double StartRaise, double StartStay, double Bet, double Raise, double Stay, double Bluff = PokerHabits.UsualBluff)
 {
+    /// <summary> Who plays for fun bluffs less than a professional. </summary>
+    public const double UsualBluff = 0.6;
+
     /// <summary> For a player nobody knows yet. </summary>
     public static readonly PokerHabits Usual = new(0.15, 0.55, 0.35, 0.12, 0.5);
 }

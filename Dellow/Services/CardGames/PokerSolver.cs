@@ -41,7 +41,7 @@ public static class PokerSolver
     private const int HandsPerBoard = 40;
     private const int RankTries = 120;
     /// <summary> How often somebody just follows their habits. With less, too little is won from those who always call. </summary>
-    private const double HabitPart = 0.85;
+    private const double HabitPart = 0.97;
     /// <summary> All in is only an option for a larger bet than this when all cards are open. </summary>
     private const double MostEarlySize = 2;
     /// <summary> A raise has to be better by this part of the pot, because the others can raise again. </summary>
@@ -254,7 +254,7 @@ public static class PokerSolver
         var pot = spot.Put + spot.FoldedPut + spot.Opponents.Sum(other => other.Put) + (option.To - spot.Bet);
         var price = toCall / (double)(pot + toCall);
         return Enumerable.Range(0, Places)
-            .Select(place => PokerRanges.Stays(spot.Board.Length == 0, price, opponent.Habits, (place + 0.5) / Places)).ToArray();
+            .Select(place => PokerRanges.Stays(spot.Board.Length == 0, price, spot.Opponents.Length + 1, opponent.Habits, (place + 0.5) / Places)).ToArray();
     }
 
     /// <summary> What the user wins from now on, if it goes on like this. </summary>

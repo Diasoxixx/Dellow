@@ -3,11 +3,18 @@ namespace Dellow.Services.CardGames;
 /// <summary> A look at a poker table, with only what everybody there can see. </summary>
 /// <param name="HandNumber"> Counts the hands at this table. </param>
 /// <param name="IsBetting"> Whether a round of betting is on. </param>
-public sealed record PokerView(string Table, int HandNumber, bool IsBetting, int BoardCount, long HighestBet, PokerViewSeat[] Seats);
+/// <param name="Board"> The open cards in the middle. </param>
+public sealed record PokerView(string Table, int HandNumber, bool IsBetting, int[] Board, long HighestBet, PokerViewSeat[] Seats)
+{
+    public int BoardCount
+        => Board.Length;
+}
 
 /// <param name="LastAction"> Null if it is nothing that the player decided, like the blinds. </param>
 /// <param name="ActionNumber"> Changes with every action. </param>
-public readonly record struct PokerViewSeat(string Name, long Bet, long Put, PokerActionKind? LastAction, int ActionNumber);
+/// <param name="IsIn"> Whether the player has cards and did not fold. </param>
+/// <param name="Shown"> The two cards of the player when they lie open on the table at the end. Null before that. </param>
+public readonly record struct PokerViewSeat(string Name, long Bet, long Put, PokerActionKind? LastAction, int ActionNumber, bool IsIn, int[]? Shown = null);
 
 /// <summary>
 /// Remembers what everybody did in this hand, and how they usually play. Nothing of it is written to the disk.
@@ -17,16 +24,26 @@ public sealed class PokerMemory
     private const int MostPlayers = 200;
     /// <summary> As if every player had already been seen this often, playing like most people. One hand alone tells little. </summary>
     private const double UsualCount = 10;
+    /// <summary> The same for bets of which the cards were seen later. </summary>
+    private const double UsualShownCount = 6;
+    /// <summary> A pair that is worse than this part of all pairs only wins if the others give up. </summary>
+    private const float BluffPlace = 0.4f;
+    /// <summary> How many of the bets with four or five open cards are such a bluff, for somebody who bluffs as often as usual. </summary>
+    private const double UsualBluffs = 0.3;
+    private const double MostBluff = 1.3;
 
     private PokerView? _last;
     private readonly Dictionary<string, List<PokerAction>> _actions = [];
     private readonly Dictionary<string, Counts> _counts = [];
+    /// <summary> Whose open cards were looked at in this hand. </summary>
+    private readonly HashSet<string> _shown = [];
 
     private sealed class Counts
     {
         public int Starts, StartRaises, StartStays;
         public int Opens, Bets;
         public int Asked, Raises, Stays;
+        public int ShownBets, ShownBluffs;
     }
 
     /// <summary> Has to see the table often enough to not miss an action. </summary>
@@ -38,8 +55,11 @@ public sealed class PokerMemory
         {
             // What was done before this look is not known. The players start with nothing.
             _actions.Clear();
+            _shown.Clear();
             return;
         }
+
+        LearnBluffs(view);
 
         if (!view.IsBetting && !last.IsBetting)
             return;
@@ -47,6 +67,7 @@ public sealed class PokerMemory
         // Of several actions between two looks, a raise came before the calls of the same bet.
         var highest = last.BoardCount == view.BoardCount ? last.HighestBet : 0;
         var pot = last.Seats.Sum(seat => seat.Put);
+        var players = last.Seats.Count(seat => seat.IsIn);
         foreach (var (before, now) in last.Seats.Zip(view.Seats).OrderBy(pair => pair.Second.Bet).ThenBy(pair => pair.Second.LastAction != PokerActionKind.Raise))
         {
             if (now.Name.Length == 0 || now.Name != before.Name || now.ActionNumber == before.ActionNumber || now.LastAction is not { } kind)
@@ -58,7 +79,9 @@ public sealed class PokerMemory
                 kind = PokerActionKind.Call;
             var toCall = Math.Max(0, highest - betBefore);
             var price = toCall == 0 ? 0 : toCall / (double)(pot + toCall);
-            Add(now.Name, new PokerAction(last.IsBetting ? last.BoardCount : view.BoardCount, kind, price));
+            Add(now.Name, new PokerAction(last.IsBetting ? last.BoardCount : view.BoardCount, kind, price, players));
+            if (kind == PokerActionKind.Fold)
+                players--;
             highest = Math.Max(highest, now.Bet);
             pot += Math.Max(0, now.Put - before.Put);
         }
@@ -82,7 +105,29 @@ public sealed class PokerMemory
             Mix(counts.StartStays, counts.Starts, usual.StartStay),
             Mix(counts.Bets, counts.Opens, usual.Bet),
             Mix(counts.Raises, counts.Asked, usual.Raise),
-            Mix(counts.Stays, counts.Asked, usual.Stay));
+            Mix(counts.Stays, counts.Asked, usual.Stay),
+            Math.Min(MostBluff, usual.Bluff / UsualBluffs * (counts.ShownBluffs + UsualBluffs * UsualShownCount) / (counts.ShownBets + UsualShownCount)));
+    }
+
+    /// <summary> Once the cards lie open, everybody can see which bets were a bluff. </summary>
+    private void LearnBluffs(PokerView view)
+    {
+        if (view.IsBetting || view.BoardCount < 4)
+            return;
+
+        foreach (var seat in view.Seats)
+        {
+            if (seat.Shown is not { Length: 2 } cards || !_actions.TryGetValue(seat.Name, out var actions)
+                || !_counts.TryGetValue(seat.Name, out var counts) || !_shown.Add(seat.Name))
+                continue;
+
+            foreach (var action in actions.Where(action => action is { Kind: PokerActionKind.Raise, Price: <= 0, BoardCount: >= 4 } && action.BoardCount <= view.BoardCount))
+            {
+                counts.ShownBets++;
+                if (PokerRanges.RankMade(view.Board.AsSpan(0, action.BoardCount))[PokerRanges.IndexOf(cards[0], cards[1])] < BluffPlace)
+                    counts.ShownBluffs++;
+            }
+        }
     }
 
     private static double Mix(int times, int chances, double usual)
