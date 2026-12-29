@@ -27,7 +27,8 @@ public class Configuration
     public bool SaveOwnLooks { get; set; }
     public bool RebuildTogglesInPmp { get; set; } = true;
     public bool UseInstalledModsInPmp { get; set; } = true;
-    public bool UseOtherSavesInPmp { get; set; } = true;
+    /// <summary> Off at first, since mods with other versions of the gear look as if they had gear that nobody chose. </summary>
+    public bool AddOtherSavesToPmp { get; set; }
     public bool ShowHiddenPartsInPmp { get; set; }
     public bool SplitPiecesInPmp { get; set; }
     public bool AutomaticBackups { get; set; }

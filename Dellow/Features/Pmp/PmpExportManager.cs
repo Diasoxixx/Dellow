@@ -82,7 +82,13 @@ public class PmpExportManager : IPmpExportManager
                 .ToDictionary(kvp => kvp.Key, kvp => kvp.Value, StringComparer.OrdinalIgnoreCase);
             // Files that were picked already have the ones that belong to them.
             if (fileMapOverride == null)
+            {
                 MaterialFixStore.Apply(paths, effectiveFileMap, resolvedFileSwaps);
+                var worn = await _changedItemService.GetWornItemsAsync(glamourer);
+                foreach (var leftover in LeftoverEffects.Find(effectiveFileMap, paths.FilesDirectory, worn))
+                    effectiveFileMap.Remove(leftover);
+            }
+
             var exportedPaths = effectiveFileMap.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
             var missingFiles = SnapshotBlobUtil.RemoveMissingFiles(paths.FilesDirectory, effectiveFileMap);
 
@@ -185,7 +191,7 @@ public class PmpExportManager : IPmpExportManager
                     plan.Notes.Add($"It has the options of these installed mods: {string.Join(", ", mods)}.");
             }
 
-            if (_configuration.UseOtherSavesInPmp)
+            if (_configuration.AddOtherSavesToPmp)
             {
                 var count = await new SavedVersionOptions(plan, worn).AddAsync(snapshotPath, _configuration.WorkingDirectory);
                 if (count > 0)

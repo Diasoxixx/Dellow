@@ -167,10 +167,10 @@ public partial class MainWindow
             + "Ask the creators of the mods before you share the file.");
 
         ImGui.SameLine();
-        var useOtherSaves = _dellow.Configuration.UseOtherSavesInPmp;
+        var useOtherSaves = _dellow.Configuration.AddOtherSavesToPmp;
         if (Im.Checkbox("Versions from other saves", ref useOtherSaves))
         {
-            _dellow.Configuration.UseOtherSavesInPmp = useOtherSaves;
+            _dellow.Configuration.AddOtherSavesToPmp = useOtherSaves;
             _dellow.Configuration.Save();
         }
 
