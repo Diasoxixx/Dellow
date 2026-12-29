@@ -28,6 +28,7 @@ public sealed class CheckersEngine
     private TimeSpan _time;
     private readonly SearchMemory _memory;
     private readonly CheckersEndings? _endings;
+    private readonly CheckersPatterns? _patterns;
     private readonly CancellationToken _token;
     private readonly long _start = Stopwatch.GetTimestamp();
     private readonly ulong[] _line = new ulong[MaximumPly + 1];
@@ -48,6 +49,7 @@ public sealed class CheckersEngine
         _time = time;
         _memory = memory;
         _endings = CheckersEndings.Find(position);
+        _patterns = CheckersPatterns.For(position.Rules);
         // Whether a position was on the board already is part of the scores in it, and that changes with each move.
         _memory.Clear();
         _token = token;
@@ -363,12 +365,13 @@ public sealed class CheckersEngine
     }
 
     /// <summary> How good the position looks for the side that moves, without looking ahead. </summary>
-    private static int Evaluate(CheckersPosition position)
+    private int Evaluate(CheckersPosition position)
     {
         var values = CheckersValues.For(position.Rules);
         var (early, late) = (0, 0);
         AddValues(values, position.Own, position.Kings, position.Side, 1, ref early, ref late);
         AddValues(values, position.Other, position.Kings, -position.Side, -1, ref early, ref late);
+        _patterns?.AddValues(position.Own & ~position.Kings, position.Other & ~position.Kings, position.Side, ref early, ref late);
         var count = BitOperations.PopCount(position.Own | position.Other);
         var fullness = Math.Clamp(count - 4, 0, 16);
         var result = (early * fullness + late * (16 - fullness)) / 16;
