@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798547340,
-    "Changelog": "Board hints: chess hints can come from Stockfish (press Get Stockfish in the /dellow chess window), and Play for me makes the moves in chess and checkers by itself.",
+    "Changelog": "Mix: choose one or several parts at once, or take parts out of All. Export: choosing only clothing no longer brings skin, hair or face files along. 3D viewer with game graphics: no dark line around the character, and the background no longer slides, flickers or starts out black.",
     "DownloadCount": 219
   }
 ]
