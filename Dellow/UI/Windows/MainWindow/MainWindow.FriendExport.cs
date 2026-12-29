@@ -13,9 +13,11 @@ public partial class MainWindow
     // Only have lists of files. An export can still need them after another look was opened, so they stay until the plugin closes.
     private readonly List<string> _friendExportFolders = [];
 
+    internal const string UnnamedLook = "Look";
+
     /// <summary> What exported files are called at first. Mods can be shared, so they do not get the name of a person who is not in the album. </summary>
     internal static string GetExportName(Snapshot look)
-        => UnsavedLookFiles.Contains(look.FullName) ? "Look" : look.Name;
+        => UnsavedLookFiles.Contains(look.FullName) ? UnnamedLook : look.Name;
 
     private void ExportFriendLook(SyncedLookEntry entry)
         => ReadUnsavedFriendLook(entry, "open the look of {0} for an export", (path, folder) =>

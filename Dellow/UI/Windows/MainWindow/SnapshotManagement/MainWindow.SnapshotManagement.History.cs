@@ -298,6 +298,7 @@ public partial class MainWindow
         var pmpDisabled = _selectedSnapshot == null || _pmpExportManager.IsExporting;
         var pmpTooltip = _pmpExportManager.IsExporting
             ? "An export is already in progress..."
+            : _dellow.ModExport.IsDirect ? "Add this entry's state to your mods in Penumbra."
             : "Export this entry's state to a Penumbra Mod Pack (.pmp).";
         if (UiHelpers.IconButton(FontAwesomeIcon.BoxOpen, pmpTooltip, default, pmpDisabled))
         {
@@ -305,7 +306,7 @@ public partial class MainWindow
             if (selectedSnapshot != null)
             {
                 var defaultName =
-                    $"{selectedSnapshot.Name}_{PathSanitizer.SanitizeFileSystemName(entry.Description, "entry")}.pmp";
+                    $"{selectedSnapshot.Name}_{PathSanitizer.SanitizeFileSystemName(entry.Description, "entry")}";
                 var snapshotPath = selectedSnapshot.FullName;
                 // Another snapshot can be selected while the dialog is open.
                 var mapId = entry is GlamourerHistoryEntry
@@ -314,19 +315,15 @@ public partial class MainWindow
                 // The other entries do not know what was worn.
                 var glamourer = (entry as GlamourerHistoryEntry
                                  ?? _glamourerHistory.Entries.LastOrDefault(other => other.FileMapId == mapId))?.GlamourerString;
-                _dellow.FileDialogManager.SaveFileDialog(
-                    "Export PMP for Entry",
-                    ".pmp",
-                    defaultName,
-                    ".pmp",
-                    (status, path) =>
+                _dellow.ModExport.Choose("Export PMP for Entry", defaultName,
+                    target =>
                     {
-                        if (!status || string.IsNullOrEmpty(path))
-                            return;
-
                         Notify.Info($"Starting PMP export for entry '{entry.Description ?? ""}'...");
-                        _dellow.ExecuteTrackedTask("Exporting PMP", task =>
-                            _pmpExportManager.SnapshotToPMPAsync(snapshotPath, path, mapId, glamourer, task.Report));
+                        _dellow.ExecuteTrackedTask("Exporting PMP", async task =>
+                        {
+                            using var file = target;
+                            await _pmpExportManager.SnapshotToPMPAsync(snapshotPath, target.Path, mapId, glamourer, task.Report, target.CompleteAsync);
+                        });
                     },
                     _dellow.Configuration.WorkingDirectory);
             }

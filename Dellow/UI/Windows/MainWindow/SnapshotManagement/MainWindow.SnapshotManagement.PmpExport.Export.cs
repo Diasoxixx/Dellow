@@ -13,6 +13,9 @@ public partial class MainWindow
 {
     private SkinExport? _skinExport;
     private ItemMove? _itemMove;
+    // Empty for the name of the look.
+    private string _pmpModName = string.Empty;
+    private string _pmpModNameLook = string.Empty;
     // Of the chosen version of the look.
     private SkinModParts _exportableSkin;
 
@@ -65,19 +68,20 @@ public partial class MainWindow
             ? "An export is already in progress..."
             : selectedKeys.Count == 0
                 ? "Select at least one item first."
+                : _dellow.ModExport.IsDirect ? "Adds a mod with only the selected items to your mods in Penumbra."
                 : "Export a PMP containing only the selected items.";
 
         // It fills the rest of the line, which reads better than a short centered button in a wide panel.
         if (UiHelpers.DrawStretchedIconButtonWithText(FontAwesomeIcon.BoxOpen, PmpExportText,
                 tooltip, exportDisabled))
         {
-            ExportPmpItems(_selectedSnapshot.FullName, GetExportName(_selectedSnapshot), _selectedSnapshotInfo,
+            ExportPmpItems(_selectedSnapshot.FullName, _dellow.ModExport.GetName(_pmpModName, GetExportName(_selectedSnapshot)), _selectedSnapshotInfo,
                 PmpSelectedFileMapId ?? _selectedSnapshotInfo.CurrentFileMapId, PmpSelectedGlamourerBase64, _pmpChangedItems, selectedKeys);
         }
     }
 
-    /// <summary> Asks for a place, and makes a mod there out of the chosen items of a look. </summary>
-    /// <param name="snapshotName"> What the file is called at first. </param>
+    /// <summary> Asks for a place if there is none, and makes a mod there out of the chosen items of a look. </summary>
+    /// <param name="snapshotName"> What the mod is called, or the file at first. </param>
     internal void ExportPmpItems(string snapshotPath, string snapshotName, SnapshotInfo info, string? fileMapId, string? glamourer,
         SnapshotChangedItemSet items, HashSet<string> selectedKeys)
     {
@@ -89,19 +93,13 @@ public partial class MainWindow
         var filesDirectory = SnapshotPaths.From(snapshotPath).FilesDirectory;
         var manipBase = FileMapUtil.ResolveManipulation(info, fileMapId);
 
-        _dellow.FileDialogManager.SaveFileDialog(
-            "Export PMP",
-            ".pmp",
-            $"{snapshotName}.pmp",
-            ".pmp",
-            (status, path) =>
+        _dellow.ModExport.Choose("Export PMP", snapshotName,
+            target =>
             {
-                if (!status || string.IsNullOrEmpty(path))
-                    return;
-
                 Notify.Info($"Starting PMP export for '{snapshotName}'...");
                 _dellow.ExecuteTrackedTask("Exporting PMP", async task =>
                 {
+                    using var file = target;
                     try
                     {
                         var filteredManip = await _snapshotChangedItemService
@@ -122,9 +120,10 @@ public partial class MainWindow
                         PluginLog.Debug(
                             $"[PMP] Exporting {filteredFileMap.Count} files and {filteredFileSwaps.Count} swaps " +
                             $"for {selectedKeys.Count} selected changed items.");
-                        await _pmpExportManager.SnapshotToPMPAsync(snapshotPath, path, fileMapId,
+                        await _pmpExportManager.SnapshotToPMPAsync(snapshotPath, target.Path, fileMapId,
                             filteredFileMap, filteredFileSwaps, filteredManip, true, glamourer, task.Report,
-                            leftOut.Count == 0 ? null : "The skin that the clothes show is not in it. Choose it in the list as well if you want it.");
+                            leftOut.Count == 0 ? null : "The skin that the clothes show is not in it. Choose it in the list as well if you want it.",
+                            target.CompleteAsync);
                     }
                     catch (Exception ex)
                     {
@@ -133,7 +132,24 @@ public partial class MainWindow
                     }
                 });
             },
-            Directory.Exists(_dellow.Configuration.WorkingDirectory) ? _dellow.Configuration.WorkingDirectory : null);
+            _dellow.Configuration.WorkingDirectory);
+    }
+
+    /// <summary> Whether the mod goes straight into Penumbra, and what it is called there. </summary>
+    private void DrawPmpTargetOption()
+    {
+        _dellow.ModExport.DrawOption();
+        if (_selectedSnapshot is not { } snapshot)
+            return;
+
+        // What was typed for one look does not fit another one.
+        if (_pmpModNameLook != snapshot.FullName)
+            (_pmpModName, _pmpModNameLook) = (string.Empty, snapshot.FullName);
+        if (!_dellow.ModExport.IsDirect)
+            return;
+
+        ImGui.SameLine();
+        _dellow.ModExport.DrawName(ref _pmpModName, GetExportName(snapshot), ImGui.GetContentRegionAvail().X);
     }
 
     private void DrawPmpToggleOptions()
@@ -151,10 +167,10 @@ public partial class MainWindow
             + "Ask the creators of the mods before you share the file.");
 
         ImGui.SameLine();
-        var useOtherSaves = _dellow.Configuration.UseOtherSavesInPmp;
+        var useOtherSaves = _dellow.Configuration.AddOtherSavesToPmp;
         if (Im.Checkbox("Versions from other saves", ref useOtherSaves))
         {
-            _dellow.Configuration.UseOtherSavesInPmp = useOtherSaves;
+            _dellow.Configuration.AddOtherSavesToPmp = useOtherSaves;
             _dellow.Configuration.Save();
         }
 

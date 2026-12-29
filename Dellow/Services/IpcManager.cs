@@ -50,6 +50,12 @@ public class IpcManager : IIpcManager, IDisposable
         return _penumbra.GetModDirectory();
     }
 
+    public bool PenumbraIsLoaded()
+        => _penumbra.IsLoaded;
+
+    public bool PenumbraInstallMod(string path, string name, Action installed)
+        => !_isDisposed && _penumbra.InstallMod(path, name, installed);
+
     public bool PenumbraOpenMod(string folder, string name)
     {
         return _penumbra.OpenMod(folder, name);
@@ -284,6 +290,8 @@ public class IpcManager : IIpcManager, IDisposable
         {
             PluginLog.Debug($"[IpcManager] Error unsubscribing from plugin list changes: {ex.Message}");
         }
+
+        _penumbra.Dispose();
     }
 
     private void OnActivePluginsChanged(IActivePluginsChangedEventArgs args)

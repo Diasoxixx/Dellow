@@ -27,7 +27,8 @@ public class Configuration
     public bool SaveOwnLooks { get; set; }
     public bool RebuildTogglesInPmp { get; set; } = true;
     public bool UseInstalledModsInPmp { get; set; } = true;
-    public bool UseOtherSavesInPmp { get; set; } = true;
+    /// <summary> Off at first, since mods with other versions of the gear look as if they had gear that nobody chose. </summary>
+    public bool AddOtherSavesToPmp { get; set; }
     public bool ShowHiddenPartsInPmp { get; set; }
     public bool SplitPiecesInPmp { get; set; }
     public bool AutomaticBackups { get; set; }
@@ -124,6 +125,10 @@ public class Configuration
     /// <summary> Whether the pool helper turns the aim of the user to the exact direction. </summary>
     public bool PoolHelperCorrectsAim { get; set; } = true;
     public ShortcutSettings Shortcuts { get; set => field = value ?? new ShortcutSettings(); } = new();
+    /// <summary> Whether exported mods are installed in Penumbra right away, instead of being saved as files. </summary>
+    public bool ExportsIntoPenumbra { get; set; }
+    /// <summary> The kinds of parts that are folded up where parts of a look are chosen for a mod. </summary>
+    public HashSet<string> FoldedPartGroups { get; set => field = value ?? []; } = [];
     public UI.FileDialogPreferences FileDialogs { get; set; } = new();
     /// <summary> Only turned off after the game went down while it read a pose for the viewer. </summary>
     public bool ViewerStartsWithAnimation { get; set; } = true;

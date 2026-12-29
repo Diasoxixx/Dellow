@@ -5,7 +5,11 @@ namespace Dellow.UI.Windows;
 
 public partial class MainWindow
 {
-    private const string PmpExportText = "Export Selected to PMP";
+    private const string PmpFileExportText = "Export Selected to PMP";
+    private const string PmpDirectExportText = "Add Selected to Penumbra";
+
+    private string PmpExportText
+        => _dellow.ModExport.IsDirect ? PmpDirectExportText : PmpFileExportText;
 
     private void DrawPmpExportTab()
     {
@@ -25,8 +29,8 @@ public partial class MainWindow
 
         // Reserve footer for separator, toggle options and export button without guessing oversized multiples of FrameHeight.
         var footerHeight = UiHelpers.GetLabeledIconButtonHeight()
-                           + ImGui.GetStyle().ItemSpacing.Y * 6
-                           + ImGui.GetFrameHeight() * 4
+                           + ImGui.GetStyle().ItemSpacing.Y * 7
+                           + ImGui.GetFrameHeight() * 5
                            + 1f * ImGuiHelpers.GlobalScale;
         var listHeight = Math.Max(0f, ImGui.GetContentRegionAvail().Y - footerHeight);
 
@@ -40,6 +44,7 @@ public partial class MainWindow
         ImGui.Separator();
         ImGui.Spacing();
         DrawPmpToggleOptions();
+        DrawPmpTargetOption();
         DrawSkinExportButton();
         ImGui.SameLine();
         if (ImGui.GetContentRegionAvail().X < AlbumUi.GetButtonWidth(ItemMove.ButtonText, FontAwesomeIcon.ExchangeAlt))

@@ -9,7 +9,7 @@ using Dellow.UI.Windows;
 namespace Dellow.UI;
 
 /// <summary> The button and window that make a mod out of single parts of a look, for the Friends page and the 3D viewer. </summary>
-internal sealed class PartsExport(MainWindow window)
+internal sealed class PartsExport(Dellow dellow, MainWindow window)
 {
     public const string ButtonText = "Export parts...";
 
@@ -22,6 +22,10 @@ internal sealed class PartsExport(MainWindow window)
     private Task<State>? _reading;
     private string _readKey = string.Empty;
     private string _search = string.Empty;
+    private string _modName = string.Empty;
+
+    private Configuration Configuration
+        => dellow.Configuration;
 
     /// <param name="name"> What the file is called at first if it has several parts. One part gives the file its own name. </param>
     /// <param name="key"> Changes when another look or version is shown. </param>
@@ -39,7 +43,7 @@ internal sealed class PartsExport(MainWindow window)
         {
             _readKey = key;
             _reading = Task.Run(() => ReadAsync(findPath(), version));
-            _search = string.Empty;
+            (_search, _modName) = (string.Empty, string.Empty);
             _chosen.Clear();
             ImGui.OpenPopup(PopupId);
         }
@@ -68,8 +72,11 @@ internal sealed class PartsExport(MainWindow window)
         }
 
         Im.Text("What the mod should have"u8);
-        ImGui.SetNextItemWidth(width);
+        var foldSize = ImGui.GetFrameHeight();
+        ImGui.SetNextItemWidth(width - foldSize - ImGui.GetStyle().ItemSpacing.X);
         ImGui.InputTextWithHint("##Search", "Search for gear, an emote...", ref _search, 100);
+        ImGui.SameLine();
+        DrawFoldAll(state);
         var groups = state.Items.Categories.Select(group => (Name: MainWindow.GetPmpCategoryName(group.Category), Items: group.Items
                 .Where(item => LookSearch.HasAllWords($"{item.Name} {item.AdditionalData} {MainWindow.GetPmpCategoryName(group.Category)}", _search)).ToArray()))
             .Where(group => group.Items.Length > 0).ToArray();
@@ -85,15 +92,19 @@ internal sealed class PartsExport(MainWindow window)
             }
         }
 
+        var chosen = state.Items.AllItems.Where(item => _chosen.Contains(item.Key)).ToArray();
+        var usualName = GetUsualName(name, chosen);
+        dellow.ModExport.DrawOption();
+        dellow.ModExport.DrawName(ref _modName, usualName, width);
         var problem = window.IsExportingPmp ? "An export is already in progress..."
             : _chosen.Count == 0 ? "Choose at least one part first."
             : null;
         var count = _chosen.Count;
-        if (AlbumUi.Button($"Save {(count == 0 ? "" : count == 1 ? "1 part " : $"{count} parts ")}as a mod (.pmp)...###SaveParts", FontAwesomeIcon.FileExport,
+        var countText = count == 0 ? string.Empty : count == 1 ? "1 part " : $"{count} parts ";
+        if (AlbumUi.Button(dellow.ModExport.IsDirect ? $"Add {countText}to Penumbra###SaveParts" : $"Save {countText}as a mod (.pmp)...###SaveParts", FontAwesomeIcon.FileExport,
                 problem ?? "A mod for Penumbra with only these parts and the files that belong to them.", disabled: problem != null))
         {
-            var chosen = state.Items.AllItems.Where(item => _chosen.Contains(item.Key)).ToArray();
-            window.ExportPmpItems(state.Path, PathSanitizer.SanitizeFileSystemName(chosen.Length == 1 ? chosen[0].Name : name, "Look"), state.Info,
+            window.ExportPmpItems(state.Path, dellow.ModExport.GetName(_modName, usualName), state.Info,
                 state.Version?.FileMapId ?? state.Info.CurrentFileMapId, state.Version?.GlamourerString, state.Items,
                 new HashSet<string>(_chosen, StringComparer.OrdinalIgnoreCase));
             ImGui.CloseCurrentPopup();
@@ -112,15 +123,68 @@ internal sealed class PartsExport(MainWindow window)
         }
     }
 
+    private static string GetUsualName(string name, SnapshotChangedItem[] chosen)
+        => chosen.Length switch
+        {
+            1 => chosen[0].Name,
+            // Several mods with that name could not be told apart.
+            > 1 when name == MainWindow.UnnamedLook => $"{chosen[0].Name} and {chosen.Length - 1} more",
+            _ => name
+        };
+
+    /// <summary> The button that folds up all kinds of parts, or opens them again. </summary>
+    private void DrawFoldAll(State state)
+    {
+        var names = state.Items.Categories.Select(group => MainWindow.GetPmpCategoryName(group.Category)).ToArray();
+        var isAnyOpen = names.Any(name => !Configuration.FoldedPartGroups.Contains(name));
+        if (!AlbumUi.IconButton(isAnyOpen ? FontAwesomeIcon.AngleDoubleUp : FontAwesomeIcon.AngleDoubleDown,
+                isAnyOpen ? "Fold everything up" : "Open everything", disabled: _search.Length > 0))
+            return;
+
+        if (isAnyOpen)
+            Configuration.FoldedPartGroups.UnionWith(names);
+        else
+            Configuration.FoldedPartGroups.ExceptWith(names);
+        Configuration.Save();
+    }
+
+    /// <returns> Whether the parts of this kind are shown. </returns>
+    private bool DrawFold(string name)
+    {
+        // What the search finds is always shown.
+        var isSearching = _search.Length > 0;
+        var isOpen = isSearching || !Configuration.FoldedPartGroups.Contains(name);
+        if (AlbumUi.IconButton(isOpen ? FontAwesomeIcon.AngleDown : FontAwesomeIcon.AngleRight, isOpen ? $"Fold up {name}" : $"Open {name}",
+                AlbumButton.Plain, isSearching))
+        {
+            if (isOpen)
+                Configuration.FoldedPartGroups.Add(name);
+            else
+                Configuration.FoldedPartGroups.Remove(name);
+            Configuration.Save();
+        }
+
+        return isOpen;
+    }
+
     private void DrawGroup(string name, SnapshotChangedItem[] items)
     {
-        using var id = ImRaii.PushId(name);
-        var isAll = items.All(item => _chosen.Contains(item.Key));
-        if (ImGui.Checkbox($"{name} ({items.Length})", ref isAll))
-            foreach (var item in items)
-                Choose(item, isAll);
+        const int allChosen = 0b11;
+        const int someChosen = 0b01;
 
-        using var indent = ImRaii.PushIndent();
+        using var id = ImRaii.PushId(name);
+        var isOpen = DrawFold(name);
+        ImGui.SameLine(0f, ImGui.GetStyle().ItemInnerSpacing.X);
+        var count = items.Count(item => _chosen.Contains(item.Key));
+        var state = count == 0 ? 0 : count == items.Length ? allChosen : someChosen;
+        if (ImGui.CheckboxFlags($"{name} ({(count == 0 ? string.Empty : $"{count} of ")}{items.Length})###All", ref state, allChosen))
+            foreach (var item in items)
+                Choose(item, state == allChosen);
+        if (!isOpen)
+            return;
+
+        // Below the box of the whole kind.
+        using var indent = ImRaii.PushIndent(ImGui.GetFrameHeight() + ImGui.GetStyle().ItemInnerSpacing.X, false);
         foreach (var item in items)
         {
             var isChosen = _chosen.Contains(item.Key);

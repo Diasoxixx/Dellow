@@ -135,6 +135,14 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
         ImGui.Separator();
         ImGui.Spacing();
 
+        Im.Text("Exports"u8);
+        ImGui.Spacing();
+        _dellow.ModExport.DrawOption("Put exported mods straight into Penumbra");
+
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
+
         Im.Text("Maintenance"u8);
         ImGui.Spacing();
 

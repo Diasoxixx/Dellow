@@ -1,4 +1,5 @@
 using Dellow.Common;
+using Dellow.Features.Pmp;
 using Dellow.Features.Pmp.ChangedItems;
 using Dellow.Services.LookTools;
 using Dellow.Services.MaterialFixes;
@@ -102,11 +103,13 @@ public partial class MainWindow
         IReadOnlyDictionary<string, string> files, string? filesDirectory, string? glamourer)
     {
         var service = _snapshotChangedItemService;
-        var result = await service.BuildChangedItemsAsync(gamePaths, manipulations, files, filesDirectory).ConfigureAwait(false);
+        var wornItems = await service.GetWornItemsAsync(glamourer).ConfigureAwait(false);
+        var leftover = LeftoverEffects.Find(files, filesDirectory, wornItems);
+        var result = await service.BuildChangedItemsAsync(gamePaths.Where(path => !leftover.Contains(path)), manipulations, files, filesDirectory).ConfigureAwait(false);
         var worn = await service.GetEquippedItemKeysAsync(glamourer).ConfigureAwait(false);
         var customization = await service.GetCustomizationFilterAsync(glamourer).ConfigureAwait(false);
         var overrides = await service.GetCustomizationKeysFromManipulationsAsync(manipulations, customization).ConfigureAwait(false);
-        return service.FilterToItemKeys(result, worn, customization, overrides, await service.GetWornItemsAsync(glamourer).ConfigureAwait(false));
+        return service.FilterToItemKeys(result, worn, customization, overrides, wornItems);
     }
 
     private void ApplyPmpChangedItems(SnapshotChangedItemSet items)

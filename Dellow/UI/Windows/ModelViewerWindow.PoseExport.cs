@@ -42,6 +42,7 @@ public sealed partial class ModelViewerWindow
         if (DrawExportItem("All modded animations as a mod (.pmp)", "One mod for Penumbra with switches for each emote and pose that this character has from mods, and for their music and effects.",
                 modded.Length == 0 ? "This character has no modded animations." : null))
             ExportMod(animator, "animations", modded);
+        _dellow.ModExport.DrawOption("Mods go straight into Penumbra");
 
         if (DrawExportItem($"{animationName} for Blender (.glb)", "The bones of this character with their movement, 30 pictures per second. Without the model.",
                 animation == null ? "Pick an animation first." : null))
@@ -106,11 +107,13 @@ public sealed partial class ModelViewerWindow
     }
 
     private void ExportMod(CharacterAnimator animator, string name, AnimationEntry[] animations)
-        => ChooseExportFile("Export Animation", name, ".pmp", path => RunExport(() => Task.Run(() =>
+        => _dellow.ModExport.Choose("Export Animation", $"{GetExportName()} - {name}", target => RunExport(async () =>
         {
-            var count = animator.WriteMod(path, animations);
-            return $"Exported '{Path.GetFileName(path)}'" + (count > 1 ? $" with {count} emotes and poses." : ".");
-        })));
+            using var file = target;
+            var count = await Task.Run(() => animator.WriteMod(target.Path, animations)).ConfigureAwait(false);
+            var text = await target.CompleteAsync().ConfigureAwait(false);
+            return count > 1 ? $"{text} It has {count} emotes and poses." : text;
+        }), _exportFolder);
 
     private void ExportFile(string title, string name, string extension, Func<string, Task> write)
         => ChooseExportFile(title, name, extension, path => RunExport(async () =>

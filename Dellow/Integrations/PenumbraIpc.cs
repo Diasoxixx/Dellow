@@ -2,12 +2,13 @@ using System.Collections.Concurrent;
 using System.Reflection;
 using ECommons.Reflection;
 using Penumbra.Api.Enums;
+using Penumbra.Api.Helpers;
 using Penumbra.Api.IpcSubscribers;
 using Dellow.Services;
 
 namespace Dellow.Integrations;
 
-public sealed class PenumbraIpc : IpcSubscriber
+public sealed class PenumbraIpc : IpcSubscriber, IDisposable
 {
     private const string TemporaryModTag = "Snap";
     private readonly AddTemporaryMod _addTempMod;
@@ -20,15 +21,23 @@ public sealed class PenumbraIpc : IpcSubscriber
     private readonly GetMetaManipulations _getMeta;
     private readonly GetGameObjectResourcePaths _getResourcePaths;
     private readonly GetModDirectory _getModDirectory;
+    private readonly GetModList _getModList;
+    private readonly InstallMod _installMod;
+    private readonly EventSubscriber<string> _modAdded;
     private readonly OpenMainWindow _openMainWindow;
     private readonly RedrawObject _redraw;
     private DateTime _collectionCacheStamp = DateTime.MinValue;
     private HashSet<Guid> _persistentCollectionIds = [];
+    // Mods that Penumbra still has to install. Only used on the main thread.
+    private readonly List<(string Name, Action Installed)> _installing = [];
 
     public PenumbraIpc() : base("Penumbra")
     {
         _getMeta = new GetMetaManipulations(Svc.PluginInterface);
         _getModDirectory = new GetModDirectory(Svc.PluginInterface);
+        _getModList = new GetModList(Svc.PluginInterface);
+        _installMod = new InstallMod(Svc.PluginInterface);
+        _modAdded = ModAdded.Subscriber(Svc.PluginInterface, OnModAdded);
         _openMainWindow = new OpenMainWindow(Svc.PluginInterface);
         _redraw = new RedrawObject(Svc.PluginInterface);
         _addTempMod = new AddTemporaryMod(Svc.PluginInterface);
@@ -188,6 +197,66 @@ public sealed class PenumbraIpc : IpcSubscriber
     {
         return IsReady() ? _getModDirectory.Invoke() : string.Empty;
     }
+
+    /// <summary> Whether Penumbra runs, also while its mods are turned off. </summary>
+    public bool IsLoaded
+        => IsPluginLoaded();
+
+    /// <summary> Lets Penumbra install a mod, which it does a little later. Only for the main thread. </summary>
+    /// <param name="installed"> Is called when the mod is there and the file is not needed anymore. </param>
+    /// <returns> Whether Penumbra took it. </returns>
+    public bool InstallMod(string path, string name, Action installed)
+    {
+        if (!IsPluginLoaded())
+            return false;
+
+        try
+        {
+            var result = _installMod.Invoke(path);
+            if (result == PenumbraApiEc.Success)
+            {
+                _installing.Add((name, installed));
+                return true;
+            }
+
+            PluginLog.Error($"[Penumbra] The mod '{name}' was not taken: {result}");
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Error($"[Penumbra] The mod '{name}' was not taken: {ex}");
+        }
+
+        return false;
+    }
+
+    private void OnModAdded(string directory)
+    {
+        if (_installing.Count == 0)
+            return;
+
+        try
+        {
+            if (!_getModList.Invoke().TryGetValue(directory, out var name))
+                return;
+
+            // Mods are installed one after the other, so the first one with this name is the one.
+            var index = _installing.FindIndex(mod => mod.Name == name);
+            if (index < 0)
+                return;
+
+            var installed = _installing[index].Installed;
+            _installing.RemoveAt(index);
+            installed();
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"[Penumbra] Could not look up the new mod: {ex.Message}");
+        }
+    }
+
+    /// <summary> Stops listening to Penumbra. </summary>
+    public void Dispose()
+        => _modAdded.Dispose();
 
     /// <summary> Shows an installed mod in the window of Penumbra. Returns false if that is not possible. </summary>
     public bool OpenMod(string folder, string name)

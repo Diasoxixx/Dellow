@@ -73,6 +73,7 @@ public sealed partial class Dellow : IDalamudPlugin
             Configuration);
 
         FileDialogManager = new FileDialogs(this);
+        ModExport = new ModExport(this);
         McdfManager = new McdfManager(Configuration, SnapshotFileService, () => QueueAction(InvokeSnapshotsUpdated));
         PcpManager = new PcpManager(Configuration, SnapshotFileService, () => QueueAction(InvokeSnapshotsUpdated));
         SnapshotChangedItemService = new SnapshotChangedItemService(Log);
@@ -207,6 +208,8 @@ public sealed partial class Dellow : IDalamudPlugin
     internal FileDialogs FileDialogManager { get; }
     private readonly CodePreparer _codePreparer;
 
+    /// <summary> Where exported mods go. </summary>
+    internal ModExport ModExport { get; }
     public IIpcManager IpcManager { get; }
     public IActorService ActorService { get; }
     public ISnapshotApplicationService SnapshotApplicationService { get; }
