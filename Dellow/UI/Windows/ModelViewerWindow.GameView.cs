@@ -139,6 +139,8 @@ public sealed partial class ModelViewerWindow
             yield return $"Game graphics: {problem}";
         if (_gameComposer is { Cutout.Kind: GameViewCutoutKind.None })
             yield return "Game graphics: The background cannot be changed.";
+        if (_gameComposer is { IsDisturbed: true })
+            yield return "Game graphics: Another window shows a character, too. Close it if the picture flickers.";
         if (_gamePose is { IsFaulted: true })
             yield return "Game graphics: The pose file could not be read.";
     }
@@ -163,7 +165,21 @@ public sealed partial class ModelViewerWindow
         UpdateGameMotion();
         GameView.Show(reader, _hiddenParts, _gameCamera = new GameViewCamera(_target, _yaw, _pitch, GetDistance(area), ModelRenderer.FieldOfView),
             new Vector2(size.Width, size.Height));
-        return GameView.HasPicture;
+        if (!GameView.HasPicture)
+            return false;
+
+        // The wall of the game would be seen before it is known how to cut out the character.
+        try
+        {
+            _gameComposer ??= new GameViewComposer(Svc.PluginInterface.UiBuilder.DeviceHandle);
+            _gameComposer.Update(GameView, _gameCamera);
+            return _gameComposer.IsPrepared;
+        }
+        catch (Exception ex)
+        {
+            GameView.Fail("The picture of the game could not be shown.", ex);
+            return false;
+        }
     }
 
     /// <summary>
@@ -230,12 +246,9 @@ public sealed partial class ModelViewerWindow
     /// <summary> Puts the picture of the game in front of the background. </summary>
     private nint DrawGamePicture((int Width, int Height) size, nint background, in ViewerCamera camera)
     {
-        _gameComposer ??= new GameViewComposer(Svc.PluginInterface.UiBuilder.DeviceHandle);
-        var number = _gameComposer.PictureNumber;
-        var picture = _gameComposer.Compose(GameView, size, background, _gameCamera, _brightness);
-        // The game does not draw effects here. The last picture has them already if it is shown once more.
-        if (number != _gameComposer.PictureNumber)
-            _renderer?.DrawEffectsOver(picture, size.Width, size.Height, camera);
+        var picture = _gameComposer!.Compose(size, background, _brightness);
+        // The game does not draw effects here.
+        _renderer?.DrawEffectsOver(picture, size.Width, size.Height, camera);
         return picture;
     }
 

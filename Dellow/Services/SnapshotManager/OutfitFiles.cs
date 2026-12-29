@@ -20,6 +20,7 @@ internal sealed partial class OutfitFiles
     private readonly List<OutfitModel> _models = [];
     private readonly Dictionary<string, RaceConversionParts> _users = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, RaceConversionParts> _sets = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _characterFiles = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string[]> _textures = new(StringComparer.OrdinalIgnoreCase);
 
     /// <param name="Materials"> The materials with the names that the model has for them. </param>
@@ -64,6 +65,14 @@ internal sealed partial class OutfitFiles
         foreach (var material in _users.Keys.Where(IsMaterial).ToArray())
             foreach (var texture in GetTextures(material))
                 AddUsers(_users, texture, _users[material]);
+
+        foreach (var material in GetPaths(look).Where(path => IsMaterial(path) && !_users.ContainsKey(path)
+                                                                               && path.StartsWith("chara/human/", StringComparison.OrdinalIgnoreCase)).ToArray())
+        {
+            _characterFiles.Add(material);
+            _characterFiles.UnionWith(GetTextures(material).Where(texture => !_users.ContainsKey(texture)));
+        }
+
         return;
 
         static GenderRace GetRace(Look look)
@@ -91,6 +100,13 @@ internal sealed partial class OutfitFiles
     public bool MayBeUsedBy(string path, RaceConversionParts parts)
         => GetUsers(path) == RaceConversionParts.None
            && GuessUsers(path) is var guess && (guess == RaceConversionParts.None || (guess & parts) != 0);
+
+    /// <summary>
+    /// Whether a file only shows the skin, hair or face of the character of this look, and none of these pieces. Body mods have
+    /// folders of their own for that.
+    /// </summary>
+    public bool IsOfCharacter(string path)
+        => _characterFiles.Contains(path);
 
     private RaceConversionParts GetUsers(string path)
         => _users.GetValueOrDefault(path)

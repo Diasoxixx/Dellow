@@ -17,6 +17,7 @@ internal sealed class GameViewSession : IDisposable
     // The game cleans up its own characters after entering or leaving a place.
     private static readonly TimeSpan PauseAfterChange = TimeSpan.FromSeconds(1.5);
     private static readonly TimeSpan PauseAfterStop = TimeSpan.FromMilliseconds(250);
+    private const int MaximumShots = 16;
     // Mistakes with memory often only show a moment later.
     private const int SafeFrames = 90;
 
@@ -25,6 +26,7 @@ internal sealed class GameViewSession : IDisposable
     private readonly GameViewDresser _dresser;
     private readonly GameViewFraming _framing = new();
     private readonly GameViewMotion _motion = new();
+    private readonly List<GameViewShot> _shots = [];
     private readonly GameViewSettings _settings;
     private readonly CrashNote _note = new(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "StartingGameGraphics"));
 
@@ -60,6 +62,7 @@ internal sealed class GameViewSession : IDisposable
     private bool _isMotionNew;
     private long _loadingSince;
     private int _shownFrames;
+    private int _shotNumber;
     // The character still has on what was shown before, while only parts of it change.
     private bool _showsLastLook;
 
@@ -104,6 +107,10 @@ internal sealed class GameViewSession : IDisposable
     /// <summary> Which part of the view the picture shows. </summary>
     public GameViewFraming Framing
         => _framing;
+
+    /// <summary> What the game was asked to show in its last updates, with the newest one at the end. </summary>
+    public IReadOnlyList<GameViewShot> Shots
+        => _shots;
 
     /// <summary> Shows a bright wall behind the character instead of nothing. </summary>
     public bool HasBrightWall
@@ -335,6 +342,10 @@ internal sealed class GameViewSession : IDisposable
             return;
         }
 
+        if (_shots.Count >= MaximumShots)
+            _shots.RemoveAt(0);
+        _shots.Add(new GameViewShot(++_shotNumber, _camera, _framing.Lens));
+
         // From here on, it is a new character that is not complete yet.
         _showsLastLook &= _scene.HasPicture;
         if (_scene.HasCharacter)
@@ -373,6 +384,7 @@ internal sealed class GameViewSession : IDisposable
         _body = (look.Race, look.Gender);
         _isMotionNew = true;
         _framing.Reset();
+        _shots.Clear();
         // Also has to be cleaned up if it only worked halfway.
         _hasScene = true;
         if (!_scene.Start(look.Race, look.Gender))

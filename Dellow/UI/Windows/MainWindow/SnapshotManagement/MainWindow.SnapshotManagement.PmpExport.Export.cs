@@ -112,7 +112,7 @@ public partial class MainWindow
                             selectedPaths,
                             resolvedFileMap,
                             filesDirectory,
-                            resolvedFileSwaps.Keys);
+                            resolvedFileSwaps.Keys, out var leftOut);
                         var filteredFileMap = resolvedFileMap
                             .Where(kvp => expandedPaths.Contains(kvp.Key))
                             .ToDictionary(kvp => kvp.Key, kvp => kvp.Value, StringComparer.OrdinalIgnoreCase);
@@ -123,7 +123,8 @@ public partial class MainWindow
                             $"[PMP] Exporting {filteredFileMap.Count} files and {filteredFileSwaps.Count} swaps " +
                             $"for {selectedKeys.Count} selected changed items.");
                         await _pmpExportManager.SnapshotToPMPAsync(snapshotPath, path, fileMapId,
-                            filteredFileMap, filteredFileSwaps, filteredManip, true, glamourer, task.Report);
+                            filteredFileMap, filteredFileSwaps, filteredManip, true, glamourer, task.Report,
+                            leftOut.Count == 0 ? null : "The skin that the clothes show is not in it. Choose it in the list as well if you want it.");
                     }
                     catch (Exception ex)
                     {

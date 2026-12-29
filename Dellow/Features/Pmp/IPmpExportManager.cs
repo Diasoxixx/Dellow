@@ -8,5 +8,5 @@ public interface IPmpExportManager
     Task SnapshotToPMPAsync(string snapshotPath, string? outputPath, string? fileMapId,
         IReadOnlyDictionary<string, string>? fileMapOverride,
         IReadOnlyDictionary<string, string>? fileSwapOverride, string? manipulationOverride,
-        bool useReadableArchivePaths = false, string? glamourer = null, Action<float>? progress = null);
+        bool useReadableArchivePaths = false, string? glamourer = null, Action<float>? progress = null, string? note = null);
 }

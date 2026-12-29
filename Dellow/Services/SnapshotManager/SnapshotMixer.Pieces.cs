@@ -38,7 +38,8 @@ public static partial class SnapshotMixer
         Look result;
         if (parts == RaceConversionParts.Outfit)
         {
-            result = Combine(outfit);
+            var files = new OutfitFiles(game, outfit, character, parts);
+            result = Combine(outfit with { Files = WithoutCharacter(outfit.Files, files), Swaps = WithoutCharacter(outfit.Swaps, files) });
             GetTextures(outfit).KeepOutfit();
         }
         else
@@ -62,6 +63,10 @@ public static partial class SnapshotMixer
 
         GetTextures(outfit).KeepBody(character);
         return (result, outfit);
+
+        // The other character must not bring their skin along if no piece shows it.
+        static Dictionary<string, string> WithoutCharacter(Dictionary<string, string> paths, OutfitFiles files)
+            => paths.Where(item => !files.IsOfCharacter(item.Key)).ToDictionary(StringComparer.OrdinalIgnoreCase);
 
         Look Combine(Look clothes)
             => character with
@@ -154,7 +159,7 @@ public static partial class SnapshotMixer
         // What nothing is known to use must not replace a file that is needed, even if that is one of the game.
         AddPaths(character, path => GetOwner(path) == PathOwner.Outfit && characterFiles.MayBeUsedBy(path, kept)
                                                                        && !outfitFiles.IsUsedBy(path, parts));
-        AddPaths(outfit, path => outfitFiles.MayBeUsedBy(path, parts) && !characterFiles.IsUsedBy(path, kept));
+        AddPaths(outfit, path => outfitFiles.MayBeUsedBy(path, parts) && !outfitFiles.IsOfCharacter(path) && !characterFiles.IsUsedBy(path, kept));
 
         return outfit with
         {

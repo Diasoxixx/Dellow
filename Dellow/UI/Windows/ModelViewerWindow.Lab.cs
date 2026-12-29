@@ -641,7 +641,7 @@ public sealed partial class ModelViewerWindow
 
         if (!_labOffers.TryGetValue(part, out var offers))
             _labOffers[part] = offers = _labSources.Where(source => !string.Equals(source.Path, character, StringComparison.OrdinalIgnoreCase)
-                && (part == RaceConversionParts.Outfit || source.Pieces.ContainsKey(part))).ToList();
+                && (part.HasFlag(RaceConversionParts.Outfit) || GetLabParts(part).Any(source.Pieces.ContainsKey))).ToList();
         return offers;
     }
 
@@ -649,9 +649,14 @@ public sealed partial class ModelViewerWindow
         => LabParts.Select(item => item.Part).Where(part => parts.HasFlag(part));
 
     // Characters always hold a weapon, and hair has a style without any.
-    private static bool CanBeEmpty(RaceConversionParts part)
-        => part is not (RaceConversionParts.Outfit or RaceConversionParts.Weapons or RaceConversionParts.Hair or RaceConversionParts.Tail
-            or RaceConversionParts.Eyes or RaceConversionParts.Makeup or RaceConversionParts.Tattoos);
+    private static bool CanBeEmpty(RaceConversionParts parts)
+        => (parts & (RaceConversionParts.Weapons | RaceConversionParts.Hair | RaceConversionParts.Tail | RaceConversionParts.Paint)) == 0;
+
+    /// <summary> What a look can give of several parts. Not everyone has a tail. </summary>
+    private RaceConversionParts GetTakenParts(RaceConversionParts parts, string path)
+        => parts.HasFlag(RaceConversionParts.Tail) && GetLabSource(path)?.Pieces.ContainsKey(RaceConversionParts.Tail) != true
+            ? parts & ~RaceConversionParts.Tail
+            : parts;
 
     private string GetRaceNote(OutfitLabSource? source)
         => source != null && GetLabSource(_labCharacter!.FullName) is { } character && source.Race != character.Race
@@ -714,6 +719,7 @@ public sealed partial class ModelViewerWindow
         ImGui.SameLine();
         if (AlbumUi.IconButton(FontAwesomeIcon.Dice, randomParts == RaceConversionParts.Outfit
                     ? "Surprise me: pick every piece of the outfit from a random look.\nWeapons, hair and face stay as they are."
+                    : IsSeveralParts(randomParts) ? "Surprise me: pick a random one for each of these parts."
                     : "Surprise me: pick a random one for this place.",
                 disabled: !GetOffers(randomParts).Any()))
             PickRandomPieces(randomParts, GetOffers);
@@ -727,7 +733,7 @@ public sealed partial class ModelViewerWindow
     private void PickRandomPieces(RaceConversionParts parts, Func<RaceConversionParts, IEnumerable<OutfitLabSource>> getOffers)
     {
         var changed = GetLabParts(parts)
-            .Where(part => parts != RaceConversionParts.Outfit || part != RaceConversionParts.Weapons).ToArray();
+            .Where(part => !parts.HasFlag(RaceConversionParts.Outfit) || part != RaceConversionParts.Weapons).ToArray();
         var choices = _labChoices.Where(choice => !changed.Contains(choice.Part)).ToList();
         foreach (var part in changed)
         {

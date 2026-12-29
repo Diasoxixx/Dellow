@@ -1166,7 +1166,8 @@ public sealed unsafe partial class ModelRenderer : IDisposable
         (5, "FullMain", "vs_5_0"), (5, "FocusMain", "ps_5_0"), (5, "CircleMain", "ps_5_0"), (5, "SplitMain", "ps_5_0"),
         (5, "TileMain", "ps_5_0"), (5, "FarMain", "ps_5_0"), (5, "NearMain", "ps_5_0"), (5, "BrightMain", "ps_5_0"),
         (5, "SmallerMain", "ps_5_0"), (5, "LargerMain", "ps_5_0"), (5, "FinishMain", "ps_5_0"),
-        (6, "ScreenMain", "vs_5_0"), (6, "ComposeMain", "ps_5_0"), (6, "MeasureMain", "ps_5_0"), (6, "SampleMain", "ps_5_0")
+        (6, "ScreenMain", "vs_5_0"), (6, "ComposeMain", "ps_5_0"), (6, "MeasureMain", "ps_5_0"), (6, "SampleMain", "ps_5_0"),
+        (6, "CutMain", "ps_5_0"), (6, "CutSlopeMain", "ps_5_0"), (6, "ProbeMain", "ps_5_0")
     ];
 
     private void CreateStates()

@@ -26,6 +26,12 @@ public sealed class PmpFileDependencyGraph
     private readonly Dictionary<string, HashSet<string>> _dependencies =
         new(StringComparer.OrdinalIgnoreCase);
 
+    // The materials that show skin, hair and the like, and those of the body that are only there for clothes.
+    private readonly HashSet<string> _customizationMaterials = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _gearMaterials = new(StringComparer.OrdinalIgnoreCase);
+    // Everything of the character, also outside of its folders.
+    private readonly HashSet<string> _characterFiles = new(StringComparer.OrdinalIgnoreCase);
+
     private PmpFileDependencyGraph()
     {
     }
@@ -70,6 +76,7 @@ public sealed class PmpFileDependencyGraph
             if (references == null)
                 continue;
 
+            graph.FindOwner(entry.NormalizedPath, references);
             var directory = GetGamePathDirectory(entry.NormalizedPath);
             foreach (var name in references.Full)
                 graph.AddResolvedDependency(entry.NormalizedPath, name, files);
@@ -80,6 +87,7 @@ public sealed class PmpFileDependencyGraph
                     graph.AddDependency(entry.NormalizedPath, dependency.NormalizedPath);
         }
 
+        graph.FindCharacterFiles(files.Keys);
         return graph;
     }
 
@@ -151,8 +159,52 @@ public sealed class PmpFileDependencyGraph
             [.. textures], []);
     }
 
-    public HashSet<string> ExpandDependencies(IEnumerable<string> roots)
+    private void FindOwner(string path, References references)
     {
+        if (!path.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        if (references.Full.Any(CustomizationFiles.IsShader))
+            _customizationMaterials.Add(path);
+        if (CustomizationFiles.IsMadeForGear(path, references.Full))
+            _gearMaterials.Add(path);
+    }
+
+    /// <summary> Body mods keep the textures of the skin in folders of their own, so only its materials tell which ones these are. </summary>
+    private void FindCharacterFiles(IEnumerable<string> paths)
+    {
+        foreach (var path in paths)
+        {
+            if (CustomizationFiles.GetKind(path) == null || _gearMaterials.Contains(path))
+                continue;
+
+            var isMaterial = path.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase);
+            if (isMaterial || !IsUsedByGearMaterial(path))
+                _characterFiles.Add(path);
+            if (isMaterial && _dependencies.TryGetValue(path, out var used))
+                _characterFiles.UnionWith(used.Where(file => file.EndsWith(".tex", StringComparison.OrdinalIgnoreCase)));
+        }
+
+        return;
+
+        // Such as the texture of nails that is next to the ones of the skin.
+        bool IsUsedByGearMaterial(string path)
+            => _gearMaterials.Any(material => !_customizationMaterials.Contains(material)
+                                              && _dependencies.TryGetValue(material, out var used) && used.Contains(path));
+    }
+
+    /// <summary> Everything that the files need, and what these need in turn. </summary>
+    /// <remarks>
+    /// Clothes that show skin use its materials, but the skin belongs to the character and not to them. The same goes for
+    /// everything else of the character, so it is only there if it is asked for.
+    /// </remarks>
+    public HashSet<string> ExpandDependencies(IEnumerable<string> roots)
+        => ExpandDependencies(roots, out _);
+
+    /// <param name="leftOut"> What was left out because it belongs to the character, such as the skin. </param>
+    public HashSet<string> ExpandDependencies(IEnumerable<string> roots, out IReadOnlySet<string> leftOut)
+    {
+        var character = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var expanded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var pending = new Queue<string>();
         foreach (var root in roots)
@@ -170,11 +222,18 @@ public sealed class PmpFileDependencyGraph
             if (!_dependencies.TryGetValue(path, out var dependencies))
                 continue;
 
+            var isCharacter = _characterFiles.Contains(path);
+            // Skin that was made for the clothes needs its textures wherever they are.
+            var isOwnSkin = _gearMaterials.Contains(path);
             foreach (var dependency in dependencies)
-                if (expanded.Add(dependency))
+                if (!isCharacter && !isOwnSkin && _characterFiles.Contains(dependency))
+                    character.Add(dependency);
+                else if (expanded.Add(dependency))
                     pending.Enqueue(dependency);
         }
 
+        character.ExceptWith(expanded);
+        leftOut = character;
         return expanded;
     }
 

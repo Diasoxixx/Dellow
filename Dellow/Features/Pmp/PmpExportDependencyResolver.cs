@@ -5,18 +5,20 @@ namespace Dellow.Features.Pmp;
 
 public static class PmpExportDependencyResolver
 {
+    /// <param name="leftOut"> What the chosen items show, but which belongs to the character, such as the skin. </param>
     public static HashSet<string> ExpandDependencies(
         IReadOnlySet<string> selectedPaths,
         IReadOnlyDictionary<string, string> fileMap,
         string filesDirectory,
-        IEnumerable<string>? additionalGamePaths = null)
+        IEnumerable<string>? additionalGamePaths, out IReadOnlySet<string> leftOut)
     {
+        leftOut = new HashSet<string>();
         var expandedPaths = new HashSet<string>(selectedPaths, StringComparer.OrdinalIgnoreCase);
         if (selectedPaths.Count == 0 || fileMap.Count == 0)
             return expandedPaths;
 
         var graph = PmpFileDependencyGraph.Build(fileMap, filesDirectory, additionalGamePaths);
-        var expandedNormalized = graph.ExpandDependencies(selectedPaths);
+        var expandedNormalized = graph.ExpandDependencies(selectedPaths, out leftOut);
         foreach (var gamePath in fileMap.Keys)
             if (expandedNormalized.Contains(PmpFileDependencyGraph.NormalizeGamePath(gamePath)))
                 expandedPaths.Add(gamePath);

@@ -27,6 +27,7 @@ public sealed partial class ModelViewerWindow
         LookAdjustments Adjustments, Task<IDalamudTextureWrap>? Photo, string Name);
 
     private PausedLab? _pausedLab;
+    // One or several of them. A click on a photo takes all of these from that look.
     private RaceConversionParts _mixPart = RaceConversionParts.Outfit;
     private int _mixPhotoPage;
     private string _mixFilter = string.Empty;
@@ -224,9 +225,15 @@ public sealed partial class ModelViewerWindow
         }
 
         var own = GetLabSource(character.FullName);
-        if (_mixPart == RaceConversionParts.Tail && own?.Pieces.ContainsKey(RaceConversionParts.Tail) != true)
-            _mixPart = RaceConversionParts.Outfit;
+        if (_mixPart.HasFlag(RaceConversionParts.Tail) && own?.Pieces.ContainsKey(RaceConversionParts.Tail) != true)
+            _mixPart = _mixPart == RaceConversionParts.Tail ? RaceConversionParts.Outfit : _mixPart & ~RaceConversionParts.Tail;
         DrawMixParts(own);
+        if (_mixPart == RaceConversionParts.None)
+        {
+            AlbumUi.DrawMessage("Choose at least one part above. You can choose several.");
+            return;
+        }
+
         DrawMixChoice(own);
         if (_isReadingLabSources && _labSources.Count == 0)
         {
@@ -240,7 +247,7 @@ public sealed partial class ModelViewerWindow
 
     private void DrawMixSearch()
     {
-        var name = MixParts.First(item => item.Part == _mixPart).Name.ToLowerInvariant();
+        var name = IsSeveralParts(_mixPart) ? "pieces" : MixParts.First(item => item.Part == _mixPart).Name.ToLowerInvariant();
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - ImGui.GetFrameHeight() - ImGui.GetStyle().ItemSpacing.X);
         if (Im.Input.Text("##MixFilter", ref _mixFilter, _mixPart == RaceConversionParts.Outfit
                 ? "Search looks by name, clothes or #tag..."
@@ -326,7 +333,7 @@ public sealed partial class ModelViewerWindow
             if (part == RaceConversionParts.Tail && own?.Pieces.ContainsKey(part) != true)
                 continue;
 
-            // A dot shows where something was picked.
+            // A mark shows where something was picked.
             var isChanged = part != RaceConversionParts.Outfit && GetLabChoice(part) != null;
             FontAwesomeIcon? icon = isChanged ? FontAwesomeIcon.Check : null;
             var width = AlbumUi.GetButtonWidth(name, icon) - 6f * ImGuiHelpers.GlobalScale;
@@ -338,30 +345,68 @@ public sealed partial class ModelViewerWindow
             }
 
             isFirst = false;
-            if (!AlbumUi.Button($"{name}##Part", icon, size: new Vector2(width, 0f),
-                    kind: part == _mixPart ? AlbumButton.Primary : AlbumButton.Normal))
-                continue;
-
-            _mixPart = part;
-            _mixPhotoPage = 0;
-            _mixFilter = string.Empty;
+            var isChosen = _mixPart.HasFlag(part);
+            var isClicked = AlbumUi.Button($"{name}##Part", icon, GetMixPartTooltip(part, isChosen), new Vector2(width, 0f),
+                isChosen ? AlbumButton.Primary : AlbumButton.Normal);
+            if (ImGui.IsItemClicked(ImGuiMouseButton.Right))
+                ChooseMixParts(part);
+            else if (isClicked)
+                ToggleMixPart(part);
         }
+    }
+
+    private static bool IsSeveralParts(RaceConversionParts parts)
+        => parts != RaceConversionParts.None && !BitOperations.IsPow2((uint)parts);
+
+    private static string GetMixPartTooltip(RaceConversionParts part, bool isChosen)
+        => part == RaceConversionParts.Outfit
+            ? isChosen
+                ? "All clothes, the jewelry and the weapon are chosen.\nClick a part to leave it out, or click here to choose none."
+                : "Choose all clothes, the jewelry and the weapon. Hair and face stay as they are."
+            : $"{(isChosen ? "Click to leave it out." : "Click to choose it as well.")} A photo changes all parts that are chosen.\nRight-click to choose only this.";
+
+    private void ChooseMixParts(RaceConversionParts parts)
+    {
+        _mixPart = parts;
+        _mixPhotoPage = 0;
+        // The words were for another piece.
+        if (parts != RaceConversionParts.None)
+            _mixFilter = string.Empty;
+    }
+
+    private void ToggleMixPart(RaceConversionParts part)
+    {
+        if (part == RaceConversionParts.Outfit)
+        {
+            ChooseMixParts(_mixPart.HasFlag(part) ? _mixPart & ~part : _mixPart | part);
+            return;
+        }
+
+        // While several pieces of one look are on, leaving one out also takes it off, and choosing it puts it on.
+        var clothes = _mixPart & RaceConversionParts.Outfit;
+        if (IsSeveralParts(clothes) && RaceConversionParts.Outfit.HasFlag(part) && GetLabChoice(clothes) is { SnapshotPath: { } path })
+            SetLabPart(part, path, _mixPart.HasFlag(part));
+        ChooseMixParts(_mixPart ^ part);
     }
 
     /// <summary> Says what is worn now, and lets the piece be hidden in the picture. </summary>
     private void DrawMixChoice(OutfitLabSource? own)
     {
         var choice = GetLabChoice(_mixPart);
-        var viewerParts = GetViewerParts(_mixPart);
+        var viewerParts = _mixPart == RaceConversionParts.Outfit ? [] : GetLabParts(_mixPart).SelectMany(GetViewerParts).ToArray();
+        var isSeveral = IsSeveralParts(_mixPart);
+        var hasOwn = GetLabParts(_mixPart).All(part => GetLabChoice(part) == null);
         var buttonWidth = viewerParts.Length > 0 ? ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X : 0f;
         var text = choice switch
         {
             null when _mixPart == RaceConversionParts.Outfit => _labChoices.Count == 0
                 ? "Click a photo to try on the whole outfit."
                 : "Pieces of several looks. Click a photo to replace all of them.",
+            null when isSeveral => hasOwn ? "Click a photo to take these parts from it." : "From several looks. Click a photo to replace these parts.",
             null => $"Now: {own?.Pieces.GetValueOrDefault(_mixPart) ?? "nothing"} (their own)",
             { SnapshotPath: null } => "Now: nothing",
             { SnapshotPath: { } path } when _mixPart == RaceConversionParts.Outfit => $"Now: everything from {Path.GetFileName(path)}",
+            { SnapshotPath: { } path } when isSeveral => $"Now: these parts from {Path.GetFileName(path)}",
             { SnapshotPath: { } path } => $"Now: {GetLabSource(path)?.Pieces.GetValueOrDefault(_mixPart)} from {Path.GetFileName(path)}"
         };
         ImGui.AlignTextToFramePadding();
@@ -402,7 +447,8 @@ public sealed partial class ModelViewerWindow
     private void DrawMixPhotos(Snapshot character, OutfitLabSource? own)
     {
         var part = _mixPart;
-        var isOutfit = part == RaceConversionParts.Outfit;
+        var isSeveral = IsSeveralParts(part);
+        var parts = GetLabParts(part).ToArray();
         var choice = GetLabChoice(part);
         var offers = GetLabOffers(part).Where(IsFoundInMix).ToList();
         // Their own piece and nothing are not what someone searches for.
@@ -415,14 +461,14 @@ public sealed partial class ModelViewerWindow
             return;
         }
 
-        var noteHeight = isOutfit ? 0f : ImGui.GetTextLineHeight();
+        var noteHeight = isSeveral ? 0f : ImGui.GetTextLineHeight();
         AlbumUi.DrawPhotoPages("MixPhotos", offers.Count + extraCount, ref _mixPhotoPage, noteHeight, (index, size) =>
         {
             if (index == 0 && extraCount > 0)
             {
-                var hasOwn = choice == null && (!isOutfit || _labChoices.Count == 0);
+                var hasOwn = Array.TrueForAll(parts, item => GetLabChoice(item) == null);
                 if (AlbumUi.Photo("##Own", OwnPieceName, _mainWindow.PreviewCache.GetTurning(character.FullName), size, hasOwn,
-                        note: isOutfit ? string.Empty : own?.Pieces.GetValueOrDefault(part) ?? "Nothing"))
+                        note: isSeveral ? string.Empty : own?.Pieces.GetValueOrDefault(part) ?? "Nothing"))
                     SetLabPart(part, null, true);
                 _mainWindow.PreviewCache.TurnWhileHovered(character.FullName);
                 return;
@@ -430,16 +476,17 @@ public sealed partial class ModelViewerWindow
 
             if (index < extraCount)
             {
-                if (AlbumUi.Photo("##Nothing", NoPieceName, null, size, choice is { SnapshotPath: null }, note: isOutfit ? string.Empty : " "))
+                if (AlbumUi.Photo("##Nothing", NoPieceName, null, size, choice is { SnapshotPath: null }, note: isSeveral ? string.Empty : " "))
                     SetLabPart(part, null, false);
                 return;
             }
 
             var offer = offers[index - extraCount];
-            var isSelected = string.Equals(choice?.SnapshotPath, offer.Path, StringComparison.OrdinalIgnoreCase);
+            var taken = GetTakenParts(part, offer.Path);
+            var isSelected = string.Equals(GetLabChoice(taken)?.SnapshotPath, offer.Path, StringComparison.OrdinalIgnoreCase);
             if (AlbumUi.Photo(offer.Path, offer.Name, _mainWindow.PreviewCache.GetTurning(offer.Path), size, isSelected,
-                    _mainWindow.IsFavorite(offer.Name), isOutfit ? string.Empty : offer.Pieces.GetValueOrDefault(part) ?? string.Empty))
-                SetLabPart(part, offer.Path, false);
+                    _mainWindow.IsFavorite(offer.Name), isSeveral ? string.Empty : offer.Pieces.GetValueOrDefault(part) ?? string.Empty))
+                SetLabPart(taken, offer.Path, false);
             _mainWindow.PreviewCache.TurnWhileHovered(offer.Path);
             var match = GetBodyMatch(offer.Path, part);
             if (match != null)
@@ -447,7 +494,7 @@ public sealed partial class ModelViewerWindow
             if (!ImGui.IsItemHovered())
                 return;
 
-            var mod = isOutfit ? null : offer.Mods.GetValueOrDefault(part);
+            var mod = isSeveral ? null : offer.Mods.GetValueOrDefault(part);
             var details = string.Join('\n', new[] { GetRaceNote(offer).Trim(), mod == null ? string.Empty : $"Mod: {mod}", BodyMatchUi.Describe(match) }
                 .Where(text => text.Length > 0));
             if (details.Length > 0)
