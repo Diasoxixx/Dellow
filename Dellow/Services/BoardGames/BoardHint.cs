@@ -11,6 +11,22 @@ namespace Dellow.Services.BoardGames;
 /// <param name="Promotion"> What a pawn in chess turns into, or 0. </param>
 public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, string Title, string Details, int Depth, int Promotion = 0)
 {
+    /// <summary> A win or a loss that is certain counts like this many hundredths of a pawn. </summary>
+    private const int CertainScore = 1500;
+
+    /// <summary> How good the position is with this move for the side that makes it, in hundredths of a pawn or a piece. </summary>
+    public int Score { get; private init; }
+
+    /// <summary> How good it is with the best move. This one can have been chosen for another reason. </summary>
+    public int BestScore { get; private init; }
+
+    /// <summary> About how likely this side wins, from 0 to 1. Half of a draw counts as a win. </summary>
+    public float WinChance
+        => Math.Abs(BestScore) == CertainScore ? BestScore > 0 ? 1f : 0f : 1f / (1f + MathF.Pow(10f, -BestScore / 400f));
+
+    /// <summary> The key of the position after the move. </summary>
+    public ulong NextKey { get; private init; }
+
     /// <summary> Finds the best move. Takes about as long as it may. Null if there is none. </summary>
     /// <param name="style"> Only for checkers. Chess needs Stockfish for it. </param>
     /// <param name="earlier"> The keys of the positions that were on the board so far. </param>
@@ -43,19 +59,24 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
         if (move.Promotion != 0)
             parts.Add($"Turn the pawn into a {GetChessName(move.Promotion)}.");
 
+        var next = new ChessPosition(position);
+        next.TryMove(move, out _);
         if (hint.MateIn == 1)
             parts.Add("Checkmate!");
         else
         {
-            var next = new ChessPosition(position);
-            next.TryMove(move, out _);
             if (next.IsCheck)
                 parts.Add("Gives check.");
             parts.Add(DescribeScore(hint.Score, hint.MateIn, 120, 500));
         }
 
         return new BoardHint(move.From, [move.To], piece, isCastling ? "Castle" : $"{char.ToUpperInvariant(piece[0])}{piece[1..]} {from} to {to}",
-            string.Join(' ', parts), hint.Depth, move.Promotion);
+            string.Join(' ', parts), hint.Depth, move.Promotion)
+        {
+            Score = GetScore(hint.Score, hint.MateIn),
+            BestScore = GetScore(hint.BestScore, hint.MateIn),
+            NextKey = next.Key
+        };
     }
 
     private static BoardHint Describe(CheckersPosition position, CheckersHint hint)
@@ -74,8 +95,16 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
             parts.Add("Becomes a king.");
         parts.Add(hint.WinIn == 1 ? "This wins the game!" : DescribeScore(hint.Score, hint.WinIn, 70, 250));
         return new BoardHint(move.From, path, piece,
-            $"{(isKing ? "King" : "Piece")} {GetSquareName(move.From)} to {GetSquareName(move.To)}", string.Join(' ', parts), hint.Depth);
+            $"{(isKing ? "King" : "Piece")} {GetSquareName(move.From)} to {GetSquareName(move.To)}", string.Join(' ', parts), hint.Depth)
+        {
+            Score = GetScore(hint.Score, hint.WinIn),
+            BestScore = GetScore(hint.BestScore, hint.WinIn),
+            NextKey = position.Move(move).Key
+        };
     }
+
+    private static int GetScore(int score, int? winIn)
+        => winIn == null ? Math.Clamp(score, -CertainScore, CertainScore) : winIn > 0 ? CertainScore : -CertainScore;
 
     private static string DescribeScore(int score, int? winIn, int ahead, int winning)
         => winIn switch

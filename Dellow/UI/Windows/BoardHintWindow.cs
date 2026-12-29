@@ -37,8 +37,10 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     private string? _problem;
 
     /// <summary> The positions of this game so far, with the number of moves before each. </summary>
-    private readonly List<(int MoveCount, ulong Key)> _earlier = [];
+    private readonly List<(int MoveCount, IBoardPosition Position)> _earlier = [];
     private int _round = -1;
+    /// <summary> Learns from the hints how well the other side plays. </summary>
+    private readonly OtherPlayer _otherPlayer = new();
 
     private CancellationTokenSource? _search;
     private Task _lastSearch = Task.CompletedTask;
@@ -113,6 +115,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         _ownPlayers.Show(string.Empty);
         _memory = null;
         _earlier.Clear();
+        _otherPlayer.Forget();
         _round = -1;
         _board = null;
         _nextRead = 0;
@@ -417,7 +420,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     }
 
     /// <summary> Asks Stockfish. Null if it does not work, so that Dellow has to find the move itself. </summary>
-    private ChessHint? AskStockfish(ChessPosition position, PlayStyle style, ulong[] earlier, TimeSpan time, CancellationToken token)
+    private ChessHint? AskStockfish(ChessHistory game, PlayStyle style, TimeSpan time, CancellationToken token)
     {
         try
         {
@@ -441,7 +444,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
                 }
             }
 
-            return stockfish.FindBestMove(position, style, earlier, time, token);
+            return stockfish.FindBestMove(game, style, time, token);
         }
         catch (Exception ex)
         {
@@ -502,11 +505,15 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     private void Remember(SlappyBoard board, IBoardPosition position)
     {
         if (_round != board.Round)
+        {
             _earlier.Clear();
+            _otherPlayer.Forget();
+        }
+
         _round = board.Round;
         // A move can also be taken back.
         _earlier.RemoveAll(earlier => earlier.MoveCount >= board.MoveCount);
-        _earlier.Add((board.MoveCount, position.Key));
+        _earlier.Add((board.MoveCount, position));
     }
 
     private void StopSearch()
@@ -526,10 +533,10 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         _turnStart = Environment.TickCount64;
         var search = _search = new CancellationTokenSource();
         var token = search.Token;
-        var earlier = _earlier.Select(entry => entry.Key).ToArray();
+        var earlier = _earlier.Select(entry => entry.Position).ToArray();
         var time = TimeSpan.FromSeconds(_dellow.Configuration.BoardHintSeconds);
         var asksStockfish = _isStockfishInstalled && _dellow.Configuration.BoardHintsUseStockfish;
-        var style = _dellow.Configuration.BoardPlayStyle;
+        var style = _otherPlayer.Choose(_dellow.Configuration.BoardPlayStyle);
         var memory = _memory ??= new SearchMemory();
         var last = _lastSearch;
         _lastSearch = Task.Run(async () =>
@@ -541,9 +548,10 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             try
             {
                 token.ThrowIfCancellationRequested();
-                if (asksStockfish && position is ChessPosition chess && AskStockfish(chess, style, earlier, time, token) is { } found)
+                if (asksStockfish && position is ChessPosition chess
+                    && AskStockfish(ChessHistory.Create(earlier.OfType<ChessPosition>().ToList()), style, time, token) is { } found)
                     (hint, isFromStockfish) = (BoardHint.Describe(chess, found), true);
-                hint ??= BoardHint.Find(board, style, earlier, time, memory, token);
+                hint ??= BoardHint.Find(board, style, earlier.Select(before => before.Key), time, memory, token);
             }
             catch (OperationCanceledException)
             {
@@ -562,6 +570,8 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
                 _hint = hint;
                 _isFromStockfish = isFromStockfish;
                 _hasFailed = hint == null;
+                if (hint != null)
+                    _otherPlayer.Learn(board.MoveCount, hint, _earlier.Find(before => before.MoveCount == board.MoveCount - 1).Position?.Key ?? 0);
             });
         });
     }
@@ -592,6 +602,22 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
 
         DellowTheme.DrawTitle(hint.Title);
         AlbumUi.DrawMessage($"{hint.Details}\n{(_isFromStockfish ? "Stockfish" : "Dellow")} looked {hint.Depth} moves ahead.");
+        DrawChances(hint);
+    }
+
+    /// <summary> How the game stands, and how well the other side plays. </summary>
+    private void DrawChances(BoardHint hint)
+    {
+        var chance = hint.WinChance;
+        using (ImRaii.PushColor(ImGuiCol.PlotHistogram, DellowTheme.Accent))
+            ImGui.ProgressBar(chance, new Vector2(Math.Min(ImGui.GetContentRegionAvail().X, 200f * ImGuiHelpers.GlobalScale), 0f), $"Your chance: {chance:P0}");
+        Im.Tooltip.OnHover("How likely you win if both sides make about equally many mistakes from now on."u8);
+        if (_otherPlayer.AverageMistake is not { } mistake)
+            return;
+
+        var level = _otherPlayer.IsStrong ? "They play very well." : mistake < 70 ? "They make some mistakes." : "They make many mistakes.";
+        var isCareful = _otherPlayer.IsStrong && _dellow.Configuration.BoardPlayStyle != PlayStyle.Normal && (_isFromStockfish || _board?.Position is CheckersPosition);
+        AlbumUi.DrawMessage(isCareful ? $"{level} So this is the best move, without risks." : level);
     }
 
     private static FontAwesomeIcon GetPieceIcon(int piece)

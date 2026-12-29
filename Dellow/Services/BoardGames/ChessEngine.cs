@@ -7,7 +7,11 @@ namespace Dellow.Services.BoardGames;
 /// <param name="Score"> How good the position is for the side that moves, in hundredths of a pawn. </param>
 /// <param name="MateIn"> In how many own moves this side wins, or below zero, in how many it loses. Null if that is open. </param>
 /// <param name="Depth"> How many moves it looked ahead, those of both sides counted. </param>
-public sealed record ChessHint(ChessMove Move, int Score, int? MateIn, int Depth);
+public sealed record ChessHint(ChessMove Move, int Score, int? MateIn, int Depth)
+{
+    /// <summary> The score of the best move, if this one was chosen for another reason. </summary>
+    public int BestScore { get; init; } = Score;
+}
 
 /// <summary> Looks for the best next move in chess. An instance is for one search only. </summary>
 public sealed class ChessEngine

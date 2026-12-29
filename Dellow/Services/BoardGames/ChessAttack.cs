@@ -46,8 +46,7 @@ public static class ChessAttack
 
     /// <summary> The moves that are good enough to be played, the best one first. </summary>
     /// <param name="lines"> The best moves, the very best one first. </param>
-    /// <param name="earlier"> The keys of positions that were on the board already. Going back to one only makes the game longer. </param>
-    internal static List<ChessLine> FindChoices(ChessPosition position, List<ChessLine> lines, PlayStyle style, IReadOnlyCollection<ulong> earlier)
+    internal static List<ChessLine> FindChoices(ChessHistory game, List<ChessLine> lines, PlayStyle style)
     {
         if (lines.Count == 0 || lines[0].MateIn < 0)
             return lines.Take(1).ToList();
@@ -66,7 +65,8 @@ public static class ChessAttack
         };
         // Without this, many small gifts in a row would lose the game against somebody good.
         var choices = lines.Where((line, index) => index == 0 || line.MateIn is null && line.Score >= Math.Max(best - given, least)).ToList();
-        if (best > 0 && choices.FindAll(line => !IsBack(position, line, earlier)) is { Count: > 0 } others)
+        // Going back to an earlier position only makes the game longer.
+        if (best > 0 && choices.FindAll(line => !game.IsBack(line.Moves[0])) is { Count: > 0 } others)
             choices = others;
         return choices.Take(MostChoices).ToList();
     }
@@ -85,13 +85,6 @@ public static class ChessAttack
         // Once the game is won, only the end of it counts.
         var weight = score > 2 * Winning ? 0 : style == PlayStyle.AllOut ? 2 : 1;
         return Enumerable.Range(0, choices.Count).MaxBy(index => chances[index] + weight * GetSharpness(position, choices[index], score));
-    }
-
-    private static bool IsBack(ChessPosition position, ChessLine line, IReadOnlyCollection<ulong> earlier)
-    {
-        var next = new ChessPosition(position);
-        next.TryMove(line.Moves[0], out _);
-        return earlier.Contains(next.Key);
     }
 
     /// <summary> How much attack there is in a way to go on, in about the same measure as the score. </summary>

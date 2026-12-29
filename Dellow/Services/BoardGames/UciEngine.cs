@@ -73,32 +73,31 @@ public sealed class UciEngine : IDisposable
     }
 
     /// <summary> Finds the best move for a way to play, or null if there is none. </summary>
-    /// <param name="earlier"> The keys of positions that were on the board already. </param>
-    public ChessHint? FindBestMove(ChessPosition position, PlayStyle style, IReadOnlyCollection<ulong> earlier, TimeSpan time,
-        CancellationToken token)
+    public ChessHint? FindBestMove(ChessHistory game, PlayStyle style, TimeSpan time, CancellationToken token)
     {
+        var position = game.Position;
+        // There is nothing to choose, so a short look is enough to tell how the game stands.
+        if (position.FindLegalMoves().Count == 1)
+            (style, time) = (PlayStyle.Normal, TimeSpan.FromSeconds(Math.Min(0.3, time.TotalSeconds)));
         if (style == PlayStyle.Normal)
-            return Search(position, 1, time, token) is [var best, ..] ? best.ToHint() : null;
+            return Search(game, 1, time, token) is [var best, ..] ? best.ToHint() : null;
 
-        var lines = Search(position, ChessAttack.LineCount, time * ChessAttack.FirstLook, token);
-        var choices = ChessAttack.FindChoices(position, lines, style, earlier);
+        var lines = Search(game, ChessAttack.LineCount, time * ChessAttack.FirstLook, token);
+        var choices = ChessAttack.FindChoices(game, lines, style);
         if (choices.Count < 2)
             return choices is [var only] ? only.ToHint() : null;
 
         // How hard it is to find a good answer to each of them.
         var timeForEach = time * (1 - ChessAttack.FirstLook) / choices.Count;
-        var chances = choices.Select(choice =>
-        {
-            var next = new ChessPosition(position);
-            next.TryMove(choice.Moves[0], out _);
-            return ChessAttack.GetChance(Search(next, ChessAttack.AnswerCount, timeForEach, token));
-        }).ToList();
-        return choices[ChessAttack.Choose(position, choices, chances, style)].ToHint();
+        var chances = choices
+            .Select(choice => ChessAttack.GetChance(Search(game.GoOn(choice.Moves[0]), ChessAttack.AnswerCount, timeForEach, token))).ToList();
+        return choices[ChessAttack.Choose(position, choices, chances, style)].ToHint() with { BestScore = lines[0].Score };
     }
 
     /// <summary> Finds the best moves, the very best one first. Empty if there is none. </summary>
-    private List<ChessLine> Search(ChessPosition position, int lineCount, TimeSpan time, CancellationToken token)
+    private List<ChessLine> Search(ChessHistory game, int lineCount, TimeSpan time, CancellationToken token)
     {
+        var position = game.Position;
         var moves = position.FindLegalMoves();
         if (moves.Count == 0)
             return [];
@@ -107,10 +106,11 @@ public sealed class UciEngine : IDisposable
         if (lineCount != _lineCount)
             Send($"setoption name MultiPV value {lineCount}");
         _lineCount = lineCount;
-        Send($"position fen {position.ToFen()}");
+        Send(game.ToUci());
         Send(string.Create(CultureInfo.InvariantCulture, $"go movetime {Math.Max(1, (int)time.TotalMilliseconds)}"));
         var lines = new ChessLine?[lineCount];
         var looks = new Dictionary<ChessMove, int>();
+        var isStopped = false;
         var deadline = Stopwatch.GetTimestamp() + (long)((time + ExtraTime).TotalSeconds * Stopwatch.Frequency);
         while (true)
         {
@@ -171,6 +171,13 @@ public sealed class UciEngine : IDisposable
                 looks[ahead[0]] = line.Value;
             else
                 looks.TryAdd(ahead[0], line.Value);
+
+            // A shorter win will not be found anymore.
+            if (!isStopped && place == 1 && line.MateIn is > 0 and var win && line.Depth >= 2 * win + 6)
+            {
+                isStopped = true;
+                Send("stop");
+            }
         }
     }
 

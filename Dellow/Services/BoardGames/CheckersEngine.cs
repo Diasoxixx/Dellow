@@ -7,7 +7,11 @@ namespace Dellow.Services.BoardGames;
 /// <summary> The best move that was found in checkers. </summary>
 /// <param name="Score"> How good the position is for the side that moves. A man is worth 100. </param>
 /// <param name="WinIn"> In how many own moves this side wins, or below zero, in how many it loses. Null if that is open. </param>
-public sealed record CheckersHint(CheckersMove Move, int Score, int? WinIn, int Depth);
+public sealed record CheckersHint(CheckersMove Move, int Score, int? WinIn, int Depth)
+{
+    /// <summary> The score of the best move, if this one was chosen for another reason. </summary>
+    public int BestScore { get; init; } = Score;
+}
 
 /// <summary> Looks for the best next move in checkers. An instance is for one search only. </summary>
 public sealed class CheckersEngine
@@ -19,7 +23,6 @@ public sealed class CheckersEngine
     /// <summary> The part of the time in which the best move is looked for. The rest is for traps. </summary>
     private const double FirstLook = 0.5;
     private const int Winning = 150;
-    private const ulong MiddleSquares = 0x0000_3C3C_3C3C_0000;
 
     private readonly HashSet<ulong> _earlier;
     private TimeSpan _time;
@@ -29,6 +32,10 @@ public sealed class CheckersEngine
     private readonly ulong[] _line = new ulong[MaximumPly + 1];
     /// <summary> The moves of each step of the line that is looked at. They would be too large for the stack. </summary>
     private readonly CheckersMove[]?[] _moves = new CheckersMove[MaximumPly + 1][];
+    /// <summary> How often a quiet move was good enough in another line. Such a move is looked at early. </summary>
+    private readonly int[] _history = new int[2 * 64 * 64];
+    /// <summary> The last quiet moves that were good enough at each step. </summary>
+    private readonly int[] _quietBest = new int[MaximumPly + 1];
     private long _nodes;
     private bool _canStop;
     private int _best;
@@ -103,7 +110,7 @@ public sealed class CheckersEngine
 
                     var chance = Traps.GetChance(chances);
                     if (chance > most)
-                        (most, found) = (chance, new CheckersHint(move, score, WinScore.GetMoves(score), depth + 1));
+                        (most, found) = (chance, new CheckersHint(move, score, WinScore.GetMoves(score), depth + 1) { BestScore = best.Score });
                 }
 
                 result = found ?? result;
@@ -227,9 +234,28 @@ public sealed class CheckersEngine
         var first = alpha;
         var best = -WinScore.Infinite;
         var bestMove = 0;
+        Span<int> ranks = stackalloc int[moves.Length];
+        var hasRanks = false;
         for (var turn = 0; turn < moves.Length; turn++)
         {
-            var index = turn == 0 ? knownMove : turn <= knownMove ? turn - 1 : turn;
+            var index = knownMove;
+            if (turn > 0)
+            {
+                // Often the first move is enough, and the others need no order then.
+                if (!hasRanks)
+                {
+                    RankMoves(position, moves, ranks, ply);
+                    ranks[knownMove] = int.MinValue;
+                    hasRanks = true;
+                }
+
+                index = 0;
+                for (var other = 1; other < ranks.Length; other++)
+                    if (ranks[other] > ranks[index])
+                        index = other;
+                ranks[index] = int.MinValue;
+            }
+
             var move = moves[index];
             var isQuiet = move.Takes == 0 && (position.Kings >> move.From & 1) != 0;
             var next = position.Move(move);
@@ -240,7 +266,7 @@ public sealed class CheckersEngine
             else
             {
                 // Later moves are seldom the best, so a short look comes first.
-                var less = depth >= 4 && turn > 3 && move.Takes == 0 && !move.Crowns ? 1 : 0;
+                var less = depth < 3 || turn < 2 || move.Takes != 0 || move.Crowns ? 0 : depth >= 5 && turn >= 5 ? 1 + depth / 5 : 1;
                 score = -Search(next, nextQuiet, depth - 1 - less, ply + 1, -alpha - 1, -alpha);
                 if (score > alpha && (less > 0 || score < beta))
                     score = -Search(next, nextQuiet, depth - 1, ply + 1, -beta, -alpha);
@@ -254,13 +280,43 @@ public sealed class CheckersEngine
             }
 
             alpha = Math.Max(alpha, score);
-            if (alpha >= beta)
-                break;
+            if (alpha < beta)
+                continue;
+
+            if (move.Takes == 0)
+            {
+                var number = GetNumber(position, move);
+                _quietBest[ply] = number;
+                _history[number] = Math.Min(_history[number] + depth * depth, 1 << 24);
+            }
+
+            break;
         }
 
         entry = new SearchMemory.Entry(key, (ushort)bestMove, (short)WinScore.ToMemory(best, ply), (sbyte)Math.Min(depth, sbyte.MaxValue),
             best >= beta ? ScoreBound.AtLeast : best > first ? ScoreBound.Exact : ScoreBound.AtMost);
         return best;
+    }
+
+    private static int GetNumber(CheckersPosition position, CheckersMove move)
+        => (position.Side > 0 ? 0 : 1 << 12) | move.From << 6 | move.To;
+
+    /// <summary> The better a move looks, the higher its number. </summary>
+    private void RankMoves(CheckersPosition position, Span<CheckersMove> moves, Span<int> ranks, int ply)
+    {
+        for (var index = 0; index < moves.Length; index++)
+        {
+            var move = moves[index];
+            if (move.Takes != 0)
+                ranks[index] = (1 << 28) + BitOperations.PopCount(move.Takes) * 2 + BitOperations.PopCount(move.Takes & position.Kings);
+            else if (move.Crowns)
+                ranks[index] = 1 << 27;
+            else
+            {
+                var number = GetNumber(position, move);
+                ranks[index] = number == _quietBest[ply] ? 1 << 26 : _history[number];
+            }
+        }
     }
 
     private int SearchTaking(CheckersPosition position, Span<CheckersMove> moves, int ply, int alpha, int beta)
@@ -295,29 +351,29 @@ public sealed class CheckersEngine
     /// <summary> How good the position looks for the side that moves, without looking ahead. </summary>
     private static int Evaluate(CheckersPosition position)
     {
-        var own = GetValue(position.Own, position.Kings, position.Side, position.Rules);
-        var other = GetValue(position.Other, position.Kings, -position.Side, position.Rules);
-        var result = own - other;
-        // Whoever has more wins sooner by changing piece for piece.
+        var values = CheckersValues.For(position.Rules);
+        var (early, late) = (0, 0);
+        AddValues(values, position.Own, position.Kings, position.Side, 1, ref early, ref late);
+        AddValues(values, position.Other, position.Kings, -position.Side, -1, ref early, ref late);
         var count = BitOperations.PopCount(position.Own | position.Other);
-        return result + result * (24 - count) / 60 + 3;
+        var fullness = Math.Clamp(count - 4, 0, 16);
+        var result = (early * fullness + late * (16 - fullness)) / 16;
+        // Whoever has more wins sooner by changing piece for piece.
+        return result + result * (24 - count) / 150;
     }
 
-    private static int GetValue(ulong pieces, ulong kings, int side, CheckersRules rules)
+    private static void AddValues(ReadOnlySpan<short> values, ulong pieces, ulong kings, int side, int sign, ref int early, ref int late)
     {
-        var men = pieces & ~kings;
-        var ownKings = pieces & kings;
-        var value = BitOperations.PopCount(men) * 100 + BitOperations.PopCount(ownKings) * (rules.HasFlag(CheckersRules.LongKings) ? 280 : 145)
-                    + BitOperations.PopCount(men & MiddleSquares) * 3 + BitOperations.PopCount(ownKings & MiddleSquares) * 8;
-        // Men at home keep the others from getting a king.
-        value += BitOperations.PopCount(men & (side > 0 ? 0xFFUL : 0xFFUL << 56)) * 7;
-        for (var rest = men; rest != 0; rest &= rest - 1)
+        // Each side sees the board from its own end.
+        var turn = side > 0 ? 0 : 63;
+        for (var rest = pieces; rest != 0; rest &= rest - 1)
         {
-            var row = BitOperations.TrailingZeroCount(rest) >> 3;
-            var progress = side > 0 ? row : 7 - row;
-            value += progress * progress / 2;
+            var square = BitOperations.TrailingZeroCount(rest);
+            var place = (square ^ turn) >> 1;
+            if ((kings >> square & 1) != 0)
+                place += CheckersValues.KingPart;
+            early += sign * values[place];
+            late += sign * values[place + CheckersValues.LatePart];
         }
-
-        return value;
     }
 }
