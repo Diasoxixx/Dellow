@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Threading;
 using Dalamud.Interface.Windowing;
 using Dellow.Services;
@@ -11,6 +12,9 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     private const long ReadIntervalMs = 200;
     /// <summary> The move of the other player is still shown on the board for a moment. </summary>
     private const long ShortestTurnMs = 1_500;
+    /// <summary> For how many moves of the other player hints are looked for before they move. </summary>
+    private const int AnswerCount = 6;
+
     private static readonly (float Seconds, string Name)[] ThinkingTimes =
     [
         (1.5f, "Quick (1.5 seconds)"),
@@ -49,6 +53,8 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     private SearchMemory? _memory;
     private BoardHint? _hint;
     private bool _isFromStockfish;
+    /// <summary> Hints for what the other player may do, found while they still think. </summary>
+    private AheadSearch? _ahead;
 
     /// <summary> Whether Dellow makes the moves. Always off when the window opens, so that it never plays unexpectedly. </summary>
     private bool _playsAlone;
@@ -116,6 +122,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         _canPlay = false;
         _isTesting = false;
         _ownPlayers.Show(string.Empty);
+        _ahead = null;
         _memory = null;
         _earlier.Clear();
         _otherPlayer.Forget();
@@ -471,7 +478,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     }
 
     /// <summary> Asks Stockfish. Null if it does not work, so that Dellow has to find the move itself. </summary>
-    private ChessHint? AskStockfish(ChessHistory game, PlayStyle style, TimeSpan time, CancellationToken token)
+    private T? AskStockfish<T>(Func<UciEngine, T?> ask, CancellationToken token) where T : class
     {
         try
         {
@@ -495,7 +502,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
                 }
             }
 
-            return stockfish.FindBestMove(game, style, time, token);
+            return ask(stockfish);
         }
         catch (Exception ex)
         {
@@ -540,10 +547,13 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         }
 
         Remember(board, position);
-        if (!board.IsOwnTurn)
-            StopSearch();
-        else if (_searchedKey != position.Key)
-            StartSearch(board, position);
+        if (board.IsOwnTurn)
+        {
+            if (_searchedKey != position.Key && !UseHintFromAhead(board, position))
+                StartSearch(board, position);
+        }
+        else if (_ahead is not { } ahead || ahead.Key != position.Key || ahead.MoveCount != board.MoveCount || ahead.Settings != ReadSettings())
+            StartAhead(board, position);
     }
 
     private void Fail(string problem)
@@ -571,6 +581,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     {
         _search?.Cancel();
         _search = null;
+        _ahead = null;
         _hint = null;
         _hasFailed = false;
         _hasPlayed = false;
@@ -585,9 +596,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         var search = _search = new CancellationTokenSource();
         var token = search.Token;
         var earlier = _earlier.Select(entry => entry.Position).ToArray();
-        var time = TimeSpan.FromSeconds(_dellow.Configuration.BoardHintSeconds);
-        var asksStockfish = _isStockfishInstalled && _dellow.Configuration.BoardHintsUseStockfish;
-        var style = _otherPlayer.Choose(_dellow.Configuration.BoardPlayStyle);
+        var settings = ReadSettings();
         var memory = _memory ??= new SearchMemory();
         var last = _lastSearch;
         _lastSearch = Task.Run(async () =>
@@ -598,11 +607,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             var isFromStockfish = false;
             try
             {
-                token.ThrowIfCancellationRequested();
-                if (asksStockfish && position is ChessPosition chess
-                    && AskStockfish(ChessHistory.Create(earlier.OfType<ChessPosition>().ToList()), style, time, token) is { } found)
-                    (hint, isFromStockfish) = (BoardHint.Describe(chess, found), true);
-                hint ??= BoardHint.Find(board, style, earlier.Select(before => before.Key), time, memory, token);
+                (hint, isFromStockfish) = FindHint(board, earlier, settings, memory, token);
             }
             catch (OperationCanceledException)
             {
@@ -618,13 +623,98 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
                 if (_search != search)
                     return;
 
-                _hint = hint;
-                _isFromStockfish = isFromStockfish;
                 _hasFailed = hint == null;
                 if (hint != null)
-                    _otherPlayer.Learn(board.MoveCount, hint, _earlier.Find(before => before.MoveCount == board.MoveCount - 1).Position?.Key ?? 0);
+                    ShowHint(board, hint, isFromStockfish);
             });
         });
+    }
+
+    private void ShowHint(SlappyBoard board, BoardHint hint, bool isFromStockfish)
+    {
+        (_hint, _isFromStockfish) = (hint, isFromStockfish);
+        _otherPlayer.Learn(board.MoveCount, hint, _earlier.Find(before => before.MoveCount == board.MoveCount - 1).Position?.Key ?? 0);
+    }
+
+    private SearchSettings ReadSettings()
+        => new(TimeSpan.FromSeconds(_dellow.Configuration.BoardHintSeconds), _isStockfishInstalled && _dellow.Configuration.BoardHintsUseStockfish,
+            _otherPlayer.Choose(_dellow.Configuration.BoardPlayStyle));
+
+    /// <param name="earlier"> The positions of the game, the one on the board last. </param>
+    private (BoardHint? Hint, bool IsFromStockfish) FindHint(SlappyBoard board, IReadOnlyList<IBoardPosition> earlier, SearchSettings settings, SearchMemory memory,
+        CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (settings.AsksStockfish && board.Position is ChessPosition chess
+            && AskStockfish(stockfish => stockfish.FindBestMove(CreateHistory(earlier), settings.Style, settings.Time, token), token) is { } found)
+            return (BoardHint.Describe(chess, found), true);
+        return (BoardHint.Find(board, settings.Style, earlier.Select(before => before.Key), settings.Time, memory, token), false);
+    }
+
+    private static ChessHistory CreateHistory(IEnumerable<IBoardPosition> positions)
+        => ChessHistory.Create(positions.OfType<ChessPosition>().ToList());
+
+    /// <summary> Looks for hints for what the other player may do, until they have moved. It ends by itself, so that it does not always need the processor. </summary>
+    private void StartAhead(SlappyBoard board, IBoardPosition position)
+    {
+        StopSearch();
+        var ahead = _ahead = new AheadSearch(position.Key, board.MoveCount, ReadSettings());
+        var search = _search = new CancellationTokenSource();
+        var token = search.Token;
+        var earlier = _earlier.Select(entry => entry.Position).ToArray();
+        var memory = _memory ??= new SearchMemory();
+        var last = _lastSearch;
+        _lastSearch = Task.Run(async () =>
+        {
+            await last.ConfigureAwait(false);
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                foreach (var answer in FindAnswers(board, earlier, ahead.Settings, memory, token))
+                    if (FindHint(answer, [..earlier, answer.Position!], ahead.Settings, memory, token) is ({ } hint, var isFromStockfish))
+                        ahead.Hints[answer.Position!.Key] = (hint, isFromStockfish);
+            }
+            catch (OperationCanceledException)
+            {
+                // They have moved.
+            }
+            catch (Exception ex)
+            {
+                // The hint is then looked for when it is needed.
+                PluginLog.Warning($"Could not look for hints ahead: {ex}");
+            }
+        });
+    }
+
+    /// <summary> What the other player will most likely do. </summary>
+    private List<SlappyBoard> FindAnswers(SlappyBoard board, IReadOnlyList<IBoardPosition> earlier, SearchSettings settings, SearchMemory memory, CancellationToken token)
+    {
+        if (settings.AsksStockfish && board.Position is ChessPosition chess
+            && AskStockfish(stockfish => stockfish.FindBestMoves(CreateHistory(earlier), AnswerCount, settings.Time / 2, token), token) is { } moves)
+            return moves.Select(move => LikelyAnswers.After(board, chess, move)).ToList();
+        return LikelyAnswers.Find(board, AnswerCount, earlier.Select(before => before.Key).ToList(), settings.Time / 2, memory, token);
+    }
+
+    /// <returns> False if the hint still has to be looked for. </returns>
+    private bool UseHintFromAhead(SlappyBoard board, IBoardPosition position)
+    {
+        if (_ahead is not { } ahead || ahead.MoveCount + 1 != board.MoveCount || ahead.Settings != ReadSettings()
+            || !ahead.Hints.TryGetValue(position.Key, out var found))
+            return false;
+
+        StopSearch();
+        _searchedKey = position.Key;
+        _turnStart = Environment.TickCount64;
+        ShowHint(board, found.Hint, found.IsFromStockfish);
+        return true;
+    }
+
+    private readonly record struct SearchSettings(TimeSpan Time, bool AsksStockfish, PlayStyle Style);
+
+    /// <param name="Key"> The position in which the other player is on. </param>
+    private sealed record AheadSearch(ulong Key, int MoveCount, SearchSettings Settings)
+    {
+        public ConcurrentDictionary<ulong, (BoardHint Hint, bool IsFromStockfish)> Hints { get; } = new();
     }
 
     private void DrawHint(SlappyBoard board, IBoardPosition position, BoardHint? hint, bool isWhole)
@@ -632,7 +722,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         if (!board.IsOwnTurn)
         {
             DellowTheme.DrawTitle("Their turn");
-            AlbumUi.DrawMessage("The next hint comes when they have moved.");
+            AlbumUi.DrawMessage("The next hint comes when they have moved. Dellow already thinks about what they may do.");
             return;
         }
 

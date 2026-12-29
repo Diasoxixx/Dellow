@@ -138,7 +138,8 @@ public sealed class CheckersEngine
             _ => Math.Clamp(score, -1000, 1000)
         };
 
-    private static int CountQuiet(CheckersPosition position, CheckersMove move, int quietMoves)
+    /// <summary> How many moves of kings in a row took nothing, with this move. </summary>
+    internal static int CountQuiet(CheckersPosition position, CheckersMove move, int quietMoves)
         => move.Takes == 0 && (position.Kings >> move.From & 1) != 0 ? quietMoves + 1 : 0;
 
     private CheckersHint Run(CheckersPosition position, int quietMoves, CheckersMove[] moves)
