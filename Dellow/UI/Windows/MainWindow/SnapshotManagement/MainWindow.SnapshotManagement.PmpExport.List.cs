@@ -88,7 +88,7 @@ public partial class MainWindow
         }
     }
 
-    private static string GetPmpCategoryName(ChangedItemIconFlag category)
+    internal static string GetPmpCategoryName(ChangedItemIconFlag category)
         => category == ChangedItemIconFlag.Unknown ? "Misc / Unknown" : category.ToNameU8().ToString();
 
     private void DrawPmpCategoryTabs()

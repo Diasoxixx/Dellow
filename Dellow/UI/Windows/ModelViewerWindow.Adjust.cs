@@ -11,6 +11,7 @@ namespace Dellow.UI.Windows;
 public sealed partial class ModelViewerWindow
 {
     private ItemMove? _itemMove;
+    private PartsExport? _partsExport;
 
     private const string AdjustSavePopupId = "Save adjusted look##ModelViewer";
     private const float Centimeters = 100f;
@@ -103,8 +104,8 @@ public sealed partial class ModelViewerWindow
         DrawDyes(problem ?? (_isMeasuringHeels ? "The shoes are being measured..." : null));
         DrawHeading("Pictures on skin and gear");
         DrawStamps(problem);
-        DrawHeading("Move a piece to another item");
-        DrawItemMove(snapshot, problem);
+        DrawHeading("Move or export parts");
+        DrawPartButtons(snapshot, problem);
         DrawAdjustmentHistory(problem ?? (_isSavingLab ? "The look is being saved..." : null));
         if (_adjustments == LookAdjustments.None)
             return;
@@ -139,8 +140,8 @@ public sealed partial class ModelViewerWindow
         DrawWearButton(problem, () => ShownLabLook!);
     }
 
-    /// <summary> It works with the saved look, and adds its own version. </summary>
-    private void DrawItemMove(Snapshot snapshot, string? problem)
+    /// <summary> They work with the saved look. Moving a piece adds its own version. </summary>
+    private void DrawPartButtons(Snapshot snapshot, string? problem)
     {
         if (_reader is not { } reader)
             return;
@@ -164,6 +165,13 @@ public sealed partial class ModelViewerWindow
                 _chosenLook = null;
                 OpenSnapshot(path);
             }, saveProblem: GetUnsavedProblem(snapshot));
+
+        ImGui.SameLine();
+        // In a narrow window, it goes below.
+        if (ImGui.GetContentRegionAvail().X < AlbumUi.GetButtonWidth(PartsExport.ButtonText, FontAwesomeIcon.BoxOpen))
+            ImGui.NewLine();
+        _partsExport ??= new PartsExport(_mainWindow);
+        _partsExport.Draw(GetExportName(), $"{path}|{shown?.Timestamp}|{shown?.FileMapId}", () => path, shown, problem);
     }
 
     private static void DrawAdjustmentNote(string text)
