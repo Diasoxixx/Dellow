@@ -12,12 +12,13 @@ namespace Dellow.Services.BoardGames;
 public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, string Title, string Details, int Depth, int Promotion = 0)
 {
     /// <summary> Finds the best move. Takes about as long as it may. Null if there is none. </summary>
+    /// <param name="style"> Only for checkers. Chess needs Stockfish for it. </param>
     /// <param name="earlier"> The keys of the positions that were on the board so far. </param>
-    public static BoardHint? Find(SlappyBoard board, IEnumerable<ulong> earlier, TimeSpan time, SearchMemory memory, CancellationToken token)
+    public static BoardHint? Find(SlappyBoard board, PlayStyle style, IEnumerable<ulong> earlier, TimeSpan time, SearchMemory memory, CancellationToken token)
         => board.Position switch
         {
             ChessPosition chess => ChessEngine.FindBestMove(chess, earlier, time, memory, token) is { } hint ? Describe(chess, hint) : null,
-            CheckersPosition checkers => CheckersEngine.FindBestMove(checkers, board.QuietMoves, earlier, time, memory, token) is { } hint
+            CheckersPosition checkers => CheckersEngine.FindBestMove(checkers, style, board.QuietMoves, earlier, time, memory, token) is { } hint
                 ? Describe(checkers, hint)
                 : null,
             _ => null

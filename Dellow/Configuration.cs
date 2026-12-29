@@ -101,6 +101,8 @@ public class Configuration
     public bool GameHelperOpensAlone { get; set; }
     /// <summary> Whether hints for chess come from Stockfish once it was downloaded. </summary>
     public bool BoardHintsUseStockfish { get; set; } = true;
+    /// <summary> How the hints for chess with Stockfish and for checkers play. </summary>
+    public Services.BoardGames.PlayStyle BoardPlayStyle { get; set => field = Enum.IsDefined(value) ? value : default; }
     /// <summary> Only the developer has the right one, see <see cref="Services.BoardGames.DeveloperKey"/>. </summary>
     public string DeveloperKey { get; set => field = value ?? string.Empty; } = string.Empty;
     /// <summary> How long a hint for a board game may take, in seconds. </summary>

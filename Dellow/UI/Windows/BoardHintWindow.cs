@@ -18,6 +18,13 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         (10f, "Best (10 seconds)")
     ];
 
+    private static readonly (PlayStyle Style, string Name, string Tooltip)[] PlayStyles =
+    [
+        (PlayStyle.Normal, "Normal", "Always the best move."),
+        (PlayStyle.Aggressive, "Aggressive", "Attacks and sets traps, with moves that are almost as good as the best one."),
+        (PlayStyle.AllOut, "All-out attack", "Takes risks for an attack. Good against people, but not against another chess program.")
+    ];
+
     private static readonly Vector4 LightSquare = new(0.80f, 0.74f, 0.66f, 1f);
     private static readonly Vector4 DarkSquare = new(0.47f, 0.38f, 0.34f, 1f);
     private static readonly Vector4 WhitePiece = new(1f, 1f, 1f, 1f);
@@ -234,6 +241,8 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         DrawThinkingTime(board, position);
         if (position is ChessPosition)
             DrawStockfish(board, position);
+        else
+            DrawPlayStyle(board, position);
         _dellow.GameHelper.DrawOption();
 
         DrawBoard(board, position, hint, isWhole);
@@ -306,6 +315,33 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         ImGui.SameLine();
         if (AlbumUi.IconButton(FontAwesomeIcon.Trash, "Delete Stockfish from your disk again. Dellow then finds the moves itself.", AlbumButton.Plain))
             RemoveStockfish();
+        if (uses)
+            DrawPlayStyle(board, position);
+    }
+
+    private void DrawPlayStyle(SlappyBoard board, IBoardPosition position)
+    {
+        var current = _dellow.Configuration.BoardPlayStyle;
+        var (_, name, tooltip) = Array.Find(PlayStyles, style => style.Style == current);
+        ImGui.SetNextItemWidth(Math.Min(ImGui.GetContentRegionAvail().X, 200f * ImGuiHelpers.GlobalScale));
+        using var combo = ImRaii.Combo("##PlayStyle", name);
+        Im.Tooltip.OnHover($"How it plays.\n{tooltip}");
+        if (!combo)
+            return;
+
+        foreach (var (style, text, details) in PlayStyles)
+        {
+            var isChosen = ImGui.Selectable(text, style == current);
+            Im.Tooltip.OnHover(details);
+            if (!isChosen || style == current)
+                continue;
+
+            _dellow.Configuration.BoardPlayStyle = style;
+            _dellow.Configuration.Save();
+            // The move that is on now is looked at again.
+            if (board.IsOwnTurn)
+                StartSearch(board, position);
+        }
     }
 
     private void InstallStockfish()
@@ -381,7 +417,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     }
 
     /// <summary> Asks Stockfish. Null if it does not work, so that Dellow has to find the move itself. </summary>
-    private ChessHint? AskStockfish(ChessPosition position, TimeSpan time, CancellationToken token)
+    private ChessHint? AskStockfish(ChessPosition position, PlayStyle style, ulong[] earlier, TimeSpan time, CancellationToken token)
     {
         try
         {
@@ -405,7 +441,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
                 }
             }
 
-            return stockfish.FindBestMove(position, time, token);
+            return stockfish.FindBestMove(position, style, earlier, time, token);
         }
         catch (Exception ex)
         {
@@ -493,6 +529,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         var earlier = _earlier.Select(entry => entry.Key).ToArray();
         var time = TimeSpan.FromSeconds(_dellow.Configuration.BoardHintSeconds);
         var asksStockfish = _isStockfishInstalled && _dellow.Configuration.BoardHintsUseStockfish;
+        var style = _dellow.Configuration.BoardPlayStyle;
         var memory = _memory ??= new SearchMemory();
         var last = _lastSearch;
         _lastSearch = Task.Run(async () =>
@@ -504,9 +541,9 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             try
             {
                 token.ThrowIfCancellationRequested();
-                if (asksStockfish && position is ChessPosition chess && AskStockfish(chess, time, token) is { } found)
+                if (asksStockfish && position is ChessPosition chess && AskStockfish(chess, style, earlier, time, token) is { } found)
                     (hint, isFromStockfish) = (BoardHint.Describe(chess, found), true);
-                hint ??= BoardHint.Find(board, earlier, time, memory, token);
+                hint ??= BoardHint.Find(board, style, earlier, time, memory, token);
             }
             catch (OperationCanceledException)
             {

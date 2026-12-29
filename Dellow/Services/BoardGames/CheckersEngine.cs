@@ -16,10 +16,13 @@ public sealed class CheckersEngine
     private const int MaximumPly = 100;
     /// <summary> After so many moves of kings in a row without taking anything, it is a draw. </summary>
     private const int MaximumQuietMoves = 80;
+    /// <summary> The part of the time in which the best move is looked for. The rest is for traps. </summary>
+    private const double FirstLook = 0.5;
+    private const int Winning = 150;
     private const ulong MiddleSquares = 0x0000_3C3C_3C3C_0000;
 
     private readonly HashSet<ulong> _earlier;
-    private readonly TimeSpan _time;
+    private TimeSpan _time;
     private readonly SearchMemory _memory;
     private readonly CancellationToken _token;
     private readonly long _start = Stopwatch.GetTimestamp();
@@ -42,15 +45,90 @@ public sealed class CheckersEngine
     }
 
     /// <summary> Finds the best move, or null if there is none. </summary>
+    /// <param name="style"> With an attack, a part of the time is used to look for traps. </param>
     /// <param name="quietMoves"> How many moves of kings in a row took nothing. </param>
     /// <param name="earlier"> The keys of positions that were on the board already, because the same one three times is a draw. </param>
-    public static CheckersHint? FindBestMove(CheckersPosition position, int quietMoves, IEnumerable<ulong> earlier, TimeSpan time,
+    public static CheckersHint? FindBestMove(CheckersPosition position, PlayStyle style, int quietMoves, IEnumerable<ulong> earlier, TimeSpan time,
         SearchMemory memory, CancellationToken token)
     {
         var moves = new CheckersMove[CheckersPosition.MaximumMoves];
         var count = position.FindMoves(moves);
-        return count == 0 ? null : new CheckersEngine(position, earlier, time, memory, token).Run(position, quietMoves, moves[..count]);
+        if (count == 0)
+            return null;
+        if (style == PlayStyle.Normal || count == 1)
+            return new CheckersEngine(position, earlier, time, memory, token).Run(position, quietMoves, moves[..count]);
+
+        var engine = new CheckersEngine(position, earlier, time * FirstLook, memory, token);
+        var best = engine.Run(position, quietMoves, moves[..count]);
+        engine._time = time;
+        // A win or a loss that is certain is played out in the shortest or longest way.
+        return best.WinIn != null ? best : engine.FindTrap(position, quietMoves, moves[..count], best, style);
     }
+
+    /// <summary> Looks for a move that is almost as good as the best one, and to which it is hard to find a good answer. </summary>
+    private CheckersHint FindTrap(CheckersPosition position, int quietMoves, CheckersMove[] moves, CheckersHint best, PlayStyle style)
+    {
+        // Without the limits, many small gifts in a row would lose the game against somebody good, or lead to a draw.
+        var least = best.Score > Winning
+            ? Math.Max(best.Score - 40, Winning)
+            : Math.Max(best.Score - (style == PlayStyle.AllOut ? 40 : 20), style == PlayStyle.AllOut ? -40 : -15);
+        var result = best;
+        var answers = new CheckersMove[CheckersPosition.MaximumMoves];
+        try
+        {
+            for (var depth = Math.Min(4, best.Depth); depth < best.Depth; depth++)
+            {
+                CheckersHint? found = null;
+                var most = double.NegativeInfinity;
+                foreach (var move in moves)
+                {
+                    var next = position.Move(move);
+                    var nextQuiet = CountQuiet(position, move, quietMoves);
+                    var isBest = move == best.Move;
+                    var score = -Search(next, nextQuiet, depth, 1, -WinScore.Infinite, -least + 1);
+                    if (score < least && !isBest || !isBest && best.Score > 0 && WasThere(next.Key, nextQuiet, 1))
+                        continue;
+
+                    _line[1] = next.Key;
+                    var chances = new List<(double, double)>();
+                    var count = next.FindMoves(answers);
+                    for (var index = 0; index < count; index++)
+                    {
+                        var after = next.Move(answers[index]);
+                        var afterQuiet = CountQuiet(next, answers[index], nextQuiet);
+                        // Without looking ahead, it only sees what can be taken right away, as most people do.
+                        chances.Add((GetValue(-Search(after, afterQuiet, 0, 2, -WinScore.Infinite, WinScore.Infinite)),
+                            GetValue(-Search(after, afterQuiet, depth - 1, 2, -WinScore.Infinite, WinScore.Infinite))));
+                    }
+
+                    var chance = Traps.GetChance(chances);
+                    if (chance > most)
+                        (most, found) = (chance, new CheckersHint(move, score, WinScore.GetMoves(score), depth + 1));
+                }
+
+                result = found ?? result;
+            }
+        }
+        catch (OutOfTimeException)
+        {
+            // The last round that was finished counts.
+        }
+
+        _token.ThrowIfCancellationRequested();
+        return result;
+    }
+
+    /// <summary> A win counts for more than any number of pieces, and the sooner it comes, the better. </summary>
+    private static double GetValue(int score)
+        => WinScore.GetMoves(score) switch
+        {
+            > 0 and var moves => 1500 - Math.Min(500, 20 * moves),
+            <= 0 and var moves => -1500 + Math.Min(500, -20 * moves),
+            _ => Math.Clamp(score, -1000, 1000)
+        };
+
+    private static int CountQuiet(CheckersPosition position, CheckersMove move, int quietMoves)
+        => move.Takes == 0 && (position.Kings >> move.From & 1) != 0 ? quietMoves + 1 : 0;
 
     private CheckersHint Run(CheckersPosition position, int quietMoves, CheckersMove[] moves)
     {
