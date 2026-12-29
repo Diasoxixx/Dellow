@@ -469,12 +469,13 @@ public sealed class RacialModelDeformer
 
         // Loose parts, such as a hanging charm, follow what is closest to them.
         var anchors = Enumerable.Range(0, weights.Length)
-            .Where(i => weights[i].Count > 0 && weights[i].All(item => result.ContainsKey(item.Bone)))
+            .Where(i => weights[i].Count > 0 && IsFinite(positions[i]) && weights[i].All(item => result.ContainsKey(item.Bone)))
             .Select(i => (Position: positions[i], Bone: result[weights[i].MaxBy(item => item.Weight).Bone]))
             .ToArray();
         foreach (var bone in open)
         {
-            var own = Enumerable.Range(0, weights.Length).Where(i => weights[i].Any(item => item.Bone == bone))
+            var own = Enumerable.Range(0, weights.Length)
+                .Where(i => IsFinite(positions[i]) && weights[i].Any(item => item.Bone == bone))
                 .Select(i => positions[i]).ToArray();
             var center = own.Aggregate(Vector3.Zero, (sum, item) => sum + item) / own.Length;
             result[bone] = anchors.Length == 0
@@ -484,6 +485,10 @@ public sealed class RacialModelDeformer
 
         return result;
     }
+
+    /// <summary> Whether a vertex has a real position. A broken one must not count for the rest of the model. </summary>
+    internal static bool IsFinite(Vector3 position)
+        => float.IsFinite(position.LengthSquared());
 
     private bool IsKnown(string bone)
         => _steps.All(step => step.Matrices.ContainsKey(bone));
@@ -633,6 +638,9 @@ public sealed class RacialModelDeformer
 
         public void Add(Vector3 position)
         {
+            if (!IsFinite(position))
+                return;
+
             _min = Vector3.Min(_min, position);
             _max = Vector3.Max(_max, position);
         }

@@ -252,12 +252,16 @@ public sealed partial class SnapshotRaceConverter
             var path = GamePaths.Mdl.Gear(id, used, slot);
             if (slot == EquipSlot.Head && IsModded(path))
                 KeepHat(id);
-            if (IsModded(path))
+            // Models that only got other materials for the wearer are still the ones of the game.
+            if (_originalFiles.IsModded(path))
                 ConvertGearModel(id, slot, used, next, path);
             else if (used != next && IsRetextured(path, GamePaths.Mdl.Gear(id, next, slot)))
                 ShowGearModel(id, slot, used, path);
         }
 
+        foreach (var slot in Names.SuffixToEquipSlot.Values.Where(slot => parts.HasFlag(SnapshotMixer.GetPart(slot))))
+            if (GetWornGear(slot) is { Id: > 0 } id && !models.Contains((id, slot)))
+                KeepWornGear(id, slot);
         if (parts.HasFlag(RaceConversionParts.Head))
             KeepWornHat();
 
@@ -268,12 +272,29 @@ public sealed partial class SnapshotRaceConverter
                                       : SnapshotMixer.GetPart(slot))) != 0, id => id);
     }
 
+    /// <summary> The model of the gear that the look wears, or zero if there is nothing to see. </summary>
+    private PrimaryId GetWornGear(EquipSlot slot)
+        => _source.Design["Equipment"]?[slot.ToString()]?["ItemId"] is JValue { Type: JTokenType.Integer } value
+           && ulong.TryParse(value.ToString(CultureInfo.InvariantCulture), out var item)
+            ? _game.GetGearModel(new CustomItemId(item))
+            : default;
+
+    /// <summary>
+    /// Some unmodded gear only has models for one gender or race, such as dresses for women. The game shows nothing on
+    /// all others.
+    /// </summary>
+    private void KeepWornGear(PrimaryId id, EquipSlot slot)
+    {
+        var used = FindGearRace(_from, id, slot);
+        var path = GamePaths.Mdl.Gear(id, used, slot);
+        if (_sourceFiles.HasContent(path) && !_sourceFiles.HasContent(GamePaths.Mdl.Gear(id, FindGearRace(_to, id, slot), slot)))
+            ShowGearModel(id, slot, used, path);
+    }
+
     /// <summary> The one that is worn does not have to be modded. </summary>
     private void KeepWornHat()
     {
-        if (_source.Design["Equipment"]?["Head"]?["ItemId"] is JValue { Type: JTokenType.Integer } value
-            && ulong.TryParse(value.ToString(CultureInfo.InvariantCulture), out var item)
-            && _game.GetGearModel(new CustomItemId(item)) is { Id: > 0 } id)
+        if (GetWornGear(EquipSlot.Head) is { Id: > 0 } id)
             KeepHat(id, true);
     }
 
@@ -333,20 +354,24 @@ public sealed partial class SnapshotRaceConverter
     {
         // The game can fit gear of male characters to female ones, but only with the bones.
         var canRefine = IsFemale(used) == IsFemale(_from) && GetGearFitter(slot) != null;
-        if (!canRefine && (used == GenderRace.MidlanderMale || used == _to.Fallback()))
+        var canReuse = used == GenderRace.MidlanderMale || used == _to.Fallback();
+        // The game may still be able to show a model that could not be reshaped here.
+        if ((!canRefine && canReuse)
+            || (!TryConvert(slot.ToName(), path, () => ReshapeGear(id, slot, used, path)) && canReuse && _sourceFiles.HasContent(path)))
             ReuseGear(id, slot, used);
-        else
-            TryConvert(slot.ToName(), path, () => ReshapeGear(id, slot, used, path));
     }
 
-    /// <summary> Whether the unmodded model shows materials that the one of the new race does not have. </summary>
+    /// <summary> Whether the unmodded model shows materials that the one of the new race does not have, if there is one. </summary>
     private bool IsRetextured(string path, string newPath)
     {
         try
         {
-            return Read(path) is { } data && Read(newPath) is { } newData
-                                          && new MdlFile(data).Materials.Except(new MdlFile(newData).Materials)
-                                              .Any(name => !SkinMaterialNameRegex().IsMatch(name));
+            if (Read(path) is not { } data)
+                return false;
+            // Gear for one gender or race has no other models, so the game would show nothing.
+            return Read(newPath) is not { } newData
+                   || new MdlFile(data).Materials.Except(new MdlFile(newData).Materials)
+                       .Any(name => !SkinMaterialNameRegex().IsMatch(name));
         }
         catch (Exception ex)
         {
@@ -446,6 +471,9 @@ public sealed partial class SnapshotRaceConverter
 
     private static bool IsLalafell(GenderRace race)
         => race is GenderRace.LalafellMale or GenderRace.LalafellFemale;
+
+    private static bool IsHrothgar(GenderRace race)
+        => race is GenderRace.HrothgarMale or GenderRace.HrothgarFemale;
 
     private static bool HasOwnBody(GenderRace race)
         => IsLalafell(race) || race == GenderRace.HrothgarMale;
@@ -720,8 +748,21 @@ public sealed partial class SnapshotRaceConverter
 
     /// <summary> Hairstyles that every race except for Hrothgar has under the same number. </summary>
     private bool IsSharedHairstyle(PrimaryId id)
-        => id.Id is > 100 and <= 200 && MaterialHandling.GetGameGenderRace(_from, id)
-            == MaterialHandling.GetGameGenderRace(_to, id);
+    {
+        if (id.Id is <= 100 or > 200)
+            return false;
+
+        var race = MaterialHandling.GetGameGenderRace(_from, id);
+        if (race == MaterialHandling.GetGameGenderRace(_to, id))
+            return true;
+        if (GetMidlander(_from) != GetMidlander(_to) || IsHrothgar(_from) || IsHrothgar(_to))
+            return false;
+
+        // Miqo'te have some of them with ears and materials of their own, which do not show what a mod did to the others.
+        var folder = GetFolder(race, BodySlot.Hair, id);
+        return !_source.Files.Keys.Concat(_source.Swaps.Keys)
+            .Any(path => path.StartsWith(folder, StringComparison.OrdinalIgnoreCase));
+    }
 
     /// <summary> The hairstyles of a race that a converted one can replace. </summary>
     public static IReadOnlyList<ushort> GetHairSlots(GameRaceData game, SubRace clan, bool female)
@@ -760,11 +801,21 @@ public sealed partial class SnapshotRaceConverter
         if (fileName.Length < minimumLength || fileName[0] != '/')
             return fileName;
 
-        var materialRace = MaterialHandling.GetGameGenderRace(_to, id);
-        var newName = HairMaterialRegex().Replace(fileName, $"/mt_c{materialRace.ToRaceCode()}h{id.Id:D4}_");
-        return CopyMaterial(GamePaths.Mtrl.Hair(race, sourceId, fileName, out _), newName,
+        // Hair of mods can still have the names of another race or number. The game may load the one of the model instead.
+        var paths = new[] { fileName, GetHairMaterialName(race, sourceId, fileName) }
+            .Select(name => GamePaths.Mtrl.Hair(race, sourceId, name, out _)).ToArray();
+        var source = paths.FirstOrDefault(IsModded) ?? paths.FirstOrDefault(_game.FileExists) ?? paths[0];
+        // Models that stay at their place can also stay as they are, so their names must not change.
+        if (race == _to && sourceId == id)
+            return CopyMaterial(source, fileName, _ => [source], materials);
+
+        return CopyMaterial(source, GetHairMaterialName(_to, id, fileName),
             name => [GamePaths.Mtrl.Hair(_to, id, name, out _)], materials);
     }
+
+    private static string GetHairMaterialName(GenderRace race, PrimaryId id, string fileName)
+        => HairMaterialRegex().Replace(fileName,
+            $"/mt_c{MaterialHandling.GetGameGenderRace(race, id).ToRaceCode()}h{id.Id:D4}_");
 
     /// <param name="materials"> The new names that are already in use, and the files that they show. </param>
     /// <param name="look"> The look that has the material, or null for the converted one. </param>
@@ -961,6 +1012,12 @@ public sealed partial class SnapshotRaceConverter
 
     private IReadOnlyDictionary<string, TransformMatrix>? GetTailMatrices(PrimaryId sourceId, string target)
     {
+        // Mods can add bones, but those of the tail stay where they are in the game.
+        if (_game.ReadFile(GamePaths.Sklb.Customization(_from, "base", new PrimaryId(1))) is { } fromSkeleton
+            && _game.ReadFile(GamePaths.Sklb.Customization(_to, "base", new PrimaryId(1))) is { } toSkeleton
+            && TailFitter.GetMatrices(SkeletonFile.Read(fromSkeleton), SkeletonFile.Read(toSkeleton)) is { } matrices)
+            return matrices;
+
         // The bones are the same for every tail of a race, so any unmodded one shows where they are.
         var source = _game.ReadFile(GetTailModelPath(_from, sourceId)) ?? _game.ReadFile(GetTailModelPath(_from, new PrimaryId(1)));
         return source == null || _game.ReadFile(target) is not { } next

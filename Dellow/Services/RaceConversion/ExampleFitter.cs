@@ -23,13 +23,32 @@ public sealed class ExampleFitter
 
     private readonly record struct Match(Vector3 Position, Vector3 Offset);
 
-    private readonly Match[] _cells;
+    /// <summary> Several cells next to each other in memory, so that the processor can compare a point with all at once. </summary>
+    private readonly record struct Block(Vector<float> X, Vector<float> Y, Vector<float> Z,
+        Vector<float> OffsetX, Vector<float> OffsetY, Vector<float> OffsetZ);
+
+    // Fills up the last block. So far away that it does not count.
+    private static readonly Match EmptyCell = new(new Vector3(1e6f), Vector3.Zero);
+
+    private readonly Block[] _blocks;
 
     private ExampleFitter(IEnumerable<Match> matches)
-        => _cells = matches.GroupBy(match => ToCell(match.Position))
+        => _blocks = matches.GroupBy(match => ToCell(match.Position))
             .Select(group => new Match(Average(group.Select(match => match.Position)),
                 Average(group.Select(match => match.Offset))))
+            .Chunk(Vector<float>.Count)
+            .Select(ToBlock)
             .ToArray();
+
+    private static Block ToBlock(Match[] cells)
+    {
+        return new Block(Get(cell => cell.Position.X), Get(cell => cell.Position.Y), Get(cell => cell.Position.Z),
+            Get(cell => cell.Offset.X), Get(cell => cell.Offset.Y), Get(cell => cell.Offset.Z));
+
+        Vector<float> Get(Func<Match, float> getValue)
+            => new(Enumerable.Range(0, Vector<float>.Count)
+                .Select(i => getValue(i < cells.Length ? cells[i] : EmptyCell)).ToArray());
+    }
 
     /// <summary> Returns null if there are not enough examples, or if they do not agree with each other. </summary>
     /// <param name="examples"> Unmodded models that were reshaped, and what they look like on the new race. </param>
@@ -71,30 +90,48 @@ public sealed class ExampleFitter
     /// <summary> The weighted average of all cells, and how much it changes along each axis. </summary>
     private Vector3 GetOffset(Vector3 position, out Vector3 x, out Vector3 y, out Vector3 z)
     {
-        (x, y, z) = (Vector3.Zero, Vector3.Zero, Vector3.Zero);
-        var slope = Vector3.Zero;
-        var sum = Vector3.Zero;
-        var total = 0f;
-        foreach (var cell in _cells)
+        var (pointX, pointY, pointZ) = (new Vector<float>(position.X), new Vector<float>(position.Y), new Vector<float>(position.Z));
+        var smoothness = new Vector<float>(Smoothness * Smoothness);
+        Vector<float> total = default, slopeX = default, slopeY = default, slopeZ = default;
+        Vector<float> sumX = default, sumY = default, sumZ = default;
+        Vector<float> xx = default, xy = default, xz = default;
+        Vector<float> yx = default, yy = default, yz = default;
+        Vector<float> zx = default, zy = default, zz = default;
+        foreach (ref readonly var block in _blocks.AsSpan())
         {
-            var difference = position - cell.Position;
-            var distance = difference.LengthSquared() + Smoothness * Smoothness;
-            var weight = 1f / (distance * distance);
-            sum += cell.Offset * weight;
+            var (differenceX, differenceY, differenceZ) = (pointX - block.X, pointY - block.Y, pointZ - block.Z);
+            var distance = differenceX * differenceX + differenceY * differenceY + differenceZ * differenceZ + smoothness;
+            var weight = Vector<float>.One / (distance * distance);
             total += weight;
+            sumX += block.OffsetX * weight;
+            sumY += block.OffsetY * weight;
+            sumZ += block.OffsetZ * weight;
 
-            var change = difference * (-4f * weight / distance);
-            slope += change;
-            x += cell.Offset * change.X;
-            y += cell.Offset * change.Y;
-            z += cell.Offset * change.Z;
+            var factor = weight * -4f / distance;
+            var (changeX, changeY, changeZ) = (differenceX * factor, differenceY * factor, differenceZ * factor);
+            slopeX += changeX;
+            slopeY += changeY;
+            slopeZ += changeZ;
+            xx += block.OffsetX * changeX;
+            xy += block.OffsetY * changeX;
+            xz += block.OffsetZ * changeX;
+            yx += block.OffsetX * changeY;
+            yy += block.OffsetY * changeY;
+            yz += block.OffsetZ * changeY;
+            zx += block.OffsetX * changeZ;
+            zy += block.OffsetY * changeZ;
+            zz += block.OffsetZ * changeZ;
         }
 
-        var result = sum / total;
-        x = (x - result * slope.X) / total;
-        y = (y - result * slope.Y) / total;
-        z = (z - result * slope.Z) / total;
+        var all = Vector.Sum(total);
+        var result = Sum(sumX, sumY, sumZ) / all;
+        x = (Sum(xx, xy, xz) - result * Vector.Sum(slopeX)) / all;
+        y = (Sum(yx, yy, yz) - result * Vector.Sum(slopeY)) / all;
+        z = (Sum(zx, zy, zz) - result * Vector.Sum(slopeZ)) / all;
         return result;
+
+        static Vector3 Sum(Vector<float> first, Vector<float> second, Vector<float> third)
+            => new(Vector.Sum(first), Vector.Sum(second), Vector.Sum(third));
     }
 
     private static List<Match> FindMatches(IReadOnlyList<Vertex> reshaped, IReadOnlyList<Vertex> real)

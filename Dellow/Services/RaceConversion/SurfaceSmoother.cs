@@ -51,7 +51,10 @@ internal sealed class SurfaceSmoother
         (_starts, _neighbors, _diagonal) = Connect();
     }
 
-    /// <summary> Changes the matrices in place. Open ends keep theirs, because other pieces may continue there. </summary>
+    /// <summary>
+    /// Changes the matrices in place. Open ends keep theirs, because other pieces may continue there. Only vertices at the
+    /// same place always get the same one, or the seam between them would open.
+    /// </summary>
     public static void Smooth(IReadOnlyList<Vector3> positions, IEnumerable<(int A, int B, int C)> triangles,
         IEnumerable<Replacement> replacements, TransformMatrix[] matrices)
     {
@@ -67,9 +70,6 @@ internal sealed class SurfaceSmoother
         for (var i = 0; i < matrices.Length; ++i)
         {
             var point = _points[i];
-            if (_isFixed[point])
-                continue;
-
             var result = new TransformMatrix(GetRow(0, point), GetRow(1, point), GetRow(2, point));
             if (float.IsFinite(result.Determinant()) && float.IsFinite(result.Translation.LengthSquared()))
                 matrices[i] = result;
@@ -159,8 +159,9 @@ internal sealed class SurfaceSmoother
         for (var i = 0; i < parents.Length; ++i)
         {
             var root = FindRoot(i);
-            minimum[root] = Vector3.Min(minimum[root], _positions[i]);
-            maximum[root] = Vector3.Max(maximum[root], _positions[i]);
+            // A broken vertex without a real position must not count as the size of everything it is connected to.
+            minimum[root] = Vector3.MinNumber(minimum[root], _positions[i]);
+            maximum[root] = Vector3.MaxNumber(maximum[root], _positions[i]);
         }
 
         var result = new bool[parents.Length];

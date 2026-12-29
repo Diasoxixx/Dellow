@@ -46,6 +46,10 @@ public readonly record struct PartAdjustment(float Size, float Width, float Up, 
         var (sum, total) = (Vector3.Zero, 0f);
         foreach (var vertex in vertices)
         {
+            // One broken vertex would make the center useless, and everything that is moved with it.
+            if (!RacialModelDeformer.IsFinite(vertex.Position))
+                continue;
+
             var weight = getWeight(vertex);
             sum += vertex.Position * weight;
             total += weight;
