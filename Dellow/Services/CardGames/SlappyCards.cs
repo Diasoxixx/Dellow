@@ -130,7 +130,7 @@ public static class SlappyCardReader
 
     /// <summary> What everybody at the table sees. </summary>
     private static PokerView ReadView(string table, object game, object[] seats)
-        => new(table, Get<int>(game, "Round"), IsBetting(game), OpenCards(Get<IEnumerable<int>>(game, "Table")).Length, Get<long>(game, "High"),
+        => new(table, Get<int>(game, "Round"), IsBetting(game), OpenCards(Get<IEnumerable<int>>(game, "Table")), Get<long>(game, "High"),
             [.. seats.Select(seat => new PokerViewSeat(Get<string>(seat, "Who"), Get<long>(seat, "Bet"), Get<long>(seat, "Put"),
                 Get<object>(seat, "Did").ToString() switch
                 {
@@ -139,7 +139,11 @@ public static class SlappyCardReader
                     "Call" => PokerActionKind.Call,
                     "Raise" or "AllIn" => PokerActionKind.Raise,
                     _ => null
-                }, Get<int>(seat, "DidNo")))]);
+                }, Get<int>(seat, "DidNo"), IsBetting(game) ? null : ReadShownCards(seat)))]);
+
+    /// <summary> The cards that a player has turned over for everybody at the end of a hand. </summary>
+    private static int[]? ReadShownCards(object seat)
+        => OpenCards(Get<List<int>[]>(seat, "Hands")[0]) is { Length: 2 } cards ? cards : null;
 
     private static bool IsBetting(object game)
         => Get<object>(game, "Stage").ToString() is "First" or "Flop" or "Turn" or "River";

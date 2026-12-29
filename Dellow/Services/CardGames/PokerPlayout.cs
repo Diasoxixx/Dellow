@@ -115,7 +115,7 @@ public sealed class PokerPlayout
                     continue;
 
                 var habits = _spot.Opponents[index].Habits;
-                if (random.NextDouble() >= PokerRanges.Chance(new PokerAction(3, PokerActionKind.Raise, 0), habits, places[pairs[index]]))
+                if (random.NextDouble() >= PokerRanges.BetsSimply(habits, places[pairs[index]]))
                     continue;
 
                 var bet = Math.Min(_money[index], (long)(BetSize * pot));
@@ -147,7 +147,7 @@ public sealed class PokerPlayout
                 continue;
 
             var price = Math.Min(bet, _money[index]);
-            if (random.NextDouble() >= PokerRanges.Stays(false, price / (double)(pot + price), _spot.Opponents[index].Habits, places[pairs[index]]))
+            if (random.NextDouble() >= PokerRanges.StaysSimply(price / (double)(pot + price), _spot.Opponents[index].Habits, places[pairs[index]]))
                 _isIn[index] = false;
             else
                 (_put[index], _money[index]) = (_put[index] + price, _money[index] - price);

@@ -112,4 +112,19 @@ public static class CardWords
 
     private static string OfHundred(double chance)
         => $"{Math.Round(100 * chance):0} of 100 times";
+
+    /// <summary> What is special about how somebody plays. Empty as long as nothing is. </summary>
+    public static string StyleOf(PokerHabits habits)
+    {
+        var parts = new List<string>();
+        if (habits.Stay > 0.62)
+            parts.Add("They pay for most bets, so a bluff seldom works.");
+        else if (habits.Stay < 0.38)
+            parts.Add("They give up easily, so a bet often wins.");
+        if (habits.Bluff > 0.85)
+            parts.Add("They bluff a lot.");
+        else if (habits.Bluff < 0.42)
+            parts.Add("They seldom bluff.");
+        return string.Join(' ', parts);
+    }
 }
