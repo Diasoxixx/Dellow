@@ -614,15 +614,53 @@ internal sealed partial class ItemMover
             return;
 
         var file = $"vfx/eff/v{GetLetter(_source)}{entry.VfxId:D4}.avfx";
-        if (_look.Exists(_sourceFolder + file))
-            Keep(_sourceFolder + file, $"{_targetFolder}vfx/eff/v{GetLetter(_target)}{entry.VfxId:D4}.avfx");
+        if (_look.Read(_sourceFolder + file) is not { } data)
+            return;
 
-        // Effects name their textures themselves, so these have to stay.
+        var target = $"{_targetFolder}vfx/eff/v{GetLetter(_target)}{entry.VfxId:D4}.avfx";
+        // Effects name their textures and sounds themselves. With the old names, the mod would still change the old item.
         var effectFolder = $"{_sourceFolder}vfx/";
-        foreach (var path in _look.Look.Files.Keys.Concat(_look.Look.Swaps.Keys)
-                     .Where(path => path.StartsWith(effectFolder, StringComparison.OrdinalIgnoreCase)
-                                    && !path.EndsWith(".avfx", StringComparison.OrdinalIgnoreCase)))
-            Keep(path, path);
+        var used = PmpFileDependencyGraph.FindNamedFiles(data).Where(_look.IsModded).ToArray();
+        var changed = data;
+        foreach (var path in used)
+        {
+            var moved = _targetFolder + path[Math.Min(_sourceFolder.Length, path.Length)..].ToLowerInvariant();
+            if (path.StartsWith(effectFolder, StringComparison.OrdinalIgnoreCase) && !IsMissing(path)
+                                                                                  && ReplaceName(changed, path, moved) is { } renamed)
+            {
+                changed = renamed;
+                Keep(path, moved);
+            }
+            else
+            {
+                Keep(path, path);
+            }
+        }
+
+        if (changed == data)
+            Keep(_sourceFolder + file, target);
+        else
+            Change(_sourceFolder + file, target, changed);
+    }
+
+    /// <summary> Changes a name in a file. The folders of all items have names of the same length, so nothing else moves. </summary>
+    /// <returns> Null if the name is not in there like that. </returns>
+    private static byte[]? ReplaceName(byte[] data, string name, string other)
+    {
+        if (name.Length != other.Length)
+            return null;
+
+        var isFound = false;
+        var result = (byte[])data.Clone();
+        var (old, next) = (Encoding.ASCII.GetBytes(name.ToLowerInvariant()), Encoding.ASCII.GetBytes(other));
+        for (var i = 0; i <= result.Length - old.Length; ++i)
+            if (Ascii.EqualsIgnoreCase(result.AsSpan(i, old.Length), old))
+            {
+                next.CopyTo(result, i);
+                isFound = true;
+            }
+
+        return isFound ? result : null;
     }
 
     private void MoveSettings(ImcEntry entry)

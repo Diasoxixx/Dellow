@@ -44,6 +44,60 @@ public class PmpExportManager : IPmpExportManager
             return;
         }
 
+        try
+        {
+            var pmpOutputPath = string.IsNullOrWhiteSpace(outputPath)
+                ? Path.Combine(_configuration.WorkingDirectory, $"{new DirectoryInfo(snapshotPath).Name}.pmp")
+                : Path.ChangeExtension(outputPath, ".pmp");
+            var plan = await WriteAsync(snapshotPath, pmpOutputPath, fileMapId, fileMapOverride, fileSwapOverride, manipulationOverride,
+                useReadableArchivePaths, glamourer, progress);
+            if (note != null)
+                plan.Notes.Add(note);
+
+            var saved = complete == null ? $"Saved '{Path.GetFileName(pmpOutputPath)}'." : await complete().ConfigureAwait(false);
+            var options = plan.Groups.Sum(group => (group["Options"] as JArray)?.Count ?? 0);
+            var message = string.Join('\n', plan.Notes.Concat(plan.Problems)
+                .Prepend(options == 0 ? saved : $"{saved} It has {options} option(s) in {plan.Groups.Count} group(s)."));
+            if (plan.Problems.Count > 0)
+                Notify.Warning(message);
+            else
+                Notify.Success(message);
+        }
+        catch (Exception e)
+        {
+            Notify.Error($"PMP export failed: {e.Message}");
+            PluginLog.Error($"PMP export failed: {e}");
+        }
+        finally
+        {
+            Volatile.Write(ref _isExporting, 0);
+        }
+    }
+
+    public async Task<string?> WritePmpAsync(string snapshotPath, string outputPath, Action<float>? progress = null)
+    {
+        if (Interlocked.CompareExchange(ref _isExporting, 1, 0) != 0)
+            throw new InvalidOperationException("Another export is already in progress.");
+
+        try
+        {
+            var history = await JsonUtil.DeserializeStateAsync<GlamourerHistory>(SnapshotPaths.From(snapshotPath).GlamourerHistoryFile);
+            var version = history?.Entries.LastOrDefault();
+            var plan = await WriteAsync(snapshotPath, outputPath, version?.FileMapId, null, null, null, true, version?.GlamourerString, progress);
+            return plan.Problems.Count > 0 ? string.Join(' ', plan.Problems) : null;
+        }
+        finally
+        {
+            Volatile.Write(ref _isExporting, 0);
+        }
+    }
+
+    /// <summary> Writes the mod without telling the user anything. </summary>
+    /// <exception cref="InvalidDataException"> The look cannot be read. </exception>
+    private async Task<PmpExportPlan> WriteAsync(string snapshotPath, string pmpOutputPath, string? fileMapId,
+        IReadOnlyDictionary<string, string>? fileMapOverride, IReadOnlyDictionary<string, string>? fileSwapOverride, string? manipulationOverride,
+        bool useReadableArchivePaths, string? glamourer, Action<float>? progress)
+    {
         string? temporaryOutput = null;
         var temporaryDirectory = Path.Combine(Path.GetTempPath(), $"Dellow-{Guid.NewGuid():N}");
         try
@@ -53,17 +107,7 @@ public class PmpExportManager : IPmpExportManager
             var paths = SnapshotPaths.From(snapshotPath);
             var snapshotInfo = await JsonUtil.DeserializeStateAsync<SnapshotInfo>(paths.SnapshotFile);
             if (snapshotInfo == null)
-            {
-                Notify.Error("Export failed: Could not read snapshot.json.");
-                return;
-            }
-
-            var snapshotName = new DirectoryInfo(snapshotPath).Name;
-            var pmpOutputPath = outputPath;
-            if (string.IsNullOrWhiteSpace(pmpOutputPath))
-                pmpOutputPath = Path.Combine(_configuration.WorkingDirectory, $"{snapshotName}.pmp");
-            else
-                pmpOutputPath = Path.ChangeExtension(pmpOutputPath, ".pmp");
+                throw new InvalidDataException("The look cannot be read.");
 
             temporaryOutput = AtomicFileUtil.CreateTemporaryOutputPath(pmpOutputPath);
 
@@ -80,13 +124,17 @@ public class PmpExportManager : IPmpExportManager
             var effectiveFileMap = resolvedFileMap
                 .Where(kvp => !resolvedFileSwaps.ContainsKey(kvp.Key))
                 .ToDictionary(kvp => kvp.Key, kvp => kvp.Value, StringComparer.OrdinalIgnoreCase);
+            MetaDictionary? used = null;
             // Files that were picked already have the ones that belong to them.
             if (fileMapOverride == null)
             {
                 MaterialFixStore.Apply(paths, effectiveFileMap, resolvedFileSwaps);
                 var worn = await _changedItemService.GetWornItemsAsync(glamourer);
-                foreach (var leftover in LeftoverEffects.Find(effectiveFileMap, paths.FilesDirectory, worn))
+                foreach (var leftover in LeftoverEffects.FromGame(worn, resolvedManipulations).Find(effectiveFileMap, paths.FilesDirectory))
                     effectiveFileMap.Remove(leftover);
+                if (manipulationOverride == null && PenumbraMetaCodec.TryParse(resolvedManipulations, out var changes) && changes != null)
+                    used = UnusedChanges.RemoveFrom(changes, effectiveFileMap.Keys.Concat(resolvedFileSwaps.Keys), worn,
+                        await _changedItemService.GetCustomizationFilterAsync(glamourer));
             }
 
             var exportedPaths = effectiveFileMap.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -96,13 +144,11 @@ public class PmpExportManager : IPmpExportManager
                 .Concat(FileMapUtil.ResolveFileSwaps(snapshotInfo, fileMapId ?? snapshotInfo.CurrentFileMapId).Keys)
                 .Where(path => !exportedPaths.Contains(path) && !resolvedFileSwaps.ContainsKey(path));
 
-            var plan = await CreatePlanAsync(snapshotPath, effectiveFileMap, resolvedFileSwaps, resolvedManipulations,
+            var plan = await CreatePlanAsync(snapshotPath, effectiveFileMap, resolvedFileSwaps, resolvedManipulations, used,
                 FileMapUtil.ResolveManipulation(snapshotInfo, fileMapId ?? snapshotInfo.CurrentFileMapId), glamourer, excludedPaths,
                 temporaryDirectory);
             if (missingFiles != null)
-                plan.Notes.Add(missingFiles);
-            if (note != null)
-                plan.Notes.Add(note);
+                plan.Problems.Add(missingFiles);
 
             using (var archive = new ZipWriter(temporaryOutput))
             {
@@ -121,26 +167,13 @@ public class PmpExportManager : IPmpExportManager
             AtomicFileUtil.Complete(temporaryOutput, pmpOutputPath);
             temporaryOutput = null;
 
-            var saved = complete == null ? $"Saved '{Path.GetFileName(pmpOutputPath)}'." : await complete().ConfigureAwait(false);
-            var options = plan.Groups.Sum(group => (group["Options"] as JArray)?.Count ?? 0);
-            var message = string.Join('\n',
-                plan.Notes.Prepend($"{saved} It has {options} option(s) in {plan.Groups.Count} group(s)."));
-            if (plan.IsIncomplete || missingFiles != null)
-                Notify.Warning(message);
-            else
-                Notify.Success(message);
-        }
-        catch (Exception e)
-        {
-            Notify.Error($"PMP export failed: {e.Message}");
-            PluginLog.Error($"PMP export failed: {e}");
+            return plan;
         }
         finally
         {
             if (temporaryOutput != null)
                 AtomicFileUtil.TryDelete(temporaryOutput);
             DeleteTemporaryDirectory(temporaryDirectory);
-            Volatile.Write(ref _isExporting, 0);
         }
     }
 
@@ -159,14 +192,17 @@ public class PmpExportManager : IPmpExportManager
 
     /// <summary> Decides what the mod always changes, and what becomes an option. </summary>
     /// <param name="exported"> The changes to export. </param>
+    /// <param name="used"> Only those of them that have to do with the look, or null for all. </param>
     /// <param name="original"> All changes of the snapshot, which may be more if only some items are exported. </param>
     /// <param name="excludedPaths"> The files of the snapshot that are not exported. </param>
     /// <param name="temporaryDirectory"> A folder for changed models, which is deleted after the export. </param>
     private async Task<PmpExportPlan> CreatePlanAsync(string snapshotPath, IReadOnlyDictionary<string, string> files,
-        IReadOnlyDictionary<string, string> swaps, string exported, string original, string? glamourer,
+        IReadOnlyDictionary<string, string> swaps, string exported, MetaDictionary? used, string original, string? glamourer,
         IEnumerable<string> excludedPaths, string temporaryDirectory)
     {
-        if (!PenumbraMetaCodec.TryParse(exported, out var manipulations) || manipulations == null)
+        // The export changes them, and they are needed again if the options do not work.
+        var manipulations = used?.Clone();
+        if (manipulations == null && (!PenumbraMetaCodec.TryParse(exported, out manipulations) || manipulations == null))
             manipulations = new MetaDictionary();
         if (!PenumbraMetaCodec.TryParse(original, out var state) || state == null)
             state = manipulations.Clone();
@@ -217,11 +253,10 @@ public class PmpExportManager : IPmpExportManager
         {
             PluginLog.Error($"[PMP] Failed to recreate the options: {ex}");
             return new PmpExportPlan(files, swaps,
-                PenumbraMetaCodec.TryParse(exported, out var unchanged) && unchanged != null ? unchanged : new MetaDictionary(),
+                used ?? (PenumbraMetaCodec.TryParse(exported, out var unchanged) && unchanged != null ? unchanged : new MetaDictionary()),
                 filesDirectory)
             {
-                IsIncomplete = true,
-                Notes = { "Its options could not be recreated, so it only looks like the saved look." }
+                Problems = { "Its options could not be recreated, so it only looks like the saved look." }
             };
         }
     }

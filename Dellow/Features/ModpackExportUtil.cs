@@ -83,6 +83,8 @@ public static class ModpackExportUtil
         Action<float>? progress)
     {
         var archivePathToHash = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        // Several races often share an animation, and items a texture. One copy is enough for all of them.
+        var written = new Dictionary<(string Hash, string Extension), string>();
 
         foreach (var (gamePath, hash) in fileMap.WithProgress(progress))
         {
@@ -97,20 +99,19 @@ public static class ModpackExportUtil
             if (string.IsNullOrWhiteSpace(archiveFilePath))
                 continue;
 
-            if (archivePathToHash.TryGetValue(archiveFilePath, out var existingHash))
+            var content = (hash.ToUpperInvariant(), Path.GetExtension(archiveFilePath).ToLowerInvariant());
+            if (written.TryGetValue(content, out var known))
             {
-                if (string.Equals(existingHash, hash, StringComparison.OrdinalIgnoreCase))
-                {
-                    filesDictionary[gamePath] = archiveFilePath.Replace('/', '\\');
-                    continue;
-                }
-
-                archiveFilePath = BuildCollisionSafeArchivePath(archiveFilePath, hash, archivePathToHash);
+                filesDictionary[gamePath] = known;
+                continue;
             }
+
+            if (archivePathToHash.ContainsKey(archiveFilePath))
+                archiveFilePath = BuildCollisionSafeArchivePath(archiveFilePath, hash, archivePathToHash);
 
             archive.AddFile(sourceFilePath, archiveFilePath);
             archivePathToHash[archiveFilePath] = hash;
-            filesDictionary[gamePath] = archiveFilePath.Replace('/', '\\');
+            filesDictionary[gamePath] = written[content] = archiveFilePath.Replace('/', '\\');
         }
     }
 

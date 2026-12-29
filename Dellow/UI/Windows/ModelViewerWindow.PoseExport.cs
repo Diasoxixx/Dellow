@@ -110,9 +110,11 @@ public sealed partial class ModelViewerWindow
         => _dellow.ModExport.Choose("Export Animation", $"{GetExportName()} - {name}", target => RunExport(async () =>
         {
             using var file = target;
-            var count = await Task.Run(() => animator.WriteMod(target.Path, animations)).ConfigureAwait(false);
+            var (count, missing) = await Task.Run(() => animator.WriteMod(target.Path, animations)).ConfigureAwait(false);
             var text = await target.CompleteAsync().ConfigureAwait(false);
-            return count > 1 ? $"{text} It has {count} emotes and poses." : text;
+            if (count > 1)
+                text += $" It has {count} emotes and poses.";
+            return missing > 0 ? $"{text}\n{missing} file(s) of it are missing in this look." : text;
         }), _exportFolder);
 
     private void ExportFile(string title, string name, string extension, Func<string, Task> write)

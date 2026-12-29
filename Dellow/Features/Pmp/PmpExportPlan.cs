@@ -42,8 +42,8 @@ public sealed class PmpExportPlan(IReadOnlyDictionary<string, string> files, IRe
     /// <summary> What to tell the user after the export. </summary>
     public List<string> Notes { get; } = [];
 
-    /// <summary> Whether something went wrong, but the mod can still be used. </summary>
-    public bool IsIncomplete { get; init; }
+    /// <summary> What went wrong, although the mod can still be used. </summary>
+    public List<string> Problems { get; } = [];
 
     public HashSet<IMetaIdentifier> ClaimedManipulations { get; } = [];
 

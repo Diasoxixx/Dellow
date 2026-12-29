@@ -96,6 +96,13 @@ internal sealed class PartsExport(Dellow dellow, MainWindow window)
         var usualName = GetUsualName(name, chosen);
         dellow.ModExport.DrawOption();
         dellow.ModExport.DrawName(ref _modName, usualName, width);
+        // The same settings as on the Export page, for everyone who does not want to go there.
+        if (ImGui.TreeNodeEx("Toggles and versions"))
+        {
+            window.DrawPmpToggleOptions();
+            ImGui.TreePop();
+        }
+
         var problem = window.IsExportingPmp ? "An export is already in progress..."
             : _chosen.Count == 0 ? "Choose at least one part first."
             : null;

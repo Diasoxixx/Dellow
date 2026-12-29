@@ -370,9 +370,12 @@ public sealed class CharacterAnimator
         => _files.Read(entry.PapPath) ?? throw new FileNotFoundException("The animation is missing.");
 
     /// <summary> Makes a mod of the modded ones of these animations, with their sounds and effects. </summary>
-    /// <returns> How many emotes and poses are in it. </returns>
-    public int WriteMod(string outputPath, IEnumerable<AnimationEntry> entries)
-        => new AnimationModWriter(_files, _race).Write(outputPath, entries);
+    /// <returns> How many emotes and poses are in it, and how many of their files are missing in the look. </returns>
+    public (int Count, int Missing) WriteMod(string outputPath, IEnumerable<AnimationEntry> entries)
+    {
+        var writer = new AnimationModWriter(_files, _race);
+        return (writer.Write(outputPath, entries), writer.MissingCount);
+    }
 
     private static void Apply(ViewerPose pose, Content content, float time, BodyShape shape)
     {

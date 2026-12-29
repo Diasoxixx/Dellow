@@ -120,13 +120,18 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
             names.UnionWith(model.Shapes.Select(shape => shape.ShapeName));
         }
 
+        // The same name can be used by gear that is not exported, which would then be listed for the mod.
+        var ids = plan.Files.Keys.Concat(plan.Swaps.Keys).Select(GearModel.Parse).OfType<GearModel>().Select(gear => gear.Id).ToHashSet();
         foreach (var (identifier, entry) in state.Shp)
-            if (names.Contains(identifier.Shape.ToString()))
+            if (IsExported(identifier.Id) && names.Contains(identifier.Shape.ToString()))
                 plan.Manipulations.TryAdd(identifier, entry);
         foreach (var (identifier, entry) in state.Atr)
-            if (names.Contains(identifier.Attribute.ToString()))
+            if (IsExported(identifier.Id) && names.Contains(identifier.Attribute.ToString()))
                 plan.Manipulations.TryAdd(identifier, entry);
         return names;
+
+        bool IsExported(PrimaryId? id)
+            => id is not { Id: > 0 } number || ids.Contains(number);
     }
 
     private static IEnumerable<(string GamePath, MdlFile Model)> ReadModels(

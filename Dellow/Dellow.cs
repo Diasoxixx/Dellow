@@ -75,8 +75,8 @@ public sealed partial class Dellow : IDalamudPlugin
         FileDialogManager = new FileDialogs(this);
         ModExport = new ModExport(this);
         McdfManager = new McdfManager(Configuration, SnapshotFileService, () => QueueAction(InvokeSnapshotsUpdated));
-        PcpManager = new PcpManager(Configuration, SnapshotFileService, () => QueueAction(InvokeSnapshotsUpdated));
         SnapshotChangedItemService = new SnapshotChangedItemService(Log);
+        PcpManager = new PcpManager(Configuration, SnapshotFileService, SnapshotChangedItemService, () => QueueAction(InvokeSnapshotsUpdated));
         LookBodies = new LookBodies(this, SnapshotChangedItemService);
         SnapshotsUpdated += LookBodies.Update;
         PmpManager = new PmpExportManager(Configuration, SnapshotChangedItemService, IpcManager.PenumbraGetModDirectory);

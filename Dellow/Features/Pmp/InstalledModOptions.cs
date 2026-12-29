@@ -577,7 +577,8 @@ public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state
     {
         var hash = _files[gamePath];
         if (!_comparisons.TryGetValue((filePath, hash), out var result))
-            _comparisons[(filePath, hash)] = result = FileContent.IsSame(filePath, plan.GetSnapshotFile(hash, gamePath));
+            _comparisons[(filePath, hash)] = result = plan.GetSnapshotFile(hash, gamePath) is var file
+                && (FileContent.IsSame(filePath, file) || (TextureContent.IsTexture(gamePath) && TextureContent.LooksSame(filePath, file)));
         return result;
     }
 
