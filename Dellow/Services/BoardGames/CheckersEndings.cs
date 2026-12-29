@@ -97,11 +97,19 @@ public sealed class CheckersEndings
 
     private void FindAll()
     {
-        // Something that is taken leads to a position with fewer pieces.
-        for (var count = 2; count <= MostPieces; count++)
+        try
         {
-            FindSteps(count);
-            _ready = count;
+            // Something that is taken leads to a position with fewer pieces.
+            for (var count = 2; count <= MostPieces; count++)
+            {
+                FindSteps(count);
+                _ready = count;
+            }
+        }
+        catch (Exception ex)
+        {
+            // An error in an own thread would close the game. Without this, the engine still looks ahead as far as it can.
+            PluginLog.Error($"The endings of checkers could not be worked out: {ex}");
         }
     }
 
