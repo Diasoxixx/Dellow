@@ -426,15 +426,32 @@ public sealed class ChessEngine
 
     private int GetMatingValue(bool isWhiteAhead)
     {
-        var (winner, loser) = (0, 0);
+        var (winner, loser, bishop) = (0, 0, -1);
+        var (hasKnight, hasOthers) = (false, false);
         for (var square = 0; square < 64; square++)
+        {
             if (_position[square] == (isWhiteAhead ? ChessPosition.King : -ChessPosition.King))
                 winner = square;
             else if (_position[square] == (isWhiteAhead ? -ChessPosition.King : ChessPosition.King))
                 loser = square;
+            else if (Math.Abs(_position[square]) == ChessPosition.Bishop && bishop < 0)
+                bishop = square;
+            else if (Math.Abs(_position[square]) == ChessPosition.Knight && !hasKnight)
+                hasKnight = true;
+            else if (_position[square] != 0)
+                hasOthers = true;
+        }
 
         var distance = Math.Max(Math.Abs((winner & 7) - (loser & 7)), Math.Abs((winner >> 3) - (loser >> 3)));
-        return GetEdgeDistance(loser & 7, loser >> 3) * -8 + (7 - distance) * 5;
+        var nearness = GetEdgeDistance(loser & 7, loser >> 3) * -8 + (7 - distance) * 5;
+        if (bishop < 0 || !hasKnight || hasOthers)
+            return nearness;
+
+        // A bishop and a knight only win in a corner of the color on which the bishop stands.
+        var (file, row) = (loser & 7, loser >> 3);
+        if (((bishop & 7) + (bishop >> 3)) % 2 != 0)
+            file = 7 - file;
+        return nearness - Math.Min(file + row, 14 - file - row) * 20;
     }
 
     /// <summary> How far a square is from the edges, from 0 in a corner to 6 in the middle. </summary>
