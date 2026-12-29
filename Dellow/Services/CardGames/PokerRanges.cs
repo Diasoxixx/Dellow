@@ -10,21 +10,29 @@ public static class PokerRanges
     public static readonly (int First, int Second)[] Pairs =
         [.. from second in Enumerable.Range(1, CardTable.DeckSize - 1) from first in Enumerable.Range(0, second) select (first, second)];
 
-    // These numbers fit to the 10,000 hands that five professionals at a time played against the program Pluribus, where all cards are known.
-    // They are in the PHH dataset of the University of Toronto. In the middle between that and what people do who play for fun.
+    // These numbers fit to thousands of hands that people played online for small stakes. In many of them, the cards of a player are known,
+    // because they had to be shown at the end. The hands are in the PHH dataset of the University of Toronto.
     /// <summary> The usual price that the habits are about. </summary>
-    private const double UsualPrice = 0.22;
-    private const double UsualStartPrice = 0.27;
-    /// <summary> How much less often people pay for a bet that is larger than the pot. </summary>
-    private const double SizeFear = 0.3;
-    private const double MostSize = 15;
-    private const double Blur = 0.14;
-    private const double StartBlur = 0.11;
-    private const double BetBlur = 0.06;
+    private const double UsualPrice = 0.21;
+    private const double UsualStartPrice = 0.24;
+    /// <summary> Almost everybody pays such a small price. </summary>
+    private const double SmallPrice = 0.045;
+    private const double SmallStartPrice = 0.09;
+    private const double Blur = 0.23;
+    private const double StartBlur = 0.18;
+    private const double RaiseStartBlur = 0.11;
+    private const double BetBlur = 0.09;
+    private const double RaiseBlur = 0.06;
     private const double SimpleBlur = 0.08;
     private const double SimplePrice = 0.3;
-    /// <summary> How likely somebody bets at most, however good the pair is. </summary>
-    private const double MostBets = 0.68;
+    /// <summary> How likely somebody bets with a good pair, besides the bets that they make with any pair. </summary>
+    private const double GoodBets = 0.5;
+    /// <summary> The more people are still in, the better a pair has to be. Each one after the second does this much. </summary>
+    private const double StayFear = 1.57;
+    private const double StartStayFear = 1.75;
+    private const double BetFear = 0.72;
+    private const double RaiseFear = 0.45;
+    private const int MostCounted = 2;
 
     private static float[]? _start;
     private static readonly ConcurrentDictionary<(ulong Board, int Tries), float[]> Known = new();
@@ -194,12 +202,12 @@ public static class PokerRanges
         var isStart = action.BoardCount == 0;
         if (action.Price <= 0)
         {
-            var bets = isStart ? RaisesAtStart(habits.StartRaise, place) : Bets(action.BoardCount, habits, place);
+            var bets = isStart ? RaisesAtStart(habits.StartRaise, place) : Bets(action, habits, place);
             return action.Kind == PokerActionKind.Raise ? bets : 1 - bets;
         }
 
-        var stays = Stays(isStart, action.Price, habits, place);
-        var raises = Math.Min(stays, isStart ? RaisesAtStart(habits.StartRaise, place) : RaisesBet(habits.Raise, place));
+        var stays = Stays(isStart, action.Price, action.Players, habits, place);
+        var raises = Math.Min(stays, isStart ? RaisesAtStart(habits.StartRaise, place) : RaisesBet(action, habits, place));
         return action.Kind switch
         {
             PokerActionKind.Raise => raises,
@@ -209,40 +217,35 @@ public static class PokerRanges
     }
 
     /// <summary> How likely somebody pays this price to stay in. </summary>
-    public static double Stays(bool isStart, double price, PokerHabits habits, double place)
+    /// <param name="players"> How many are still in, with this one. </param>
+    public static double Stays(bool isStart, double price, int players, PokerHabits habits, double place)
     {
-        // The price is never above a half, however large the bet is. Compared to the pot before it, it shows how much is at risk.
-        var size = price < 0.5 ? Math.Min(MostSize, price / (1 - 2 * price)) : MostSize;
+        var (usual, small) = isStart ? (UsualStartPrice, SmallStartPrice) : (UsualPrice, SmallPrice);
         var often = Math.Pow(isStart ? habits.StartStay : habits.Stay,
-            price / (isStart ? UsualStartPrice : UsualPrice) * (1 + (isStart ? 0 : SizeFear) * Math.Max(0, size - 1)));
-        return Math.Min(0.99, 0.02 + 1.04 * Above(place, 1 - often, isStart ? StartBlur : Blur));
+            Math.Max(0.05, (price - small) / (usual - small)) * Math.Pow(isStart ? StartStayFear : StayFear, CountOthers(players)));
+        return Math.Clamp(1.04 * Above(place, 1 - often, isStart ? StartBlur : Blur), 0.002, 0.99);
     }
 
+    /// <summary> How many there are besides one other player. </summary>
+    private static int CountOthers(int players)
+        => Math.Clamp(players - 2, 0, MostCounted);
+
     private static double RaisesAtStart(double often, double place)
-        => 0.03 + 0.8 * Above(place, 1 - often, 0.08);
+        => 0.003 + 0.6 * Above(place, 1 - often, RaiseStartBlur);
 
-    /// <summary> Raising the bet of somebody else is mostly done with the best pairs, but a part of it is a bluff or a draw. </summary>
-    private static double RaisesBet(double often, double place)
-        => 0.4 * often + 0.46 * Above(place, 1 - 1.3 * often, 0.03);
-
-    /// <summary>
-    /// Who bets first has either a very good pair or a very bad one. Those in the middle check, because better ones would pay and worse
-    /// ones would not. The fewer cards are missing, the clearer this is.
-    /// </summary>
-    private static double Bets(int boardCount, PokerHabits habits, double place)
+    /// <summary> Raising the bet of somebody else is mostly done with the best pairs, and seldom if the bet was large. </summary>
+    private static double RaisesBet(PokerAction action, PokerHabits habits, double place)
     {
-        var often = habits.Bet;
-        var (any, bluffs) = boardCount switch
-        {
-            <= 3 => (0.75, 0),
-            4 => (0.25, 0.43 * habits.Bluff),
-            _ => (0.1, 0.48 * habits.Bluff)
-        };
-        var good = 1 - any - bluffs;
-        var chance = 0.01 + any * often + MostBets * Above(place, 1 - good * often / MostBets, BetBlur);
-        if (bluffs > 0)
-            chance += MostBets * (1 - Above(place, bluffs * often / MostBets, BetBlur));
-        return Math.Min(0.97, chance);
+        var often = habits.Raise * Math.Pow(RaiseFear, CountOthers(action.Players)) * Math.Exp(-5.5 * (action.Price - 0.25));
+        return Math.Max(0.002, 0.26 * often + 0.8 * Above(place, 1 - 0.15 * often, RaiseBlur));
+    }
+
+    /// <summary> A part of the bets is made with any pair, and the more so once all cards are open. The others are made with a good one. </summary>
+    private static double Bets(PokerAction action, PokerHabits habits, double place)
+    {
+        var often = habits.Bet * Math.Pow(BetFear, CountOthers(action.Players));
+        var any = Math.Min(0.95, (action.BoardCount < 5 ? 0.3 : 0.65) * habits.Bluff / PokerHabits.UsualBluff);
+        return Math.Min(0.97, 0.01 + any * often + GoodBets * Above(place, 1 - (1 - any) * often / GoodBets, BetBlur));
     }
 
     /// <summary>

@@ -163,7 +163,7 @@ public sealed class PokerDuel
         {
             var place = (index + 0.5) / HabitPlaces;
             var raise = PokerRanges.Chance(new PokerAction(boardCount, PokerActionKind.Raise, price), _habits, place);
-            var stays = price <= 0 ? 1 : Math.Max(raise, PokerRanges.Stays(false, price, _habits, place));
+            var stays = price <= 0 ? 1 : Math.Max(raise, PokerRanges.Stays(false, price, 2, _habits, place));
             return (float)(option.Move switch
             {
                 PokerMove.Fold => 1 - stays,

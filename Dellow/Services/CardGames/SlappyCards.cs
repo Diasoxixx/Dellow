@@ -139,7 +139,7 @@ public static class SlappyCardReader
                     "Call" => PokerActionKind.Call,
                     "Raise" or "AllIn" => PokerActionKind.Raise,
                     _ => null
-                }, Get<int>(seat, "DidNo"), IsBetting(game) ? null : ReadShownCards(seat)))]);
+                }, Get<int>(seat, "DidNo"), Get<bool>(seat, "Plays"), IsBetting(game) ? null : ReadShownCards(seat)))]);
 
     /// <summary> The cards that a player has turned over for everybody at the end of a hand. </summary>
     private static int[]? ReadShownCards(object seat)

@@ -254,7 +254,7 @@ public static class PokerSolver
         var pot = spot.Put + spot.FoldedPut + spot.Opponents.Sum(other => other.Put) + (option.To - spot.Bet);
         var price = toCall / (double)(pot + toCall);
         return Enumerable.Range(0, Places)
-            .Select(place => PokerRanges.Stays(spot.Board.Length == 0, price, opponent.Habits, (place + 0.5) / Places)).ToArray();
+            .Select(place => PokerRanges.Stays(spot.Board.Length == 0, price, spot.Opponents.Length + 1, opponent.Habits, (place + 0.5) / Places)).ToArray();
     }
 
     /// <summary> What the user wins from now on, if it goes on like this. </summary>

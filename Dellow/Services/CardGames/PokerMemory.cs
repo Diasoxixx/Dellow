@@ -12,8 +12,9 @@ public sealed record PokerView(string Table, int HandNumber, bool IsBetting, int
 
 /// <param name="LastAction"> Null if it is nothing that the player decided, like the blinds. </param>
 /// <param name="ActionNumber"> Changes with every action. </param>
+/// <param name="IsIn"> Whether the player has cards and did not fold. </param>
 /// <param name="Shown"> The two cards of the player when they lie open on the table at the end. Null before that. </param>
-public readonly record struct PokerViewSeat(string Name, long Bet, long Put, PokerActionKind? LastAction, int ActionNumber, int[]? Shown = null);
+public readonly record struct PokerViewSeat(string Name, long Bet, long Put, PokerActionKind? LastAction, int ActionNumber, bool IsIn, int[]? Shown = null);
 
 /// <summary>
 /// Remembers what everybody did in this hand, and how they usually play. Nothing of it is written to the disk.
@@ -66,6 +67,7 @@ public sealed class PokerMemory
         // Of several actions between two looks, a raise came before the calls of the same bet.
         var highest = last.BoardCount == view.BoardCount ? last.HighestBet : 0;
         var pot = last.Seats.Sum(seat => seat.Put);
+        var players = last.Seats.Count(seat => seat.IsIn);
         foreach (var (before, now) in last.Seats.Zip(view.Seats).OrderBy(pair => pair.Second.Bet).ThenBy(pair => pair.Second.LastAction != PokerActionKind.Raise))
         {
             if (now.Name.Length == 0 || now.Name != before.Name || now.ActionNumber == before.ActionNumber || now.LastAction is not { } kind)
@@ -77,7 +79,9 @@ public sealed class PokerMemory
                 kind = PokerActionKind.Call;
             var toCall = Math.Max(0, highest - betBefore);
             var price = toCall == 0 ? 0 : toCall / (double)(pot + toCall);
-            Add(now.Name, new PokerAction(last.IsBetting ? last.BoardCount : view.BoardCount, kind, price));
+            Add(now.Name, new PokerAction(last.IsBetting ? last.BoardCount : view.BoardCount, kind, price, players));
+            if (kind == PokerActionKind.Fold)
+                players--;
             highest = Math.Max(highest, now.Bet);
             pot += Math.Max(0, now.Put - before.Put);
         }
