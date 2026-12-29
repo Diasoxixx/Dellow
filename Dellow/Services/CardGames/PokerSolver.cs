@@ -44,8 +44,8 @@ public static class PokerSolver
     private const double HabitPart = 0.97;
     /// <summary> All in is only an option for a larger bet than this when all cards are open. </summary>
     private const double MostEarlySize = 2;
-    /// <summary> A raise has to be better by this part of the pot, because the others can raise again. </summary>
-    private const double RaiseMargin = 0.15;
+    /// <summary> A raise has to be better by this part of the pot, because more money is at risk in the later rounds. </summary>
+    private const double RaiseMargin = 0.07;
 
     /// <exception cref="OperationCanceledException" />
     public static PokerAdvice Solve(PokerSpot spot, CancellationToken token, int games = UsualGames, int boards = UsualBoards)
@@ -59,9 +59,7 @@ public static class PokerSolver
         var ranges = opponents.Select(opponent => new Range(spot, opponent.Actions, opponent.Habits, places, true)).ToArray();
 
         var options = FindOptions(spot);
-        var values = new double[options.Count];
-        // How likely each of the others stays in after each option, for some places from 0 to 1.
-        var stays = options.Select(option => opponents.Select(opponent => FindStays(spot, opponent, option)).ToArray()).ToArray();
+        var answers = options.Select(option => new PokerAnswers(spot, option, nowPlaces)).ToArray();
 
         var random = new Random(1);
         var used = new bool[CardTable.DeckSize];
@@ -115,8 +113,8 @@ public static class PokerSolver
 
             if (!isBeaten)
                 share += 1d / sharedWith;
-            for (var option = 0; option < options.Count; option++)
-                values[option] += Finish(spot, options[option], stays[option], rating, ratings, pairs, nowPlaces, luck);
+            foreach (var answer in answers)
+                answer.Add(rating, ratings, pairs, luck);
         }
 
         for (var kind = 0; kind < kinds.Length; kind++)
@@ -124,9 +122,9 @@ public static class PokerSolver
         if (opponents.Length == 1 && spot.Board.Length >= 3 && boards > 0)
             return new PokerAdvice(PlayDuel(spot, options, places, token), share / games, PokerHand.KindOf(PokerHand.Rate(own[..known])), kinds);
 
-        var later = CountLaterBets(spot, options, stays, ranges, nowPlaces, boards, token);
+        var later = CountLaterBets(spot, options, answers, ranges, boards, token);
         var margin = RaiseMargin * spot.Pot;
-        var rated = options.Select((option, index) => option with { Value = values[index] / games + later[index] })
+        var rated = options.Select((option, index) => option with { Value = answers[index].Value + later[index] * answers[index].CalmPart })
             .OrderByDescending(option => option.Value - (option.Move == PokerMove.Raise ? margin : 0)).ToArray();
         return new PokerAdvice(rated, share / games, PokerHand.KindOf(PokerHand.Rate(own[..known])), kinds);
     }
@@ -145,7 +143,7 @@ public static class PokerSolver
     }
 
     /// <summary> How much more each option wins with the bets of the later rounds than without them. </summary>
-    private static double[] CountLaterBets(PokerSpot spot, List<PokerOption> options, double[]?[][] stays, Range[] ranges, float[] nowPlaces,
+    private static double[] CountLaterBets(PokerSpot spot, List<PokerOption> options, PokerAnswers[] answers, Range[] ranges,
         int boards, CancellationToken token)
     {
         var sums = new double[options.Count];
@@ -200,8 +198,7 @@ public static class PokerSolver
                     if (options[option].Move == PokerMove.Fold)
                         continue;
                     for (var index = 0; index < others; index++)
-                        staysIn[index] = stays[option][index] is not { } chances
-                                         || luck[index] < chances[Math.Min(Places - 1, (int)(nowPlaces[pairs[index]] * Places))];
+                        staysIn[index] = answers[option].StaysIn(index, pairs[index], luck[index]);
                     // The same luck for every option, so that only the option makes a difference.
                     own[option] += playout.Play(options[option], staysIn, pairs, ownRating, ratings, true, new Random(seed))
                                    - playout.Play(options[option], staysIn, pairs, ownRating, ratings, false, random);
@@ -239,55 +236,6 @@ public static class PokerSolver
             raises.Add((spot.MostRaise, PokerRaiseSize.AllIn));
         options.AddRange(raises.DistinctBy(raise => raise.To).Select(raise => new PokerOption(PokerMove.Raise, raise.To, 0, raise.Size)));
         return options;
-    }
-
-    private const int Places = 64;
-
-    /// <summary> Null if this player has nothing to decide after that. </summary>
-    private static double[]? FindStays(PokerSpot spot, PokerOpponent opponent, PokerOption option)
-    {
-        var highest = Math.Max(option.To, spot.HighestBet);
-        var toCall = Math.Min(highest - opponent.Bet, opponent.Money);
-        if (toCall <= 0 || option.Move == PokerMove.Fold)
-            return null;
-
-        var pot = spot.Put + spot.FoldedPut + spot.Opponents.Sum(other => other.Put) + (option.To - spot.Bet);
-        var price = toCall / (double)(pot + toCall);
-        return Enumerable.Range(0, Places)
-            .Select(place => PokerRanges.Stays(spot.Board.Length == 0, price, spot.Opponents.Length + 1, opponent.Habits, (place + 0.5) / Places)).ToArray();
-    }
-
-    /// <summary> What the user wins from now on, if it goes on like this. </summary>
-    private static double Finish(PokerSpot spot, PokerOption option, double[]?[] stays, int rating, int[] ratings, int[] pairs, float[] places, double[] luck)
-    {
-        if (option.Move == PokerMove.Fold)
-            return 0;
-
-        var cost = option.To - spot.Bet;
-        var put = spot.Put + cost;
-        var highest = Math.Max(option.To, spot.HighestBet);
-        var pot = (double)(spot.Put + spot.FoldedPut);
-        var (isBeaten, sharedWith, paid) = (false, 1, 0L);
-        for (var index = 0; index < ratings.Length; index++)
-        {
-            var opponent = spot.Opponents[index];
-            var theirs = opponent.Put;
-            var isIn = stays[index] is not { } chances || luck[index] < chances[Math.Min(Places - 1, (int)(places[pairs[index]] * Places))];
-            if (isIn)
-            {
-                theirs += Math.Clamp(highest - opponent.Bet, 0, opponent.Money);
-                isBeaten |= ratings[index] > rating;
-                if (ratings[index] == rating)
-                    sharedWith++;
-                paid = Math.Max(paid, theirs);
-            }
-
-            pot += Math.Min(theirs, put);
-        }
-
-        // What nobody has matched comes back.
-        var spent = Math.Clamp(paid - spot.Put, 0, cost);
-        return (isBeaten ? 0 : (pot + spent) / sharedWith) - spent;
     }
 
     /// <summary> The pairs that somebody can have, and how likely each is. </summary>
