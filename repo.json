@@ -3,7 +3,7 @@
     "Author": "Diasoxixx, Eqbot, ViviAshe, astrodoobs, BeSlightly",
     "Name": "Dellow",
     "InternalName": "Dellow",
-    "AssemblyVersion": "0.54.27.0",
+    "AssemblyVersion": "0.54.28.0",
     "Description": "Want to export your character and mods exactly as-is in a single collection *without* Mare? This plugin saves and loads your character's current appearance, and allows you to share modded characters without relying on MCDF.",
     "RepoUrl": "https://github.com/Diasoxixx/Dellow",
     "ApplicableVersion": "any",
@@ -22,12 +22,12 @@
     "Punchline": "Plugin to save current appearance and applied mods of a character",
     "AcceptsFeedback": false,
     "IsTestingExclusive": "False",
-    "DownloadLinkInstall": "https://github.com/Diasoxixx/Dellow/releases/download/v0.54.27.0/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/Diasoxixx/Dellow/releases/download/v0.54.27.0/latest.zip",
+    "DownloadLinkInstall": "https://github.com/Diasoxixx/Dellow/releases/download/v0.54.28.0/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/Diasoxixx/Dellow/releases/download/v0.54.28.0/latest.zip",
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
-    "LastUpdate": 1798575958,
+    "LastUpdate": 1798583326,
     "Changelog": "Race page: choose \"Only the parts, as a mod\" to convert just a tail, hair or a piece of gear. It goes straight into Penumbra or a folder, with nothing else of the look. Tails between Miqo'te, Au Ra and Hrothgar keep their shape now, so please convert squashed ones again. Converted looks no longer keep the old face and other files of the old race, retextured gear no longer turns invisible, and hair, physics and shapes come out better. Export: a new button saves mods straight into a folder of your choice.",
-    "DownloadCount": 239
+    "DownloadCount": 242
   }
 ]
