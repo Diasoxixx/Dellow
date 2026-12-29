@@ -344,12 +344,13 @@ public sealed class PokerDuel
         {
             var regrets = node.Regrets[option];
             var chance = space.Row(node.Depth, option);
+            // Another thread may be about to change these numbers, so there can be some below zero for a moment.
             if (isLater)
                 for (var index = 0; index < size; index++)
-                    sums[index] += chance[index] = regrets[groups![index]];
+                    sums[index] += chance[index] = Math.Max(0, regrets[groups![index]]);
             else
                 for (var index = 0; index < size; index++)
-                    sums[index] += chance[index] = regrets[pairs[index]];
+                    sums[index] += chance[index] = Math.Max(0, regrets[pairs[index]]);
         }
 
         var equal = 1f / options;
