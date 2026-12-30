@@ -10,6 +10,9 @@ public sealed partial class ModelViewerWindow
 
     private string? _exportFolder;
     private bool _isExportingPose;
+    // One for each place that opens it.
+    private PoseModExport? _poseRowExport;
+    private PoseModExport? _partPoseExport;
 
     private void DrawPoseExportButton()
     {
@@ -17,6 +20,8 @@ public sealed partial class ModelViewerWindow
                 : "Export this pose, all idle poses or the animation", disabled: _animator == null || _isExportingPose))
             ImGui.OpenPopup(PoseExportPopupId);
 
+        _poseRowExport ??= new PoseModExport(_dellow);
+        DrawPoseChoices(_poseRowExport);
         using var popup = ImRaii.Popup(PoseExportPopupId);
         if (!popup || _animator is not { } animator)
             return;
@@ -36,12 +41,15 @@ public sealed partial class ModelViewerWindow
         ImGui.TextDisabled("Animations");
         if (DrawExportItem($"{animationName} as a mod (.pmp)", "A mod for Penumbra with this animation. Its music and effects have switches. Works for characters of every race.",
                 animation == null ? "Pick an animation first." : !animation.IsModded ? "This one is from the game, so there is nothing to make a mod of." : null))
-            ExportMod(animator, animation!.Name, [animation]);
+            ExportMod(animator, $"{GetExportName()} - {animation!.Name}", [animation]);
 
         var modded = _animations.Where(entry => entry.IsModded).ToArray();
         if (DrawExportItem("All modded animations as a mod (.pmp)", "One mod for Penumbra with switches for each emote and pose that this character has from mods, and for their music and effects.",
                 modded.Length == 0 ? "This character has no modded animations." : null))
-            ExportMod(animator, "animations", modded);
+            ExportMod(animator, $"{GetExportName()} - animations", modded);
+        if (DrawExportItem("Choose modded poses and animations...", "Makes a mod with only the ones that you choose.",
+                modded.Length == 0 ? "This character has no modded animations." : null))
+            _poseRowExport.Open(animation);
         _dellow.ModExport.DrawOption("Mods go straight into Penumbra");
 
         if (DrawExportItem($"{animationName} for Blender (.glb)", "The bones of this character with their movement, 30 pictures per second. Without the model.",
@@ -56,6 +64,23 @@ public sealed partial class ModelViewerWindow
                 animation == null ? "Pick an animation first." : null))
             ExportFile("Export Animation", animation!.Name, ".pap", path => WriteAsync(path, animator.ReadFile(animation)));
     }
+
+    /// <summary> The button next to the one for parts. </summary>
+    private void DrawPoseModButton()
+    {
+        _partPoseExport ??= new PoseModExport(_dellow);
+        _partPoseExport.DrawButton(_animations, _animation, _isExportingPose ? "Another export is not done yet."
+            : _animator != null ? null
+            : _isOpeningAnimator || _isLoading ? "Looking for animations..." : "The animations of this look could not be read.");
+        DrawPoseChoices(_partPoseExport);
+    }
+
+    private void DrawPoseChoices(PoseModExport choices)
+        => choices.Draw(GetExportName(), _animator == null ? [] : _animations, _isExportingPose, (name, animations, toFolder, onCancelled) =>
+        {
+            if (_animator is { } animator)
+                ExportMod(animator, name, animations, toFolder, onCancelled);
+        });
 
     private static bool DrawExportItem(string text, string tooltip, string? problem = null)
     {
@@ -106,8 +131,8 @@ public sealed partial class ModelViewerWindow
         }, Directory.Exists(_exportFolder) ? _exportFolder : null);
     }
 
-    private void ExportMod(CharacterAnimator animator, string name, AnimationEntry[] animations)
-        => _dellow.ModExport.Choose("Export Animation", $"{GetExportName()} - {name}", target => RunExport(async () =>
+    private void ExportMod(CharacterAnimator animator, string name, AnimationEntry[] animations, bool toFolder = false, Action? onCancelled = null)
+        => _dellow.ModExport.Choose("Export Animation", name, target => RunExport(async () =>
         {
             using var file = target;
             var (count, missing) = await Task.Run(() => animator.WriteMod(target.Path, animations)).ConfigureAwait(false);
@@ -115,7 +140,7 @@ public sealed partial class ModelViewerWindow
             if (count > 1)
                 text += $" It has {count} emotes and poses.";
             return missing > 0 ? $"{text}\n{missing} file(s) of it are missing in this look." : text;
-        }), _exportFolder);
+        }), _exportFolder, toFolder, onCancelled: onCancelled);
 
     private void ExportFile(string title, string name, string extension, Func<string, Task> write)
         => ChooseExportFile(title, name, extension, path => RunExport(async () =>
