@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Text;
+using Dellow.Services.SnapshotManager;
 using Penumbra.GameData.Data;
 using Penumbra.GameData.Files;
 
@@ -365,8 +366,16 @@ public sealed class PmpFileDependencyGraph
             return [exact];
 
         var fileName = Path.GetFileName(normalizedReference);
-        if (string.IsNullOrEmpty(fileName) || !byFileName.TryGetValue(fileName, out var candidates))
+        if (string.IsNullOrEmpty(fileName))
             return [];
+
+        // The game uses the skin of the character for any race in the name, so female feet can ask for the one of a man.
+        if (!byFileName.TryGetValue(fileName, out var candidates))
+            return OutfitFiles.SkinMaterialNameRegex().Match(fileName) is { Success: true } skin
+                ? byFileName.Where(group => OutfitFiles.SkinMaterialNameRegex().Match(group.Key) is { Success: true } other
+                                            && other.Groups["suffix"].Value.Equals(skin.Groups["suffix"].Value, StringComparison.OrdinalIgnoreCase))
+                    .SelectMany(group => group.Value)
+                : [];
 
         var assetRoot = GetAssetRoot(modelPath);
         var rootedCandidates = candidates

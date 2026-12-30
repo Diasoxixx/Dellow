@@ -74,10 +74,14 @@ internal sealed partial class SubstituteFiles(GameRaceData game, IDictionary<str
 
             foreach (var name in names.Select(name => name.TrimStart('/')).Where(name => name.Length > 0 && !name.Contains('/')))
             {
-                if (present.Keys.Concat(_swaps).Any(other => Path.GetFileName(other).Equals(name, StringComparison.OrdinalIgnoreCase)))
+                var skin = SkinRegex().Match(name);
+                // The game uses the skin of the character for any race in the name.
+                if (present.Keys.Concat(_swaps).Select(other => Path.GetFileName(other)).Any(other => other.Equals(name, StringComparison.OrdinalIgnoreCase)
+                        || (skin.Success && SkinRegex().Match(other) is { Success: true } match
+                            && match.Groups["kind"].Value.Equals(skin.Groups["kind"].Value, StringComparison.OrdinalIgnoreCase))))
                     continue;
 
-                if (SkinRegex().Match(name) is { Success: true } skin)
+                if (skin.Success)
                 {
                     result.Add($"chara/human/c{skin.Groups["race"].Value}/obj/body/b{skin.Groups["body"].Value}/material/v0001/{name}");
                     continue;
