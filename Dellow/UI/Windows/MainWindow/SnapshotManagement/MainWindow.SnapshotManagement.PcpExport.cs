@@ -216,7 +216,7 @@ public partial class MainWindow
         if (snapshot == null)
             return;
 
-        var snapshotName = snapshot.Name;
+        var snapshotName = GetExportName(snapshot);
         var snapshotPath = snapshot.FullName;
         // Another look can be selected while the dialog is open.
         var glam = PcpSelectedGlamourerEntry;
@@ -248,7 +248,7 @@ public partial class MainWindow
         if (snapshot == null)
             return;
 
-        var snapshotName = snapshot.Name;
+        var snapshotName = GetExportName(snapshot);
         var snapshotPath = snapshot.FullName;
         // Another look can be selected while the dialog is open.
         var glam = PcpSelectedGlamourerEntry;

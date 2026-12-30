@@ -157,7 +157,7 @@ internal static partial class RacePartsMod
         var models = ReadModels(new LookFiles(game, source), paths.Where(path => roots.Contains(path)
                                                                                 && GearModel.Parse(path) != null));
         roots.UnionWith(FindOwnSkin(new LookFiles(game, source), paths, models, null));
-        var needed = PmpExportDependencyResolver.ExpandDependencies(roots, source.Files, source.Paths.FilesDirectory, source.Swaps.Keys, out _);
+        var needed = ExpandDependencies(new LookFiles(game, source), roots, paths);
         return (source with { Files = Remove(source.Files), Swaps = Remove(source.Swaps) },
             needed.Select(path => source.Files.GetValueOrDefault(path)).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase));
 
@@ -167,6 +167,66 @@ internal static partial class RacePartsMod
 
         bool IsOtherGear(string path)
             => GearModel.Parse(path) is { IsWeapon: false } model && !gear.Contains(model);
+    }
+
+    /// <summary>
+    /// Everything that some files need. Files of the game are not in the look, but can also name some that are: models that are
+    /// swapped with others, and materials that a mod only made new textures for.
+    /// </summary>
+    private static HashSet<string> ExpandDependencies(LookFiles files, IReadOnlySet<string> roots, IReadOnlySet<string> paths)
+    {
+        const int maximumVariantCount = 30;
+        var look = files.Look;
+        var all = new HashSet<string>(roots, StringComparer.OrdinalIgnoreCase);
+        var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (true)
+        {
+            var needed = PmpExportDependencyResolver.ExpandDependencies(all, look.Files, look.Paths.FilesDirectory, look.Swaps.Keys, out _);
+            var isDone = true;
+            foreach (var path in needed.Where(path => (IsModel(path) || look.Swaps.ContainsKey(path)) && known.Add(path)).ToArray())
+                foreach (var name in FindNames(path).Where(name => paths.Contains(name) && !needed.Contains(name)))
+                    isDone &= !all.Add(name);
+            if (isDone)
+                return needed;
+        }
+
+        IEnumerable<string> FindNames(string path)
+        {
+            try
+            {
+                if (IsModel(path))
+                    return files.ReadModelNames(path) is { } model ? model.Materials.SelectMany(name => FindMaterials(path, name)).ToArray() : [];
+                return FindTextures(path);
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Debug($"What '{path}' needs could not be read: {ex.Message}");
+                return [];
+            }
+        }
+
+        IEnumerable<string> FindMaterials(string path, string name)
+        {
+            if (SnapshotMixer.IsFullPath(name))
+                return [PmpFileDependencyGraph.NormalizeGamePath(name), .. FindTextures(name)];
+            // Hair and tails are taken with their whole folder, and skin belongs to the character.
+            if (!name.StartsWith('/') || GearModel.Parse(path) == null)
+                return [];
+
+            var folder = path[..(path.LastIndexOf("/model/", StringComparison.OrdinalIgnoreCase) + 1)] + "material/";
+            return Enumerable.Range(1, maximumVariantCount).Select(variant => $"{folder}v{variant:D4}{name}")
+                .SelectMany(material => (string[])[material, .. FindTextures(material)]);
+        }
+
+        IEnumerable<string> FindTextures(string path)
+            => path.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase)
+            && !(look.Files.TryGetValue(path, out var hash) && look.HasFile(hash))
+            && (look.Swaps.ContainsKey(path) || files.Game.FileExists(path))
+            && files.Read(path) is { } data
+                ? new MtrlFile(data).Textures.SelectMany(texture => GamePaths.Tex.HandleDx11Path(texture, out var dx11Path)
+                    ? new[] { texture.Path, dx11Path }
+                    : [texture.Path]).Select(PmpFileDependencyGraph.NormalizeGamePath)
+                : [];
     }
 
     /// <summary> Whether a file of the converted look can belong to the parts, so that the others do not have to be copied. </summary>
@@ -216,12 +276,13 @@ internal static partial class RacePartsMod
             .ToHashSet(StringComparer.Ordinal);
         var gearModels = made.SelectMany(part => part.Gear).ToHashSet();
         var manipulations = FilterManipulations(result.Manipulations, gearModels, made.Any(part => part.Kind == RacePartKind.Hair) ? hair : null,
-            made.Any(part => part.Kind == RacePartKind.Tail) ? tails : [], to, gear => files.FindGearRace(to, gear.Id, gear.Slot), names);
+            made.Any(part => part.Kind == RacePartKind.Tail) ? tails : [], to, gear => files.FindGearRace(to, gear.Id, gear.Slot), names,
+            GearSettings.ReadFrom(game));
         roots.UnionWith(PmpExportDependencyResolver.FindSkeletonFiles(paths,
             manipulations.Count == 0 ? string.Empty : PenumbraMetaCodec.CompressV1(manipulations)));
         var bones = FindBones(files, sourceFiles, paths, models, from, to, out var boneNote);
 
-        var needed = PmpExportDependencyResolver.ExpandDependencies(roots, result.Files, result.Paths.FilesDirectory, result.Swaps.Keys, out _);
+        var needed = ExpandDependencies(files, roots, paths);
         // The materials of nails and the like still have the names of the old race in the models, but the game uses the new one.
         var skinRaces = GetSkinRaces(to).Select(race => race.ToRaceCode()).ToHashSet();
         needed.RemoveWhere(path => !roots.Contains(path)
@@ -309,8 +370,10 @@ internal static partial class RacePartsMod
     /// <param name="tails"> The converted tail, or nothing if it is not one of the parts. </param>
     /// <param name="findRace"> The race whose model of the gear the new race shows. </param>
     /// <param name="names"> The shapes and attributes of the models of the parts. </param>
+    /// <param name="getGameEntry"> What a piece hides without mods. </param>
     internal static MetaDictionary FilterManipulations(MetaDictionary all, IReadOnlySet<GearModel> gear, PrimaryId? hair,
-        IReadOnlyCollection<PrimaryId> tails, GenderRace to, Func<GearModel, GenderRace> findRace, IReadOnlySet<string> names)
+        IReadOnlyCollection<PrimaryId> tails, GenderRace to, Func<GearModel, GenderRace> findRace, IReadOnlySet<string> names,
+        Func<PrimaryId, EqpEntry?>? getGameEntry = null)
     {
         var slots = gear.Select(model => (Slot: model.Slot.ToHumanSlot(), model.Id)).Concat(tails.Select(id => (Slot: HumanSlot.Ear, Id: id))).ToHashSet();
         if (hair is { } hairstyle)
@@ -320,8 +383,9 @@ internal static partial class RacePartsMod
         foreach (var (id, entry) in all.Imc)
             if (GearModel.From(id) is { IsWeapon: false } model && gear.Contains(model))
                 result.TryAdd(id, entry);
+        var shown = gear.SelectMany(model => GearSettings.FindUsed(model.Id, model.Slot, all, getGameEntry ?? (_ => null))).ToHashSet();
         foreach (var (id, entry) in all.Eqp)
-            if (gear.Contains(new GearModel(id.SetId, id.Slot)))
+            if (shown.Contains(id))
                 result.TryAdd(id, entry);
         foreach (var (id, entry) in all.Gmp)
             if (gear.Contains(new GearModel(id.SetId, EquipSlot.Head)))

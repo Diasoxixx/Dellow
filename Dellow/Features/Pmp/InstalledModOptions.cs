@@ -4,6 +4,7 @@ using Newtonsoft.Json.Linq;
 using Penumbra.GameData.Data;
 using Penumbra.GameData.Files;
 using Penumbra.GameData.Structs;
+using Penumbra.Meta.Files;
 using Penumbra.Meta.Manipulations;
 
 namespace Dellow.Features.Pmp;
@@ -16,7 +17,8 @@ namespace Dellow.Features.Pmp;
 /// <param name="plan"> The export to add the options to. </param>
 /// <param name="state"> Everything the mods had changed when the snapshot was saved. </param>
 /// <param name="modelNames"> The custom attributes and shapes of the exported models. </param>
-public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state, IReadOnlySet<string> modelNames)
+/// <param name="readGameFile"> Reads a file of the unmodded game. </param>
+public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state, IReadOnlySet<string> modelNames, Func<string, byte[]?> readGameFile)
 {
     // More at once would only be slower on a hard disk.
     private const int MaximumThreads = 4;
@@ -72,6 +74,7 @@ public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state
     private readonly Dictionary<JObject, Dictionary<IMetaIdentifier, object>> _manipulations = [];
     private readonly Dictionary<JObject, (string GamePath, bool? Matches)[]> _paths = [];
     private readonly Dictionary<JObject, string[]> _defaultMatches = [];
+    private readonly Dictionary<string, byte[]?> _gameFiles = [];
     private readonly HashSet<GearModel> _gear = plan.Files.Keys.Concat(plan.Swaps.Keys)
         .Select(GearModel.Parse).OfType<GearModel>().SelectMany(gear => new[] { gear, gear.GetPartOwner() }).ToHashSet();
 
@@ -543,9 +546,20 @@ public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state
         => _state.TryGetValue(identifier, out var current)
             ? current.Equals(entry)
             // The snapshot has all custom attributes and shapes that were set, so this one was not.
-            : identifier is AtrIdentifier or ShpIdentifier && IsExported(identifier)
+            : (identifier is AtrIdentifier or ShpIdentifier && IsExported(identifier))
+              || (identifier is ImcIdentifier item && IsExportedGear(item) == true && IsOtherThanInGame(item, (ImcEntry)entry))
                 ? false
                 : null;
+
+    /// <summary> A snapshot can lack changes that change nothing, but none of the others. </summary>
+    private bool IsOtherThanInGame(ImcIdentifier identifier, ImcEntry entry)
+    {
+        var path = identifier.GamePathString();
+        if (!_gameFiles.TryGetValue(path, out var file))
+            _gameFiles[path] = file = readGameFile(path);
+        return file != null && ImcFile.GetEntry(file, identifier.EquipSlot, identifier.Variant, out var exists) is var original && exists
+               && original != entry;
+    }
 
     private (string GamePath, bool? Matches)[] ComparePaths(JObject container)
     {

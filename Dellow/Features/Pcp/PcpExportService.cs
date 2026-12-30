@@ -4,11 +4,12 @@ using Dellow.Common;
 using Dellow.Features.Packaging;
 using Dellow.Features.Pmp;
 using Dellow.Features.Pmp.ChangedItems;
+using Dellow.Services.LookTools;
 using Dellow.Services.MaterialFixes;
 
 namespace Dellow.Features.Pcp;
 
-internal sealed class PcpExportService(ISnapshotChangedItemService changedItemService)
+internal sealed class PcpExportService(ISnapshotChangedItemService changedItemService, LookCompleter? completer = null)
 {
     public async Task ExportPcp(
         string snapshotPath,
@@ -70,11 +71,23 @@ internal sealed class PcpExportService(ISnapshotChangedItemService changedItemSe
             var worn = await changedItemService.GetWornItemsAsync(glamourerEntry?.GlamourerString);
             foreach (var leftover in LeftoverEffects.FromGame(worn, resolvedManipulations).Find(resolvedFileMap, paths.FilesDirectory))
                 resolvedFileMap.Remove(leftover);
-            var manipulations = PenumbraMetaCodec.TryParse(resolvedManipulations, out var changes) && changes != null
-                ? PenumbraMetaCodec.ConvertToJObjects(UnusedChanges.RemoveFrom(changes, resolvedFileMap.Keys.Concat(resolvedFileSwaps.Keys), worn,
-                    await changedItemService.GetCustomizationFilterAsync(glamourerEntry?.GlamourerString)))
-                : ModPackageBuilder.BuildManipulations(resolvedManipulations);
+            var gamePaths = resolvedFileMap.Keys.Concat(resolvedFileSwaps.Keys).ToArray();
+            completer?.AddMissingFiles(snapshotPath, resolvedFileMap);
             var missingFiles = SnapshotBlobUtil.RemoveMissingFiles(paths.FilesDirectory, resolvedFileMap);
+            List<JObject> manipulations;
+            if (PenumbraMetaCodec.TryParse(resolvedManipulations, out var changes) && changes != null)
+            {
+                var used = UnusedChanges.RemoveFrom(changes, gamePaths, await changedItemService.GetWornGearAsync(glamourerEntry?.GlamourerString),
+                    await changedItemService.GetCustomizationFilterAsync(glamourerEntry?.GlamourerString), GearSettings.ReadFromGame());
+                if (completer != null)
+                    await completer.AddBodyAsync(snapshotPath, glamourerEntry, resolvedFileMap, used);
+                GearSettings.RemoveMissingModels(used, path => resolvedFileMap.ContainsKey(path) || resolvedFileSwaps.ContainsKey(path) || Svc.Data.FileExists(path));
+                manipulations = PenumbraMetaCodec.ConvertToJObjects(used);
+            }
+            else
+            {
+                manipulations = ModPackageBuilder.BuildManipulations(resolvedManipulations);
+            }
 
             temporaryOutput = AtomicFileUtil.CreateTemporaryOutputPath(outputPath);
             using (var archive = new ZipWriter(temporaryOutput))

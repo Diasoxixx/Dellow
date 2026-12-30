@@ -164,7 +164,8 @@ public sealed partial class ModelViewerWindow
                 // Shows the new version.
                 _chosenLook = null;
                 OpenSnapshot(path);
-            }, saveProblem: GetUnsavedProblem(snapshot));
+            }, saveProblem: GetUnsavedProblem(snapshot),
+            text: AlbumUi.GetButtonWidth(ItemMove.ButtonText, FontAwesomeIcon.ExchangeAlt) <= ImGui.GetContentRegionAvail().X ? ItemMove.ButtonText : "Move a piece...");
 
         ImGui.SameLine();
         // In a narrow window, it goes below.

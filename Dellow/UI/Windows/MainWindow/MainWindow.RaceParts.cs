@@ -11,8 +11,6 @@ namespace Dellow.UI.Windows;
 /// <summary> The choice on the race page to make a mod of only the converted parts, instead of a whole look. </summary>
 public partial class MainWindow
 {
-    private const int MaximumModNameLength = 100;
-
     private static readonly (string Name, RacePartKind[] Kinds)[] RacePartGroups =
     [
         ("Hair and tail", [RacePartKind.Hair, RacePartKind.Tail]),
@@ -152,7 +150,7 @@ public partial class MainWindow
         var area = ImGui.GetContentRegionAvail();
         var convertHeight = 42f * ImGuiHelpers.GlobalScale;
         // The hint below the buttons takes up to five lines.
-        var controls = ImGui.GetFrameHeightWithSpacing() * 3f + convertHeight + ImGui.GetTextLineHeightWithSpacing() * 2f
+        var controls = ImGui.GetFrameHeightWithSpacing() * 4f + convertHeight + ImGui.GetTextLineHeightWithSpacing() * 2f
                        + ImGui.GetTextLineHeight() * 5f + ImGui.GetStyle().ItemSpacing.Y * 3f;
         var size = new Vector2(area.X, Math.Clamp(area.Y - controls, 60f * ImGuiHelpers.GlobalScale, area.X));
         if ((_racePhotoView ??= new LookPhotoView(_previewCache)).Draw(source.FullName, size, "No picture yet"))
@@ -166,7 +164,7 @@ public partial class MainWindow
         var raceCount = GetRacePartsTargets(parts).Count;
         var usualName = GetUsualRacePartsName(source, parts, raceCount);
         ImGui.SetNextItemWidth(area.X);
-        ImGui.InputTextWithHint("##RacePartsName", usualName, ref _racePartsName, MaximumModNameLength);
+        ImGui.InputTextWithHint("##RacePartsName", usualName, ref _racePartsName, ModTarget.MaximumNameLength);
         var name = string.IsNullOrWhiteSpace(_racePartsName) ? usualName : _racePartsName.Trim();
 
         var problem = _raceConversionInProgress ? "Another look is being converted..."
@@ -175,8 +173,8 @@ public partial class MainWindow
                 ? _racePartsReading is { IsFaulted: true } ? "The look could not be read." : "Reading the look..."
             : parts.Length == 0 && _raceSource != null ? "Choose at least one part on the left first."
             : GetRaceProblem(source);
-        var isLoaded = _dellow.IpcManager.PenumbraIsLoaded();
-        var label = isLoaded ? "Convert and add to Penumbra" : "Convert and save as a mod (.pmp)...";
+        var isDirect = DrawRacePartsPlace();
+        var label = isDirect ? "Convert and add to Penumbra" : "Convert and save as a mod (.pmp)...";
         var longLabel = label.Replace("Convert", $"Convert for {raceCount} races");
         if (raceCount > 1 && AlbumUi.GetButtonWidth(longLabel, FontAwesomeIcon.PeopleArrows) <= area.X)
             label = longLabel;
@@ -188,15 +186,34 @@ public partial class MainWindow
                 stop.Cancel();
         }
         else if (AlbumUi.Button($"{label}###ConvertParts", FontAwesomeIcon.PeopleArrows,
-                problem ?? (isLoaded ? "Converts only the chosen parts, and adds them to your mods in Penumbra right away."
-                    : "Penumbra is not running, so the mod is saved as a file."),
+                problem ?? (isDirect ? "Converts only the chosen parts, and adds them to your mods in Penumbra right away."
+                    : "Converts only the chosen parts, and asks where to save them as a file."),
                 new Vector2(area.X, convertHeight), AlbumButton.Primary, problem != null))
-            ConvertRaceParts(source, name, parts, isLoaded);
+            ConvertRaceParts(source, name, parts, isDirect);
         if (_dellow.ModExport.DrawFolderButton("Converts only the chosen parts, and saves them as a mod (.pmp) without asking where.", problem))
             ConvertRaceParts(source, name, parts, false, true);
 
         AlbumUi.DrawMessage("The mod has only the chosen parts and what belongs to them. The face, the skin and all other gear are not in it. "
                             + "Small gaps or clipping are possible, most of all around horns and between genders.");
+    }
+
+    /// <returns> Whether the mod goes into Penumbra. </returns>
+    private bool DrawRacePartsPlace()
+    {
+        var settings = _dellow.Configuration.RaceConversion;
+        var isLoaded = _dellow.IpcManager.PenumbraIsLoaded();
+        var isDirect = settings.PartsIntoPenumbra && isLoaded;
+        using (ImRaii.Disabled(!isLoaded))
+            if (ImGui.Checkbox("Straight into Penumbra", ref isDirect))
+            {
+                settings.PartsIntoPenumbra = isDirect;
+                _dellow.Configuration.Save();
+            }
+
+        Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled, isLoaded
+            ? "Adds the mod to your mods in Penumbra, instead of asking where to save a file. What is in Penumbra already is never replaced."
+            : "Penumbra is not running, so the mod is saved as a file.");
+        return isDirect;
     }
 
     private string GetUsualRacePartsName(Snapshot source, RacePart[] parts, int raceCount)

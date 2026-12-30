@@ -286,6 +286,13 @@ public sealed class PmpFileDependencyGraph
                 while (start > 0 && bytes[start - 1] is > (byte)' ' and < 0x7F)
                     --start;
                 names.Add(Encoding.ASCII.GetString(bytes[start..end]));
+
+                // Mods can have folders with spaces, but a space can also be something else in front of the name.
+                var longStart = start;
+                while (longStart > Math.Max(0, start - 260) && bytes[longStart - 1] is >= (byte)' ' and < 0x7F)
+                    --longStart;
+                if (longStart < start && Encoding.ASCII.GetString(bytes[longStart..end]).TrimStart() is var longName && longName.Length > end - start)
+                    names.Add(longName);
             }
         }
 

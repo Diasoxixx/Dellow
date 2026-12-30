@@ -113,7 +113,7 @@ public static class SnapshotBlobUtil
             return preferredPath;
 
         var anyExisting = FindAnyExistingBlobPath(filesDirectory, hash);
-        return anyExisting ?? preferredPath;
+        return anyExisting ?? FoundFiles.Find(hash) ?? preferredPath;
     }
 
     /// <summary> Finds the files of a whole look. Looking for each one on its own takes long when there are thousands. </summary>
@@ -151,6 +151,8 @@ public static class SnapshotBlobUtil
 
             if (namesById.TryGetValue(blobId, out var stored))
                 result[gamePath] = Path.Combine(filesDirectory, stored);
+            else if (FoundFiles.Find(blobId) is { } foundPath)
+                result[gamePath] = foundPath;
         }
 
         return result;

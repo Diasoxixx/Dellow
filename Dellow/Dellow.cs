@@ -74,12 +74,15 @@ public sealed partial class Dellow : IDalamudPlugin
 
         FileDialogManager = new FileDialogs(this);
         ModExport = new ModExport(this);
-        McdfManager = new McdfManager(Configuration, SnapshotFileService, () => QueueAction(InvokeSnapshotsUpdated));
         SnapshotChangedItemService = new SnapshotChangedItemService(Log);
-        PcpManager = new PcpManager(Configuration, SnapshotFileService, SnapshotChangedItemService, () => QueueAction(InvokeSnapshotsUpdated));
+        var completer = new LookCompleter(SnapshotChangedItemService, () => Configuration.WorkingDirectory, IpcManager.PenumbraGetModDirectory,
+            IpcManager.GetMareFileCachePath);
+        FoundFiles.Clean(false);
+        McdfManager = new McdfManager(Configuration, SnapshotFileService, () => QueueAction(InvokeSnapshotsUpdated), completer);
+        PcpManager = new PcpManager(Configuration, SnapshotFileService, SnapshotChangedItemService, () => QueueAction(InvokeSnapshotsUpdated), completer);
         LookBodies = new LookBodies(this, SnapshotChangedItemService);
         SnapshotsUpdated += LookBodies.Update;
-        PmpManager = new PmpExportManager(Configuration, SnapshotChangedItemService, IpcManager.PenumbraGetModDirectory);
+        PmpManager = new PmpExportManager(Configuration, SnapshotChangedItemService, IpcManager.PenumbraGetModDirectory, completer);
         SnapshotFS = new Luna.BaseFileSystem("DellowSnapshots", Log, false);
 
         RenameLegacyFiles();
@@ -297,6 +300,7 @@ public sealed partial class Dellow : IDalamudPlugin
         MainWindow.ForgetUnsavedLook();
         DellowTheme.Dispose();
         ConfigWindow.Dispose();
+        FoundFiles.Clean(true);
         GPoseService.Dispose();
         (SnapshotChangedItemService as IDisposable)?.Dispose();
         IpcManager.Dispose(); // Dispose IpcManager to clean up plugin tracking

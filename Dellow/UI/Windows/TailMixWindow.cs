@@ -19,6 +19,8 @@ public sealed class TailMixWindow : DellowWindow
     private readonly Dellow _dellow;
     private Task<IReadOnlyList<TailChoice>>? _search;
     private IReadOnlyList<TailChoice> _choices = [];
+    private string? _searchProblem;
+    private bool _hasSearchedMods;
     // The mods that are turned on for the own character.
     private readonly HashSet<string> _enabled = new(StringComparer.OrdinalIgnoreCase);
     private TailChoice? _tail;
@@ -55,6 +57,7 @@ public sealed class TailMixWindow : DellowWindow
 
         var mods = _dellow.IpcManager.PenumbraGetModDirectory();
         var looks = _dellow.Configuration.WorkingDirectory;
+        _hasSearchedMods = mods.Length > 0;
         _search = Task.Run(() => TailMods.Find(mods, looks));
     }
 
@@ -68,9 +71,11 @@ public sealed class TailMixWindow : DellowWindow
         if (search.IsFaulted)
         {
             PluginLog.Error($"The tails could not be listed: {search.Exception}");
+            _searchProblem = $"The mods and looks could not be searched.\n{search.Exception!.InnerException?.Message}";
             return;
         }
 
+        _searchProblem = null;
         _choices = search.Result;
         _enabled.Clear();
         foreach (var folder in _choices.Where(choice => !choice.IsLook).Select(choice => choice.Folder).Distinct())
@@ -105,6 +110,10 @@ public sealed class TailMixWindow : DellowWindow
         ImGui.SameLine();
         if (AlbumUi.IconButton(FontAwesomeIcon.Sync, isSearching ? "Looking for tails..." : "Look for new mods and looks", AlbumButton.Plain) && !isSearching)
             Search();
+        if (_searchProblem != null)
+            AlbumUi.DrawMessage(_searchProblem);
+        else if (!isSearching && !_hasSearchedMods)
+            AlbumUi.DrawMessage("Penumbra is not running or its mods are turned off, so only your looks were searched.");
         if (DrawChoice("##Tail", _tail, _choices, width) is { } tail)
         {
             _tail = tail;
@@ -218,7 +227,16 @@ public sealed class TailMixWindow : DellowWindow
         if (_numbers.Race != _race)
         {
             var target = Array.Find(Races, item => item.Race == _race);
-            _numbers = (_race, SnapshotRaceConverter.GetTailSlots(GameRaceData.FromGame(), target.Clan, target.Female));
+            try
+            {
+                _numbers = (_race, SnapshotRaceConverter.GetTailSlots(GameRaceData.FromGame(), target.Clan, target.Female));
+            }
+            catch (Exception ex)
+            {
+                // Trying again for every frame would not help.
+                PluginLog.Warning($"Could not read the tails of {_race}: {ex}");
+                _numbers = (_race, []);
+            }
         }
 
         if (!_numbers.Numbers.Contains(_number) && !(_race == _tail.Race && _number == _tail.Id.Id))
@@ -247,6 +265,7 @@ public sealed class TailMixWindow : DellowWindow
             if (_isExporting)
             {
                 target.Dispose();
+                Notify.Warning("Another mod is still being made. Try it again when that is done.");
                 return;
             }
 

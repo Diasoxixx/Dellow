@@ -7,8 +7,22 @@ namespace Dellow.Features.Pmp.ChangedItems;
 
 public sealed partial class SnapshotChangedItemService
 {
+    /// <summary> What characters of the game wear below everything else. </summary>
+    private static readonly PrimaryId SmallclothesId = new(9903);
+
     public async Task<IReadOnlySet<string>> GetEquippedItemKeysAsync(string? glamourerBase64)
-        => (await FindEquippedItemsAsync(glamourerBase64)).Select(item => item.Item.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    {
+        var result = (await FindEquippedItemsAsync(glamourerBase64)).Select(item => item.Item.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var smallclothes = (await GetWornGearAsync(glamourerBase64)).Items.Where(item => item.Value.Id == SmallclothesId).ToArray();
+        if (smallclothes.Length == 0)
+            return result;
+
+        // They are no items, but mods can change how they hide each other.
+        var identifier = await _gameDataProvider.GetIdentifierAsync();
+        foreach (var (slot, item) in smallclothes)
+            result.UnionWith(identifier.Identify(item.Id, default(SecondaryId), item.Variant, slot).Select(known => known.Name));
+        return result;
+    }
 
     public async Task<IReadOnlyDictionary<EquipSlot, WornItem>> GetWornItemsAsync(string? glamourerBase64)
     {
@@ -17,6 +31,35 @@ public sealed partial class SnapshotChangedItemService
             result.TryAdd(slot, item);
         return result;
     }
+
+    public async Task<WornGear> GetWornGearAsync(string? glamourerBase64)
+    {
+        var items = new Dictionary<EquipSlot, WornItem>(await GetWornItemsAsync(glamourerBase64));
+        var stored = new Dictionary<EquipSlot, ulong>();
+        if (!string.IsNullOrWhiteSpace(glamourerBase64) && GlamourerDesignUtil.TryDecodeDesignJson(glamourerBase64, out var design) && design != null)
+            foreach (var (slot, itemId) in GlamourerEquipmentParser.ExtractEquippedItems(design))
+                stored.TryAdd(slot, itemId);
+
+        var unknown = new HashSet<EquipSlot>();
+        foreach (var slot in EquipSlotExtensions.EqdpSlots.Append(EquipSlot.MainHand).Append(EquipSlot.OffHand).Where(slot => !items.ContainsKey(slot)))
+            if (!stored.TryGetValue(slot, out var itemId))
+                unknown.Add(slot);
+            else if (IsSmallclothes(slot, itemId))
+                items.Add(slot, new WornItem(SmallclothesId, (Variant)1, "Smallclothes"));
+            else if (!IsNothing(itemId))
+                unknown.Add(slot);
+            else if (slot is not (EquipSlot.MainHand or EquipSlot.OffHand))
+                items.Add(slot, new WornItem(default, default, "Nothing"));
+
+        return new WornGear(items, unknown);
+    }
+
+    /// <summary> Glamourer has numbers for empty slots right below the largest one, a few hundred for each kind of them. </summary>
+    private static bool IsNothing(ulong itemId)
+        => itemId is 0 or (> uint.MaxValue - 1024 and <= uint.MaxValue);
+
+    private static bool IsSmallclothes(EquipSlot slot, ulong itemId)
+        => slot.IsEquipment() && itemId == uint.MaxValue - 256 - (uint)slot;
 
     private async Task<List<(EquipSlot Slot, WornItem Item)>> FindEquippedItemsAsync(string? glamourerBase64)
     {

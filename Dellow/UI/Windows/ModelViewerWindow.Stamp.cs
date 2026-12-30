@@ -127,7 +127,7 @@ public partial class ModelViewerWindow
         var available = _exportableSkin.Parts;
         if (_adjustments.Stamps.Any(stamp => stamp.GearPath == null))
             available |= SkinModParts.Body | SkinModParts.Face;
-        _skinExport.Draw(GetExportName(), available, () =>
+        _skinExport.Draw(GetExportName(), _snapshotPath ?? string.Empty, available, () =>
         {
             var (look, addStamps) = (ShownLabLook ?? CreateUnchangedLook(reader), PrepareStamps());
             return async () => (await addStamps(look).ConfigureAwait(false)).Look;

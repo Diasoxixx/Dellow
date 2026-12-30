@@ -677,6 +677,12 @@ internal sealed partial class ItemMover
                 ? _look.GetEqp(_source.Model, _source.Slot)
                 : Eqp.DefaultEntry & Eqp.Mask(_target.Slot));
 
+        // A suit that covers other slots has settings of its own for these, such as whether the feet are shown.
+        if (_source.Slot == _target.Slot)
+            foreach (var covered in GearSettings.FindUsed(_source.Model, _source.Slot, _look.Look.Manipulations, GearSettings.ReadFrom(_game)).Skip(1))
+                if (_look.GetEqp(_source.Model, covered.Slot) is var covers && covers != (_game.GetEqp(_target.Model) & Eqp.Mask(covered.Slot)))
+                    _manipulations.TryAdd(new EqpIdentifier(_target.Model, covered.Slot), covers);
+
         foreach (var race in Enum.GetValues<GenderRace>())
         {
             // Penumbra refuses races that have no file of their own.

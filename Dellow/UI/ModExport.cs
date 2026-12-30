@@ -1,4 +1,3 @@
-using Dellow.Common.Utilities;
 using Dellow.Services;
 
 namespace Dellow.UI;
@@ -10,8 +9,6 @@ internal sealed class ModExport(Dellow dellow)
                                          + "This counts for every mod (.pmp) that Dellow exports. What is in Penumbra already is never replaced.";
 
     private const string FolderText = "Save to Folder";
-
-    private const int MaximumNameLength = 100;
 
     private string? _lastFolder;
 
@@ -42,7 +39,7 @@ internal sealed class ModExport(Dellow dellow)
     public void DrawName(ref string name, string usual, float width)
     {
         ImGui.SetNextItemWidth(width);
-        ImGui.InputTextWithHint("##ModName", usual, ref name, MaximumNameLength);
+        ImGui.InputTextWithHint("##ModName", usual, ref name, ModTarget.MaximumNameLength);
         Im.Tooltip.OnHover("What the mod is called in Penumbra, and its file if you save one.");
     }
 
@@ -71,13 +68,28 @@ internal sealed class ModExport(Dellow dellow)
         return isClicked;
     }
 
+    /// <summary> The checkbox, the box for the name, and the buttons for both places. </summary>
+    /// <param name="tooltip"> What the mod has. </param>
+    /// <param name="problem"> Why it does not work at the moment, or null. </param>
+    /// <param name="onFolderClosed"> See <see cref="DrawFolderButton"/>. </param>
+    /// <returns> Null if nothing was clicked, or whether the mod goes into the folder for mods. </returns>
+    public bool? DrawAll(ref string name, string usual, float width, string tooltip, string? problem, Action onFolderClosed)
+    {
+        DrawOption();
+        DrawName(ref name, usual, width);
+        var isWanted = AlbumUi.Button(IsDirect ? "Add to Penumbra###SaveMod" : "Save as a mod (.pmp)...###SaveMod", FontAwesomeIcon.FileExport,
+            problem ?? tooltip, disabled: problem != null);
+        ImGui.SameLine();
+        return DrawFolderButton(tooltip, problem, onFolderClosed: onFolderClosed) ? true : isWanted ? false : null;
+    }
+
     /// <summary> How much room <see cref="DrawFolderButton"/> takes. </summary>
     public static float GetFolderButtonWidth(float height)
         => AlbumUi.GetButtonWidth(FolderText, FontAwesomeIcon.Save) + ImGui.GetStyle().ItemSpacing.X + height;
 
     /// <param name="onClosed"> Is called on the main thread, with whether a folder was chosen. </param>
-    private void AskForFolder(Action<bool> onClosed)
-        => dellow.FileDialogManager.OpenFolderDialog("Where do you want to save mods?", (isChosen, folder) =>
+    private void AskForFolder(Action<bool> onClosed, string title = "Where do you want to save mods?")
+        => dellow.FileDialogManager.OpenFolderDialog(title, (isChosen, folder) =>
         {
             isChosen = isChosen && !string.IsNullOrEmpty(folder) && Directory.Exists(folder);
             if (isChosen)
@@ -93,7 +105,7 @@ internal sealed class ModExport(Dellow dellow)
     {
         var folder = dellow.Configuration.ModFolder;
         // The disk can take a moment to answer.
-        Task.Run(() =>
+        dellow.ExecuteBackgroundTask(() =>
         {
             var target = folder.Length > 0 && Directory.Exists(folder) ? ModTarget.ToFolder(folder, name) : null;
             dellow.QueueAction(() =>
@@ -107,8 +119,9 @@ internal sealed class ModExport(Dellow dellow)
                             SaveToFolder(name, export, onCancelled);
                         else
                             onCancelled?.Invoke();
-                    });
+                    }, folder.Length > 0 ? "The folder for mods is gone. Where do you want to save them now?" : "Where do you want to save mods?");
             });
+            return Task.CompletedTask;
         });
     }
 
@@ -122,7 +135,7 @@ internal sealed class ModExport(Dellow dellow)
     public void Choose(string title, string name, Action<ModTarget> export, string? folder = null, bool toFolder = false, bool? isDirect = null,
         Action? onCancelled = null)
     {
-        name = PathSanitizer.SanitizeFileSystemName(name, "Mod");
+        name = ModTarget.GetFileName(name, "Mod");
         if (toFolder)
         {
             SaveToFolder(name, export, onCancelled);
@@ -131,11 +144,10 @@ internal sealed class ModExport(Dellow dellow)
 
         if (isDirect ?? IsDirect)
         {
-            dellow.QueueAction(() => export(ModTarget.ToPenumbra(dellow.IpcManager, name)));
+            dellow.QueueAction(() => export(ModTarget.ToPenumbra(dellow.IpcManager, name, dellow.Configuration.ModFolder)));
             return;
         }
 
-        folder = Directory.Exists(_lastFolder) ? _lastFolder : Directory.Exists(folder) ? folder : null;
         dellow.FileDialogManager.SaveFileDialog(title, ModTarget.Extension, name + ModTarget.Extension, ModTarget.Extension, (isChosen, path) =>
         {
             if (!isChosen || string.IsNullOrEmpty(path))
@@ -146,6 +158,6 @@ internal sealed class ModExport(Dellow dellow)
 
             _lastFolder = Path.GetDirectoryName(path);
             export(ModTarget.ToFile(path));
-        }, folder);
+        }, _lastFolder ?? folder);
     }
 }

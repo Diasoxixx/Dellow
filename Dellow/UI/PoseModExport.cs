@@ -15,6 +15,7 @@ internal sealed class PoseModExport(Dellow dellow)
     private IReadOnlyList<ModdedPose> _poses = [];
     private string _search = string.Empty;
     private string _modName = string.Empty;
+    private string? _openLook;
     private bool _isWanted;
 
     /// <summary> Exports what was chosen. </summary>
@@ -45,12 +46,17 @@ internal sealed class PoseModExport(Dellow dellow)
     }
 
     /// <param name="look"> The name of the look. </param>
-    public void Draw(string look, AnimationEntry[] animations, bool isExporting, Exporter export)
+    /// <param name="key"> Changes when another look is shown. </param>
+    public void Draw(string look, string? key, AnimationEntry[] animations, bool isExporting, Exporter export)
     {
         using var id = ImRaii.PushId("PoseModExport");
         SetAnimations(animations);
         if (_isWanted)
+        {
+            _openLook = key;
             ImGui.OpenPopup(PopupId);
+        }
+
         _isWanted = false;
         _return.Open(PopupId);
 
@@ -59,7 +65,7 @@ internal sealed class PoseModExport(Dellow dellow)
             return;
 
         // Another look can be shown by now.
-        if (_poses.Count == 0)
+        if (_poses.Count == 0 || _openLook != key)
             ImGui.CloseCurrentPopup();
         else
             DrawChoices(look, isExporting, export);

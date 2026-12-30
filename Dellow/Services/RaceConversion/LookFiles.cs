@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using Dellow.Features.Pmp;
 using Dellow.Services.SnapshotManager;
 using Penumbra.GameData.Data;
 using Penumbra.GameData.Enums;
@@ -26,6 +27,10 @@ internal sealed class LookFiles(GameRaceData game, SnapshotMixer.Look look)
     /// <summary> Files of the snapshot can be listed without being there. The game then uses its own, if it has one. </summary>
     public bool HasContent(string gamePath)
         => look.Files.TryGetValue(gamePath, out var hash) ? look.HasFile(hash) || game.FileExists(gamePath) : Exists(gamePath);
+
+    /// <summary> Whether a mod really has a file here, and not only its name. </summary>
+    public bool HasModdedContent(string gamePath)
+        => look.Files.TryGetValue(gamePath, out var hash) ? look.HasFile(hash) : look.Swaps.ContainsKey(gamePath);
 
     public byte[]? Read(string gamePath)
     {
@@ -133,6 +138,50 @@ internal sealed class LookFiles(GameRaceData game, SnapshotMixer.Look look)
         => look.Manipulations.TryGetValue(new EqpIdentifier(id, slot), out var entry)
             ? entry.ToEntry(slot)
             : game.GetEqp(id) & Eqp.Mask(slot);
+
+    /// <summary>
+    /// Snapshots may lack the setting that says which race the model of a mod is for. The game would show its own model then, or
+    /// nothing at all. This adds the setting, unless the look says that its character shows another model.
+    /// </summary>
+    public static SnapshotMixer.Look AddModelSettings(GameRaceData game, SnapshotMixer.Look look, GenderRace race)
+    {
+        var files = new LookFiles(game, look);
+        var races = new[] { race, race.Fallback(), GenderRace.MidlanderMale }.Distinct().ToArray();
+        var missing = new Dictionary<EqdpIdentifier, bool>();
+        foreach (var gear in look.Files.Keys.Concat(look.Swaps.Keys).Where(path => path.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase))
+                     .Select(GearModel.Parse).OfType<GearModel>().Where(gear => !gear.IsWeapon).Distinct())
+        {
+            var shown = files.FindGearRace(race, gear.Id, gear.Slot);
+            if (files.IsModded(GetPath(shown)))
+                continue;
+
+            var used = Array.FindIndex(races, candidate => files.IsModded(GetPath(candidate)));
+            // The game really shows its own model if that comes first.
+            if (used < 0 || (used > Array.IndexOf(races, shown) && game.FileExists(GetPath(shown))))
+                continue;
+
+            var changes = races.Take(used + 1).Where(candidate => candidate != GenderRace.MidlanderMale)
+                .Select(candidate => (Id: new EqdpIdentifier(gear.Id, gear.Slot, candidate), IsUsed: candidate == races[used]))
+                .Where(item => files.GetEqdp(item.Id).Model != item.IsUsed).ToArray();
+            if (Array.Exists(changes, item => look.Manipulations.Contains(item.Id)))
+                continue;
+
+            foreach (var (id, isUsed) in changes)
+                missing[id] = isUsed;
+            continue;
+
+            string GetPath(GenderRace candidate)
+                => GamePaths.Mdl.Gear(gear.Id, candidate, gear.Slot);
+        }
+
+        if (missing.Count == 0)
+            return look;
+
+        var settings = look.Manipulations.Clone();
+        foreach (var (id, isUsed) in missing)
+            settings.TryAdd(id, game.GetEqdp(id) with { Model = isUsed });
+        return look with { Manipulations = settings };
+    }
 
     /// <summary> The race whose model is shown, following the rules of the game and the settings of the mods. </summary>
     public GenderRace FindGearRace(GenderRace race, PrimaryId id, EquipSlot slot)

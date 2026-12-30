@@ -1,5 +1,6 @@
 using ECommons.GameHelpers;
 using Dellow.Common;
+using Dellow.Features.Pmp;
 using Dellow.Services.MaterialFixes;
 using Penumbra.GameData.Structs;
 using CharacterBase = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.CharacterBase;
@@ -363,6 +364,11 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
                 PluginLog.Warning(
                     $"Snapshot '{path}' will be applied without these missing files: {loggedPaths}"
                     + (omittedCount > 0 ? $" (and {omittedCount} more)" : string.Empty));
+                // The game has another model for most gear, and only shows nothing if it still looks for the missing one.
+                var foundPaths = moddedPaths;
+                if (PenumbraMetaCodec.TryParse(resolvedManipulations, out var changes) && changes != null && GearSettings.RemoveMissingModels(changes,
+                        file => foundPaths.ContainsKey(file) || resolvedFileSwaps.ContainsKey(file) || Svc.Data.FileExists(file)) > 0)
+                    resolvedManipulations = changes.Count == 0 ? string.Empty : PenumbraMetaCodec.CompressV1(changes);
             }
         }
 

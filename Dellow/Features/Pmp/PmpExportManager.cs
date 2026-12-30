@@ -3,6 +3,7 @@ using Dellow.Common;
 using Dellow.Features.Pmp.Models;
 using Dellow.Features.Packaging;
 using Dellow.Features.Pmp.ChangedItems;
+using Dellow.Services.LookTools;
 using Dellow.Services.MaterialFixes;
 using Dellow.Services.RaceConversion;
 using Newtonsoft.Json.Linq;
@@ -16,11 +17,13 @@ public class PmpExportManager : IPmpExportManager
     private readonly Configuration _configuration;
     private readonly ISnapshotChangedItemService _changedItemService;
     private readonly Func<string> _getModDirectory;
+    private readonly LookCompleter? _completer;
     private int _isExporting;
 
     public PmpExportManager(Configuration configuration, ISnapshotChangedItemService changedItemService,
-        Func<string> getModDirectory)
+        Func<string> getModDirectory, LookCompleter? completer = null)
     {
+        _completer = completer;
         _configuration = configuration;
         _changedItemService = changedItemService;
         _getModDirectory = getModDirectory;
@@ -38,12 +41,7 @@ public class PmpExportManager : IPmpExportManager
         bool useReadableArchivePaths = false, string? glamourer = null, Action<float>? progress = null, string? note = null,
         Func<Task<string>>? complete = null)
     {
-        if (Interlocked.CompareExchange(ref _isExporting, 1, 0) != 0)
-        {
-            Notify.Warning("An export is already in progress.");
-            return;
-        }
-
+        await WaitForOthersAsync().ConfigureAwait(false);
         try
         {
             var pmpOutputPath = string.IsNullOrWhiteSpace(outputPath)
@@ -76,9 +74,7 @@ public class PmpExportManager : IPmpExportManager
 
     public async Task<string?> WritePmpAsync(string snapshotPath, string outputPath, Action<float>? progress = null)
     {
-        if (Interlocked.CompareExchange(ref _isExporting, 1, 0) != 0)
-            throw new InvalidOperationException("Another export is already in progress.");
-
+        await WaitForOthersAsync().ConfigureAwait(false);
         try
         {
             var history = await JsonUtil.DeserializeStateAsync<GlamourerHistory>(SnapshotPaths.From(snapshotPath).GlamourerHistoryFile);
@@ -96,9 +92,7 @@ public class PmpExportManager : IPmpExportManager
         IReadOnlyDictionary<string, string> swaps, string manipulations, string? glamourer, Action<float>? progress = null,
         IReadOnlyList<JObject>? groups = null)
     {
-        if (Interlocked.CompareExchange(ref _isExporting, 1, 0) != 0)
-            throw new InvalidOperationException("Another export is already in progress.");
-
+        await WaitForOthersAsync().ConfigureAwait(false);
         try
         {
             return await WriteAsync(snapshotPath, outputPath, null, files, swaps, manipulations, true, glamourer, progress, true, groups);
@@ -107,6 +101,13 @@ public class PmpExportManager : IPmpExportManager
         {
             Volatile.Write(ref _isExporting, 0);
         }
+    }
+
+    /// <summary> Exports are made one after the other. What the user chose should not be lost because another one is not done yet. </summary>
+    private async Task WaitForOthersAsync()
+    {
+        while (Interlocked.CompareExchange(ref _isExporting, 1, 0) != 0)
+            await Task.Delay(250).ConfigureAwait(false);
     }
 
     /// <summary> Writes the mod without telling the user anything. </summary>
@@ -153,11 +154,13 @@ public class PmpExportManager : IPmpExportManager
                 foreach (var leftover in LeftoverEffects.FromGame(worn, resolvedManipulations).Find(effectiveFileMap, paths.FilesDirectory))
                     effectiveFileMap.Remove(leftover);
                 if (manipulationOverride == null && PenumbraMetaCodec.TryParse(resolvedManipulations, out var changes) && changes != null)
-                    used = UnusedChanges.RemoveFrom(changes, effectiveFileMap.Keys.Concat(resolvedFileSwaps.Keys), worn,
-                        await _changedItemService.GetCustomizationFilterAsync(glamourer));
+                    used = UnusedChanges.RemoveFrom(changes, effectiveFileMap.Keys.Concat(resolvedFileSwaps.Keys),
+                        await _changedItemService.GetWornGearAsync(glamourer), await _changedItemService.GetCustomizationFilterAsync(glamourer),
+                        GearSettings.ReadFromGame());
             }
 
             var exportedPaths = effectiveFileMap.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            _completer?.AddMissingFiles(snapshotPath, effectiveFileMap);
             var missingFiles = SnapshotBlobUtil.RemoveMissingFiles(paths.FilesDirectory, effectiveFileMap);
 
             var excludedPaths = FileMapUtil.ResolveFileMap(snapshotInfo, fileMapId ?? snapshotInfo.CurrentFileMapId).Keys
@@ -169,6 +172,8 @@ public class PmpExportManager : IPmpExportManager
                 glamourer, excludedPaths, temporaryDirectory, isOnlyThis, groups ?? []);
             if (missingFiles != null)
                 plan.Problems.Add(missingFiles);
+            if (plan.RemoveDamagedFiles() is { } damagedFiles)
+                plan.Problems.Add(damagedFiles);
 
             using (var archive = new ZipWriter(temporaryOutput))
             {
@@ -240,13 +245,12 @@ public class PmpExportManager : IPmpExportManager
                 ? SnapshotRaceConverter.GetGenderRace(clan, female)
                 : GenderRace.Unknown;
             var worn = await _changedItemService.GetWornItemsAsync(glamourer);
-            var builder = new PmpToggleBuilder(state, race, worn,
-                path => Svc.Data.FileExists(path) ? Svc.Data.GetFile(path)?.Data : null);
+            var builder = new PmpToggleBuilder(state, race, worn, ReadGameFile);
             var modelNames = builder.AddUsedShapesAndAttributes(plan);
 
             if (_configuration.UseInstalledModsInPmp && !isOnlyThis)
             {
-                var mods = new InstalledModOptions(plan, state, modelNames).Add(_getModDirectory());
+                var mods = new InstalledModOptions(plan, state, modelNames, ReadGameFile).Add(_getModDirectory());
                 if (mods.Count > 0)
                     plan.Notes.Add($"It has the options of these installed mods: {string.Join(", ", mods)}.");
             }
@@ -265,12 +269,13 @@ public class PmpExportManager : IPmpExportManager
             }
 
             if (_configuration is { RebuildTogglesInPmp: true, SplitPiecesInPmp: true })
-                new ModelPieceMarker(temporaryDirectory).Mark(plan);
+                new ModelPieceMarker(temporaryDirectory, state).Mark(plan);
 
             if (_configuration.RebuildTogglesInPmp
                 && builder.AddTo(plan, _configuration.ShowHiddenPartsInPmp) is var withoutOptions and > 0
                 && !_configuration.SplitPiecesInPmp)
                 plan.Notes.Add($"{withoutOptions} item(s) have no toggles. \"Toggles for every piece\" may be able to add some.");
+            RemoveMissingModels(plan);
             return plan;
         }
         catch (Exception ex)
@@ -283,7 +288,20 @@ public class PmpExportManager : IPmpExportManager
                 Problems = { "Its options could not be recreated, so it only looks like the saved look." }
             };
             AddGroups(simple);
+            RemoveMissingModels(simple);
             return simple;
+        }
+
+        static byte[]? ReadGameFile(string path)
+            => Svc.Data.FileExists(path) ? Svc.Data.GetFile(path)?.Data : null;
+
+        static void RemoveMissingModels(PmpExportPlan target)
+        {
+            var options = target.Groups.SelectMany(PmpExportPlan.GetContainers)
+                .SelectMany(container => PmpExportPlan.GetPaths(container, "Files").Concat(PmpExportPlan.GetPaths(container, "FileSwaps")))
+                .Select(file => file.GamePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            GearSettings.RemoveMissingModels(target.Manipulations, path => target.Files.ContainsKey(path) || target.OtherFiles.ContainsKey(path)
+                || target.Swaps.ContainsKey(path) || options.Contains(path) || Svc.Data.FileExists(path));
         }
 
         void AddGroups(PmpExportPlan target)

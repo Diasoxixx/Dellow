@@ -275,11 +275,7 @@ public partial class MainWindow
         var name = Path.GetFileName(path);
         try
         {
-            // Another export may be running, and the look should not miss its mod for that.
-            while (_pmpExportManager.IsExporting)
-                await Task.Delay(250).ConfigureAwait(false);
-
-            using var target = ModTarget.ToPenumbra(_dellow.IpcManager, PathSanitizer.SanitizeFileSystemName(name, "Mod"));
+            using var target = ModTarget.ToPenumbra(_dellow.IpcManager, ModTarget.GetFileName(name, "Mod"));
             var missing = await _pmpExportManager.WritePmpAsync(path, target.Path, progress).ConfigureAwait(false);
             var text = await target.CompleteAsync().ConfigureAwait(false);
             return missing == null ? (text, false) : ($"{text}\n{missing}", true);

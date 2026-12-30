@@ -1,4 +1,5 @@
 using Dellow.Common;
+using Dellow.Services;
 using Dellow.Services.ModelViewer;
 
 namespace Dellow.UI.Windows;
@@ -76,7 +77,7 @@ public sealed partial class ModelViewerWindow
     }
 
     private void DrawPoseChoices(PoseModExport choices)
-        => choices.Draw(GetExportName(), _animator == null ? [] : _animations, _isExportingPose, (name, animations, toFolder, onCancelled) =>
+        => choices.Draw(GetExportName(), _snapshotPath, _animator == null ? [] : _animations, _isExportingPose, (name, animations, toFolder, onCancelled) =>
         {
             if (_animator is { } animator)
                 ExportMod(animator, name, animations, toFolder, onCancelled);
@@ -120,27 +121,33 @@ public sealed partial class ModelViewerWindow
                     throw new InvalidDataException("None of the poses could be read.");
 
                 // They stay together, and nothing that is there already gets lost.
-                var target = GetFreeFolder(Path.Combine(folder, PathSanitizer.SanitizeFileSystemName($"{look} idle poses", "Idle poses")));
+                var target = GetFreeFolder(Path.Combine(folder, ModTarget.GetFileName($"{look} idle poses", "Idle poses")));
                 Directory.CreateDirectory(target);
                 foreach (var (name, pose) in poses)
-                    await WriteAsync(Path.Combine(target, $"{PathSanitizer.SanitizeFileSystemName(name, "Pose")}.pose"), Encoding.UTF8.GetBytes(pose.ToJson()))
+                    await WriteAsync(ModTarget.GetFreeFile(target, ModTarget.GetFileName(name, "Pose"), ".pose"), Encoding.UTF8.GetBytes(pose.ToJson()))
                         .ConfigureAwait(false);
                 return $"Saved {poses.Count} poses in '{Path.GetFileName(target)}'."
                        + (poses.Count < idles.Length ? $"\n{idles.Length - poses.Count} could not be read." : string.Empty);
             });
-        }, Directory.Exists(_exportFolder) ? _exportFolder : null);
+        }, _exportFolder);
     }
 
     private void ExportMod(CharacterAnimator animator, string name, AnimationEntry[] animations, bool toFolder = false, Action? onCancelled = null)
-        => _dellow.ModExport.Choose("Export Animation", name, target => RunExport(async () =>
+        => _dellow.ModExport.Choose("Export Animation", name, target =>
         {
-            using var file = target;
-            var (count, missing) = await Task.Run(() => animator.WriteMod(target.Path, animations)).ConfigureAwait(false);
-            var text = await target.CompleteAsync().ConfigureAwait(false);
-            if (count > 1)
-                text += $" It has {count} emotes and poses.";
-            return missing > 0 ? $"{text}\n{missing} file(s) of it are missing in this look." : text;
-        }), _exportFolder, toFolder, onCancelled: onCancelled);
+            if (!RunExport(() => WriteModAsync(animator, target, animations)))
+                target.Dispose();
+        }, _exportFolder, toFolder, onCancelled: onCancelled);
+
+    private static async Task<string> WriteModAsync(CharacterAnimator animator, ModTarget target, AnimationEntry[] animations)
+    {
+        using var file = target;
+        var (count, missing) = await Task.Run(() => animator.WriteMod(target.Path, animations)).ConfigureAwait(false);
+        var text = await target.CompleteAsync().ConfigureAwait(false);
+        if (count > 1)
+            text += $" It has {count} emotes and poses.";
+        return missing > 0 ? $"{text}\n{missing} file(s) of it are missing in this look." : text;
+    }
 
     private void ExportFile(string title, string name, string extension, Func<string, Task> write)
         => ChooseExportFile(title, name, extension, path => RunExport(async () =>
@@ -150,7 +157,7 @@ public sealed partial class ModelViewerWindow
         }));
 
     private void ChooseExportFile(string title, string name, string extension, Action<string> export)
-        => _dellow.FileDialogManager.SaveFileDialog(title, extension, PathSanitizer.SanitizeFileSystemName($"{GetExportName()} - {name}", "Export") + extension,
+        => _dellow.FileDialogManager.SaveFileDialog(title, extension, ModTarget.GetFileName($"{GetExportName()} - {name}", "Export") + extension,
             extension, (isChosen, path) =>
             {
                 if (!isChosen || string.IsNullOrEmpty(path))
@@ -158,18 +165,19 @@ public sealed partial class ModelViewerWindow
 
                 _exportFolder = Path.GetDirectoryName(path);
                 export(path.EndsWith(extension, StringComparison.OrdinalIgnoreCase) ? path : path + extension);
-            }, Directory.Exists(_exportFolder) ? _exportFolder : null);
+            }, _exportFolder);
 
     private string GetExportName()
         => GetSnapshot() is { } snapshot ? MainWindow.GetExportName(snapshot) : "Character";
 
     /// <param name="export"> Says what to tell the player afterwards. </param>
-    private void RunExport(Func<Task<string>> export)
+    /// <returns> Whether it was started. </returns>
+    private bool RunExport(Func<Task<string>> export)
     {
         if (_isExportingPose)
         {
-            Notify.Warning("Another export is not done yet.");
-            return;
+            Notify.Warning("Another export is not done yet. Try it again when that is done.");
+            return false;
         }
 
         _isExportingPose = true;
@@ -189,6 +197,7 @@ public sealed partial class ModelViewerWindow
                 _dellow.QueueAction(() => _isExportingPose = false);
             }
         });
+        return true;
     }
 
     /// <summary> Reading poses uses the code of the game, which has to be noted down before. </summary>

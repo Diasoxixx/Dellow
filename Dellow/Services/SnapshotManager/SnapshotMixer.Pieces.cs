@@ -1,3 +1,4 @@
+using Dellow.Features.Pmp;
 using Dellow.Services.RaceConversion;
 using Newtonsoft.Json.Linq;
 using Penumbra.GameData.Enums;
@@ -53,7 +54,7 @@ public static partial class SnapshotMixer
                 outfitFiles = new OutfitFiles(game, outfit, character, parts);
             }
 
-            result = Combine(MixPieces(outfit, outfitFiles, character, characterFiles, parts));
+            result = Combine(MixPieces(game, outfit, outfitFiles, character, characterFiles, parts));
             GetTextures(outfit).Keep(outfitFiles.Materials
                 .Where(path => outfitFiles.IsUsedBy(path, parts) && !IsSharedBodyMaterial(path)));
             // Skin, hair and faces can use textures from the folders of gear as well.
@@ -148,7 +149,7 @@ public static partial class SnapshotMixer
     }
 
     /// <summary> A look whose outfit has some pieces of one look, and the others of a character. </summary>
-    private static Look MixPieces(Look outfit, OutfitFiles outfitFiles, Look character, OutfitFiles characterFiles,
+    private static Look MixPieces(GameRaceData game, Look outfit, OutfitFiles outfitFiles, Look character, OutfitFiles characterFiles,
         RaceConversionParts parts)
     {
         var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -166,7 +167,7 @@ public static partial class SnapshotMixer
             Design = MixPieceDesigns(outfit.Design, character.Design, parts),
             Files = files,
             Swaps = swaps,
-            Manipulations = MixPieceManipulations(outfit.Manipulations, character.Manipulations, parts)
+            Manipulations = MixPieceManipulations(game, outfit, character, parts)
         };
 
         void AddPaths(Look look, Func<string, bool> isIncluded)
@@ -219,10 +220,20 @@ public static partial class SnapshotMixer
                 : RaceConversionParts.None;
     }
 
-    private static MetaDictionary MixPieceManipulations(MetaDictionary outfit, MetaDictionary character,
+    private static MetaDictionary MixPieceManipulations(GameRaceData game, Look outfitLook, Look characterLook,
         RaceConversionParts parts)
     {
+        var (outfit, character) = (outfitLook.Manipulations, characterLook.Manipulations);
         var result = new MetaDictionary();
+        // A suit also decides whether the feet below it are shown, so this comes with it and not with the trousers.
+        var getGameEntry = GearSettings.ReadFrom(game);
+        foreach (var (look, taken) in new[] { (outfitLook, parts), (characterLook, RaceConversionParts.Outfit & ~parts) })
+            foreach (var gear in look.Files.Keys.Concat(look.Swaps.Keys).Select(GearModel.Parse).OfType<GearModel>().Distinct()
+                         .Where(gear => !gear.IsWeapon && taken.HasFlag(GetPart(gear.Slot))).OrderBy(gear => gear.Slot))
+                foreach (var id in GearSettings.FindUsed(gear.Id, gear.Slot, look.Manipulations, getGameEntry).Where(id => id.Slot != gear.Slot))
+                    if (look.Manipulations.TryGetValue(id, out EqpEntryInternal entry))
+                        result.TryAdd(id, entry);
+
         foreach (var (look, taken) in new[] { (outfit, parts), (character, RaceConversionParts.Outfit & ~parts) })
         {
             foreach (var (id, entry) in look.Imc)

@@ -1,4 +1,5 @@
 using Dellow.Features.Pmp.ChangedItems;
+using Dellow.Services.LookTools;
 using Dellow.Services.SnapshotManager;
 
 namespace Dellow.Features.Pcp;
@@ -9,10 +10,10 @@ public class PcpManager : IPcpManager
     private readonly PcpExportService _exportService;
 
     public PcpManager(Configuration configuration, ISnapshotFileService snapshotFileService,
-        ISnapshotChangedItemService changedItemService, Action snapshotsUpdatedCallback)
+        ISnapshotChangedItemService changedItemService, Action snapshotsUpdatedCallback, LookCompleter? completer = null)
     {
         _importService = new PcpImportService(configuration, snapshotFileService, snapshotsUpdatedCallback);
-        _exportService = new PcpExportService(changedItemService);
+        _exportService = new PcpExportService(changedItemService, completer);
     }
 
     public string? ImportPcp(string filePath, Action<float>? progress = null)

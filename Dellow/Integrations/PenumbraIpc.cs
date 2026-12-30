@@ -198,7 +198,15 @@ public sealed class PenumbraIpc : IpcSubscriber, IDisposable
     /// <summary> Where Penumbra keeps the installed mods. Empty if Penumbra is not available. </summary>
     public string GetModDirectory()
     {
-        return IsReady() ? _getModDirectory.Invoke() : string.Empty;
+        try
+        {
+            return IsReady() ? _getModDirectory.Invoke() : string.Empty;
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"[Penumbra] The folder of the mods could not be read: {ex.Message}");
+            return string.Empty;
+        }
     }
 
     /// <summary> What is set for a mod in the collection of a character, or null if that is not known. </summary>
@@ -274,6 +282,14 @@ public sealed class PenumbraIpc : IpcSubscriber, IDisposable
         {
             PluginLog.Warning($"[Penumbra] Could not look up the new mod: {ex.Message}");
         }
+    }
+
+    /// <summary> Penumbra forgets mods that it did not install before it was unloaded, so nobody needs their files anymore. </summary>
+    private void ForgetInstalling()
+    {
+        foreach (var (_, installed) in _installing)
+            installed();
+        _installing.Clear();
     }
 
     /// <summary> Stops listening to Penumbra. </summary>
@@ -426,6 +442,7 @@ public sealed class PenumbraIpc : IpcSubscriber, IDisposable
             PluginLog.Information("[Penumbra] Plugin unloaded, clearing collection cache");
             _persistentCollectionIds.Clear();
             _collectionCacheStamp = DateTime.MinValue;
+            Svc.Framework.RunOnFrameworkThread(ForgetInstalling);
         }
         else if (isAvailable && !wasAvailable)
         {

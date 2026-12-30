@@ -11,6 +11,9 @@ public sealed class RaceConversionSettings
     /// <summary> Whether to make a mod of the converted parts, instead of a whole look. </summary>
     public bool OnlyParts { get; set; }
 
+    /// <summary> Whether such a mod goes straight into Penumbra if it is running, instead of into a file. </summary>
+    public bool PartsIntoPenumbra { get; set; } = true;
+
     /// <summary> The other races that a mod of the parts is also for. </summary>
     public List<GenderRace> OtherRaces { get; set; } = [];
 
