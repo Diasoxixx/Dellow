@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798589555,
-    "Changelog": "Race page: ears that are part of a tail mod keep their shape on every race now, also on male Hrothgar. Export parts and Move a piece: what you ticked stays when you close the window for the file or folder. Checkers: better hints for the two kinds with long kings.",
+    "Changelog": "Race page: Miqo'te tails and their ears keep their full shape on Au Ra now, please convert them again. Whole converted looks can go straight into Penumbra. One mod can have the same parts for several races. Hair converted to Miqo'te gets cat ears, and you can take them out for other races. Skin, tattoos and Hrothgar fur fixed, and gear between genders is faster.",
     "DownloadCount": 244
   }
 ]
