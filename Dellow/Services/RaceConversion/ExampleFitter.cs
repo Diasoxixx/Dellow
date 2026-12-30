@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Penumbra.GameData.Data;
 using Vertex = Dellow.Services.RaceConversion.RacialModelDeformer.Vertex;
 
@@ -32,13 +33,30 @@ public sealed class ExampleFitter
 
     private readonly Block[] _blocks;
 
-    private ExampleFitter(IEnumerable<Match> matches)
-        => _blocks = matches.GroupBy(match => ToCell(match.Position))
-            .Select(group => new Match(Average(group.Select(match => match.Position)),
-                Average(group.Select(match => match.Offset))))
+    private ExampleFitter(IEnumerable<List<Match>> examples)
+    {
+        // There can be hundreds of thousands of points, so only the sum of each cell is kept.
+        var numbers = new Dictionary<(int, int, int), int>();
+        var cells = new List<(Vector3 Position, Vector3 Offset, int Count)>();
+        foreach (var matches in examples)
+            foreach (var match in matches)
+            {
+                ref var number = ref CollectionsMarshal.GetValueRefOrAddDefault(numbers, ToCell(match.Position), out var isKnown);
+                if (!isKnown)
+                {
+                    number = cells.Count;
+                    cells.Add(default);
+                }
+
+                ref var cell = ref CollectionsMarshal.AsSpan(cells)[number];
+                cell = (cell.Position + match.Position, cell.Offset + match.Offset, cell.Count + 1);
+            }
+
+        _blocks = cells.Select(cell => new Match(cell.Position / cell.Count, cell.Offset / cell.Count))
             .Chunk(Vector<float>.Count)
             .Select(ToBlock)
             .ToArray();
+    }
 
     private static Block ToBlock(Match[] cells)
     {
@@ -62,7 +80,7 @@ public sealed class ExampleFitter
         var (before, after) = (0f, 0f);
         for (var i = 0; i < matches.Length; ++i)
         {
-            var others = new ExampleFitter(matches.Where((_, j) => j != i).SelectMany(found => found));
+            var others = new ExampleFitter(matches.Where((_, j) => j != i));
             var step = Math.Max(1, matches[i].Count / TestedMatches);
             var tested = matches[i].Where((_, j) => j % step == 0).ToArray();
             before += tested.Average(match => match.Offset.Length());
@@ -73,7 +91,7 @@ public sealed class ExampleFitter
             $"Compared {matches.Length} unmodded models: {before / matches.Length * 1000f:F1} mm off, {after / matches.Length * 1000f:F1} mm after fitting.");
         return before / matches.Length < MinimumError || after > before * MaximumRemainingError
             ? null
-            : new ExampleFitter(matches.SelectMany(found => found));
+            : new ExampleFitter(matches);
     }
 
     /// <param name="turn"> How directions change at the position, so that light still falls on the surface correctly. </param>
@@ -136,7 +154,24 @@ public sealed class ExampleFitter
 
     private static List<Match> FindMatches(IReadOnlyList<Vertex> reshaped, IReadOnlyList<Vertex> real)
     {
-        var cells = real.ToLookup(vertex => ToCell(vertex.Uv), vertex => (vertex.Uv, vertex.Position));
+        // The points of each cell are next to each other, because this goes through them millions of times.
+        var points = new (Vector2 Uv, Vector3 Position)[real.Count];
+        var cells = new Dictionary<(int, int), (int Start, int Count)>();
+        foreach (var vertex in real)
+            ++CollectionsMarshal.GetValueRefOrAddDefault(cells, ToCell(vertex.Uv), out _).Count;
+        var start = 0;
+        foreach (var key in cells.Keys)
+        {
+            ref var cell = ref CollectionsMarshal.GetValueRefOrNullRef(cells, key);
+            (cell.Start, start, cell.Count) = (start, start + cell.Count, 0);
+        }
+
+        foreach (var vertex in real)
+        {
+            ref var cell = ref CollectionsMarshal.GetValueRefOrNullRef(cells, ToCell(vertex.Uv));
+            points[cell.Start + cell.Count++] = (vertex.Uv, vertex.Position);
+        }
+
         var result = new List<Match>();
         foreach (var vertex in reshaped)
         {
@@ -146,15 +181,20 @@ public sealed class ExampleFitter
             // Mirrored parts have the same texture coordinates, so the closest point counts.
             for (var i = -1; i <= 1; ++i)
                 for (var j = -1; j <= 1; ++j)
-                    foreach (var (uv, position) in cells[(x + i, y + j)])
+                {
+                    if (!cells.TryGetValue((x + i, y + j), out var cell))
+                        continue;
+
+                    foreach (ref readonly var point in points.AsSpan(cell.Start, cell.Count))
                     {
-                        var distance = Vector3.Distance(position, vertex.Position);
-                        if (distance >= minimum || Vector2.Distance(uv, vertex.Uv) > UvCellSize)
+                        var distance = Vector3.Distance(point.Position, vertex.Position);
+                        if (distance >= minimum || Vector2.Distance(point.Uv, vertex.Uv) > UvCellSize)
                             continue;
 
                         minimum = distance;
-                        closest = position;
+                        closest = point.Position;
                     }
+                }
 
             if (minimum < MaximumDistance)
                 result.Add(new Match(vertex.Position, closest - vertex.Position));
@@ -170,16 +210,4 @@ public sealed class ExampleFitter
     private static (int, int, int) ToCell(Vector3 position)
         => ((int)MathF.Floor(position.X / CellSize), (int)MathF.Floor(position.Y / CellSize),
             (int)MathF.Floor(position.Z / CellSize));
-
-    private static Vector3 Average(IEnumerable<Vector3> values)
-    {
-        var (sum, count) = (Vector3.Zero, 0);
-        foreach (var value in values)
-        {
-            sum += value;
-            ++count;
-        }
-
-        return sum / count;
-    }
 }

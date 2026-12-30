@@ -147,7 +147,7 @@ internal sealed class ExtraBones
 
     /// <summary> The bones of all models that the character shows. </summary>
     private HashSet<string> FindUsedBones()
-        => FindModels().AsParallel().WithDegreeOfParallelism(MaximumThreads).SelectMany(path => ReadModel(path)?.Bones ?? [])
+        => FindModels().AsParallel().WithDegreeOfParallelism(MaximumThreads).SelectMany(path => ReadModel(path, _files.ReadModelNames)?.Bones ?? [])
             .ToHashSet(StringComparer.Ordinal);
 
     private string[] FindModels()
@@ -158,11 +158,11 @@ internal sealed class ExtraBones
                                                         GamePaths.Mdl.Gear(gear.Id, _files.FindGearRace(_to, gear.Id, gear.Slot), gear.Slot),
                                                         StringComparison.OrdinalIgnoreCase)))).ToArray();
 
-    private MdlFile? ReadModel(string path)
+    private static MdlFile? ReadModel(string path, Func<string, MdlFile?> read)
     {
         try
         {
-            return _files.Read(path) is { } data ? new MdlFile(data) : null;
+            return read(path);
         }
         catch (Exception ex)
         {
@@ -284,7 +284,7 @@ internal sealed class ExtraBones
 
         foreach (var path in FindModels())
         {
-            if (ReadModel(path) is not { } model || !model.Bones.Any(missing.ContainsKey))
+            if (ReadModel(path, file => _files.Read(file) is { } data ? new MdlFile(data) : null) is not { } model || !model.Bones.Any(missing.ContainsKey))
                 continue;
 
             for (var i = 0; i < model.Bones.Length; ++i)

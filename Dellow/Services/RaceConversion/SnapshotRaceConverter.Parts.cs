@@ -11,7 +11,7 @@ public sealed partial class SnapshotRaceConverter
     /// <summary> Converts only some parts of a look, to make a mod of them. </summary>
     /// <param name="folder"> A temporary folder that gets the files. </param>
     /// <param name="chosen"> The parts, as they are in the look. </param>
-    /// <param name="options"> Its parts are ignored, and only the race is taken from its wearer. </param>
+    /// <param name="options"> Its parts are ignored. Only the race is taken from its wearer, and whether ears fit to them. </param>
     /// <param name="version"> One of the looks that the source has saved, or null for the newest one. </param>
     /// <exception cref="InvalidOperationException"> None of the parts could be converted. </exception>
     public static async Task<RacePartsResult> CreatePartsAsync(GameRaceData game, string folder, string sourcePath,
@@ -20,9 +20,8 @@ public sealed partial class SnapshotRaceConverter
     {
         const float convertPart = 0.8f;
         var original = await SnapshotMixer.ReadLookAsync(sourcePath, version).ConfigureAwait(false);
-        var (clan, female) = options.WearerPath == null
-            ? (options.Clan, options.Female)
-            : GetClan((await SnapshotMixer.ReadLookAsync(options.WearerPath).ConfigureAwait(false)).Design);
+        var character = options.WearerPath == null ? null : await SnapshotMixer.ReadLookAsync(options.WearerPath).ConfigureAwait(false);
+        var (clan, female) = character == null ? (options.Clan, options.Female) : GetClan(character.Design);
         if (GetGenderRace(original.Design) == GetGenderRace(clan, female))
             throw new InvalidOperationException("The look already has this race and gender.");
 
@@ -35,7 +34,7 @@ public sealed partial class SnapshotRaceConverter
         var newFiles = new NewFiles();
         var converter = Convert(game, source, null,
             options with { Clan = clan, Female = female, WearerPath = null, Parts = RacePartsMod.GetConversionParts(chosen) }, newFiles, skeletons,
-            value => progress?.Invoke(value * convertPart));
+            value => progress?.Invoke(value * convertPart), character);
         converter._problems.InsertRange(0, broken.Select(item => item.Problem));
         if (!GlamourerDesignUtil.TryEncodeDesignJson(converter._design, out var design))
             throw new InvalidDataException("The converted Glamourer look could not be saved.");
@@ -53,13 +52,39 @@ public sealed partial class SnapshotRaceConverter
                 ? "There is nothing to convert in what you chose."
                 : string.Join('\n', converter._problems));
 
-        var customize = (JObject)result.Design["Customize"]!;
-        return new RacePartsResult(written.SnapshotPath, selection.Files, selection.Swaps,
-            selection.Manipulations.Count == 0 ? string.Empty : PenumbraMetaCodec.CompressV1(selection.Manipulations), design,
+        return CreateResult(written.SnapshotPath, design, (JObject)result.Design["Customize"]!, selection, broken,
             new RaceConversionResult(written.MissingFileCount, converter._reshapedCount, converter._reusedCount, converter._refinedCount,
-                converter._problems),
+                converter._problems));
+    }
+
+    /// <summary> Takes some parts of a look as they are, so that a mod of converted ones also works for the original race. </summary>
+    /// <param name="folder"> A temporary folder that gets the files. </param>
+    /// <exception cref="InvalidOperationException"> There is nothing to take. </exception>
+    public static async Task<RacePartsResult> KeepPartsAsync(GameRaceData game, string folder, string sourcePath,
+        IReadOnlyCollection<RacePart> chosen, Action<float>? progress = null, GlamourerHistoryEntry? version = null)
+    {
+        var look = await SnapshotMixer.ReadLookAsync(sourcePath, version).ConfigureAwait(false);
+        var broken = RacePartsMod.FindBroken(game, look, chosen);
+        var selection = RacePartsMod.Select(game, look, look, chosen.Except(broken.Select(item => item.Part)).ToArray());
+        if (selection.Made.Count == 0)
+            throw new InvalidOperationException(broken.Count == 0
+                ? "The look does not show what you chose."
+                : string.Join('\n', broken.Select(item => item.Problem)));
+        if (!GlamourerDesignUtil.TryEncodeDesignJson(look.Design, out var design))
+            throw new InvalidDataException("The Glamourer look could not be saved.");
+
+        Directory.CreateDirectory(folder);
+        var written = SnapshotMixer.WriteSnapshot(folder, PartsName, string.Empty, design, selection.Files, selection.Swaps,
+            selection.Manipulations, null, [look.Paths], new NewFiles(), progress);
+        return CreateResult(written.SnapshotPath, design, (JObject)look.Design["Customize"]!, selection, broken,
+            new RaceConversionResult(written.MissingFileCount, 0, 0, 0, broken.Select(item => item.Problem).ToArray()));
+    }
+
+    private static RacePartsResult CreateResult(string snapshotPath, string design, JObject customize, RacePartsMod.Selection selection,
+        IReadOnlyList<(RacePart Part, string Problem)> broken, RaceConversionResult conversion)
+        => new(snapshotPath, selection.Files, selection.Swaps,
+            selection.Manipulations.Count == 0 ? string.Empty : PenumbraMetaCodec.CompressV1(selection.Manipulations), design, conversion,
             selection.Made.Any(part => part.Kind == RacePartKind.Hair) ? ReadCustomize(customize, CustomizeIndex.Hairstyle) : null,
             selection.Made.Any(part => part.Kind == RacePartKind.Tail) ? ReadCustomize(customize, CustomizeIndex.TailShape) : null,
-            [.. broken.Select(item => item.Part.Name), .. selection.LeftOut], selection.BoneNote);
-    }
+            selection.Made, [.. broken.Select(item => item.Part.Name), .. selection.LeftOut], selection.BoneNote);
 }

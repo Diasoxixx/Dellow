@@ -93,14 +93,15 @@ public class PmpExportManager : IPmpExportManager
     }
 
     public async Task<PmpExportPlan> WritePartsAsync(string snapshotPath, string outputPath, IReadOnlyDictionary<string, string> files,
-        IReadOnlyDictionary<string, string> swaps, string manipulations, string? glamourer, Action<float>? progress = null)
+        IReadOnlyDictionary<string, string> swaps, string manipulations, string? glamourer, Action<float>? progress = null,
+        IReadOnlyList<JObject>? groups = null)
     {
         if (Interlocked.CompareExchange(ref _isExporting, 1, 0) != 0)
             throw new InvalidOperationException("Another export is already in progress.");
 
         try
         {
-            return await WriteAsync(snapshotPath, outputPath, null, files, swaps, manipulations, true, glamourer, progress, true);
+            return await WriteAsync(snapshotPath, outputPath, null, files, swaps, manipulations, true, glamourer, progress, true, groups);
         }
         finally
         {
@@ -110,10 +111,12 @@ public class PmpExportManager : IPmpExportManager
 
     /// <summary> Writes the mod without telling the user anything. </summary>
     /// <param name="isOnlyThis"> Whether the mod gets nothing from installed mods, other looks or the rest of this one. </param>
+    /// <param name="groups"> Options that the mod gets in any case. </param>
     /// <exception cref="InvalidDataException"> The look cannot be read. </exception>
     private async Task<PmpExportPlan> WriteAsync(string snapshotPath, string pmpOutputPath, string? fileMapId,
         IReadOnlyDictionary<string, string>? fileMapOverride, IReadOnlyDictionary<string, string>? fileSwapOverride, string? manipulationOverride,
-        bool useReadableArchivePaths, string? glamourer, Action<float>? progress, bool isOnlyThis = false)
+        bool useReadableArchivePaths, string? glamourer, Action<float>? progress, bool isOnlyThis = false,
+        IReadOnlyList<JObject>? groups = null)
     {
         string? temporaryOutput = null;
         var temporaryDirectory = Path.Combine(Path.GetTempPath(), $"Dellow-{Guid.NewGuid():N}");
@@ -163,7 +166,7 @@ public class PmpExportManager : IPmpExportManager
 
             var plan = await CreatePlanAsync(snapshotPath, effectiveFileMap, resolvedFileSwaps, resolvedManipulations, used,
                 isOnlyThis ? resolvedManipulations : FileMapUtil.ResolveManipulation(snapshotInfo, fileMapId ?? snapshotInfo.CurrentFileMapId),
-                glamourer, excludedPaths, temporaryDirectory, isOnlyThis);
+                glamourer, excludedPaths, temporaryDirectory, isOnlyThis, groups ?? []);
             if (missingFiles != null)
                 plan.Problems.Add(missingFiles);
 
@@ -214,9 +217,11 @@ public class PmpExportManager : IPmpExportManager
     /// <param name="excludedPaths"> The files of the snapshot that are not exported. </param>
     /// <param name="temporaryDirectory"> A folder for changed models, which is deleted after the export. </param>
     /// <param name="isOnlyThis"> Whether nothing may be added from installed mods and other looks. </param>
+    /// <param name="groups"> Options that the mod gets in any case. </param>
     private async Task<PmpExportPlan> CreatePlanAsync(string snapshotPath, IReadOnlyDictionary<string, string> files,
         IReadOnlyDictionary<string, string> swaps, string exported, MetaDictionary? used, string original, string? glamourer,
-        IEnumerable<string> excludedPaths, string temporaryDirectory, bool isOnlyThis)
+        IEnumerable<string> excludedPaths, string temporaryDirectory, bool isOnlyThis,
+        IReadOnlyList<JObject> groups)
     {
         // The export changes them, and they are needed again if the options do not work.
         var manipulations = used?.Clone();
@@ -228,6 +233,7 @@ public class PmpExportManager : IPmpExportManager
         var filesDirectory = SnapshotPaths.From(snapshotPath).FilesDirectory;
         var plan = new PmpExportPlan(files, swaps, manipulations, filesDirectory);
         plan.ExcludedPaths.UnionWith(excludedPaths.Select(GamePathUtil.Normalize));
+        AddGroups(plan);
         try
         {
             var race = SnapshotRaceConverter.TryGetRace(glamourer ?? string.Empty, out var clan, out var female)
@@ -270,12 +276,29 @@ public class PmpExportManager : IPmpExportManager
         catch (Exception ex)
         {
             PluginLog.Error($"[PMP] Failed to recreate the options: {ex}");
-            return new PmpExportPlan(files, swaps,
+            var simple = new PmpExportPlan(files, swaps,
                 used ?? (PenumbraMetaCodec.TryParse(exported, out var unchanged) && unchanged != null ? unchanged : new MetaDictionary()),
                 filesDirectory)
             {
                 Problems = { "Its options could not be recreated, so it only looks like the saved look." }
             };
+            AddGroups(simple);
+            return simple;
+        }
+
+        void AddGroups(PmpExportPlan target)
+        {
+            foreach (var group in groups)
+            {
+                // The export puts other paths into them.
+                target.Groups.Add((JObject)group.DeepClone());
+                foreach (var container in PmpExportPlan.GetContainers(group))
+                {
+                    target.ClaimedPaths.UnionWith(PmpExportPlan.GetPaths(container, "Files").Concat(PmpExportPlan.GetPaths(container, "FileSwaps"))
+                        .Select(path => path.GamePath));
+                    target.ClaimedManipulations.UnionWith(container["Manipulations"]?.ToObject<MetaDictionary>()?.Identifiers ?? []);
+                }
+            }
         }
     }
 }

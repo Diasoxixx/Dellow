@@ -17,9 +17,11 @@ public static class PmpExportDependencyResolver
         if (selectedPaths.Count == 0 || fileMap.Count == 0)
             return expandedPaths;
 
-        var graph = PmpFileDependencyGraph.Build(fileMap, filesDirectory, additionalGamePaths);
+        var swaps = additionalGamePaths?.ToArray() ?? [];
+        var graph = PmpFileDependencyGraph.Build(fileMap, filesDirectory, swaps);
         var expandedNormalized = graph.ExpandDependencies(selectedPaths, out leftOut);
-        foreach (var gamePath in fileMap.Keys)
+        // Materials can also need files that are swapped with others of the game.
+        foreach (var gamePath in fileMap.Keys.Concat(swaps))
             if (expandedNormalized.Contains(PmpFileDependencyGraph.NormalizeGamePath(gamePath)))
                 expandedPaths.Add(gamePath);
 

@@ -1,3 +1,5 @@
+using Newtonsoft.Json.Linq;
+
 namespace Dellow.Features.Pmp;
 
 public interface IPmpExportManager
@@ -20,6 +22,8 @@ public interface IPmpExportManager
     /// Makes a mod of only these files and changes, without any messages. It gets no options of installed mods or of other looks,
     /// for example because these are for another race.
     /// </summary>
+    /// <param name="groups"> Options that it has to have, in the format of Penumbra, but with full paths to their files. </param>
     Task<PmpExportPlan> WritePartsAsync(string snapshotPath, string outputPath, IReadOnlyDictionary<string, string> files,
-        IReadOnlyDictionary<string, string> swaps, string manipulations, string? glamourer, Action<float>? progress = null);
+        IReadOnlyDictionary<string, string> swaps, string manipulations, string? glamourer, Action<float>? progress = null,
+        IReadOnlyList<JObject>? groups = null);
 }

@@ -1,4 +1,6 @@
 using Dellow.Common;
+using Dellow.Common.Utilities;
+using Dellow.Services;
 using Dellow.Services.RaceConversion;
 using Dellow.Services.SnapshotManager;
 using Dalamud.Interface.Textures;
@@ -11,6 +13,13 @@ public partial class MainWindow
 {
     private static readonly SubRace[] Clans =
         Enum.GetValues<SubRace>().Where(clan => clan != SubRace.Unknown).ToArray();
+
+    /// <summary> The clans of a race share their models, except for those of the Hyur. </summary>
+    private static readonly (SubRace Clan, bool Female)[] ModelRaces = Clans.SelectMany<SubRace, (SubRace Clan, bool Female)>(clan => [(clan, true), (clan, false)])
+        .DistinctBy(race => SnapshotRaceConverter.GetGenderRace(race.Clan, race.Female)).ToArray();
+
+    // How much of the work is done before the mod is made.
+    private const float ConvertPart = 0.8f;
 
     private readonly SnapshotCombo _raceWearerCombo;
     private readonly HistoryEntryCombo<GlamourerHistoryEntry> _raceVersionCombo;
@@ -32,6 +41,10 @@ public partial class MainWindow
     private bool _raceAccessories = true;
     private bool _raceAnimations = true;
     private bool _raceRefine = true;
+    private bool _raceKeepEars = true;
+    // Whether the tail of a version of the open look has ears.
+    private (string? Path, GlamourerHistoryEntry? Version) _raceTailEarsRead;
+    private Task<bool>? _raceTailEars;
     private string _raceName = string.Empty;
     private string _raceSuggestedName = string.Empty;
     private (SubRace Clan, bool Female)? _raceWearer;
@@ -141,6 +154,8 @@ public partial class MainWindow
             DrawRaceSelection(width);
         if (_raceUseWearer && _raceWearerIsUnreadable)
             AlbumUi.DrawMessage(GetRaceWearerProblem()!);
+        if (MakesRaceParts)
+            DrawOtherRaces();
 
         ImGui.Spacing();
         Im.Text("What to convert"u8);
@@ -148,6 +163,7 @@ public partial class MainWindow
             DrawRacePartList(width);
         else
             DrawRaceParts();
+        DrawRaceEars();
         DrawRaceSlots(width);
         DrawRaceAdjustments(width);
 
@@ -190,7 +206,7 @@ public partial class MainWindow
         var area = ImGui.GetContentRegionAvail();
         var convertHeight = 42f * ImGuiHelpers.GlobalScale;
         // The hint below the button takes up to five lines.
-        var controls = ImGui.GetFrameHeightWithSpacing() * (_canReplaceRaceResult ? 5f : 4f) + convertHeight
+        var controls = ImGui.GetFrameHeightWithSpacing() * (_canReplaceRaceResult ? 6f : 5f) + convertHeight
                        + ImGui.GetTextLineHeightWithSpacing() * 2f + ImGui.GetTextLineHeight() * 5f + ImGui.GetStyle().ItemSpacing.Y * 2f;
         var size = new Vector2(area.X, Math.Clamp(area.Y - controls, 60f * ImGuiHelpers.GlobalScale, area.X));
         if ((_racePhotoView ??= new LookPhotoView(_previewCache)).Draw(source.FullName, size, "No picture yet"))
@@ -217,6 +233,7 @@ public partial class MainWindow
         }
 
         DrawResultOptions();
+        DrawAddRaceToPenumbra();
         var problem = _raceConversionInProgress ? "Another look is being converted..." : GetRaceProblem(source);
         if (AlbumUi.Button(GetConvertLabel("Convert", area.X), FontAwesomeIcon.PeopleArrows, problem ?? "Make the converted look. The original stays as it is.",
                 new Vector2(area.X, convertHeight), AlbumButton.Primary, problem != null))
@@ -225,7 +242,49 @@ public partial class MainWindow
         AlbumUi.DrawMessage((_raceUseWearer
                                 ? "The character keeps their own version of what is not selected."
                                 : "What is not selected is not converted, and mods made only for the old race are left out.")
-                            + " Faces, horns and ears that are not part of a tail mod are not converted. Small gaps or clipping are possible, most of all around horns and between genders.");
+                            + " Faces are not converted, and neither are their ears and horns. Small gaps or clipping are possible, most of all around horns and between genders.");
+    }
+
+    private void DrawAddRaceToPenumbra()
+    {
+        var settings = _dellow.Configuration.RaceConversion;
+        var isLoaded = _dellow.IpcManager.PenumbraIsLoaded();
+        using (ImRaii.Disabled(!isLoaded))
+        {
+            var add = settings.AddToPenumbra && isLoaded;
+            if (ImGui.Checkbox("Also add it to Penumbra as a mod", ref add))
+            {
+                settings.AddToPenumbra = add;
+                _dellow.Configuration.Save();
+            }
+        }
+
+        Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled, isLoaded
+            ? "Makes a mod of the whole converted look, and adds it to your mods in Penumbra right away. What is in Penumbra already is never replaced."
+            : "Penumbra is not running.");
+    }
+
+    /// <summary> Makes a mod of a finished look and gives it to Penumbra. </summary>
+    /// <returns> What to tell the user, and whether something went wrong. </returns>
+    private async Task<(string Text, bool IsProblem)> AddRaceToPenumbraAsync(string path, Action<float> progress)
+    {
+        var name = Path.GetFileName(path);
+        try
+        {
+            // Another export may be running, and the look should not miss its mod for that.
+            while (_pmpExportManager.IsExporting)
+                await Task.Delay(250).ConfigureAwait(false);
+
+            using var target = ModTarget.ToPenumbra(_dellow.IpcManager, PathSanitizer.SanitizeFileSystemName(name, "Mod"));
+            var missing = await _pmpExportManager.WritePmpAsync(path, target.Path, progress).ConfigureAwait(false);
+            var text = await target.CompleteAsync().ConfigureAwait(false);
+            return missing == null ? (text, false) : ($"{text}\n{missing}", true);
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Error($"Could not add '{path}' to Penumbra: {ex}");
+            return ($"'{name}' could not be added to Penumbra: {ex.Message}", true);
+        }
     }
 
     /// <summary> At the end of the line that has the last result. </summary>
@@ -281,6 +340,7 @@ public partial class MainWindow
         _raceGear = settings.Gear;
         _raceAccessories = settings.Accessories;
         _raceAnimations = settings.Animations;
+        _raceKeepEars = settings.KeepEars;
     }
 
     /// <summary>
@@ -322,7 +382,7 @@ public partial class MainWindow
         var isChanged = hasHair && _raceHairAdjustment != PartAdjustment.None || hasTail && _raceTailAdjustment != PartAdjustment.None;
         using var tree = ImRaii.TreeNode($"Adjust by hand{(isChanged ? " (changed)" : string.Empty)}###RaceAdjustments");
         Im.Tooltip.OnHover(
-            "Changes the size and position after the conversion, for example if hair floats above the head or goes into it. Convert once without changes to see if you need this.");
+            "Changes the size and position after the conversion, for example if hair floats above the head or goes into it. Convert once without changes to see if you need this. Ears that hair gets for a Miqo'te stay in place.");
         if (!tree)
             return;
 
@@ -443,6 +503,55 @@ public partial class MainWindow
         ImGui.Checkbox("Accessories", ref _raceAccessories);
         ImGui.Checkbox("Animations", ref _raceAnimations);
         Im.Tooltip.OnHover("Modded emotes, poses and walks. Another character keeps the modded ones that it already has."u8);
+    }
+
+    /// <summary> The ears of Miqo'te are a part of the hair, so they would also be there on other races. </summary>
+    private void DrawRaceEars()
+    {
+        if (!CanRemoveEars())
+            return;
+
+        ImGui.Checkbox("Keep the cat ears", ref _raceKeepEars);
+        Im.Tooltip.OnHover(
+            "The ears of a Miqo'te are a part of the hair, or of some tail mods. Turn this off to take them out, so that only the ears or horns of the new race are left.");
+    }
+
+    private bool CanRemoveEars()
+    {
+        if ((_raceUseWearer ? _raceWearer?.Clan : _raceClan) is not { } target || target.ToRace() == Race.Miqote
+            || !(ConvertsSeveral
+                ? _raceLooks.Any(look => _severalRaces.TryGetValue(look.FullName, out var race) && race.Clan.ToRace() == Race.Miqote)
+                : _raceSource?.Clan.ToRace() == Race.Miqote))
+            return false;
+
+        var parts = GetRaceParts();
+        return parts.HasFlag(RaceConversionParts.Hair) || parts.HasFlag(RaceConversionParts.Tail) && (ConvertsSeveral || HasRaceTailEars());
+    }
+
+    /// <summary> Whether the tail of the look has ears. False while it is being read. </summary>
+    private bool HasRaceTailEars()
+    {
+        if (_racePath is not { } path || _raceVersionCombo.Selection is not { } version)
+            return false;
+
+        if (_raceTailEarsRead.Path != path || !ReferenceEquals(_raceTailEarsRead.Version, version))
+        {
+            _raceTailEarsRead = (path, version);
+            _raceTailEars = Task.Run(async () =>
+            {
+                try
+                {
+                    return await SnapshotRaceConverter.HasTailEarsAsync(GameRaceData.FromGame(), path, version).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    PluginLog.Warning($"Could not look for ears on the tail of '{path}': {ex.Message}");
+                    return false;
+                }
+            });
+        }
+
+        return _raceTailEars is { IsCompletedSuccessfully: true, Result: true };
     }
 
     private void DrawRaceSlots(float width)
@@ -675,12 +784,15 @@ public partial class MainWindow
             LoadSnapshotOnto(actor, objIdx, snapshotPath, null, SnapshotLoadComponents.All, SnapshotLookPart.All);
     }
 
-    private static void NotifyConverted(string name, RaceConversionResult result)
+    private static void NotifyConverted(string name, RaceConversionResult result, (string Text, bool IsProblem)? mod = null)
     {
         var summary =
             $"Created '{name}'. Reshaped {result.ReshapedCount} model(s), and {result.ReusedCount} more fit(s) without changes."
-            + (result.RefinedCount > 0 ? $" Refined the fit of {result.RefinedCount}." : string.Empty);
+            + (result.RefinedCount > 0 ? $" Refined the fit of {result.RefinedCount}." : string.Empty)
+            + (mod is { IsProblem: false } added ? $"\n{added.Text}" : string.Empty);
         var warnings = new List<string>();
+        if (mod is { IsProblem: true } failed)
+            warnings.Add(failed.Text);
         if (result.Problems.Count > 0)
             warnings.Add($"Could not convert:\n{string.Join('\n', result.Problems.Take(5))}"
                          + (result.Problems.Count > 5 ? $"\nand {result.Problems.Count - 5} more" : string.Empty));
@@ -760,6 +872,7 @@ public partial class MainWindow
         settings.Gear = _raceGear;
         settings.Accessories = _raceAccessories;
         settings.Animations = _raceAnimations;
+        settings.KeepEars = _raceKeepEars;
         // With the character of another look, nobody picked one.
         if (!_raceUseWearer)
         {
@@ -776,7 +889,7 @@ public partial class MainWindow
         return new RaceConversionOptions(_raceClan, _raceFemale,
             _raceUseWearer ? _raceWearerCombo.Selection!.Value.FullName : null, GetRaceParts(),
             GetSelectedSlot(_raceHairSlot, slots?.Hairstyles), GetSelectedSlot(_raceTailSlot, slots?.Tails), _raceRefine,
-            _raceHairAdjustment, _raceTailAdjustment);
+            _raceHairAdjustment, _raceTailAdjustment, _raceKeepEars);
     }
 
     private void ConvertRace(Snapshot source, string name)
@@ -791,6 +904,7 @@ public partial class MainWindow
         var options = GetRaceOptions();
         var skeletons = _dellow.CreateSkeletonLibrary();
         var useResult = PrepareResult();
+        var addsToPenumbra = _dellow.Configuration.RaceConversion.AddToPenumbra && _dellow.IpcManager.PenumbraIsLoaded();
         _raceConversionInProgress = true;
         _dellow.ExecuteTrackedTask("Converting race", async task =>
         {
@@ -801,15 +915,20 @@ public partial class MainWindow
                 using (_snapshotFileService.BlockChanges())
                 {
                     result = await SnapshotRaceConverter.CreateAsync(GameRaceData.FromGame(), workingDirectory,
-                        source.FullName, name, options, skeletons, task.Report, version).ConfigureAwait(false);
+                        source.FullName, name, options, skeletons,
+                        value => task.Report(addsToPenumbra ? value * ConvertPart : value), version).ConfigureAwait(false);
                     if (replacedPath != null)
                         resultPath = ReplaceRaceResult(replacedPath, resultPath);
                 }
 
-                NotifyConverted(Path.GetFileName(resultPath), result);
+                // The look can be used while its mod is still being made.
                 _dellow.InvokeSnapshotsUpdated();
                 useResult(resultPath);
                 _dellow.QueueAction(() => _lastRaceConversion = new RaceResult(source.FullName, resultPath, options));
+                (string, bool)? mod = addsToPenumbra
+                    ? await AddRaceToPenumbraAsync(resultPath, value => task.Report(ConvertPart + value * (1f - ConvertPart))).ConfigureAwait(false)
+                    : null;
+                NotifyConverted(Path.GetFileName(resultPath), result, mod);
             }
             catch (Exception ex)
             {

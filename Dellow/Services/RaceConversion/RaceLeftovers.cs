@@ -15,11 +15,12 @@ internal static partial class RaceLeftovers
     /// <summary> Removes the files, swaps and settings that only other races use. </summary>
     /// <param name="race"> The race that the look has now. </param>
     /// <param name="read"> Gives the file that the look has at a game path, or null if it is not there. </param>
+    /// <param name="readModel"> The same for a model, which only needs the names of its materials. </param>
     /// <param name="findGearRace"> Which race's model of a piece of gear the new race shows. </param>
     /// <param name="gameModels"> Models of the game that the new race can also show, such as its hairstyles. </param>
     /// <returns> The game paths that were removed. </returns>
     public static IReadOnlyCollection<string> Remove(Dictionary<string, string> files, Dictionary<string, string> swaps,
-        MetaDictionary manipulations, GenderRace race, Func<string, byte[]?> read,
+        MetaDictionary manipulations, GenderRace race, Func<string, byte[]?> read, Func<string, MdlFile?> readModel,
         Func<PrimaryId, EquipSlot, GenderRace> findGearRace, IEnumerable<string> gameModels)
     {
         var races = race.Dependencies().ToHashSet();
@@ -30,7 +31,7 @@ internal static partial class RaceLeftovers
         var leftovers = paths.Where(path => !CanLoad(path, race, races, animationRaces, findGearRace,
                 other => files.ContainsKey(other) || swaps.ContainsKey(other)))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        KeepUsed(paths, leftovers, race, read, gameModels);
+        KeepUsed(paths, leftovers, race, read, readModel, gameModels);
         foreach (var path in leftovers)
         {
             files.Remove(path);
@@ -116,7 +117,7 @@ internal static partial class RaceLeftovers
 
     /// <summary> Takes everything off the list that something else names, and what these files name in turn. </summary>
     private static void KeepUsed(IReadOnlyCollection<string> paths, HashSet<string> leftovers, GenderRace race,
-        Func<string, byte[]?> read, IEnumerable<string> gameModels)
+        Func<string, byte[]?> read, Func<string, MdlFile?> readModel, IEnumerable<string> gameModels)
     {
         var byName = leftovers.Where(path => path.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase))
             .ToLookup(Path.GetFileName, StringComparer.OrdinalIgnoreCase);
@@ -140,7 +141,7 @@ internal static partial class RaceLeftovers
         var owned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var path in leftovers.Where(path => path.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase)
                                                      || path.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase)))
-            owned.UnionWith(FindNames(path, race, byName, read) ?? []);
+            owned.UnionWith(FindNames(path, race, byName, read, readModel) ?? []);
         foreach (var path in leftovers.Where(path => CanBeNamed(path) && !owned.Contains(path)).ToArray())
         {
             leftovers.Remove(path);
@@ -157,7 +158,7 @@ internal static partial class RaceLeftovers
                 if (!visited.Add(path))
                     continue;
 
-                if (FindNames(path, race, byName, read) is not { } names)
+                if (FindNames(path, race, byName, read, readModel) is not { } names)
                 {
                     isComplete &= !known.Contains(path);
                     continue;
@@ -177,7 +178,7 @@ internal static partial class RaceLeftovers
 
     /// <summary> The game paths that a file needs, or null if it is damaged. </summary>
     private static IReadOnlyCollection<string>? FindNames(string path, GenderRace race, ILookup<string?, string> byName,
-        Func<string, byte[]?> read)
+        Func<string, byte[]?> read, Func<string, MdlFile?> readModel)
     {
         var extension = Path.GetExtension(path).ToLowerInvariant();
         if (extension is not (".mdl" or ".mtrl" or ".avfx" or ".tmb" or ".pap"))
@@ -186,12 +187,13 @@ internal static partial class RaceLeftovers
         try
         {
             // New looks do not get files that are missing, so these cannot need any others.
+            if (extension == ".mdl")
+                return readModel(path)?.Materials.SelectMany(name => FindMaterial(name, race, byName)).ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
             if (read(path) is not { } data)
                 return [];
 
             return extension switch
             {
-                ".mdl" => new MdlFile(data).Materials.SelectMany(name => FindMaterial(name, race, byName)).ToHashSet(StringComparer.OrdinalIgnoreCase),
                 ".mtrl" => new MtrlFile(data).Textures.SelectMany(texture => GamePaths.Tex.HandleDx11Path(texture, out var dx11Path)
                     ? new[] { texture.Path, dx11Path }
                     : [texture.Path]).Select(PmpFileDependencyGraph.NormalizeGamePath).ToHashSet(StringComparer.OrdinalIgnoreCase),

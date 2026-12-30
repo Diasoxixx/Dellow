@@ -405,8 +405,9 @@ public static partial class SnapshotMixer
                 continue;
             }
 
-            if (written.Add(hash))
-                File.Copy(source, target.GetPreferredHashedFilePath(hash, gamePath));
+            // Looks never change their files, so both can show the same one. Not every disk can do that.
+            if (written.Add(hash) && target.GetPreferredHashedFilePath(hash, gamePath) is var path && !SharedLookFiles.TryShare(source, path))
+                File.Copy(source, path);
         }
 
         ReshapedGear.Remember(newFiles.Bodies.Where(item => written.Contains(item.Key)));
