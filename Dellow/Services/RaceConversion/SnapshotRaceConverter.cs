@@ -730,9 +730,13 @@ public sealed partial class SnapshotRaceConverter
         if (slot == HumanSlot.Face && CharacterAppearance.IsFeatureHidden(name,
                 index => ReadCustomize((JObject)look.Design["Customize"]!, index)))
             return false;
-        return !ShapeAttributeString.TryRead(name, out var attribute) || !attribute.ValidateCustomAttributeString()
-                                                                    || IsShown(look.Manipulations, attribute, slot, id, race);
+        return IsShown(look.Manipulations, name, slot, id, race);
     }
+
+    /// <summary> Whether the settings of mods show a part with this attribute. The ones of the game itself are always shown. </summary>
+    internal static bool IsShown(MetaDictionary manipulations, string name, HumanSlot slot, PrimaryId id, GenderRace race)
+        => !ShapeAttributeString.TryRead(name, out var attribute) || !attribute.ValidateCustomAttributeString()
+                                                                  || IsShown(manipulations, attribute, slot, id, race);
 
     private static bool IsShown(MetaDictionary manipulations, ShapeAttributeString attribute, HumanSlot slot, PrimaryId id,
         GenderRace race)
@@ -919,7 +923,7 @@ public sealed partial class SnapshotRaceConverter
     }
 
     // Where tails start inside of the body.
-    private static readonly string[] TailRoots = ["j_kosi", "n_hara", "n_root"];
+    internal static readonly string[] TailRoots = ["j_kosi", "n_hara", "n_root"];
 
     private void ReshapeTail(PrimaryId sourceId, PrimaryId id, string path, bool hasWearer)
     {
@@ -945,7 +949,7 @@ public sealed partial class SnapshotRaceConverter
         }
 
         CopyTailMaterials(model, null, _from, sourceId, id, materials);
-        KeepTailBones(model);
+        KeepTailBones(_game, _to, model);
         if (!TailFitter.IsSame(_from, _to))
         {
             // What does not follow the tail moves like everything else on the body.
@@ -1089,9 +1093,9 @@ public sealed partial class SnapshotRaceConverter
     }
 
     /// <summary> Lets the end of a tail move with the part before it if the new race has fewer bones for it. </summary>
-    private void KeepTailBones(MdlFile model)
+    internal static void KeepTailBones(GameRaceData game, GenderRace race, MdlFile model)
     {
-        if (_game.ReadFile(GamePaths.Sklb.Customization(_to, "base", new PrimaryId(1))) is not { } data)
+        if (game.ReadFile(GamePaths.Sklb.Customization(race, "base", new PrimaryId(1))) is not { } data)
             return;
 
         var skeleton = SkeletonFile.Read(data);
@@ -1592,7 +1596,7 @@ public sealed partial class SnapshotRaceConverter
     private static partial Regex HairMaterialRegex();
 
     [GeneratedRegex(@"^/mt_c\d{4}t\d{4}_", RegexOptions.IgnoreCase)]
-    private static partial Regex TailMaterialRegex();
+    internal static partial Regex TailMaterialRegex();
 
     [GeneratedRegex(
         @"^chara/human/c(?<race>\d{4})/obj/body/b(?<body>\d{4})/material/(?<folder>(v\d{4}/)?)mt_c\k<race>b\k<body>_(?<suffix>.+)\.mtrl$",

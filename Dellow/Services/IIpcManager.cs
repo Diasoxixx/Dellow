@@ -1,4 +1,5 @@
 using Dellow.Integrations;
+using Dellow.Services.RaceConversion;
 
 namespace Dellow.Services;
 
@@ -13,6 +14,9 @@ public interface IIpcManager : IDisposable
     bool PenumbraRemoveTemporaryCollection(Guid collectionId);
     void PenumbraRedraw(int objIdx);
     string PenumbraGetModDirectory();
+    /// <summary> What is set for an installed mod in the collection of a character, or null if that is not known. Only for the main thread. </summary>
+    /// <param name="folder"> The name of the folder of the mod. </param>
+    ModOptionSettings? PenumbraGetModSettings(int objIdx, string folder);
     /// <summary> Whether Penumbra runs, also while its mods are turned off. </summary>
     bool PenumbraIsLoaded();
     /// <summary> Lets Penumbra install a mod. Only for the main thread. </summary>

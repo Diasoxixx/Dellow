@@ -21,6 +21,9 @@ public static class TailFitter
     internal static bool IsTailBone(string bone)
         => bone.StartsWith(BonePrefix, StringComparison.OrdinalIgnoreCase);
 
+    internal static bool HasTail(GenderRace race)
+        => FindBones(race) != null;
+
     /// <summary>
     /// Whether tails are at the same place on both races, such as on Miqo'te and Au Ra of the same gender. Then a tail and its
     /// ears fit as they are.

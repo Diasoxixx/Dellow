@@ -134,6 +134,8 @@ public sealed partial class Dellow : IDalamudPlugin
         WindowSystem.AddWindow(WeatherWindow);
         ShortcutWindow = new ShortcutWindow(this);
         WindowSystem.AddWindow(ShortcutWindow);
+        TailMixWindow = new TailMixWindow(this);
+        WindowSystem.AddWindow(TailMixWindow);
         BoardHintWindow = new BoardHintWindow(this);
         WindowSystem.AddWindow(BoardHintWindow);
         CardHelperWindow = new CardHelperWindow(this);
@@ -240,6 +242,7 @@ public sealed partial class Dellow : IDalamudPlugin
     internal WorldWeather WorldWeather { get; }
     internal WeatherWindow WeatherWindow { get; }
     internal ShortcutWindow ShortcutWindow { get; }
+    internal TailMixWindow TailMixWindow { get; }
     internal BoardHintWindow BoardHintWindow { get; }
     internal CardHelperWindow CardHelperWindow { get; }
     internal PoolHelperWindow PoolHelperWindow { get; }

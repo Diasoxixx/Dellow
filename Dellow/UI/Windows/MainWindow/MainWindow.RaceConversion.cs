@@ -118,6 +118,10 @@ public partial class MainWindow
     /// <summary> The left page: what to convert, and to what. </summary>
     private void DrawRacePage()
     {
+        // Also without an open look, since this does not need one.
+        if (AlbumUi.Button("Combine a tail and ears...", FontAwesomeIcon.Cat,
+                "Experimental: makes a new mod with the tail of one mod or look, and the ears that are in the tail of another one."))
+            _dellow.TailMixWindow.IsOpen = true;
         if (ConvertsSeveral)
         {
             DrawSeveralRaceLooks();
@@ -392,7 +396,7 @@ public partial class MainWindow
             DrawAdjustment("Tail", ref _raceTailAdjustment, width);
     }
 
-    private static void DrawAdjustment(string name, ref PartAdjustment adjustment, float width)
+    internal static void DrawAdjustment(string name, ref PartAdjustment adjustment, float width)
     {
         using var id = ImRaii.PushId(name);
         Im.Text(name);

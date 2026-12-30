@@ -47,15 +47,19 @@ public static partial class SnapshotMixer
         /// <summary> Other snapshots that some of the files are in. </summary>
         public IReadOnlyList<SnapshotPaths> OtherPaths { get; init; } = [];
 
+        /// <summary> Files that are in no snapshot, such as those of a mod. Has the full path for what stands for each of them instead of a hash. </summary>
+        public IReadOnlyDictionary<string, string> OtherFiles { get; init; } = new Dictionary<string, string>();
+
         public bool HasFile(string hash)
-            => NewFiles.ContainsKey(hash) || OtherPaths.Prepend(Paths).Any(paths => paths.FindAnyExistingHashedFilePath(hash) != null);
+            => NewFiles.ContainsKey(hash) || FindFile(hash) != null;
 
         public byte[]? ReadFile(string hash)
             => NewFiles.GetValueOrDefault(hash) ?? (FindFile(hash) is { } path ? File.ReadAllBytes(path) : null);
 
         /// <summary> Where a file of one of the snapshots is, or null. </summary>
         public string? FindFile(string hash)
-            => OtherPaths.Prepend(Paths).Select(paths => paths.FindAnyExistingHashedFilePath(hash)).FirstOrDefault(path => path != null);
+            => OtherFiles.GetValueOrDefault(hash)
+               ?? OtherPaths.Prepend(Paths).Select(paths => paths.FindAnyExistingHashedFilePath(hash)).FirstOrDefault(path => path != null);
     }
 
     /// <param name="parts"> The pieces to take from the outfit. The character keeps their own for the others. </param>

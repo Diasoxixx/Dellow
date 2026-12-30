@@ -21,12 +21,13 @@ public sealed record InstalledMod(string Directory, ModInfo Info, JObject Defaul
 
     /// <summary> Returns null if there is no mod in the folder, or only one that Dellow made from a snapshot. </summary>
     public static ModInfo? ReadInfo(string directory)
-        => ReadMeta(directory) is { } meta ? CreateInfo(directory, meta) : null;
+        => ReadMeta(directory, false) is { } meta ? CreateInfo(directory, meta) : null;
 
     /// <inheritdoc cref="ReadInfo"/>
-    public static InstalledMod? Read(string directory)
+    /// <param name="withExports"> Whether mods that Dellow made from a snapshot count as well. </param>
+    public static InstalledMod? Read(string directory, bool withExports = false)
     {
-        if (ReadMeta(directory) is not { } meta)
+        if (ReadMeta(directory, withExports) is not { } meta)
             return null;
 
         JObject? defaults;
@@ -47,14 +48,14 @@ public sealed record InstalledMod(string Directory, ModInfo Info, JObject Defaul
         return new InstalledMod(directory, CreateInfo(directory, meta), defaults ?? [], groups);
     }
 
-    private static JObject? ReadMeta(string directory)
+    private static JObject? ReadMeta(string directory, bool withExports)
     {
         var metaFile = Path.Combine(directory, "meta.json");
         if (!File.Exists(metaFile))
             return null;
 
         var meta = ReadJson(metaFile);
-        return ModMetadataBuilder.IsExport(meta["Author"]?.ToString(), meta["Description"]?.ToString()) ? null : meta;
+        return !withExports && ModMetadataBuilder.IsExport(meta["Author"]?.ToString(), meta["Description"]?.ToString()) ? null : meta;
     }
 
     private static ModInfo CreateInfo(string directory, JObject meta)

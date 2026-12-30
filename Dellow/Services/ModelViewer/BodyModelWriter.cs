@@ -70,7 +70,8 @@ internal sealed class BodyModelWriter
             for (var i = 0u; i + 2 < part.IndexCount; i += 3)
             {
                 var (a, b, c) = (Read(part.IndexOffset + i), Read(part.IndexOffset + i + 1), Read(part.IndexOffset + i + 2));
-                if (isIncluded[a] && isIncluded[b] && isIncluded[c])
+                // Parts that were taken out of a model leave triangles behind that have no size.
+                if (a != b && b != c && a != c && isIncluded[a] && isIncluded[b] && isIncluded[c])
                     _indices.AddRange([a, b, c]);
             }
 
