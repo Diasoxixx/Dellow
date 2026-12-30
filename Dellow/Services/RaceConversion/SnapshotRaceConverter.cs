@@ -103,6 +103,10 @@ public sealed partial class SnapshotRaceConverter
     private bool _ownGear;
     private PartAdjustment _hairAdjustment = PartAdjustment.None;
     private PartAdjustment _tailAdjustment = PartAdjustment.None;
+    // The Customize+ profile of the look if the result does not have it, or an empty text.
+    private string _lostProfile = string.Empty;
+    // Who will wear the tail, if that is not in the result.
+    private TailSize.Owner? _tailOwner;
     private readonly Dictionary<EquipSlot, ExampleFitter?> _gearFitters = [];
 
     private SnapshotRaceConverter(GameRaceData game, Look source, Look? wearer, SubRace clan, bool female,
@@ -160,7 +164,7 @@ public sealed partial class SnapshotRaceConverter
 
         var newFiles = new NewFiles();
         var converter = Convert(game, source, wearer, options, newFiles, skeletons,
-            value => progress?.Invoke(value * convertPart));
+            value => progress?.Invoke(value * convertPart), lostProfile: GetLostProfile(source, wearer));
         if (!GlamourerDesignUtil.TryEncodeDesignJson(converter._design, out var design))
             throw new InvalidDataException("The converted Glamourer look could not be saved.");
 
@@ -196,9 +200,18 @@ public sealed partial class SnapshotRaceConverter
         }, converter._problems);
     }
 
+    /// <summary> What Customize+ does in a look that someone else will wear, or nothing if they have their own changes for tails. </summary>
+    private static string GetLostProfile(Look source, Look? wearer)
+        => wearer == null || TailSize.ChangesTail(CustomizePlusUtil.GetProfileJson(wearer.CustomizePlus))
+            ? string.Empty
+            : CustomizePlusUtil.GetProfileJson(source.CustomizePlus);
+
     /// <param name="character"> The look of the character that will wear the parts, if the result is not about them. </param>
+    /// <param name="lostProfile"> The Customize+ profile of the look if the result does not have it. </param>
+    /// <param name="tailOwner"> Who will wear the tail, if that is not in the result. </param>
     private static SnapshotRaceConverter Convert(GameRaceData game, Look source, Look? wearer,
-        RaceConversionOptions options, NewFiles newFiles, SkeletonLibrary? skeletons, Action<float>? progress, Look? character = null)
+        RaceConversionOptions options, NewFiles newFiles, SkeletonLibrary? skeletons, Action<float>? progress, Look? character = null,
+        string lostProfile = "", TailSize.Owner? tailOwner = null)
     {
         var (clan, female) = wearer == null ? (options.Clan, options.Female) : GetClan(wearer.Design);
         var converter = new SnapshotRaceConverter(game, source, wearer, clan, female, options.Parts, newFiles)
@@ -206,6 +219,8 @@ public sealed partial class SnapshotRaceConverter
             _refine = options.Refine,
             _removesEars = !options.KeepEars && IsMiqote(GetGenderRace(source.Design)) && !IsMiqote(GetGenderRace(clan, female)),
             _ownGear = options.OwnGear,
+            _lostProfile = lostProfile,
+            _tailOwner = tailOwner,
             _hairAdjustment = options.Hair ?? PartAdjustment.None,
             _tailAdjustment = options.Tail ?? PartAdjustment.None
         };
@@ -931,6 +946,8 @@ public sealed partial class SnapshotRaceConverter
         var model = ReadModel(path);
         if (_removesEars)
             TailEars.RemoveFrom(model, true);
+        if (_lostProfile.Length > 0)
+            TailSize.ApplyCustomizePlus(model, _from, _lostProfile);
         MdlFile? ears = null;
         if (hasWearer)
         {
@@ -960,9 +977,17 @@ public sealed partial class SnapshotRaceConverter
             _deformer.Apply(model, "j_kosi", matrices);
         }
 
+        if (_from != _to)
+            TailSize.KeepRaceSize(_game, model, _to, GetTailOwner(_source.Design, _source.Manipulations), _tailOwner ?? GetTailOwner(_design, _manipulations));
         _tailAdjustment.Apply(model, TailFitter.FirstBone, TailFitter.IsTailBone);
         AddModel(target, ears == null ? model : TailEars.Combine(model, ears), path);
         KeepParts(model, HumanSlot.Ear, _from, sourceId, id);
+    }
+
+    internal static TailSize.Owner GetTailOwner(JObject design, MetaDictionary changes)
+    {
+        var (clan, female) = GetClan(design);
+        return new TailSize.Owner(changes, clan, female, ReadCustomize((JObject)design["Customize"]!, CustomizeIndex.MuscleMass));
     }
 
     /// <param name="look"> The look that has the model, or null for the converted one. </param>

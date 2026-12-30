@@ -111,6 +111,22 @@ public sealed class RacialModelDeformer
         }
     }
 
+    /// <summary> Moves what follows some bones, each in its own way. The rest stays. </summary>
+    public static void Transform(MdlFile model, IReadOnlyDictionary<string, TransformMatrix> bones)
+    {
+        var meshes = ReadMeshes(model);
+        DeformMeshes(model, meshes, meshes.Select(mesh => mesh.Weights.Select(GetMatrix).ToArray()).ToArray(), null);
+        return;
+
+        TransformMatrix GetMatrix(List<(string Bone, float Weight)> weights)
+        {
+            var total = weights.Sum(item => item.Weight);
+            return total <= 0f || !weights.Exists(item => bones.ContainsKey(item.Bone))
+                ? TransformMatrix.Identity
+                : weights.Aggregate(TransformMatrix.Zero, (sum, item) => sum + bones.GetValueOrDefault(item.Bone, TransformMatrix.Identity) * (item.Weight / total));
+        }
+    }
+
     private static void DeformMeshes(MdlFile model, IReadOnlyList<MeshData> meshes, TransformMatrix[][] matrices,
         ExampleFitter? fitter)
     {

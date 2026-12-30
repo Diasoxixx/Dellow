@@ -65,6 +65,20 @@ public static class TailEars
             .Select(bone => KeyValuePair.Create(bone, matrix));
     }
 
+    /// <summary> Where an ear starts and how its bone is turned, or null if nothing follows it. </summary>
+    internal static TransformMatrix? GetFrame(MdlFile model, string bone)
+    {
+        // The start of an ear follows both the ear and the head.
+        if (PartAdjustment.GetCenter(RacialModelDeformer.ReadVertices(model), vertex => vertex.GetWeight(bone) * vertex.GetWeight(HeadBone)) is not { } center)
+            return null;
+
+        // The bones are turned the same way for almost all races.
+        var side = bone.EndsWith("_r", StringComparison.Ordinal) ? -1f : 1f;
+        var along = Vector3.Normalize(new Vector3(side * 0.579f, 0.406f, -0.707f));
+        var third = Vector3.Normalize(new Vector3(0.283f, side * 0.714f, side * 0.641f));
+        return new TransformMatrix(along, Vector3.Cross(third, along), third, center);
+    }
+
     /// <summary> A part is hidden if any of its attributes is. These are bits by their place in the list. </summary>
     internal static bool IsShown(MdlFile model, uint mask, Func<string, bool> isShown)
         => !model.Attributes.Take(32).Index().Any(item => (mask & (1u << item.Index)) != 0 && !isShown(item.Item));

@@ -3,6 +3,7 @@ using Dellow.Features.Packaging;
 using Dellow.Features.Pmp;
 using Dellow.Features.Pmp.Models;
 using Dellow.Services.SnapshotManager;
+using Newtonsoft.Json.Linq;
 using Penumbra.GameData.Data;
 using Penumbra.GameData.Enums;
 using Penumbra.GameData.Files;
@@ -61,6 +62,7 @@ public sealed class TailMixer(GameRaceData game, GenderRace to, PrimaryId toId)
     private MdlFile ReadTail(TailChoice choice, Look look)
     {
         var model = ReadModel(choice);
+        TailSize.ApplyCustomizePlus(model, choice.Race, CustomizePlusUtil.GetProfileJson(look.CustomizePlus));
         TailEars.ApplySettings(model, name => IsShown(choice, look, name), IsSetting);
         TailEars.RemoveFrom(model, true);
         // Also leaves out the materials that only the ears had.
@@ -72,12 +74,32 @@ public sealed class TailMixer(GameRaceData game, GenderRace to, PrimaryId toId)
         if (!TailFitter.IsSame(choice.Race, to))
             new RacialModelDeformer(game.ReadDeformers(), choice.Race, to).Apply(model, "j_kosi",
                 TailFitter.GetMatrices(choice.Race, to, SnapshotRaceConverter.TailRoots));
+        var source = look.Design["Customize"] is JObject
+            ? SnapshotRaceConverter.GetTailOwner(look.Design, look.Manipulations)
+            : GetOwner(choice.Race);
+        TailSize.KeepRaceSize(game, model, to, source, GetOwner(to) with { Length = source.Length });
         return model;
+    }
+
+    /// <summary> Someone with a tail of the usual length. </summary>
+    private static TailSize.Owner GetOwner(GenderRace race)
+    {
+        const byte usualLength = 50;
+        var clan = race switch
+        {
+            GenderRace.MiqoteMale or GenderRace.MiqoteFemale => SubRace.SeekerOfTheSun,
+            GenderRace.AuRaMale or GenderRace.AuRaFemale => SubRace.Raen,
+            GenderRace.HrothgarMale or GenderRace.HrothgarFemale => SubRace.Helion,
+            _ => SubRace.Unknown
+        };
+        return new TailSize.Owner(new MetaDictionary(), clan, race is GenderRace.MiqoteFemale or GenderRace.AuRaFemale or GenderRace.HrothgarFemale, usualLength);
     }
 
     private MdlFile ReadEars(TailChoice choice, Look look)
     {
-        var model = TailEars.TakeFrom(ReadModel(choice), name => IsShown(choice, look, name))
+        var tail = ReadModel(choice);
+        TailSize.ApplyCustomizePlus(tail, choice.Race, CustomizePlusUtil.GetProfileJson(look.CustomizePlus), false);
+        var model = TailEars.TakeFrom(tail, name => IsShown(choice, look, name))
                     ?? throw new InvalidDataException($"'{choice.Name}' shows no ears there. An option for them may be off in Penumbra.");
         if (choice.Race == to)
             return model;

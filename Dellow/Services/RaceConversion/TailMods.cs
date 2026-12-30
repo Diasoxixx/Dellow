@@ -160,7 +160,18 @@ public static partial class TailMods
         var swaps = FileMapUtil.ResolveFileSwaps(info, info.CurrentFileMapId);
         MaterialFixStore.Apply(paths, files, swaps);
         PenumbraMetaCodec.TryParse(FileMapUtil.ResolveManipulation(info, info.CurrentFileMapId), out var changes);
-        return new SnapshotMixer.Look(paths, [], files, swaps, changes ?? new MetaDictionary(), null);
+        var look = new SnapshotMixer.Look(paths, [], files, swaps, changes ?? new MetaDictionary(), null);
+        try
+        {
+            // What makes the tail larger or smaller is not in the files.
+            var saved = SnapshotMixer.ReadLookAsync(choice.Folder).GetAwaiter().GetResult();
+            return SnapshotRaceConverter.GetGenderRace(saved.Design) == choice.Race ? look with { Design = saved.Design, CustomizePlus = saved.CustomizePlus } : look;
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Debug($"The size of the tail of '{choice.Name}' is not known: {ex.Message}");
+            return look;
+        }
     }
 
     /// <summary> Everything that a mod or look changes while it shows this tail. </summary>

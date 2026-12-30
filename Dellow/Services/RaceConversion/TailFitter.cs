@@ -10,7 +10,7 @@ public static class TailFitter
 {
     private const string BonePrefix = "n_sippo_";
     internal const string FirstBone = BonePrefix + "a";
-    private const int BoneCount = 5;
+    internal const int BoneCount = 5;
 
     // Where the first two bones are on a character that does not move. The others go on in the same way.
     private static readonly (Vector3 First, Vector3 Second) SmallFemale = (new(0f, 0.93172f, -0.09508f), new(0f, 0.83866f, -0.25497f));
@@ -20,6 +20,19 @@ public static class TailFitter
 
     internal static bool IsTailBone(string bone)
         => bone.StartsWith(BonePrefix, StringComparison.OrdinalIgnoreCase);
+
+    internal static string GetBone(int number)
+        => $"{BonePrefix}{(char)('a' + number)}";
+
+    /// <summary> Where a bone of the tail is and how it is turned. They point along the tail. Null for races without a tail. </summary>
+    internal static TransformMatrix? GetFrame(GenderRace race, int number)
+    {
+        if (FindBones(race) is not { } bones)
+            return null;
+
+        var along = Vector3.Normalize(bones.Second - bones.First);
+        return new TransformMatrix(along, Vector3.Cross(Vector3.UnitX, along), Vector3.UnitX, GetJoint(bones, number));
+    }
 
     internal static bool HasTail(GenderRace race)
         => FindBones(race) != null;
@@ -40,7 +53,7 @@ public static class TailFitter
 
         // All parts of a tail are equally long, so one length is enough for the thickness as well.
         var size = Vector3.Distance(toBones.First, toBones.Second) / Vector3.Distance(fromBones.First, fromBones.Second);
-        var result = Enumerable.Range(0, BoneCount).ToDictionary(i => $"{BonePrefix}{(char)('a' + i)}",
+        var result = Enumerable.Range(0, BoneCount).ToDictionary(GetBone,
             i => Align(GetJoint(fromBones, i), GetJoint(fromBones, i + 1), GetJoint(toBones, i), GetJoint(toBones, i + 1), size));
         // The part inside of the body stays connected to the tail.
         foreach (var bone in others)
