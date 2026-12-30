@@ -178,13 +178,13 @@ public sealed partial class ModelViewerWindow
         using (ImRaii.Disabled(problem != null))
         {
             var matches = _adjustments.Neck != null;
-            if (ImGui.Checkbox("Match the skin color to the face", ref matches))
+            if (ImGui.Checkbox("Match the skin to the face", ref matches))
                 Adjust(_adjustments with { Neck = matches ? NeckMatch.Usual with { Fade = _neckFade / Centimeters } : null });
         }
 
         Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled,
-            problem ?? "Removes the color difference at the neck, for example after you changed the face.\n"
-            + "The skin of the body gets the color of the face there. Tattoos and details stay, and the face does not change.");
+            problem ?? "Removes the difference in color and shine at the neck, for example after you changed the face.\n"
+            + "The skin of the body looks like the one of the face there. Tattoos and details stay, and the face does not change.");
         if (_adjustments.Neck is not { } neck)
             return;
 
@@ -366,7 +366,7 @@ public sealed partial class ModelViewerWindow
         if (_adjustments.Seam != null)
             parts.Add("closed seam at the neck");
         if (_adjustments.Neck != null)
-            parts.Add("skin color of the face");
+            parts.Add("skin like the face");
         if (_adjustments.Stamps.Count > 0)
             parts.Add(_adjustments.Stamps.All(stamp => stamp.GearPath == null) ? "own tattoo" : "own picture");
         var text = string.Join(", ", parts);

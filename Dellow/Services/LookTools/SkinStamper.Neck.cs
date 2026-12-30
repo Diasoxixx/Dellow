@@ -35,13 +35,19 @@ internal static partial class SkinStamper
     private const float LargestChange = 1.4f;
     // Nobody can see less than this.
     private const float SmallestChange = 0.012f;
+    // The same for the shine, from zero to one.
+    private const float LargestShineOutlier = 0.2f;
+    private const float SmallestShineChange = 0.015f;
+    // The pattern of the pores and how strong it is. Its size depends on the layout of the texture, so that one stays.
+    private static readonly uint[] PoreIds = [0x4255F2F4, 0x12C6AC9F];
     private const int BandRows = 32;
     // Wide enough for the smaller versions of a texture, which mix points from outside of a piece.
     private const float NeckMargin = 2f;
 
-    private readonly record struct ColorSample(Vector3 Position, Vector3 Normal, Vector3 Color);
+    /// <param name="Shine"> How much it shines, how rough it is and how much light goes through, or null if that could not be read. </param>
+    private readonly record struct ColorSample(Vector3 Position, Vector3 Normal, Vector3 Color, Vector3? Shine);
 
-    /// <param name="Change"> The logarithm of what the light has to be multiplied with. </param>
+    /// <param name="Change"> For colors, the logarithm of what the light has to be multiplied with. For the shine, what has to be added. </param>
     private readonly record struct NeckPoint(Vector3 Position, Vector3 Change);
 
     /// <summary> The colors that the shader makes out of the textures of a skin, without light. </summary>
@@ -49,6 +55,7 @@ internal static partial class SkinStamper
     {
         private readonly TextureEditor _colors;
         private readonly TextureEditor? _details;
+        private readonly TextureEditor? _shine;
         private readonly ViewerMaterial _look;
 
         public SkinColors(SnapshotModelReader reader, ViewerMaterial look)
@@ -58,19 +65,25 @@ internal static partial class SkinStamper
             Diffuse = FindTexture(reader, Material, ShpkFile.DiffuseSamplerId) ?? throw new FileNotFoundException("A texture of the skin is missing.");
             _colors = OpenNumbers(Diffuse.Data) ?? throw new InvalidDataException("A texture of the skin has a format that Dellow cannot change.");
             _details = FindTexture(reader, Material, ShpkFile.NormalSamplerId) is { } normal ? OpenNumbers(normal.Data) : null;
+            Mask = FindTexture(reader, Material, ShpkFile.MaskSamplerId);
+            _shine = Mask is { } mask ? Open(mask.Data, 0) : null;
         }
 
         public MtrlFile Material { get; }
         public (int Index, string Path, byte[] Data) Diffuse { get; }
+        public (int Index, string Path, byte[] Data)? Mask { get; }
 
         /// <summary> The average of the points next to a place. </summary>
         public Vector3 Sample(Vector2 uv)
         {
-            var influence = _details == null ? 1f : Read(_details, uv, 1f, false).Z;
-            return Read(_colors, uv, 2f, true) * Vector3.Lerp(Vector3.One, _look.Colors.Skin, influence) * _look.Tint;
+            var influence = _details == null ? 1f : Read(_details, uv, false).Z;
+            return Read(_colors, uv, true) * Vector3.Lerp(Vector3.One, _look.Colors.Skin, influence) * _look.Tint;
         }
 
-        private static Vector3 Read(TextureEditor texture, Vector2 uv, float exponent, bool isColor)
+        public Vector3? SampleShine(Vector2 uv)
+            => _shine == null ? null : Read(_shine, uv, false);
+
+        private static Vector3 Read(TextureEditor texture, Vector2 uv, bool isColor)
         {
             var level = texture.Levels[0];
             var (x, y) = ((int)MathF.Floor((uv.X - MathF.Floor(uv.X)) * level.Width), (int)MathF.Floor((uv.Y - MathF.Floor(uv.Y)) * level.Height));
@@ -86,7 +99,7 @@ internal static partial class SkinStamper
                     continue;
 
                 var color = new Vector3(pixels[i].r, pixels[i].g, pixels[i].b) / byte.MaxValue;
-                sum += isColor && exponent > 1f ? color * color : color;
+                sum += isColor ? color * color : color;
                 ++count;
             }
 
@@ -114,57 +127,114 @@ internal static partial class SkinStamper
             return (look, "The skin of the face could not be read.");
 
         var seams = NeckJoiner.FindSeams(bodies);
-        var faceColors = face.SelectMany(item => ReadSamples(reader, item.Material, item.Triangles, seams.Face)).ToArray();
-        var parts = new List<(SkinColors Skin, Triangle[] Triangles, NeckPoint[] Points)>();
+        var faceSkins = face.Select(item => (item.Material, Samples: ReadSamples(reader, item.Material, item.Triangles, seams.Face).ToArray())).ToArray();
+        var faceSamples = faceSkins.SelectMany(item => item.Samples).ToArray();
+        var parts = new List<(SkinColors Skin, string Path, Triangle[] Triangles, NeckPoint[] Colors, NeckPoint[] Shine)>();
         foreach (var (material, triangles) in body)
         {
             var samples = ReadSamples(reader, material, triangles, seams.Body).ToArray();
-            var points = faceColors.Length < SmallestSampleCount || samples.Length < SmallestSampleCount ? [] : Compare(samples, faceColors);
-            if (points.Length > 0 || match.IsWholeBody)
-                parts.Add((new SkinColors(reader, material), triangles, points));
+            var isSeam = faceSamples.Length >= SmallestSampleCount && samples.Length >= SmallestSampleCount;
+            if (isSeam || match.IsWholeBody)
+                parts.Add((new SkinColors(reader, material), material.Path, triangles,
+                    isSeam ? Compare(samples, faceSamples, sample => GetLogarithm(sample.Color), LargestOutlier) : [],
+                    isSeam ? Compare(samples, faceSamples, sample => sample.Shine, LargestShineOutlier) : []));
         }
 
-        if (parts.Sum(part => part.Points.Length) == 0)
+        var colors = parts.SelectMany(part => part.Colors).ToArray();
+        if (colors.Length == 0)
             return (look, "The skin of the body does not reach the face, so there is nothing to match.");
 
-        var all = parts.SelectMany(part => part.Points).ToArray();
-        var average = all.Aggregate(Vector3.Zero, (sum, point) => sum + point.Change) / all.Length;
-        if (all.Average(point => Vector3.Abs(point.Change).Length()) < SmallestChange)
-            return (look, "The body already has the color of the face at the neck.");
-
+        var shine = parts.SelectMany(part => part.Shine).ToArray();
+        var (color, hasColor) = GetAverage(colors, SmallestChange);
+        var (gloss, hasShine) = GetAverage(shine, SmallestShineChange);
+        // The one with the most of the seam.
+        var pores = ReadPores(new MtrlFile(reader.Files.Read(faceSkins.MaxBy(item => item.Samples.Length).Material.Path)!));
         var files = new Dictionary<string, string>(look.Files, StringComparer.OrdinalIgnoreCase);
         var swaps = new Dictionary<string, string>(look.Swaps, StringComparer.OrdinalIgnoreCase);
         var replaced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        // Several materials often share a texture.
-        foreach (var (skin, triangles, points) in parts)
+        var hasPores = false;
+        foreach (var part in parts)
         {
             // Skin that is not next to the face is only a part of the whole body.
-            var near = points.Length > 0 ? points : all;
-            if (ChangeColors(skin.Diffuse.Data, triangles, near, average, match) is not { } content)
+            var hasChanged = hasColor && Change(part, part.Skin.Diffuse, part.Colors.Length > 0 ? part.Colors : colors, color, true);
+            if (hasShine && part.Skin.Mask is { } mask)
+                hasChanged |= Change(part, mask, part.Shine.Length > 0 ? part.Shine : shine, gloss, false);
+            if (WritePores(part.Skin.Material, pores))
+                hasChanged = hasPores = true;
+            if (!hasChanged)
                 continue;
 
-            var hash = newFiles.Add(content, look.Files.GetValueOrDefault(skin.Diffuse.Path));
-            var path = $"{OwnFolder}{hash[..16]}/{Path.GetFileName(skin.Diffuse.Path)}";
-            files[path] = hash;
-            if (skin.Diffuse.Path.StartsWith(OwnFolder, StringComparison.OrdinalIgnoreCase))
-                replaced.Add(skin.Diffuse.Path);
-            skin.Material.Textures[skin.Diffuse.Index].Path = path;
-            skin.Material.Textures[skin.Diffuse.Index].DX11 = false;
-            var materialPath = body.First(item => item.Triangles == triangles).Material.Path;
-            files[materialPath] = newFiles.Add(skin.Material.Write(), look.Files.GetValueOrDefault(materialPath));
-            swaps.Remove(materialPath);
+            files[part.Path] = newFiles.Add(part.Skin.Material.Write(), look.Files.GetValueOrDefault(part.Path));
+            swaps.Remove(part.Path);
         }
 
+        if (!hasColor && !hasShine && !hasPores)
+            return (look, "The body already has the color and the shine of the face at the neck.");
+
         RemoveUnused(reader, newFiles, files, replaced);
-        return (look with { Files = files, Swaps = swaps, NewFiles = newFiles }, Describe(average));
+        return (look with { Files = files, Swaps = swaps, NewFiles = newFiles }, Describe(hasColor ? color : null, hasShine ? gloss : null));
+
+        bool Change((SkinColors Skin, string Path, Triangle[] Triangles, NeckPoint[] Colors, NeckPoint[] Shine) part,
+            (int Index, string Path, byte[] Data) texture, NeckPoint[] points, Vector3 average, bool isColor)
+        {
+            if (ChangeTexture(texture.Data, part.Triangles, points, average, match, isColor) is not { } content)
+                return false;
+
+            var hash = newFiles.Add(content, look.Files.GetValueOrDefault(texture.Path));
+            var path = $"{OwnFolder}{hash[..16]}/{Path.GetFileName(texture.Path)}";
+            files[path] = hash;
+            if (texture.Path.StartsWith(OwnFolder, StringComparison.OrdinalIgnoreCase))
+                replaced.Add(texture.Path);
+            part.Skin.Material.Textures[texture.Index].Path = path;
+            part.Skin.Material.Textures[texture.Index].DX11 = false;
+            return true;
+        }
     }
 
-    private static string Describe(Vector3 change)
+    private static (Vector3 Average, bool IsVisible) GetAverage(NeckPoint[] points, float smallest)
+        => points.Length == 0 ? default
+            : (points.Aggregate(Vector3.Zero, (sum, point) => sum + point.Change) / points.Length,
+                points.Average(point => point.Change.Length()) >= smallest);
+
+    private static Dictionary<uint, float[]> ReadPores(MtrlFile material)
+        => material.ShaderPackage.Constants.Where(constant => PoreIds.Contains(constant.Id))
+            .ToDictionary(constant => constant.Id, constant => material.GetConstantValue<float>(constant).ToArray());
+
+    /// <returns> Whether something is different now. </returns>
+    private static bool WritePores(MtrlFile material, IReadOnlyDictionary<uint, float[]> pores)
     {
-        var brightness = MathF.Exp(-GetLight(change));
-        var percent = MathF.Round(MathF.Abs(brightness - 1f) * 100f);
-        return percent < 1f ? "The body had another tone than the face at the neck. Now they match."
-            : string.Create(CultureInfo.InvariantCulture, $"The body was {(brightness < 1f ? "darker" : "lighter")} than the face at the neck, by {percent:0}%. Now they match.");
+        var hasChanged = false;
+        foreach (var constant in material.ShaderPackage.Constants)
+        {
+            if (!pores.TryGetValue(constant.Id, out var wanted))
+                continue;
+
+            var values = material.GetConstantValue<float>(constant);
+            if (values.Length != wanted.Length || values.SequenceEqual(wanted))
+                continue;
+
+            wanted.CopyTo(values);
+            hasChanged = true;
+        }
+
+        return hasChanged;
+    }
+
+    private static string Describe(Vector3? color, Vector3? shine)
+    {
+        var parts = new List<string>();
+        if (color is { } change)
+        {
+            var brightness = MathF.Exp(-GetLight(change));
+            var percent = MathF.Round(MathF.Abs(brightness - 1f) * 100f);
+            parts.Add(percent < 1f ? "had another tone" : string.Create(CultureInfo.InvariantCulture, $"was {percent:0}% {(brightness < 1f ? "darker" : "lighter")}"));
+        }
+
+        // Rough skin is dull.
+        if (shine is { } gloss)
+            parts.Add(gloss.Y > SmallestShineChange ? "shone more" : gloss.Y < -SmallestShineChange ? "shone less" : "had another shine");
+        return parts.Count == 0 ? "The body had other pores than the face. Now they match."
+            : $"The body {string.Join(" and ", parts)} than the face at the neck. Now they match.";
     }
 
     /// <summary> Most of them are there twice, with and without clothes. </summary>
@@ -201,43 +271,46 @@ internal static partial class SkinStamper
                         var up = Math.Min(depth / Math.Max(height, 1e-6f), 1f / 3f);
                         var along = (i + 0.5f) / count;
                         var weights = new Vector3((1f - along) * (1f - up), along * (1f - up), up);
+                        var uv = a.Uv * weights.X + b.Uv * weights.Y + c.Uv * weights.Z;
                         yield return new ColorSample(a.Position * weights.X + b.Position * weights.Y + c.Position * weights.Z, GetNormal(triangle),
-                            colors.Sample(a.Uv * weights.X + b.Uv * weights.Y + c.Uv * weights.Z));
+                            colors.Sample(uv), colors.SampleShine(uv));
                     }
             }
     }
 
-    /// <summary> Finds how the color of the body has to change at each place of the neck. </summary>
-    private static NeckPoint[] Compare(ColorSample[] body, ColorSample[] face)
+    private static Vector3 GetLogarithm(Vector3 color)
+        => new(MathF.Log(Math.Max(color.X, 0.002f)), MathF.Log(Math.Max(color.Y, 0.002f)), MathF.Log(Math.Max(color.Z, 0.002f)));
+
+    /// <summary> Finds how the skin of the body has to change at each place of the neck. </summary>
+    /// <param name="get"> What to compare. Samples without it do not count. </param>
+    /// <param name="largestOutlier"> How far a place can be from the usual change. </param>
+    private static NeckPoint[] Compare(ColorSample[] body, ColorSample[] face, Func<ColorSample, Vector3?> get, float largestOutlier)
     {
         var points = body.Select(sample => (sample.Position, First: Average(body, sample), Second: Average(face, sample)))
             .Where(item => item is { First: not null, Second: not null })
-            .Select(item => new NeckPoint(item.Position, Log(item.Second!.Value) - Log(item.First!.Value))).ToArray();
+            .Select(item => new NeckPoint(item.Position, item.Second!.Value - item.First!.Value)).ToArray();
         if (points.Length == 0)
             return points;
 
         var middle = new Vector3(GetMedian(point => point.X), GetMedian(point => point.Y), GetMedian(point => point.Z));
-        var (lowest, highest) = (middle - new Vector3(LargestOutlier), middle + new Vector3(LargestOutlier));
+        var (lowest, highest) = (middle - new Vector3(largestOutlier), middle + new Vector3(largestOutlier));
         var limit = new Vector3(LargestChange);
         return points.Select(point => point with { Change = Vector3.Clamp(Vector3.Clamp(point.Change, lowest, highest), -limit, limit) }).ToArray();
 
-        float GetMedian(Func<Vector3, float> get)
-            => points.Select(point => get(point.Change)).Order().ElementAt(points.Length / 2);
+        float GetMedian(Func<Vector3, float> part)
+            => points.Select(point => part(point.Change)).Order().ElementAt(points.Length / 2);
 
-        static Vector3 Log(Vector3 color)
-            => new(MathF.Log(Math.Max(color.X, 0.002f)), MathF.Log(Math.Max(color.Y, 0.002f)), MathF.Log(Math.Max(color.Z, 0.002f)));
-
-        static Vector3? Average(ColorSample[] samples, in ColorSample place)
+        Vector3? Average(ColorSample[] samples, in ColorSample place)
         {
             var (sum, total) = (Vector3.Zero, 0f);
             foreach (var sample in samples)
             {
                 var distance = Vector3.DistanceSquared(sample.Position, place.Position);
-                if (distance > NeckSpread * NeckSpread * 4f || Vector3.Dot(sample.Normal, place.Normal) < 0f)
+                if (distance > NeckSpread * NeckSpread * 4f || Vector3.Dot(sample.Normal, place.Normal) < 0f || get(sample) is not { } value)
                     continue;
 
                 var weight = MathF.Exp(-distance / (NeckSpread * NeckSpread));
-                sum += sample.Color * weight;
+                sum += value * weight;
                 total += weight;
             }
 
@@ -245,7 +318,7 @@ internal static partial class SkinStamper
         }
     }
 
-    /// <summary> What each point of the skin has to be multiplied with, as a logarithm. Nothing for the points that stay. </summary>
+    /// <summary> How each point of the skin has to change. Nothing for the points that stay. </summary>
     private static Vector3 GetChange(Vector3 position, NeckPoint[] points, Vector3 average, NeckMatch match)
     {
         var nearest = float.MaxValue;
@@ -271,8 +344,9 @@ internal static partial class SkinStamper
         return Vector3.Lerp(rest, sum / total, part * part * (3f - 2f * part));
     }
 
+    /// <param name="isColor"> Whether the changes are logarithms of light. Otherwise, they are added. </param>
     /// <returns> The texture, or null if none of it changed. </returns>
-    private static byte[]? ChangeColors(byte[] texture, Triangle[] triangles, NeckPoint[] points, Vector3 average, NeckMatch match)
+    private static byte[]? ChangeTexture(byte[] texture, Triangle[] triangles, NeckPoint[] points, Vector3 average, NeckMatch match, bool isColor)
     {
         var colors = Open(texture) ?? throw new InvalidDataException("The texture of the skin has a format that Dellow cannot change.");
         var places = triangles.SelectMany(triangle => new[] { triangle.A.Position, triangle.B.Position, triangle.C.Position }).Distinct().ToArray();
@@ -333,14 +407,15 @@ internal static partial class SkinStamper
                         if (x >= level.Width || y >= height || sums[y * level.Width + x] is not { W: > 0f } sum)
                             continue;
 
-                        // The shader squares the texture, so half of the logarithm is right.
-                        var change = new Vector3(sum.X, sum.Y, sum.Z) / sum.W / 2f;
+                        var change = new Vector3(sum.X, sum.Y, sum.Z) / sum.W;
                         if (!isRead)
                             colors.ReadBlock(level, column, band * BandRows + row, pixels);
                         isRead = true;
                         var pixel = pixels[i];
-                        var next = new ColorRgba32(ToByte(pixel.r / 255f * MathF.Exp(change.X)), ToByte(pixel.g / 255f * MathF.Exp(change.Y)),
-                            ToByte(pixel.b / 255f * MathF.Exp(change.Z)), pixel.a);
+                        var value = new Vector3(pixel.r, pixel.g, pixel.b) / 255f;
+                        // The shader squares the colors, so half of the logarithm is right.
+                        value = isColor ? value * new Vector3(MathF.Exp(change.X / 2f), MathF.Exp(change.Y / 2f), MathF.Exp(change.Z / 2f)) : value + change;
+                        var next = new ColorRgba32(ToByte(value.X), ToByte(value.Y), ToByte(value.Z), pixel.a);
                         isDifferent |= !next.Equals(pixel);
                         pixels[i] = next;
                     }
