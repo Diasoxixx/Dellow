@@ -89,7 +89,7 @@ internal sealed class ModExport(Dellow dellow)
             onClosed(isChosen);
         }, dellow.Configuration.ModFolder is { Length: > 0 } current ? current : null);
 
-    private void SaveToFolder(string name, Action<ModTarget> export)
+    private void SaveToFolder(string name, Action<ModTarget> export, Action? onCancelled)
     {
         var folder = dellow.Configuration.ModFolder;
         // The disk can take a moment to answer.
@@ -104,7 +104,9 @@ internal sealed class ModExport(Dellow dellow)
                     AskForFolder(isChosen =>
                     {
                         if (isChosen)
-                            SaveToFolder(name, export);
+                            SaveToFolder(name, export, onCancelled);
+                        else
+                            onCancelled?.Invoke();
                     });
             });
         });
@@ -115,13 +117,15 @@ internal sealed class ModExport(Dellow dellow)
     /// <param name="export"> Is called on the main thread, and has to dispose what it gets. </param>
     /// <param name="folder"> Where the window for a file starts the first time. </param>
     /// <param name="toFolder"> Whether it goes into the folder for mods, see <see cref="DrawFolderButton"/>. </param>
+    /// <param name="onCancelled"> Is called on the main thread if the user closes the window for the file or folder. </param>
     /// <param name="isDirect"> Whether the mod goes into Penumbra, or null for what the user chose for all mods. </param>
-    public void Choose(string title, string name, Action<ModTarget> export, string? folder = null, bool toFolder = false, bool? isDirect = null)
+    public void Choose(string title, string name, Action<ModTarget> export, string? folder = null, bool toFolder = false, bool? isDirect = null,
+        Action? onCancelled = null)
     {
         name = PathSanitizer.SanitizeFileSystemName(name, "Mod");
         if (toFolder)
         {
-            SaveToFolder(name, export);
+            SaveToFolder(name, export, onCancelled);
             return;
         }
 
@@ -135,7 +139,10 @@ internal sealed class ModExport(Dellow dellow)
         dellow.FileDialogManager.SaveFileDialog(title, ModTarget.Extension, name + ModTarget.Extension, ModTarget.Extension, (isChosen, path) =>
         {
             if (!isChosen || string.IsNullOrEmpty(path))
+            {
+                onCancelled?.Invoke();
                 return;
+            }
 
             _lastFolder = Path.GetDirectoryName(path);
             export(ModTarget.ToFile(path));

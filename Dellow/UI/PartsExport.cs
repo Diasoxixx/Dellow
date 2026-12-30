@@ -23,8 +23,7 @@ internal sealed class PartsExport(Dellow dellow, MainWindow window)
     private string _readKey = string.Empty;
     private string _search = string.Empty;
     private string _modName = string.Empty;
-    // Set after the window for the folder, which closes the popup.
-    private bool _opensAgain;
+    private readonly PopupReturn _return = new();
 
     private Configuration Configuration
         => dellow.Configuration;
@@ -50,9 +49,7 @@ internal sealed class PartsExport(Dellow dellow, MainWindow window)
             ImGui.OpenPopup(PopupId);
         }
 
-        if (_opensAgain)
-            ImGui.OpenPopup(PopupId);
-        _opensAgain = false;
+        _return.Open(PopupId);
 
         using var popup = ImRaii.Popup(PopupId);
         if (!popup)
@@ -118,12 +115,12 @@ internal sealed class PartsExport(Dellow dellow, MainWindow window)
             problem ?? "A mod for Penumbra with only these parts and the files that belong to them.", disabled: problem != null);
         ImGui.SameLine();
         var toFolder = dellow.ModExport.DrawFolderButton("Saves a mod (.pmp) with only these parts, without asking where.", problem,
-            onFolderClosed: () => _opensAgain = true);
+            onFolderClosed: _return.Ask);
         if (isWanted || toFolder)
         {
             window.ExportPmpItems(state.Path, ModExport.GetName(_modName, usualName), state.Info,
                 state.Version?.FileMapId ?? state.Info.CurrentFileMapId, state.Version?.GlamourerString, state.Items,
-                new HashSet<string>(_chosen, StringComparer.OrdinalIgnoreCase), toFolder);
+                new HashSet<string>(_chosen, StringComparer.OrdinalIgnoreCase), toFolder, _return.Ask);
             ImGui.CloseCurrentPopup();
         }
 

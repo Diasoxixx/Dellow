@@ -43,8 +43,7 @@ internal sealed class ItemMove(Dellow dellow)
     private MovableItem? _target;
     private string _search = string.Empty;
     private string _modName = string.Empty;
-    // Set after the window for the folder, which closes the popup.
-    private bool _opensAgain;
+    private readonly PopupReturn _return = new();
 
     /// <param name="name"> The name of the look. </param>
     /// <param name="key"> Changes when another look or version is shown. </param>
@@ -74,9 +73,7 @@ internal sealed class ItemMove(Dellow dellow)
             ImGui.OpenPopup(PopupId);
         }
 
-        if (_opensAgain)
-            ImGui.OpenPopup(PopupId);
-        _opensAgain = false;
+        _return.Open(PopupId);
 
         using var popup = ImRaii.Popup(PopupId);
         if (!popup)
@@ -183,7 +180,7 @@ internal sealed class ItemMove(Dellow dellow)
             problem ?? "A mod for Penumbra with only this piece, on the chosen item.", disabled: problem != null);
         ImGui.SameLine();
         var toFolder = dellow.ModExport.DrawFolderButton("Saves a mod (.pmp) with only this piece, without asking where.", problem,
-            onFolderClosed: () => _opensAgain = true);
+            onFolderClosed: _return.Ask);
         if (isWanted || toFolder)
         {
             Export(ModExport.GetName(_modName, usualName), state.Look, piece, _target!, toFolder);
@@ -244,7 +241,8 @@ internal sealed class ItemMove(Dellow dellow)
     private void Export(string name, SnapshotMixer.Look look, MovableItem piece, MovableItem target, bool toFolder)
     {
         var open = _open!;
-        dellow.ModExport.Choose("Save Mod", name, file => Run("Moving a piece", () => ExportAsync(file, look, piece, target, open)), toFolder: toFolder);
+        dellow.ModExport.Choose("Save Mod", name, file => Run("Moving a piece", () => ExportAsync(file, look, piece, target, open)), toFolder: toFolder,
+            onCancelled: _return.Ask);
     }
 
     private static async Task ExportAsync(ModTarget file, SnapshotMixer.Look look, MovableItem piece, MovableItem target,
