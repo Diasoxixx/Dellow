@@ -42,7 +42,12 @@ internal sealed class PcpImportService
                 "Invalid PCP file: missing meta.json", "Failed to parse meta.json from PCP file.");
             if (metadata == null) return null;
 
-            var characterData = ArchiveUtil.ReadJsonEntry<PcpCharacterData>(archive, "character.json", Notify.Error,
+            // The first version of Penumbra with these files had another name for it.
+            const string characterFile = "character.json", oldCharacterFile = "collection.json";
+            var characterData = ArchiveUtil.ReadJsonEntry<PcpCharacterData>(archive,
+                ArchiveUtil.FindEntry(archive, characterFile) == null && ArchiveUtil.FindEntry(archive, oldCharacterFile) != null
+                    ? oldCharacterFile
+                    : characterFile, Notify.Error,
                 "Invalid PCP file: missing character.json", "Failed to parse character.json from PCP file.");
             if (characterData == null) return null;
 

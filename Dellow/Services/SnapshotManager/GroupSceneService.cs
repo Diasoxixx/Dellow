@@ -95,7 +95,7 @@ public sealed class GroupSceneService(
         for (var i = 0; i < targets.Count; i++)
         {
             progress(i / (float)targets.Count);
-            if (!await Svc.Framework.RunOnFrameworkThread(PluginUtil.IsInGpose).ConfigureAwait(false))
+            if (!await GameThread.RunAsync(PluginUtil.IsInGpose).ConfigureAwait(false))
             {
                 problems.Add("GPose was closed.");
                 break;
@@ -140,7 +140,7 @@ public sealed class GroupSceneService(
         if (configuration.RestoreScenePlaces && placed.Count > 0)
         {
             // After all looks, because every one redraws its actor. Those that left since then are not touched.
-            var result = await Svc.Framework.RunOnFrameworkThread(() => actorSpreader.MoveToPlaces(placed
+            var result = await GameThread.RunAsync(() => actorSpreader.MoveToPlaces(placed
                 .Where(item => IsInPlace(item.Actor)).Select(item => (item.Actor.Character, item.Place)).ToArray())).ConfigureAwait(false);
             places = result.Moved;
             if (result.Failed > 0)
@@ -150,7 +150,7 @@ public sealed class GroupSceneService(
         if (configuration.SpreadOutSceneActors)
         {
             // Last, because every loaded look redraws its actor.
-            var result = await Svc.Framework.RunOnFrameworkThread(() => actorSpreader.SpreadOut(places)).ConfigureAwait(false);
+            var result = await GameThread.RunAsync(() => actorSpreader.SpreadOut(places)).ConfigureAwait(false);
             if (result.Failed > 0)
                 problems.Add($"{result.Failed} overlapping actor(s) could not be moved. This needs an up to date Brio.");
         }
@@ -201,14 +201,14 @@ public sealed class GroupSceneService(
         if (!configuration.SpreadOutSceneActors)
             return;
 
-        var result = await Svc.Framework.RunOnFrameworkThread(() => actorSpreader.SpreadOut()).ConfigureAwait(false);
+        var result = await GameThread.RunAsync(() => actorSpreader.SpreadOut()).ConfigureAwait(false);
         if (result.Failed > 0)
             Notify.Warning($"{result.Failed} overlapping actor(s) could not be moved. This needs an up to date Brio.");
     }
 
     private async Task<GroupSceneActor?> SpawnActorAsync()
     {
-        var actor = await Svc.Framework.RunOnFrameworkThread(() =>
+        var actor = await GameThread.RunAsync(() =>
         {
             if (ipcManager.SpawnBrioActor() is not { } spawned
                 || CharacterFactory.Convert(Svc.Objects[spawned.ObjectIndex]) is not { } character)
@@ -225,7 +225,7 @@ public sealed class GroupSceneService(
         await SnapshotApplicationService.WaitForRedrawAsync(actor.ObjectIndex, actor.Character.Address)
             .ConfigureAwait(false);
         // Brio may only know the name of a new actor once it is shown.
-        return await Svc.Framework.RunOnFrameworkThread(() => IsInPlace(actor)
+        return await GameThread.RunAsync(() => IsInPlace(actor)
             ? actor with { Name = actorService.GetDisplayName(actor.Character) }
             : actor).ConfigureAwait(false);
     }
@@ -262,7 +262,7 @@ public sealed class GroupSceneService(
         foreach (var (path, look, part) in parts)
         {
             // The actors were matched before the first look was loaded. Since then, another one can have taken this place.
-            if (!await Svc.Framework.RunOnFrameworkThread(() =>
+            if (!await GameThread.RunAsync(() =>
                     IsInPlace(actor) && actorService.GetDisplayName(actor.Character) == actor.Name).ConfigureAwait(false))
                 return ActorGone;
 

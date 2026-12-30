@@ -1,6 +1,7 @@
 using Dellow.Services.SnapshotManager;
 using Newtonsoft.Json.Linq;
 using Penumbra.GameData.Enums;
+using Penumbra.Meta.Manipulations;
 
 namespace Dellow.Services.RaceConversion;
 
@@ -19,8 +20,8 @@ public sealed partial class SnapshotRaceConverter
         GlamourerHistoryEntry? version = null)
     {
         const float convertPart = 0.8f;
-        var original = await SnapshotMixer.ReadLookAsync(sourcePath, version).ConfigureAwait(false);
-        var character = options.WearerPath == null ? null : await SnapshotMixer.ReadLookAsync(options.WearerPath).ConfigureAwait(false);
+        var original = AddModelSettings(game, await SnapshotMixer.ReadCompleteLookAsync(sourcePath, version).ConfigureAwait(false));
+        var character = options.WearerPath == null ? null : await SnapshotMixer.ReadCompleteLookAsync(options.WearerPath).ConfigureAwait(false);
         var (clan, female) = character == null ? (options.Clan, options.Female) : GetClan(character.Design);
         if (GetGenderRace(original.Design) == GetGenderRace(clan, female))
             throw new InvalidOperationException("The look already has this race and gender.");
@@ -34,7 +35,12 @@ public sealed partial class SnapshotRaceConverter
         var newFiles = new NewFiles();
         var converter = Convert(game, source, null,
             options with { Clan = clan, Female = female, WearerPath = null, Parts = RacePartsMod.GetConversionParts(chosen) }, newFiles, skeletons,
-            value => progress?.Invoke(value * convertPart), character);
+            value => progress?.Invoke(value * convertPart), character,
+            // A mod has no Customize+ profile, and nothing of what changes the size of the character.
+            character == null ? CustomizePlusUtil.GetProfileJson(original.CustomizePlus) : GetLostProfile(original, character),
+            character == null
+                ? new TailSize.Owner(new MetaDictionary(), clan, female, GetTailOwner(original.Design, original.Manipulations).Length)
+                : GetTailOwner(character.Design, character.Manipulations));
         converter._problems.InsertRange(0, broken.Select(item => item.Problem));
         if (!GlamourerDesignUtil.TryEncodeDesignJson(converter._design, out var design))
             throw new InvalidDataException("The converted Glamourer look could not be saved.");
@@ -63,7 +69,7 @@ public sealed partial class SnapshotRaceConverter
     public static async Task<RacePartsResult> KeepPartsAsync(GameRaceData game, string folder, string sourcePath,
         IReadOnlyCollection<RacePart> chosen, Action<float>? progress = null, GlamourerHistoryEntry? version = null)
     {
-        var look = await SnapshotMixer.ReadLookAsync(sourcePath, version).ConfigureAwait(false);
+        var look = AddModelSettings(game, await SnapshotMixer.ReadCompleteLookAsync(sourcePath, version).ConfigureAwait(false));
         var broken = RacePartsMod.FindBroken(game, look, chosen);
         var selection = RacePartsMod.Select(game, look, look, chosen.Except(broken.Select(item => item.Part)).ToArray());
         if (selection.Made.Count == 0)

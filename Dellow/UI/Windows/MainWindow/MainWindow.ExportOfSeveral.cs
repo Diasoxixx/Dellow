@@ -25,10 +25,11 @@ public partial class MainWindow
         if (ImGui.Selectable("One backup of all looks (.zip)"))
             _dellow.ConfigWindow.AskWhereToBackUp(looks.Select(look => look.Name).ToHashSet(StringComparer.OrdinalIgnoreCase));
         Im.Tooltip.OnHover("With all versions and pictures, for example to move them to another computer with Dellow.");
-        if (ImGui.Selectable("A character file for each look (.mcdf)"))
+        var characterFlags = _isExportingLooks ? ImGuiSelectableFlags.Disabled : ImGuiSelectableFlags.None;
+        if (ImGui.Selectable("A character file for each look (.mcdf)", false, characterFlags))
             AskWhereToExport(looks, ".mcdf", (path, file, progress) => _mcdfManager.WriteMcdfAsync(path, file, null, null, progress));
         Im.Tooltip.OnHover("The newest version of each look, for example for Brio or a sync plugin.");
-        if (ImGui.Selectable("A Penumbra character pack for each look (.pcp)"))
+        if (ImGui.Selectable("A Penumbra character pack for each look (.pcp)", false, characterFlags))
             AskWhereToExport(looks, ".pcp", _pcpManager.WritePcpAsync);
         Im.Tooltip.OnHover("The newest version of each look, to import in Penumbra.");
         var isDirect = _dellow.ModExport.IsDirect;
@@ -109,7 +110,7 @@ public partial class MainWindow
         {
             if (isChosen && !string.IsNullOrEmpty(folder) && Directory.Exists(folder))
                 ExportLooks(looks, folder, extension, write);
-        });
+        }, extension == ModTarget.Extension && _dellow.Configuration.ModFolder is { Length: > 0 } modFolder ? modFolder : null);
 
     private void ExportLooks(Snapshot[] looks, string folder, string extension, Func<string, string, Action<float>, Task<string?>> write)
         => ExportLooks(looks, (look, progress) => write(look.FullName, ModTarget.GetFreeFile(folder, look.Name, extension), progress),
@@ -118,7 +119,7 @@ public partial class MainWindow
     private void AddToPenumbra(Snapshot[] looks)
         => ExportLooks(looks, async (look, progress) =>
         {
-            using var target = ModTarget.ToPenumbra(_dellow.IpcManager, PathSanitizer.SanitizeFileSystemName(GetExportName(look), "Look"));
+            using var target = ModTarget.ToPenumbra(_dellow.IpcManager, ModTarget.GetFileName(GetExportName(look), "Look"));
             var problem = await _pmpExportManager.WritePmpAsync(look.FullName, target.Path, progress).ConfigureAwait(false);
             await target.CompleteAsync().ConfigureAwait(false);
             return problem;
@@ -129,7 +130,10 @@ public partial class MainWindow
     private void ExportLooks(Snapshot[] looks, Func<Snapshot, Action<float>, Task<string?>> export, Func<int, string> describe)
     {
         if (_isExportingLooks)
+        {
+            Notify.Warning("Other looks are still being exported. Try it again when that is done.");
             return;
+        }
 
         _isExportingLooks = true;
         _dellow.ExecuteTrackedTask($"Exporting {looks.Length} looks", async task =>

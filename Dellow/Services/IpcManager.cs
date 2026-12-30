@@ -1,5 +1,6 @@
 using Dalamud.Plugin;
 using Dellow.Integrations;
+using Dellow.Services.RaceConversion;
 
 namespace Dellow.Services;
 
@@ -49,6 +50,9 @@ public class IpcManager : IIpcManager, IDisposable
     {
         return _penumbra.GetModDirectory();
     }
+
+    public ModOptionSettings? PenumbraGetModSettings(int objIdx, string folder)
+        => _penumbra.GetModSettings(objIdx, folder);
 
     public bool PenumbraIsLoaded()
         => _penumbra.IsLoaded;

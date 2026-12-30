@@ -2,12 +2,18 @@ namespace Dellow.Common.Utilities;
 
 public static class AtomicFileUtil
 {
+    // Windows allows 255 characters, and the start, the id and the end take some of them.
+    private const int MaximumNameLength = 200;
+
     public static string CreateTemporaryOutputPath(string outputPath)
     {
         var fullOutputPath = Path.GetFullPath(outputPath);
         var directory = Path.GetDirectoryName(fullOutputPath)!;
         Directory.CreateDirectory(directory);
-        return Path.Combine(directory, $".{Path.GetFileName(fullOutputPath)}.{Guid.NewGuid():N}.tmp");
+        var name = Path.GetFileName(fullOutputPath);
+        if (name.Length > MaximumNameLength)
+            name = name[..(char.IsHighSurrogate(name[MaximumNameLength - 1]) ? MaximumNameLength - 1 : MaximumNameLength)];
+        return Path.Combine(directory, $".{name}.{Guid.NewGuid():N}.tmp");
     }
 
     public static void Complete(string temporaryPath, string outputPath)

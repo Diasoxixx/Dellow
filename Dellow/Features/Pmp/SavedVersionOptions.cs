@@ -39,6 +39,11 @@ public sealed class SavedVersionOptions(PmpExportPlan plan, IReadOnlyDictionary<
             .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var used = items.Values.SelectMany(files => files).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+        // The same goes for those that hair, animations and the like use as well.
+        var others = PmpFileDependencyGraph.Build(plan.Files, exportedPaths.FilesDirectory)
+            .ExpandDependencies(plan.Files.Keys.Where(path => !used.Contains(path)));
+        shared.UnionWith(used.Where(others.Contains));
+
         var claimed = plan.ClaimedPaths.Select(ParseItem).ToHashSet();
         shared.UnionWith(plan.ClaimedPaths);
 
@@ -109,7 +114,8 @@ public sealed class SavedVersionOptions(PmpExportPlan plan, IReadOnlyDictionary<
             .Where(path => File.Exists(save.Paths.ResolveHashedFilePath(candidates[path], path)))
             .ToDictionary(path => path, path => candidates[path], StringComparer.OrdinalIgnoreCase);
         var hasModel = files.Keys.Any(IsModel);
-        if (files.Count == 0 || hasModel != item.Files.Keys.Any(IsModel))
+        // The settings of the exported look are for its own models, so others could not be shown.
+        if (files.Count == 0 || hasModel != item.Files.Keys.Any(IsModel) || item.Files.Keys.Any(path => IsModel(path) && !files.ContainsKey(path)))
             return;
 
         var filePaths = files.ToDictionary(file => file.Key, file => save.Paths.ResolveHashedFilePath(file.Value, file.Key),

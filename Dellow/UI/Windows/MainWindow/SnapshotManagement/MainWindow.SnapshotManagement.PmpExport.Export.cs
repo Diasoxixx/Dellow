@@ -26,7 +26,7 @@ public partial class MainWindow
 
         var entry = _pmpHistoryCombo.Selection;
         _skinExport ??= new SkinExport(_dellow);
-        _skinExport.Draw(GetExportName(snapshot), _exportableSkin, () => () => SnapshotMixer.ReadLookAsync(snapshot.FullName, entry),
+        _skinExport.Draw(GetExportName(snapshot), $"{snapshot.FullName}|{entry?.Timestamp}|{entry?.FileMapId}", _exportableSkin, () => () => SnapshotMixer.ReadLookAsync(snapshot.FullName, entry),
             size: new Vector2(0f, UiHelpers.GetLabeledIconButtonHeight()));
     }
 
@@ -92,14 +92,6 @@ public partial class MainWindow
     internal void ExportPmpItems(string snapshotPath, string snapshotName, SnapshotInfo info, string? fileMapId, string? glamourer,
         SnapshotChangedItemSet items, HashSet<string> selectedKeys, bool toFolder = false, Action? onCancelled = null)
     {
-        var resolvedFileMap = FileMapUtil.ResolveFileMap(info, fileMapId);
-        var resolvedFileSwaps = FileMapUtil.ResolveFileSwaps(info, fileMapId);
-
-        MaterialFixStore.Apply(SnapshotPaths.From(snapshotPath), resolvedFileMap, resolvedFileSwaps);
-        var selectedPaths = BuildSelectedPmpGamePaths(items, selectedKeys);
-        var filesDirectory = SnapshotPaths.From(snapshotPath).FilesDirectory;
-        var manipBase = FileMapUtil.ResolveManipulation(info, fileMapId);
-
         _dellow.ModExport.Choose("Export PMP", snapshotName,
             target =>
             {
@@ -109,14 +101,34 @@ public partial class MainWindow
                     using var file = target;
                     try
                     {
+                        var paths = SnapshotPaths.From(snapshotPath);
+                        var resolvedFileMap = FileMapUtil.ResolveFileMap(info, fileMapId);
+                        var resolvedFileSwaps = FileMapUtil.ResolveFileSwaps(info, fileMapId);
+                        MaterialFixStore.Apply(paths, resolvedFileMap, resolvedFileSwaps);
+                        var selectedPaths = BuildSelectedPmpGamePaths(items, selectedKeys);
+                        var manipBase = FileMapUtil.ResolveManipulation(info, fileMapId);
                         var filteredManip = await _snapshotChangedItemService
                             .FilterManipulationsAsync(manipBase, selectedKeys);
+                        if (PenumbraMetaCodec.TryParse(manipBase, out var changes) && changes != null)
+                            filteredManip = PmpExportDependencyResolver.AddModelParts(changes, filteredManip, selectedPaths, resolvedFileMap,
+                                paths.FilesDirectory);
+                        // Not every setting that the look needs belongs to something in the list, so everything also has the others.
+                        if (items.AllItems.All(item => selectedKeys.Contains(item.Key)) && changes != null
+                            && PenumbraMetaCodec.TryParse(filteredManip, out var chosen) && chosen != null)
+                        {
+                            var used = UnusedChanges.RemoveFrom(changes, resolvedFileMap.Keys.Concat(resolvedFileSwaps.Keys),
+                                await _snapshotChangedItemService.GetWornGearAsync(glamourer),
+                                await _snapshotChangedItemService.GetCustomizationFilterAsync(glamourer), GearSettings.ReadFromGame());
+                            used.UnionWith(chosen);
+                            filteredManip = used.Count == 0 ? string.Empty : PenumbraMetaCodec.CompressV1(used);
+                        }
+
                         selectedPaths.UnionWith(PmpExportDependencyResolver.FindSkeletonFiles(
                             resolvedFileMap.Keys.Concat(resolvedFileSwaps.Keys), filteredManip));
                         var expandedPaths = PmpExportDependencyResolver.ExpandDependencies(
                             selectedPaths,
                             resolvedFileMap,
-                            filesDirectory,
+                            paths.FilesDirectory,
                             resolvedFileSwaps.Keys, out var leftOut);
                         var filteredFileMap = resolvedFileMap
                             .Where(kvp => expandedPaths.Contains(kvp.Key))

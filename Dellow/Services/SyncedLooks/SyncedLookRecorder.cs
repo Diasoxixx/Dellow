@@ -234,7 +234,7 @@ internal sealed class SyncedLookRecorder : IDisposable
         if (entityId is { } id && look.Files.Any(file => !look.Places.ContainsKey(file.Value)))
         {
             // Only the start is on the main thread. A long list would stop the game there.
-            var list = await Svc.Framework.RunOnFrameworkThread(() => StartWornFiles(id)).ConfigureAwait(false);
+            var list = await GameThread.RunAsync(() => StartWornFiles(id)).ConfigureAwait(false);
             var worn = list?.Value ?? [];
             var copies = SyncedSubstitutes.Find(look, worn, search.Earlier);
             look.AddFiles(copies);

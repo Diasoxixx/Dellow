@@ -5,6 +5,7 @@ using Penumbra.Api.Enums;
 using Penumbra.Api.Helpers;
 using Penumbra.Api.IpcSubscribers;
 using Dellow.Services;
+using Dellow.Services.RaceConversion;
 
 namespace Dellow.Integrations;
 
@@ -20,6 +21,7 @@ public sealed class PenumbraIpc : IpcSubscriber, IDisposable
     private readonly GetCollections _getCollections;
     private readonly GetMetaManipulations _getMeta;
     private readonly GetGameObjectResourcePaths _getResourcePaths;
+    private readonly GetCurrentModSettings _getModSettings;
     private readonly GetModDirectory _getModDirectory;
     private readonly GetModList _getModList;
     private readonly InstallMod _installMod;
@@ -34,6 +36,7 @@ public sealed class PenumbraIpc : IpcSubscriber, IDisposable
     public PenumbraIpc() : base("Penumbra")
     {
         _getMeta = new GetMetaManipulations(Svc.PluginInterface);
+        _getModSettings = new GetCurrentModSettings(Svc.PluginInterface);
         _getModDirectory = new GetModDirectory(Svc.PluginInterface);
         _getModList = new GetModList(Svc.PluginInterface);
         _installMod = new InstallMod(Svc.PluginInterface);
@@ -195,7 +198,34 @@ public sealed class PenumbraIpc : IpcSubscriber, IDisposable
     /// <summary> Where Penumbra keeps the installed mods. Empty if Penumbra is not available. </summary>
     public string GetModDirectory()
     {
-        return IsReady() ? _getModDirectory.Invoke() : string.Empty;
+        try
+        {
+            return IsReady() ? _getModDirectory.Invoke() : string.Empty;
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"[Penumbra] The folder of the mods could not be read: {ex.Message}");
+            return string.Empty;
+        }
+    }
+
+    /// <summary> What is set for a mod in the collection of a character, or null if that is not known. </summary>
+    /// <param name="folder"> The name of the folder of the mod. </param>
+    public ModOptionSettings? GetModSettings(int objIdx, string folder)
+    {
+        if (GetCollectionId(objIdx) is not { } collection)
+            return null;
+
+        try
+        {
+            var (result, settings) = _getModSettings.Invoke(collection, folder);
+            return result == PenumbraApiEc.Success && settings is { } known ? new ModOptionSettings(known.Item1, known.Item3) : null;
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Debug($"[Penumbra] The settings of '{folder}' could not be read: {ex.Message}");
+            return null;
+        }
     }
 
     /// <summary> Whether Penumbra runs, also while its mods are turned off. </summary>
@@ -252,6 +282,14 @@ public sealed class PenumbraIpc : IpcSubscriber, IDisposable
         {
             PluginLog.Warning($"[Penumbra] Could not look up the new mod: {ex.Message}");
         }
+    }
+
+    /// <summary> Penumbra forgets mods that it did not install before it was unloaded, so nobody needs their files anymore. </summary>
+    private void ForgetInstalling()
+    {
+        foreach (var (_, installed) in _installing)
+            installed();
+        _installing.Clear();
     }
 
     /// <summary> Stops listening to Penumbra. </summary>
@@ -404,6 +442,7 @@ public sealed class PenumbraIpc : IpcSubscriber, IDisposable
             PluginLog.Information("[Penumbra] Plugin unloaded, clearing collection cache");
             _persistentCollectionIds.Clear();
             _collectionCacheStamp = DateTime.MinValue;
+            Svc.Framework.RunOnFrameworkThread(ForgetInstalling);
         }
         else if (isAvailable && !wasAvailable)
         {

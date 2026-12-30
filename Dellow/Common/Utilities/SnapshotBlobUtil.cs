@@ -113,7 +113,7 @@ public static class SnapshotBlobUtil
             return preferredPath;
 
         var anyExisting = FindAnyExistingBlobPath(filesDirectory, hash);
-        return anyExisting ?? preferredPath;
+        return anyExisting ?? FoundFiles.Find(hash) ?? preferredPath;
     }
 
     /// <summary> Finds the files of a whole look. Looking for each one on its own takes long when there are thousands. </summary>
@@ -122,7 +122,8 @@ public static class SnapshotBlobUtil
     {
         var folder = new DirectoryInfo(filesDirectory);
         var names = folder.Exists ? folder.EnumerateFiles().Select(file => file.Name).ToHashSet(StringComparer.OrdinalIgnoreCase) : [];
-        var result = new Dictionary<string, string>(fileMap.Count);
+        // Materials can name their textures with capital letters.
+        var result = new Dictionary<string, string>(fileMap.Count, StringComparer.OrdinalIgnoreCase);
         // Only made if it is needed. Asking the disk for every ending of a file that is gone takes long.
         Dictionary<string, string>? namesById = null;
         foreach (var (gamePath, hash) in fileMap)
@@ -151,6 +152,8 @@ public static class SnapshotBlobUtil
 
             if (namesById.TryGetValue(blobId, out var stored))
                 result[gamePath] = Path.Combine(filesDirectory, stored);
+            else if (FoundFiles.Find(blobId) is { } foundPath)
+                result[gamePath] = foundPath;
         }
 
         return result;

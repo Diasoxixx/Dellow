@@ -161,7 +161,7 @@ internal sealed class ItemMove(Dellow dellow)
         if (newSlot != piece.Slot)
         {
             using var wrap = ImRaii.TextWrapPos(ImGui.GetCursorPosX() + width);
-            var wornThere = state.Look.Design["Equipment"]?[newSlot.ToString()]?["ItemId"]?.Value<ulong>() is { } id
+            var wornThere = GetItemId(state.Look, newSlot) is { } id
                             && state.Items.GetValueOrDefault(GetListSlot(newSlot))?.FirstOrDefault(item => item.ItemId == id) is { } worn
                 ? $" It takes the place of {worn.Name}."
                 : string.Empty;
@@ -217,15 +217,21 @@ internal sealed class ItemMove(Dellow dellow)
         var sheet = Svc.Data.GetExcelSheet<Item>();
         var pieces = new List<MovableItem>();
         foreach (var slot in ItemMover.Slots)
-            if ((look.Design["Equipment"] as JObject)?[slot.ToString()]?["ItemId"] is JValue { Type: JTokenType.Integer } value
-                && value.Value<ulong>() is var itemId and <= uint.MaxValue
-                && sheet.GetRowOrDefault((uint)itemId) is { } row
+            if (GetItemId(look, slot) is { } itemId
+                && sheet.GetRowOrDefault(itemId) is { } row
                 && Create(row) with { Slot = slot } is var piece
                 && ItemMover.IsModded(look, piece))
                 pieces.Add(piece);
 
         return new State(look, pieces, GameItems.Value);
     }
+
+    /// <summary> The item that a look wears, or null if it is none of the game. </summary>
+    private static uint? GetItemId(SnapshotMixer.Look look, EquipSlot slot)
+        => (look.Design["Equipment"] as JObject)?[slot.ToString()] is JObject item
+           && uint.TryParse(item["ItemId"]?.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out var id)
+            ? id
+            : null;
 
     private static IReadOnlyDictionary<EquipSlot, MovableItem[]> ReadItems()
         => Svc.Data.GetExcelSheet<Item>().Where(row => row.EquipSlotCategory.RowId > 0 && (ushort)row.ModelMain > 0 && !row.Name.IsEmpty)
@@ -241,8 +247,11 @@ internal sealed class ItemMove(Dellow dellow)
     private void Export(string name, SnapshotMixer.Look look, MovableItem piece, MovableItem target, bool toFolder)
     {
         var open = _open!;
-        dellow.ModExport.Choose("Save Mod", name, file => Run("Moving a piece", () => ExportAsync(file, look, piece, target, open)), toFolder: toFolder,
-            onCancelled: _return.Ask);
+        dellow.ModExport.Choose("Save Mod", name, file =>
+        {
+            if (!Run("Moving a piece", () => ExportAsync(file, look, piece, target, open)))
+                file.Dispose();
+        }, toFolder: toFolder, onCancelled: _return.Ask);
     }
 
     private static async Task ExportAsync(ModTarget file, SnapshotMixer.Look look, MovableItem piece, MovableItem target,
@@ -261,18 +270,16 @@ internal sealed class ItemMove(Dellow dellow)
         Func<SnapshotMixer.Look, Task<SnapshotModelReader>> open)
     {
         byte[]? skin = null;
+        var isCovered = true;
         if (ItemMover.NeedsSkin(piece, target))
         {
-            // The body under the gear, found like for the 3D viewer.
-            var design = (JObject)look.Design.DeepClone();
-            foreach (var slot in new[] { piece.Slot, target.Slot })
-                if (design["Equipment"]?[slot.ToString()] is JObject item)
-                    item["ItemId"] = OutfitLabComposer.GetNothingId(slot);
-            var reader = await open(look with { Design = design }).ConfigureAwait(false);
+            // The body under the gear, found like for the 3D viewer. The skin in the gear says which one it is, so all of it stays on.
+            var reader = await open(look).ConfigureAwait(false);
             skin = reader.GetBodiesWithoutGear(out _).FirstOrDefault(body => body.Slot == target.Slot)?.Content;
+            isCovered = reader.GetWorn(target.Slot).Any(worn => worn.Gear.Id.Id > 0);
         }
 
-        return ItemMover.Move(GameRaceData.FromGame(), look, piece, target, skin: skin);
+        return ItemMover.Move(GameRaceData.FromGame(), look, piece, target, skin: skin, isCovered: isCovered);
     }
 
     private void Save(SnapshotMixer.Look look, MovableItem piece, MovableItem target)
@@ -290,10 +297,14 @@ internal sealed class ItemMove(Dellow dellow)
         });
     }
 
-    private void Run(string label, Func<Task> action)
+    /// <returns> Whether it was started. </returns>
+    private bool Run(string label, Func<Task> action)
     {
         if (_isWorking)
-            return;
+        {
+            Notify.Warning("Another piece is still being moved. Try it again when that is done.");
+            return false;
+        }
 
         _isWorking = true;
         dellow.ExecuteTrackedTask(label, async _ =>
@@ -312,6 +323,7 @@ internal sealed class ItemMove(Dellow dellow)
                 _isWorking = false;
             }
         });
+        return true;
     }
 
     private static void Report(string text, MovedPiece moved)

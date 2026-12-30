@@ -1,3 +1,4 @@
+using Dellow.Features.Pmp;
 using Dellow.Services.Bodies;
 using Dellow.Services.ModelViewer;
 using System.Buffers.Binary;
@@ -103,6 +104,10 @@ public sealed partial class SnapshotRaceConverter
     private bool _ownGear;
     private PartAdjustment _hairAdjustment = PartAdjustment.None;
     private PartAdjustment _tailAdjustment = PartAdjustment.None;
+    // The Customize+ profile of the look if the result does not have it, or an empty text.
+    private string _lostProfile = string.Empty;
+    // Who will wear the tail, if that is not in the result.
+    private TailSize.Owner? _tailOwner;
     private readonly Dictionary<EquipSlot, ExampleFitter?> _gearFitters = [];
 
     private SnapshotRaceConverter(GameRaceData game, Look source, Look? wearer, SubRace clan, bool female,
@@ -127,7 +132,7 @@ public sealed partial class SnapshotRaceConverter
         }
         else if ((parts & RaceConversionParts.Outfit) != 0)
         {
-            (var look, _source) = SnapshotMixer.PutOn(game, source, wearer, parts, _newFiles);
+            (var look, _source) = SnapshotMixer.PutOn(game, source, wearer, parts, _newFiles, true);
             _sourceFiles = new LookFiles(game, _source);
             _design = look.Design;
             _files = look.Files;
@@ -149,10 +154,10 @@ public sealed partial class SnapshotRaceConverter
         Action<float>? progress = null, GlamourerHistoryEntry? version = null)
     {
         const float convertPart = 0.7f;
-        var source = await SnapshotMixer.ReadLookAsync(sourcePath, version).ConfigureAwait(false);
+        var source = AddModelSettings(game, await SnapshotMixer.ReadCompleteLookAsync(sourcePath, version).ConfigureAwait(false));
         var wearer = options.WearerPath == null
             ? null
-            : await SnapshotMixer.ReadLookAsync(options.WearerPath).ConfigureAwait(false);
+            : AddModelSettings(game, await SnapshotMixer.ReadCompleteLookAsync(options.WearerPath).ConfigureAwait(false));
         var (clan, female) = wearer == null ? (options.Clan, options.Female) : GetClan(wearer.Design);
         if (GetGenderRace(source.Design) == GetGenderRace(clan, female))
             throw new InvalidOperationException(
@@ -160,7 +165,7 @@ public sealed partial class SnapshotRaceConverter
 
         var newFiles = new NewFiles();
         var converter = Convert(game, source, wearer, options, newFiles, skeletons,
-            value => progress?.Invoke(value * convertPart));
+            value => progress?.Invoke(value * convertPart), lostProfile: GetLostProfile(source, wearer));
         if (!GlamourerDesignUtil.TryEncodeDesignJson(converter._design, out var design))
             throw new InvalidDataException("The converted Glamourer look could not be saved.");
 
@@ -184,6 +189,7 @@ public sealed partial class SnapshotRaceConverter
     internal static (Look Result, IReadOnlyList<string> Problems) PutOn(GameRaceData game, Look source, Look wearer,
         RaceConversionParts parts, NewFiles newFiles, SkeletonLibrary? skeletons = null)
     {
+        (source, wearer) = (AddModelSettings(game, source), AddModelSettings(game, wearer));
         var isSameRace = GetGenderRace(source.Design) == GetGenderRace(wearer.Design);
         var converter = Convert(game, source, wearer,
             new RaceConversionOptions(default, default, null, parts, Refine: !isSameRace), newFiles, skeletons, null);
@@ -196,9 +202,21 @@ public sealed partial class SnapshotRaceConverter
         }, converter._problems);
     }
 
+    private static Look AddModelSettings(GameRaceData game, Look look)
+        => LookFiles.AddModelSettings(game, look, GetGenderRace(look.Design));
+
+    /// <summary> What Customize+ does in a look that someone else will wear, or nothing if they have their own changes for tails. </summary>
+    private static string GetLostProfile(Look source, Look? wearer)
+        => wearer == null || TailSize.ChangesTail(CustomizePlusUtil.GetProfileJson(wearer.CustomizePlus))
+            ? string.Empty
+            : CustomizePlusUtil.GetProfileJson(source.CustomizePlus);
+
     /// <param name="character"> The look of the character that will wear the parts, if the result is not about them. </param>
+    /// <param name="lostProfile"> The Customize+ profile of the look if the result does not have it. </param>
+    /// <param name="tailOwner"> Who will wear the tail, if that is not in the result. </param>
     private static SnapshotRaceConverter Convert(GameRaceData game, Look source, Look? wearer,
-        RaceConversionOptions options, NewFiles newFiles, SkeletonLibrary? skeletons, Action<float>? progress, Look? character = null)
+        RaceConversionOptions options, NewFiles newFiles, SkeletonLibrary? skeletons, Action<float>? progress, Look? character = null,
+        string lostProfile = "", TailSize.Owner? tailOwner = null)
     {
         var (clan, female) = wearer == null ? (options.Clan, options.Female) : GetClan(wearer.Design);
         var converter = new SnapshotRaceConverter(game, source, wearer, clan, female, options.Parts, newFiles)
@@ -206,12 +224,16 @@ public sealed partial class SnapshotRaceConverter
             _refine = options.Refine,
             _removesEars = !options.KeepEars && IsMiqote(GetGenderRace(source.Design)) && !IsMiqote(GetGenderRace(clan, female)),
             _ownGear = options.OwnGear,
+            _lostProfile = lostProfile,
+            _tailOwner = tailOwner,
             _hairAdjustment = options.Hair ?? PartAdjustment.None,
             _tailAdjustment = options.Tail ?? PartAdjustment.None
         };
         converter.ConvertGear(options.Parts, value => progress?.Invoke(value));
         if (wearer == null || (options.Parts & RaceConversionParts.Outfit) != 0)
             converter.ConvertSkin(wearer != null);
+        if (wearer == null)
+            converter.ConvertBodyModels();
         if (options.Parts.HasFlag(RaceConversionParts.Hair))
             converter.ConvertHair(clan, female, wearer != null, options.HairSlot);
         else if (wearer == null)
@@ -230,6 +252,8 @@ public sealed partial class SnapshotRaceConverter
             converter.ConvertAnimations(source, new LookFiles(game, result), wearer != null);
         if (wearer == null)
             converter.RemoveLeftovers(clan, female, new LookFiles(game, result));
+        // Mods can say that every race has a model of its own, but the look only had the one of the old race.
+        GearSettings.RemoveMissingModels(converter._manipulations, new LookFiles(game, result).HasContent);
         return converter;
     }
 
@@ -309,13 +333,81 @@ public sealed partial class SnapshotRaceConverter
                                   && (parts & (slot == HumanSlot.Unknown
                                       ? RaceConversionParts.Outfit
                                       : SnapshotMixer.GetPart(slot))) != 0, id => id);
+        KeepGearParts(parts);
+    }
+
+    /// <summary>
+    /// Settings can be for all pieces at once, or only for one race. So neither those of the other look nor the ones for the
+    /// new race must show or hide other parts of the gear than before.
+    /// </summary>
+    private void KeepGearParts(RaceConversionParts parts)
+    {
+        var files = new LookFiles(_game, CreateResult(_wearer));
+        foreach (var path in _files.Keys.Concat(_swaps.Keys).ToArray())
+        {
+            if (!path.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase) || GearModel.Parse(path) is not { IsWeapon: false } gear)
+                continue;
+
+            var shown = files.FindGearRace(_to, gear.Id, gear.Slot);
+            var isConverted = parts.HasFlag(SnapshotMixer.GetPart(gear.Slot))
+                              && (_wearer == null || gear.Id.Id != 0 || !SnapshotMixer.KeepsOwnBody(_game, _source, _wearer, gear.Slot, true));
+            if (!string.Equals(path, GamePaths.Mdl.Gear(gear.Id, shown, gear.Slot), StringComparison.OrdinalIgnoreCase)
+                || (!isConverted && _wearer == null))
+                continue;
+
+            var look = isConverted ? _source : _wearer!;
+            // A mod can have a model for the new race, and settings that go with it.
+            var race = isConverted && (shown == FindGearRace(_from, gear.Id, gear.Slot) || !_originalFiles.IsModded(path)) ? _from : _to;
+            try
+            {
+                if (files.ReadModelNames(path) is { } model)
+                    KeepParts(model, look.Manipulations, gear.Slot.ToHumanSlot(), race, gear.Id, gear.Id);
+            }
+            catch (Exception ex)
+            {
+                // Damaged models have no parts to show.
+                PluginLog.Verbose($"The parts of '{path}' could not be read: {ex.Message}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Body mods can also change the models of the body itself, which close the gaps between the pieces of the gear. The game
+    /// looks for these in the folder of the race.
+    /// </summary>
+    private void ConvertBodyModels()
+    {
+        foreach (var path in _source.Files.Keys.Concat(_source.Swaps.Keys).ToArray())
+        {
+            if (BodyModelRegex().Match(path) is not { Success: true } match || !match.Groups["race"].Value.Equals(_from.ToRaceCode(), StringComparison.Ordinal))
+                continue;
+
+            var target = BodyRaceRegex().Replace(path, $"c{_to.ToRaceCode()}$1");
+            // Nothing would show it if the new race has no such model.
+            if (IsModded(target) || (_game.FileExists(path) && !_game.FileExists(target)))
+                continue;
+
+            var slot = Names.SuffixToEquipSlot.GetValueOrDefault(match.Groups["slot"].Value.ToLowerInvariant());
+            TryConvert("Body", path, () =>
+            {
+                var model = ReadModel(path);
+                _deformer.Apply(model, GetDefaultBone(slot), smooth: IsFemale(_from) != IsFemale(_to) || IsLalafell(_from) != IsLalafell(_to));
+                for (var i = 0; i < model.Materials.Length; ++i)
+                    if (SkinMaterialNameRegex().IsMatch(model.Materials[i]))
+                        model.Materials[i] = BodyRaceRegex().Replace(model.Materials[i], $"c{_to.ToRaceCode()}$1");
+                AddModel(target, model, path);
+            });
+        }
     }
 
     /// <summary> The model of the gear that the look wears, or zero if there is nothing to see. </summary>
     private PrimaryId GetWornGear(EquipSlot slot)
-        => _source.Design["Equipment"]?[slot.ToString()]?["ItemId"] is JValue { Type: JTokenType.Integer } value
+        => GetWornGear(_game, _source, slot);
+
+    internal static PrimaryId GetWornGear(GameRaceData game, Look look, EquipSlot slot)
+        => look.Design["Equipment"]?[slot.ToString()]?["ItemId"] is JValue { Type: JTokenType.Integer } value
            && ulong.TryParse(value.ToString(CultureInfo.InvariantCulture), out var item)
-            ? _game.GetGearModel(new CustomItemId(item))
+            ? game.GetGearModel(new CustomItemId(item))
             : default;
 
     /// <summary>
@@ -381,10 +473,10 @@ public sealed partial class SnapshotRaceConverter
     {
         // The mod may also come with its own model for the new race, which is better than any conversion. The outfit can have
         // more models by now, which only are the ones of the game with other materials.
-        if (used != next && _originalFiles.IsModded(GamePaths.Mdl.Gear(id, next, slot)))
+        if (used != next && _originalFiles.HasModdedContent(GamePaths.Mdl.Gear(id, next, slot)))
             return;
 
-        if (used != next)
+        if (used != next || (_ownGear && used != _to))
             ShowGearModel(id, slot, used, path);
         CopyGearSkeleton(id, slot, used);
     }
@@ -680,7 +772,7 @@ public sealed partial class SnapshotRaceConverter
         if (skeleton != EstEntry.Zero)
             CopySkeleton(EstType.Hair, race, skeleton);
         AddRaceConditions(slot => slot is HumanSlot.Hair, original => original == sourceId ? id : original);
-        KeepParts(model, HumanSlot.Hair, race, sourceId, id);
+        KeepParts(model, _source.Manipulations, HumanSlot.Hair, race, sourceId, id);
         if (!hasOwnVersion)
             _reshapedHair = (id, materials);
     }
@@ -689,17 +781,23 @@ public sealed partial class SnapshotRaceConverter
     /// Mods use the same names for the parts of different hairstyles and tails, and settings can be for all slots at once. So
     /// what is left of the wearer, or meant for the replaced one, must not show or hide other parts than in the original.
     /// </summary>
-    private void KeepParts(MdlFile model, HumanSlot slot, GenderRace race, PrimaryId sourceId, PrimaryId id)
+    /// <param name="source"> The settings that show the model as it should be. </param>
+    private void KeepParts(MdlFile model, MetaDictionary source, HumanSlot slot, GenderRace race, PrimaryId sourceId, PrimaryId id)
+        => KeepParts(model, source, slot, race, sourceId, _manipulations, _to, id);
+
+    /// <param name="target"> The settings to change, for someone of the race <paramref name="targetRace"/> who has the model at the number <paramref name="id"/>. </param>
+    internal static void KeepParts(MdlFile model, MetaDictionary source, HumanSlot slot, GenderRace race, PrimaryId sourceId,
+        MetaDictionary target, GenderRace targetRace, PrimaryId id)
     {
         foreach (var name in model.Attributes)
         {
             if (!ShapeAttributeString.TryRead(name, out var attribute) || !attribute.ValidateCustomAttributeString())
                 continue;
 
-            var isShown = IsShown(_source.Manipulations, attribute, slot, sourceId, race);
-            var identifier = new AtrIdentifier(slot, id, attribute, _to);
-            if (isShown != IsShown(_manipulations, attribute, slot, id, _to) && !_manipulations.TryAdd(identifier, new AtrEntry(isShown)))
-                _manipulations.Update(identifier, new AtrEntry(isShown));
+            var isShown = IsShown(source, attribute, slot, sourceId, race);
+            var identifier = new AtrIdentifier(slot, id, attribute, targetRace);
+            if (isShown != IsShown(target, attribute, slot, id, targetRace) && !target.TryAdd(identifier, new AtrEntry(isShown)))
+                target.Update(identifier, new AtrEntry(isShown));
         }
 
         foreach (var name in model.Shapes.Select(shape => shape.ShapeName))
@@ -707,19 +805,37 @@ public sealed partial class SnapshotRaceConverter
             if (!ShapeAttributeString.TryRead(name, out var shape) || !shape.ValidateCustomShapeString())
                 continue;
 
-            var isOn = IsOn(_source.Manipulations, sourceId, race);
-            var identifier = new ShpIdentifier(slot, id, shape, ShapeConnectorCondition.None, _to);
-            if (isOn != IsOn(_manipulations, id, _to) && !_manipulations.TryAdd(identifier, new ShpEntry(isOn)))
-                _manipulations.Update(identifier, new ShpEntry(isOn));
+            // Shapes that connect two pieces are also on by themselves if both have them, unless something turns them off.
+            var isConnector = shape.IsWrist() || shape.IsWaist() || shape.IsAnkle();
+            foreach (var condition in Enum.GetValues<ShapeConnectorCondition>())
+            {
+                var identifier = new ShpIdentifier(slot, id, shape, condition, targetRace);
+                if (!identifier.Validate())
+                    continue;
+
+                var isOn = IsOn(source, sourceId, race, condition);
+                if (isConnector && condition == ShapeConnectorCondition.None && isOn == null)
+                    foreach (var key in target.Shp.Keys.Where(key => key.Shape == shape && key.ConnectorCondition == condition && key.Slot == slot
+                                 && key.Id == id && key.GenderRaceCondition is var other && (other == targetRace || other == GenderRace.Unknown)).ToArray())
+                        target.Remove(key);
+
+                var current = IsOn(target, id, targetRace, condition);
+                var isSame = isConnector && condition == ShapeConnectorCondition.None && isOn != null
+                    ? isOn == current
+                    : (isOn ?? false) == (current ?? false);
+                if (!isSame && !target.TryAdd(identifier, new ShpEntry(isOn ?? false)))
+                    target.Update(identifier, new ShpEntry(isOn ?? false));
+            }
+
             continue;
 
-            bool IsOn(MetaDictionary manipulations, PrimaryId part, GenderRace partRace)
+            bool? IsOn(MetaDictionary manipulations, PrimaryId part, GenderRace partRace, ShapeConnectorCondition condition)
             {
                 var entries = new ShapeAttributeHashSet();
                 foreach (var (item, entry) in manipulations.Shp)
-                    if (item.Shape == shape && item.ConnectorCondition == ShapeConnectorCondition.None)
+                    if (item.Shape == shape && item.ConnectorCondition == condition)
                         entries.TrySet(item.Slot, item.Id, item.GenderRaceCondition, entry.Value, out _);
-                return entries.CheckEntry(slot, part, partRace) ?? false;
+                return entries.CheckEntry(slot, part, partRace);
             }
         }
     }
@@ -730,9 +846,13 @@ public sealed partial class SnapshotRaceConverter
         if (slot == HumanSlot.Face && CharacterAppearance.IsFeatureHidden(name,
                 index => ReadCustomize((JObject)look.Design["Customize"]!, index)))
             return false;
-        return !ShapeAttributeString.TryRead(name, out var attribute) || !attribute.ValidateCustomAttributeString()
-                                                                    || IsShown(look.Manipulations, attribute, slot, id, race);
+        return IsShown(look.Manipulations, name, slot, id, race);
     }
+
+    /// <summary> Whether the settings of mods show a part with this attribute. The ones of the game itself are always shown. </summary>
+    internal static bool IsShown(MetaDictionary manipulations, string name, HumanSlot slot, PrimaryId id, GenderRace race)
+        => !ShapeAttributeString.TryRead(name, out var attribute) || !attribute.ValidateCustomAttributeString()
+                                                                  || IsShown(manipulations, attribute, slot, id, race);
 
     private static bool IsShown(MetaDictionary manipulations, ShapeAttributeString attribute, HumanSlot slot, PrimaryId id,
         GenderRace race)
@@ -919,7 +1039,7 @@ public sealed partial class SnapshotRaceConverter
     }
 
     // Where tails start inside of the body.
-    private static readonly string[] TailRoots = ["j_kosi", "n_hara", "n_root"];
+    internal static readonly string[] TailRoots = ["j_kosi", "n_hara", "n_root"];
 
     private void ReshapeTail(PrimaryId sourceId, PrimaryId id, string path, bool hasWearer)
     {
@@ -927,6 +1047,8 @@ public sealed partial class SnapshotRaceConverter
         var model = ReadModel(path);
         if (_removesEars)
             TailEars.RemoveFrom(model, true);
+        if (_lostProfile.Length > 0)
+            TailSize.ApplyCustomizePlus(model, _from, _lostProfile);
         MdlFile? ears = null;
         if (hasWearer)
         {
@@ -945,7 +1067,7 @@ public sealed partial class SnapshotRaceConverter
         }
 
         CopyTailMaterials(model, null, _from, sourceId, id, materials);
-        KeepTailBones(model);
+        KeepTailBones(_game, _to, model);
         if (!TailFitter.IsSame(_from, _to))
         {
             // What does not follow the tail moves like everything else on the body.
@@ -956,9 +1078,17 @@ public sealed partial class SnapshotRaceConverter
             _deformer.Apply(model, "j_kosi", matrices);
         }
 
+        if (_from != _to)
+            TailSize.KeepRaceSize(_game, model, _to, GetTailOwner(_source.Design, _source.Manipulations), _tailOwner ?? GetTailOwner(_design, _manipulations));
         _tailAdjustment.Apply(model, TailFitter.FirstBone, TailFitter.IsTailBone);
         AddModel(target, ears == null ? model : TailEars.Combine(model, ears), path);
-        KeepParts(model, HumanSlot.Ear, _from, sourceId, id);
+        KeepParts(model, _source.Manipulations, HumanSlot.Ear, _from, sourceId, id);
+    }
+
+    internal static TailSize.Owner GetTailOwner(JObject design, MetaDictionary changes)
+    {
+        var (clan, female) = GetClan(design);
+        return new TailSize.Owner(changes, clan, female, ReadCustomize((JObject)design["Customize"]!, CustomizeIndex.MuscleMass));
     }
 
     /// <param name="look"> The look that has the model, or null for the converted one. </param>
@@ -1089,9 +1219,9 @@ public sealed partial class SnapshotRaceConverter
     }
 
     /// <summary> Lets the end of a tail move with the part before it if the new race has fewer bones for it. </summary>
-    private void KeepTailBones(MdlFile model)
+    internal static void KeepTailBones(GameRaceData game, GenderRace race, MdlFile model)
     {
-        if (_game.ReadFile(GamePaths.Sklb.Customization(_to, "base", new PrimaryId(1))) is not { } data)
+        if (game.ReadFile(GamePaths.Sklb.Customization(race, "base", new PrimaryId(1))) is not { } data)
             return;
 
         var skeleton = SkeletonFile.Read(data);
@@ -1217,12 +1347,13 @@ public sealed partial class SnapshotRaceConverter
         // Hrothgar have a variant for each pattern of their fur, and all others only have the first one.
         var shownFolder = GetSkinFolder(IsHrothgar(_from) ? GetFurPattern(_source.Design) : 1);
         var folders = Enumerable.Range(1, IsHrothgar(_to) ? FurPatternCount : 1).Select(GetSkinFolder).ToArray();
+        var result = new LookFiles(_game, CreateResult(_wearer));
         foreach (var group in materials)
         {
             var source = group.MinBy(item =>
             {
                 var rank = preferred.IndexOf(item.Match.Groups["race"].Value);
-                return (rank < 0 ? int.MaxValue : rank, item.Match.Groups["folder"].Value == shownFolder ? 0 : 1);
+                return (IsThere(item.Path) ? 0 : 1, rank < 0 ? int.MaxValue : rank, item.Match.Groups["folder"].Value == shownFolder ? 0 : 1);
             }).Path;
             foreach (var race in races)
                 // Some clans, such as Xaela, use the second body for their own skin.
@@ -1230,19 +1361,30 @@ public sealed partial class SnapshotRaceConverter
                 foreach (var folder in group.Key.HasFolder ? folders : [string.Empty])
                 {
                     var target = GetSkinMaterialPath(race, body, folder, group.Key.Suffix);
-                    if (_files.ContainsKey(target) || _swaps.ContainsKey(target))
+                    if ((_files.ContainsKey(target) || _swaps.ContainsKey(target)) && (target == source || IsThere(target) || !IsThere(source)))
                         continue;
 
                     if (_files.TryGetValue(source, out var hash))
+                    {
                         _files[target] = hash;
+                        _swaps.Remove(target);
+                    }
                     else
+                    {
+                        _files.Remove(target);
                         _swaps[target] = _swaps[source];
+                    }
                 }
         }
 
         if (!hasWearer)
             KeepPaintedSkin(races, folders, hasSameLayout,
                 materials.Any(group => group.Key.Suffix != "a" && !BodyKinds.IsAddition(group.Key.Suffix)));
+        return;
+
+        // Looks can list files that they do not have.
+        bool IsThere(string path)
+            => result.IsModded(path) && result.IsCompleteMaterial(path);
     }
 
     /// <summary>
@@ -1365,20 +1507,38 @@ public sealed partial class SnapshotRaceConverter
     /// <summary> Shapes and attributes can be limited to a race, so those of the old one have to apply to the new one. </summary>
     private void AddRaceConditions(Func<HumanSlot, bool> isIncluded, Func<PrimaryId, PrimaryId> getId)
     {
-        foreach (var (id, entry) in _source.Manipulations.Shp)
-            if (isIncluded(id.Slot) && (id.GenderRaceCondition == _from || id.GenderRaceCondition == GenderRace.Unknown))
-                _manipulations.TryAdd(id with
-                {
-                    Id = id.Id is { } value ? getId(value) : null,
-                    GenderRaceCondition = id.GenderRaceCondition == _from ? _to : id.GenderRaceCondition
-                }, entry);
-        foreach (var (id, entry) in _source.Manipulations.Atr)
-            if (isIncluded(id.Slot) && (id.GenderRaceCondition == _from || id.GenderRaceCondition == GenderRace.Unknown))
-                _manipulations.TryAdd(id with
-                {
-                    Id = id.Id is { } value ? getId(value) : null,
-                    GenderRaceCondition = id.GenderRaceCondition == _from ? _to : id.GenderRaceCondition
-                }, entry);
+        // Settings for all slots must not change what the wearer keeps. Those for a single slot win against them, so they are first.
+        foreach (var isForAll in new[] { false, true })
+        {
+            foreach (var (id, entry) in _source.Manipulations.Shp)
+                if (id.Slot == HumanSlot.Unknown == isForAll && (id.GenderRaceCondition == _from || id.GenderRaceCondition == GenderRace.Unknown))
+                    foreach (var slot in GetSlots(id.Slot))
+                    {
+                        var identifier = id with
+                        {
+                            Slot = slot,
+                            Id = id.Id is { } value ? getId(value) : null,
+                            GenderRaceCondition = id.GenderRaceCondition == _from ? _to : id.GenderRaceCondition
+                        };
+                        if (identifier.Validate())
+                            _manipulations.TryAdd(identifier, entry);
+                    }
+
+            foreach (var (id, entry) in _source.Manipulations.Atr)
+                if (id.Slot == HumanSlot.Unknown == isForAll && (id.GenderRaceCondition == _from || id.GenderRaceCondition == GenderRace.Unknown))
+                    foreach (var slot in GetSlots(id.Slot))
+                        _manipulations.TryAdd(id with
+                        {
+                            Slot = slot,
+                            Id = id.Id is { } value ? getId(value) : null,
+                            GenderRaceCondition = id.GenderRaceCondition == _from ? _to : id.GenderRaceCondition
+                        }, entry);
+        }
+
+        return;
+
+        IEnumerable<HumanSlot> GetSlots(HumanSlot slot)
+            => !isIncluded(slot) ? [] : slot == HumanSlot.Unknown && _wearer != null ? SnapshotMixer.ShapeSlots.Where(isIncluded) : [slot];
     }
 
     private bool TryConvertOrRestore(string name, string path, Action convert)
@@ -1444,7 +1604,9 @@ public sealed partial class SnapshotRaceConverter
     private void CopyPath(string target, string source, Look? look = null)
     {
         look ??= _source;
-        if (look.Files.TryGetValue(source, out var hash))
+        // The game shows its own file if the one of the mod is missing, but it may have none for the new path.
+        if (look.Files.TryGetValue(source, out var hash)
+            && (look.HasFile(hash) || string.Equals(target, source, StringComparison.OrdinalIgnoreCase) || !_game.FileExists(source)))
         {
             _files[target] = hash;
             _swaps.Remove(target);
@@ -1585,6 +1747,13 @@ public sealed partial class SnapshotRaceConverter
     [GeneratedRegex("^(chara/action|vfx|sound)/", RegexOptions.IgnoreCase)]
     private static partial Regex AnimationEffectRegex();
 
+    [GeneratedRegex(@"^chara/human/c(?<race>\d{4})/obj/body/b(?<body>\d{4})/model/c\k<race>b\k<body>_(?<slot>[a-z]{3})\.mdl$", RegexOptions.IgnoreCase)]
+    private static partial Regex BodyModelRegex();
+
+    // The number of the race in the folder, and in front of the one of the body in names.
+    [GeneratedRegex(@"c\d{4}(/obj/|b\d{4})", RegexOptions.IgnoreCase)]
+    private static partial Regex BodyRaceRegex();
+
     [GeneratedRegex(@"^/mt_c\d{4}b\d{4}_", RegexOptions.IgnoreCase)]
     private static partial Regex SkinMaterialNameRegex();
 
@@ -1592,7 +1761,7 @@ public sealed partial class SnapshotRaceConverter
     private static partial Regex HairMaterialRegex();
 
     [GeneratedRegex(@"^/mt_c\d{4}t\d{4}_", RegexOptions.IgnoreCase)]
-    private static partial Regex TailMaterialRegex();
+    internal static partial Regex TailMaterialRegex();
 
     [GeneratedRegex(
         @"^chara/human/c(?<race>\d{4})/obj/body/b(?<body>\d{4})/material/(?<folder>(v\d{4}/)?)mt_c\k<race>b\k<body>_(?<suffix>.+)\.mtrl$",

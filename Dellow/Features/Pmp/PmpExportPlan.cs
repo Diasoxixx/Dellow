@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using Dellow.Features.Packaging;
 using Dellow.Features.Pmp.Models;
 using Newtonsoft.Json.Linq;
+using Penumbra.GameData.Files;
 using Penumbra.Meta.Manipulations;
 
 namespace Dellow.Features.Pmp;
@@ -30,6 +31,9 @@ public sealed class PmpExportPlan(IReadOnlyDictionary<string, string> files, IRe
 
     /// <summary> Files of the snapshot that someone chose not to export. </summary>
     public HashSet<string> ExcludedPaths { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary> Files that the look uses, but does not have. </summary>
+    public HashSet<string> MissingPaths { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public MetaDictionary Manipulations { get; } = manipulations;
 
@@ -69,6 +73,72 @@ public sealed class PmpExportPlan(IReadOnlyDictionary<string, string> files, IRe
         => ((container[kind] as JObject)?.Properties() ?? [])
             .Select(property => (GamePathUtil.Normalize(property.Name), property.Value.ToString()))
             .Where(path => path.Item1.Length > 0);
+
+    /// <summary>
+    /// Penumbra repairs textures and updates old models while it adds a mod, and stops with the whole mod if one of them cannot
+    /// be read. The game could not show such a file anyway.
+    /// </summary>
+    /// <returns> A note for the user, or null if nothing was left out. </returns>
+    public string? RemoveDamagedFiles()
+    {
+        var known = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        var removed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (gamePath, hash) in Files.ToArray())
+            if (IsDamaged(gamePath, GetSnapshotFile(hash, gamePath)))
+                Files.Remove(gamePath);
+        foreach (var (gamePath, filePath) in OtherFiles.ToArray())
+            if (IsDamaged(gamePath, filePath))
+                OtherFiles.Remove(gamePath);
+        foreach (var file in Groups.SelectMany(GetContainers).Select(container => container["Files"]).OfType<JObject>()
+                     .SelectMany(files => files.Properties()).ToArray())
+            if (IsDamaged(file.Name, file.Value.ToString()))
+                file.Remove();
+        if (removed.Count == 0)
+            return null;
+
+        PluginLog.Warning($"[PMP] Left out damaged files: {string.Join(", ", removed.Take(10))}");
+        return $"{removed.Count} damaged file(s) were left out, because Penumbra cannot add a mod with them.";
+
+        bool IsDamaged(string gamePath, string filePath)
+        {
+            if (!known.TryGetValue(filePath, out var result))
+                known[filePath] = result = !IsReadable(gamePath, filePath);
+            if (result)
+                removed.Add(gamePath);
+            return result;
+        }
+    }
+
+    /// <summary> Whether Penumbra can add a file of a mod. </summary>
+    internal static bool IsReadable(string gamePath, string filePath)
+    {
+        const int textureHeaderSize = 80;
+        try
+        {
+            // The name in the archive ends like one of them.
+            if (Has(".tex") && new FileInfo(filePath).Length < textureHeaderSize)
+                return false;
+            if (!Has(".mdl"))
+                return true;
+
+            using (var reader = new BinaryReader(File.OpenRead(filePath)))
+                if (reader.ReadUInt32() != MdlFile.V5)
+                    return true;
+
+            var model = new MdlFile(File.ReadAllBytes(filePath));
+            model.ConvertV5ToV6();
+            model.Write();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Verbose($"[PMP] '{gamePath}' is damaged: {ex.Message}");
+            return false;
+        }
+
+        bool Has(string extension)
+            => gamePath.EndsWith(extension, StringComparison.OrdinalIgnoreCase) || filePath.EndsWith(extension, StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary> Writes everything except for the files of the snapshot, which have to be in the archive already. </summary>
     /// <param name="archive"> The mod pack. </param>

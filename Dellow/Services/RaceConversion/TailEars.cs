@@ -65,6 +65,20 @@ public static class TailEars
             .Select(bone => KeyValuePair.Create(bone, matrix));
     }
 
+    /// <summary> Where an ear starts and how its bone is turned, or null if nothing follows it. </summary>
+    internal static TransformMatrix? GetFrame(MdlFile model, string bone)
+    {
+        // The start of an ear follows both the ear and the head.
+        if (PartAdjustment.GetCenter(RacialModelDeformer.ReadVertices(model), vertex => vertex.GetWeight(bone) * vertex.GetWeight(HeadBone)) is not { } center)
+            return null;
+
+        // The bones are turned the same way for almost all races.
+        var side = bone.EndsWith("_r", StringComparison.Ordinal) ? -1f : 1f;
+        var along = Vector3.Normalize(new Vector3(side * 0.579f, 0.406f, -0.707f));
+        var third = Vector3.Normalize(new Vector3(0.283f, side * 0.714f, side * 0.641f));
+        return new TransformMatrix(along, Vector3.Cross(third, along), third, center);
+    }
+
     /// <summary> A part is hidden if any of its attributes is. These are bits by their place in the list. </summary>
     internal static bool IsShown(MdlFile model, uint mask, Func<string, bool> isShown)
         => !model.Attributes.Take(32).Index().Any(item => (mask & (1u << item.Index)) != 0 && !isShown(item.Item));
@@ -115,11 +129,31 @@ public static class TailEars
         return BodyModelWriter.Write(tail, [(tail, mesh => FindOnHead(tail, mesh, 0))]) is { } data ? new MdlFile(data) : null;
     }
 
+    /// <summary> A model with only what is left of another one, or null if that is nothing. </summary>
+    public static MdlFile? CopyParts(MdlFile model)
+        => BodyModelWriter.Write(model, [(model, mesh => Enumerable.Repeat(true, model.Meshes[mesh].VertexCount).ToArray())]) is { } data
+            ? new MdlFile(data)
+            : null;
+
     /// <summary> Puts a tail and what <see cref="TakeFrom"/> returns in one model. </summary>
     public static MdlFile Combine(MdlFile tail, MdlFile ears)
         => new(BodyModelWriter.Write(tail, new[] { tail, ears }.Select(model
             => (model, (Func<int, bool[]>)(mesh => Enumerable.Repeat(true, model.Meshes[mesh].VertexCount).ToArray()))))
                ?? throw new InvalidDataException("The tail and the ears are empty."));
+
+    /// <summary> Takes the parts out that the settings of a mod hide, so that the model looks the same without them. </summary>
+    /// <param name="isShown"> Whether something with this attribute is shown. </param>
+    /// <param name="isSetting"> Whether an attribute is only for the settings of mods. </param>
+    public static void ApplySettings(MdlFile model, Func<string, bool> isShown, Func<string, bool> isSetting)
+    {
+        var settings = model.Attributes.Take(32).Index().Where(item => isSetting(item.Item)).Aggregate(0u, (mask, item) => mask | (1u << item.Index));
+        for (var i = 0; i < model.SubMeshes.Length; ++i)
+        {
+            if (!IsShown(model, model.SubMeshes[i].AttributeIndexMask, isShown))
+                model.SubMeshes[i].IndexCount = 0;
+            model.SubMeshes[i].AttributeIndexMask &= ~settings;
+        }
+    }
 
     /// <returns> For each point of a mesh, whether it is on the head. </returns>
     private static bool[] FindOnHead(MdlFile model, int mesh, int lod)

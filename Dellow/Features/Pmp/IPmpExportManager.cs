@@ -2,6 +2,7 @@ using Newtonsoft.Json.Linq;
 
 namespace Dellow.Features.Pmp;
 
+/// <summary> Makes mods for Penumbra. An export waits until the one before it is done. </summary>
 public interface IPmpExportManager
 {
     bool IsExporting { get; }

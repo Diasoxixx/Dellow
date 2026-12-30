@@ -118,6 +118,10 @@ public partial class MainWindow
     /// <summary> The left page: what to convert, and to what. </summary>
     private void DrawRacePage()
     {
+        // Also without an open look, since this does not need one.
+        if (AlbumUi.Button("Combine a tail and ears...", FontAwesomeIcon.Cat,
+                "Experimental: makes a new mod with the tail of one mod or look, and the ears that are in the tail of another one."))
+            _dellow.TailMixWindow.IsOpen = true;
         if (ConvertsSeveral)
         {
             DrawSeveralRaceLooks();
@@ -271,11 +275,7 @@ public partial class MainWindow
         var name = Path.GetFileName(path);
         try
         {
-            // Another export may be running, and the look should not miss its mod for that.
-            while (_pmpExportManager.IsExporting)
-                await Task.Delay(250).ConfigureAwait(false);
-
-            using var target = ModTarget.ToPenumbra(_dellow.IpcManager, PathSanitizer.SanitizeFileSystemName(name, "Mod"));
+            using var target = ModTarget.ToPenumbra(_dellow.IpcManager, ModTarget.GetFileName(name, "Mod"));
             var missing = await _pmpExportManager.WritePmpAsync(path, target.Path, progress).ConfigureAwait(false);
             var text = await target.CompleteAsync().ConfigureAwait(false);
             return missing == null ? (text, false) : ($"{text}\n{missing}", true);
@@ -392,7 +392,7 @@ public partial class MainWindow
             DrawAdjustment("Tail", ref _raceTailAdjustment, width);
     }
 
-    private static void DrawAdjustment(string name, ref PartAdjustment adjustment, float width)
+    internal static void DrawAdjustment(string name, ref PartAdjustment adjustment, float width)
     {
         using var id = ImRaii.PushId(name);
         Im.Text(name);

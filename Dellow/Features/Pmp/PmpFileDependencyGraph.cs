@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Text;
+using Dellow.Services.SnapshotManager;
 using Penumbra.GameData.Data;
 using Penumbra.GameData.Files;
 
@@ -32,6 +33,8 @@ public sealed class PmpFileDependencyGraph
     private readonly HashSet<string> _gearMaterials = new(StringComparer.OrdinalIgnoreCase);
     // Everything of the character, also outside of its folders.
     private readonly HashSet<string> _characterFiles = new(StringComparer.OrdinalIgnoreCase);
+    // The textures of skin among them.
+    private readonly HashSet<string> _skinTextures = new(StringComparer.OrdinalIgnoreCase);
 
     private PmpFileDependencyGraph()
     {
@@ -81,8 +84,10 @@ public sealed class PmpFileDependencyGraph
             var directory = GetGamePathDirectory(entry.NormalizedPath);
             foreach (var name in references.Full)
                 graph.AddResolvedDependency(entry.NormalizedPath, name, files);
+            // Mods can also have folders of their own at the top, which look like they were relative.
             foreach (var name in references.Relative)
-                graph.AddResolvedDependency(entry.NormalizedPath, ResolveRelativeGamePath(directory, name), files);
+                if (!graph.AddResolvedDependency(entry.NormalizedPath, name, files))
+                    graph.AddResolvedDependency(entry.NormalizedPath, ResolveRelativeGamePath(directory, name), files);
             foreach (var material in references.Materials)
                 foreach (var dependency in ResolveModelMaterial(entry.NormalizedPath, material, files, byFileName))
                     graph.AddDependency(entry.NormalizedPath, dependency.NormalizedPath);
@@ -210,14 +215,20 @@ public sealed class PmpFileDependencyGraph
     {
         foreach (var path in paths)
         {
-            if (CustomizationFiles.GetKind(path) == null || _gearMaterials.Contains(path))
+            var kind = CustomizationFiles.GetKind(path);
+            if (kind == null || _gearMaterials.Contains(path))
                 continue;
 
             var isMaterial = path.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase);
             if (isMaterial || !IsUsedByGearMaterial(path))
                 _characterFiles.Add(path);
-            if (isMaterial && _dependencies.TryGetValue(path, out var used))
-                _characterFiles.UnionWith(used.Where(file => file.EndsWith(".tex", StringComparison.OrdinalIgnoreCase)));
+            if (!isMaterial || !_dependencies.TryGetValue(path, out var used))
+                continue;
+
+            var textures = used.Where(file => file.EndsWith(".tex", StringComparison.OrdinalIgnoreCase)).ToArray();
+            _characterFiles.UnionWith(textures);
+            if (kind is "body" or "face")
+                _skinTextures.UnionWith(textures);
         }
 
         return;
@@ -261,7 +272,7 @@ public sealed class PmpFileDependencyGraph
             // Skin that was made for the clothes needs its textures wherever they are.
             var isOwnSkin = _gearMaterials.Contains(path);
             foreach (var dependency in dependencies)
-                if (!isCharacter && !isOwnSkin && _characterFiles.Contains(dependency))
+                if (!isCharacter && !isOwnSkin && _characterFiles.Contains(dependency) && !IsShared(path, dependency))
                     character.Add(dependency);
                 else if (expanded.Add(dependency))
                     pending.Enqueue(dependency);
@@ -270,6 +281,11 @@ public sealed class PmpFileDependencyGraph
         character.ExceptWith(expanded);
         leftOut = character;
         return expanded;
+
+        // Clothes can have the same texture as the hair, such as one that is only black.
+        bool IsShared(string material, string texture)
+            => material.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase) && !_customizationMaterials.Contains(material)
+               && CustomizationFiles.GetKind(texture) == null && !_skinTextures.Contains(texture);
     }
 
     /// <summary> Every game path in the bytes that ends like an effect, sound, animation or effect texture. </summary>
@@ -286,6 +302,13 @@ public sealed class PmpFileDependencyGraph
                 while (start > 0 && bytes[start - 1] is > (byte)' ' and < 0x7F)
                     --start;
                 names.Add(Encoding.ASCII.GetString(bytes[start..end]));
+
+                // Mods can have folders with spaces, but a space can also be something else in front of the name.
+                var longStart = start;
+                while (longStart > Math.Max(0, start - 260) && bytes[longStart - 1] is >= (byte)' ' and < 0x7F)
+                    --longStart;
+                if (longStart < start && Encoding.ASCII.GetString(bytes[longStart..end]).TrimStart() is var longName && longName.Length > end - start)
+                    names.Add(longName);
             }
         }
 
@@ -308,12 +331,16 @@ public sealed class PmpFileDependencyGraph
         return names.Select(NormalizeGamePath).Distinct(StringComparer.OrdinalIgnoreCase);
     }
 
-    private void AddResolvedDependency(string parent, string dependency,
+    /// <returns> Whether the file is there. </returns>
+    private bool AddResolvedDependency(string parent, string dependency,
         IReadOnlyDictionary<string, FileEntry> files)
     {
         var normalized = NormalizeGamePath(dependency);
-        if (files.ContainsKey(normalized))
-            AddDependency(parent, normalized);
+        if (!files.ContainsKey(normalized))
+            return false;
+
+        AddDependency(parent, normalized);
+        return true;
     }
 
     private void AddDependency(string parent, string dependency)
@@ -339,7 +366,17 @@ public sealed class PmpFileDependencyGraph
             return [exact];
 
         var fileName = Path.GetFileName(normalizedReference);
-        if (string.IsNullOrEmpty(fileName) || !byFileName.TryGetValue(fileName, out var candidates))
+        if (string.IsNullOrEmpty(fileName))
+            return [];
+
+        byFileName.TryGetValue(fileName, out var candidates);
+        // The game uses the skin of the character for any race in the name, so female feet can ask for the one of a man.
+        // Hrothgar have the same names in a folder for each pattern of their fur.
+        if (OutfitFiles.SkinMaterialNameRegex().Match(fileName) is { Success: true } skin)
+            return candidates ?? byFileName.Where(group => OutfitFiles.SkinMaterialNameRegex().Match(group.Key) is { Success: true } other
+                                                           && other.Groups["suffix"].Value.Equals(skin.Groups["suffix"].Value, StringComparison.OrdinalIgnoreCase))
+                .SelectMany(group => group.Value);
+        if (candidates == null)
             return [];
 
         var assetRoot = GetAssetRoot(modelPath);

@@ -36,14 +36,13 @@ public sealed record BodyShape(float Height, IReadOnlyDictionary<string, IReadOn
         if (look.Design["Customize"] is JObject customize)
         {
             var (clan, female) = SnapshotRaceConverter.GetClan(look.Design);
-            if (clan != SubRace.Unknown && Enum.IsDefined(clan) && ReadScales(files, clan) is { } scales)
+            if (clan != SubRace.Unknown && Enum.IsDefined(clan) && ReadScales(files.Game, clan) is { } scales)
             {
                 height = Blend(CustomizeIndex.Height, female ? RspAttribute.FemaleMinSize : RspAttribute.MaleMinSize,
                     female ? RspAttribute.FemaleMaxSize : RspAttribute.MaleMaxSize);
                 // The same setting is the length of the tail for those who have one, and the muscles for others.
-                Add(bones, "n_sippo_a", BoneChange.FromScale(new Vector3(Blend(CustomizeIndex.MuscleMass,
-                    female ? RspAttribute.FemaleMinTail : RspAttribute.MaleMinTail,
-                    female ? RspAttribute.FemaleMaxTail : RspAttribute.MaleMaxTail))));
+                Add(bones, "n_sippo_a", BoneChange.FromScale(new Vector3(GetTailScale(files.Game, look.Manipulations, clan, female,
+                    SnapshotRaceConverter.ReadCustomize(customize, CustomizeIndex.MuscleMass)))));
                 if (female)
                 {
                     var bust = BoneChange.FromScale(new Vector3(
@@ -55,22 +54,31 @@ public sealed record BodyShape(float Height, IReadOnlyDictionary<string, IReadOn
                 }
 
                 float Blend(CustomizeIndex index, RspAttribute minimum, RspAttribute maximum)
-                {
-                    var amount = Math.Min(SnapshotRaceConverter.ReadCustomize(customize, index) / 100f, 1f);
-                    var result = float.Lerp(Get(minimum), Get(maximum), amount);
-                    return result is > 0.01f and < MaxScale ? result : 1f;
-                }
-
-                float Get(RspAttribute attribute)
-                    => look.Manipulations.TryGetValue(new RspIdentifier(clan, attribute), out RspEntry entry)
-                        ? entry.Value
-                        : scales.Get(attribute);
+                    => BodyShape.Blend(scales, look.Manipulations, clan, SnapshotRaceConverter.ReadCustomize(customize, index), minimum, maximum);
             }
         }
 
         foreach (var (name, change) in ReadCustomizePlus(CustomizePlusUtil.GetProfileJson(look.CustomizePlus)))
             Add(bones, name, change);
         return new BodyShape(height, bones);
+    }
+
+    /// <summary> How much larger the game shows the tails of a clan than their models are. </summary>
+    /// <param name="changes"> The settings of mods. </param>
+    /// <param name="length"> The length from the character creation. </param>
+    internal static float GetTailScale(GameRaceData game, MetaDictionary changes, SubRace clan, bool female, byte length)
+        => clan != SubRace.Unknown && Enum.IsDefined(clan) && ReadScales(game, clan) is { } scales
+            ? Blend(scales, changes, clan, length, female ? RspAttribute.FemaleMinTail : RspAttribute.MaleMinTail,
+                female ? RspAttribute.FemaleMaxTail : RspAttribute.MaleMaxTail)
+            : 1f;
+
+    private static float Blend(CmpData.Scale scales, MetaDictionary changes, SubRace clan, byte value, RspAttribute minimum, RspAttribute maximum)
+    {
+        var result = float.Lerp(Get(minimum), Get(maximum), Math.Min(value / 100f, 1f));
+        return result is > 0.01f and < MaxScale ? result : 1f;
+
+        float Get(RspAttribute attribute)
+            => changes.TryGetValue(new RspIdentifier(clan, attribute), out RspEntry entry) ? entry.Value : scales.Get(attribute);
     }
 
     /// <summary> Read the bones of a Customize+ profile or template. Returns nothing if it is broken. </summary>
@@ -100,9 +108,9 @@ public sealed record BodyShape(float Height, IReadOnlyDictionary<string, IReadOn
         }
     }
 
-    private static CmpData.Scale? ReadScales(LookFiles files, SubRace clan)
+    private static CmpData.Scale? ReadScales(GameRaceData game, SubRace clan)
     {
-        var data = files.Game.ReadFile("chara/xls/charamake/human.cmp");
+        var data = game.ReadFile("chara/xls/charamake/human.cmp");
         if (data == null || data.Length < Unsafe.SizeOf<CmpData>())
             return null;
 

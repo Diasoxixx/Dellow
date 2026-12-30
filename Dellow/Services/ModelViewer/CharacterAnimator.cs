@@ -252,10 +252,10 @@ public sealed class CharacterAnimator
 
             using var animation = HavokReader.PreparedFile.FromAnimation(data);
             var progress = new HavokReader.Progress();
-            read = await Svc.Framework.RunOnFrameworkThread(ReadOn).ConfigureAwait(false);
+            read = await GameThread.RunAsync(ReadOn).ConfigureAwait(false);
             // The game draws a picture before every other turn.
             while (read == null)
-                read = await Svc.Framework.RunOnTick(ReadOn, delayTicks: 1).ConfigureAwait(false);
+                read = await GameThread.RunNextAsync(ReadOn).ConfigureAwait(false);
 
             AnimationClip? ReadOn()
                 => HavokReader.ReadAnimation(animation, prepared, name, maxSeconds, progress);
@@ -409,7 +409,7 @@ public sealed class CharacterAnimator
             try
             {
                 using var file = HavokReader.PreparedFile.FromSkeleton(data);
-                parts.Add(new ViewerSkeleton(await Svc.Framework.RunOnFrameworkThread(() => HavokReader.ReadSkeleton(file))
+                parts.Add(new ViewerSkeleton(await GameThread.RunAsync(() => HavokReader.ReadSkeleton(file))
                     .ConfigureAwait(false)));
             }
             catch (Exception ex) when (index > 0)

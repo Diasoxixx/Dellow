@@ -1,9 +1,12 @@
 using System.Text.RegularExpressions;
+using Dellow.Features.Pmp;
 using Dellow.Services.BodySwap;
+using Dellow.Services.LookTools;
 using Dellow.Services.MaterialFixes;
 using Dellow.Services.RaceConversion;
 using Newtonsoft.Json.Linq;
 using Penumbra.GameData.Enums;
+using Penumbra.Meta;
 using Penumbra.Meta.Manipulations;
 using Dellow.Common;
 using Dellow.Features.Mods;
@@ -47,15 +50,20 @@ public static partial class SnapshotMixer
         /// <summary> Other snapshots that some of the files are in. </summary>
         public IReadOnlyList<SnapshotPaths> OtherPaths { get; init; } = [];
 
+        /// <summary> Files that are in no snapshot, such as those of a mod. Has the full path for what stands for each of them instead of a hash. </summary>
+        public IReadOnlyDictionary<string, string> OtherFiles { get; init; } = new Dictionary<string, string>();
+
         public bool HasFile(string hash)
-            => NewFiles.ContainsKey(hash) || OtherPaths.Prepend(Paths).Any(paths => paths.FindAnyExistingHashedFilePath(hash) != null);
+            => NewFiles.ContainsKey(hash) || FindFile(hash) != null;
 
         public byte[]? ReadFile(string hash)
             => NewFiles.GetValueOrDefault(hash) ?? (FindFile(hash) is { } path ? File.ReadAllBytes(path) : null);
 
         /// <summary> Where a file of one of the snapshots is, or null. </summary>
         public string? FindFile(string hash)
-            => OtherPaths.Prepend(Paths).Select(paths => paths.FindAnyExistingHashedFilePath(hash)).FirstOrDefault(path => path != null);
+            => OtherFiles.GetValueOrDefault(hash)
+               ?? OtherPaths.Prepend(Paths).Select(paths => paths.FindAnyExistingHashedFilePath(hash)).FirstOrDefault(path => path != null)
+               ?? FoundFiles.Find(hash);
     }
 
     /// <param name="parts"> The pieces to take from the outfit. The character keeps their own for the others. </param>
@@ -63,12 +71,14 @@ public static partial class SnapshotMixer
         string outfitPath, string characterPath, string name, RaceConversionParts parts, SkeletonLibrary? skeletons = null,
         Action<float>? progress = null)
     {
-        var outfit = await ReadLookAsync(outfitPath).ConfigureAwait(false);
-        var character = await ReadLookAsync(characterPath).ConfigureAwait(false);
+        var outfit = await ReadCompleteLookAsync(outfitPath).ConfigureAwait(false);
+        var character = await ReadCompleteLookAsync(characterPath).ConfigureAwait(false);
         var newFiles = new NewFiles();
         var (mix, _) = PutOn(game, outfit, character, parts, newFiles);
-        ExtraBones.Keep(game, skeletons, outfit, character,
-            mix with { NewFiles = newFiles, OtherPaths = [outfit.Paths] }, newFiles);
+        var whole = mix with { NewFiles = newFiles, OtherPaths = [outfit.Paths] };
+        ExtraBones.Keep(game, skeletons, outfit, character, whole, newFiles);
+        // Mods can say that a race has a model of its own, also for the body under the gear, but the looks may not have it.
+        GearSettings.RemoveMissingModels(mix.Manipulations, new LookFiles(game, whole).HasContent);
         if (!GlamourerDesignUtil.TryEncodeDesignJson(mix.Design, out var design))
             throw new InvalidDataException("The combined Glamourer look could not be saved.");
 
@@ -82,7 +92,7 @@ public static partial class SnapshotMixer
     public static async Task<SnapshotMixResult> SplitOffAsync(string workingDirectory, string snapshotPath, GlamourerHistoryEntry entry,
         string name, Action<float>? progress = null)
     {
-        var look = await ReadLookAsync(snapshotPath, entry).ConfigureAwait(false);
+        var look = await ReadCompleteLookAsync(snapshotPath, entry).ConfigureAwait(false);
         var description = string.IsNullOrWhiteSpace(entry.Description) ? $"From {Path.GetFileName(snapshotPath)}" : entry.Description;
         return WriteSnapshot(workingDirectory, name, description, entry.GlamourerString, look.Files, look.Swaps, look.Manipulations,
             look.CustomizePlus, [look.Paths], new NewFiles(), progress);
@@ -102,6 +112,13 @@ public static partial class SnapshotMixer
             var paths = SnapshotPaths.From(Path.Combine(stagingPath, name));
             Directory.CreateDirectory(paths.FilesDirectory);
             var missingFileCount = CopyFiles(files, sources, newFiles, paths, progress);
+            if (missingFileCount > 0)
+            {
+                // Without its file, a model of a mod would leave a hole where the game has one of its own.
+                manipulations = manipulations.Clone();
+                GearSettings.RemoveMissingModels(manipulations,
+                    path => files.ContainsKey(path) || swaps.ContainsKey(path) || Svc.Data.FileExists(path));
+            }
 
             // Without a source actor, saving either character later cannot update the mix by accident.
             var info = SnapshotImportUtil.BuildSnapshotInfo(string.Empty, null,
@@ -259,6 +276,15 @@ public static partial class SnapshotMixer
             FindCustomizePlus(entry, customizeHistory));
     }
 
+    /// <summary> Also finds something for the files that are missing, for a new look or mod. The result must not be saved in the look itself. </summary>
+    /// <param name="entry"> One of the looks that the snapshot has saved, or null for the newest one. </param>
+    internal static async Task<Look> ReadCompleteLookAsync(string snapshotPath, GlamourerHistoryEntry? entry = null)
+    {
+        var look = await ReadLookAsync(snapshotPath, entry).ConfigureAwait(false);
+        LookCompleter.Shared?.AddMissingFiles(snapshotPath, look.Files, look.Swaps.Keys);
+        return look;
+    }
+
     private static CustomizeHistoryEntry? FindCustomizePlus(GlamourerHistoryEntry entry, CustomizeHistory? history)
     {
         // Entries from before Customize+ data was stored with the look do not know which profile belongs to them.
@@ -364,20 +390,72 @@ public static partial class SnapshotMixer
             foreach (var (id, entry) in look.Est)
                 if (id.Slot is EstType.Body or EstType.Head == isOutfit)
                     result.TryAdd(id, entry);
+        }
+
+        AddShapes(result, outfit, character, RaceConversionParts.Outfit);
+        return result;
+    }
+
+    /// <summary>
+    /// Adds the shapes and attributes of two looks. Settings can be for all slots at once. Those become one for each slot of
+    /// their look, or they would also change what is from the other one.
+    /// </summary>
+    /// <param name="parts"> The pieces that are from the outfit. </param>
+    private static void AddShapes(MetaDictionary result, MetaDictionary outfit, MetaDictionary character, RaceConversionParts parts)
+    {
+        // If both looks have the same settings for all slots, they can stay as they are.
+        var sharedShapes = FindShared(outfit.Shp.Where(item => item.Key.Slot == HumanSlot.Unknown).ToDictionary(),
+            character.Shp.Where(item => item.Key.Slot == HumanSlot.Unknown).ToDictionary(), id => id.Shape);
+        var sharedAttributes = FindShared(outfit.Atr.Where(item => item.Key.Slot == HumanSlot.Unknown).ToDictionary(),
+            character.Atr.Where(item => item.Key.Slot == HumanSlot.Unknown).ToDictionary(), id => id.Attribute);
+        foreach (var (look, isOutfit) in new[] { (outfit, true), (character, false) })
+        {
             foreach (var (id, entry) in look.Shp)
-                if (BelongsTo(id.Slot, isOutfit))
+                if (id.Slot == HumanSlot.Unknown ? sharedShapes.Contains(id.Shape) : IsFromOutfit(id.Slot, parts) == isOutfit)
                     result.TryAdd(id, entry);
             foreach (var (id, entry) in look.Atr)
-                if (BelongsTo(id.Slot, isOutfit))
+                if (id.Slot == HumanSlot.Unknown ? sharedAttributes.Contains(id.Attribute) : IsFromOutfit(id.Slot, parts) == isOutfit)
                     result.TryAdd(id, entry);
         }
 
-        return result;
+        // Settings for a single slot win against those for all of them, so these come last.
+        foreach (var (look, isOutfit) in new[] { (outfit, true), (character, false) })
+            foreach (var slot in ShapeSlots.Where(slot => IsFromOutfit(slot, parts) == isOutfit))
+            {
+                foreach (var (id, entry) in look.Shp)
+                    if (id.Slot == HumanSlot.Unknown && !sharedShapes.Contains(id.Shape) && id with { Slot = slot } is var single && single.Validate())
+                        result.TryAdd(single, entry);
+                foreach (var (id, entry) in look.Atr)
+                    if (id.Slot == HumanSlot.Unknown && !sharedAttributes.Contains(id.Attribute))
+                        result.TryAdd(id with { Slot = slot }, entry);
+            }
 
-        // Unknown means that it applies to all slots.
-        static bool BelongsTo(HumanSlot slot, bool isOutfit)
-            => slot == HumanSlot.Unknown || slot is HumanSlot.Hair or HumanSlot.Face or HumanSlot.Ear != isOutfit;
+        return;
+
+        static HashSet<ShapeAttributeString> FindShared<TKey, TEntry>(Dictionary<TKey, TEntry> first, Dictionary<TKey, TEntry> second,
+            Func<TKey, ShapeAttributeString> getName) where TKey : notnull
+        {
+            var result = first.Keys.Concat(second.Keys).Select(getName).ToHashSet();
+            result.ExceptWith(first.Except(second).Concat(second.Except(first)).Select(item => getName(item.Key)));
+            return result;
+        }
     }
+
+    // All models of a character that mods can have shapes and attributes for.
+    internal static readonly HumanSlot[] ShapeSlots =
+    [
+        HumanSlot.Head, HumanSlot.Body, HumanSlot.Hands, HumanSlot.Legs, HumanSlot.Feet, HumanSlot.Ears, HumanSlot.Neck,
+        HumanSlot.Wrists, HumanSlot.RFinger, HumanSlot.LFinger, HumanSlot.Glasses, HumanSlot.Hair, HumanSlot.Face, HumanSlot.Ear
+    ];
+
+    /// <summary> Whether the model in a slot is from the outfit, if only these pieces are. </summary>
+    internal static bool IsFromOutfit(HumanSlot slot, RaceConversionParts parts)
+        => slot switch
+        {
+            HumanSlot.Hair or HumanSlot.Face or HumanSlot.Ear => false,
+            HumanSlot.Glasses => parts.HasFlag(RaceConversionParts.Head),
+            _ => (GetPart(slot) & parts) != 0
+        };
 
     private static int CopyFiles(Dictionary<string, string> files, IReadOnlyList<SnapshotPaths> sources,
         NewFiles newFiles, SnapshotPaths target, Action<float>? progress)
@@ -400,6 +478,14 @@ public static partial class SnapshotMixer
             // Files are named after their content, so it does not matter which snapshot a shared one comes from.
             if (!existing.TryGetValue(hash, out var source))
             {
+                // What stands in for a missing file can change or go away, so the look needs its own copy.
+                if (FoundFiles.Find(hash) is { } found)
+                {
+                    if (written.Add(hash))
+                        File.Copy(found, target.GetPreferredHashedFilePath(hash, gamePath));
+                    continue;
+                }
+
                 files.Remove(gamePath);
                 missing++;
                 continue;

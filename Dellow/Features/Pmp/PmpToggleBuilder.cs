@@ -226,7 +226,8 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
             .Where(change => GearModel.From(change.Key) == gear)
             .ToDictionary(change => change.Key.Variant, change => change.Value);
         var gameFile = readGameFile(gear.ToImc((Variant)1).GamePathString());
-        var variant = gear.FindWorn(worn)?.Variant
+        var wornVariant = gear.FindWorn(worn)?.Variant;
+        var variant = wornVariant
                       ?? changed.Keys.Where(key => key.Id > 0).OrderBy(key => key.Id).FirstOrDefault((Variant)1);
         if (GetEntry(variant) is not { } entry)
             return null;
@@ -237,6 +238,10 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
         var onlyAttributes = variants.All(key => GetGameEntry(key) is { } original
                                                  && HideParts(GetEntry(key)!.Value) == HideParts(original));
         var allVariants = onlyAttributes || variants.All(key => GetEntry(key) is { } other && HideParts(other) == HideParts(entry));
+        // All variants get the parts of this one, which can only be right if it is the one that was worn.
+        var toggles = parts.Variants.Keys.Aggregate(0, (mask, index) => mask | (1 << index));
+        if (wornVariant == null && variants.Any(key => ((GetEntry(key)!.Value.AttributeMask ^ entry.AttributeMask) & toggles) != 0))
+            allVariants = false;
 
         // Penumbra does not accept groups without a material.
         if (entry.MaterialId == 0)
@@ -248,7 +253,6 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
 
         var options = new JArray();
         var defaultSettings = 0ul;
-        var toggled = 0;
         var names = PartNames.Create(parts.Variants.Values, false);
         foreach (var (index, part) in parts.Variants)
         {
@@ -256,7 +260,6 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
             var visible = (entry.AttributeMask & mask) != 0;
             if (visible || showAll)
                 defaultSettings |= 1ul << options.Count;
-            toggled |= mask;
             var option = CreateOption(null, $"Part {(char)('A' + index)}", visible, part, names);
             option["AttributeMask"] = mask;
             options.Add(option);
@@ -265,7 +268,7 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
         // The options turn parts on, so the group itself must not show them.
         var identifier = gear.ToImc(variant);
         var serialized = MetaDictionary.Serialize(identifier,
-            entry with { AttributeMask = (ushort)(entry.AttributeMask & ~toggled) })["Manipulation"]!;
+            entry with { AttributeMask = (ushort)(entry.AttributeMask & ~toggles) })["Manipulation"]!;
         var group = CreateGroup($"{name} - Parts", "Imc", defaultSettings, options);
         group["AllVariants"] = allVariants;
         group["OnlyAttributes"] = onlyAttributes;
@@ -305,7 +308,12 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
             foreach (var (identifier, entry) in state.Atr.Where(change => change.Key.Attribute == key))
                 entries.TrySet(identifier.Slot, identifier.Id, identifier.GenderRaceCondition, entry.Value, out _);
 
-            var visible = GetModelSlots(slot).All(modelSlot => entries.CheckEntry(modelSlot, id, race) != false);
+            // Nobody knows which one is right if it is shown as a hat, but not as glasses. Then it stays as the mod had it.
+            var shown = GetWornSlots(id, slot).Select(modelSlot => entries.CheckEntry(modelSlot, id, race) != false).Distinct().ToArray();
+            if (shown.Length > 1)
+                continue;
+
+            var visible = shown[0];
             if (visible || showAll)
                 defaultSettings |= 1ul << options.Count;
 
@@ -347,7 +355,9 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
             if (changes.Any(change => change.Key.ConnectorCondition != ShapeConnectorCondition.None))
                 continue;
 
-            var enabled = IsEnabled(changes);
+            if (IsEnabled(changes) is not { } enabled)
+                continue;
+
             if (enabled)
                 defaultSettings |= 1ul << options.Count;
 
@@ -378,12 +388,14 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
 
         return options.Count == 0 ? null : CreateGroup($"{name} - Shapes", "Multi", defaultSettings, options);
 
-        bool IsEnabled(IEnumerable<KeyValuePair<ShpIdentifier, ShpEntry>> changes)
+        // Null if it is not the same for hats and glasses, and nobody knows what this was worn as.
+        bool? IsEnabled(IEnumerable<KeyValuePair<ShpIdentifier, ShpEntry>> changes)
         {
             var entries = new ShapeAttributeHashSet();
             foreach (var (identifier, entry) in changes)
                 entries.TrySet(identifier.Slot, identifier.Id, identifier.GenderRaceCondition, entry.Value, out _);
-            return GetModelSlots(slot).Any(modelSlot => entries.CheckEntry(modelSlot, id, race) == true);
+            var shown = GetWornSlots(id, slot).Select(modelSlot => entries.CheckEntry(modelSlot, id, race) == true).Distinct().ToArray();
+            return shown.Length == 1 ? shown[0] : null;
         }
     }
 
@@ -450,6 +462,17 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
     // Glasses use the same kind of model as head gear.
     private static HumanSlot[] GetModelSlots(EquipSlot slot)
         => slot == EquipSlot.Head ? [HumanSlot.Head, HumanSlot.Glasses] : [slot.ToHumanSlot()];
+
+    /// <summary> Where the character wore the item. It can be shown as glasses while it is hidden as a hat, or the other way around. </summary>
+    private HumanSlot[] GetWornSlots(PrimaryId id, EquipSlot slot)
+    {
+        if (slot != EquipSlot.Head)
+            return GetModelSlots(slot);
+
+        var isHat = worn.TryGetValue(EquipSlot.Head, out var hat) && hat.Id == id;
+        var isGlasses = worn.TryGetValue(WornItem.GlassesSlot, out var glasses) && glasses.Id == id;
+        return isHat == isGlasses ? GetModelSlots(slot) : [isHat ? HumanSlot.Head : HumanSlot.Glasses];
+    }
 
     internal static string[] GetVariantPrefixes(EquipSlot slot)
         => slot switch

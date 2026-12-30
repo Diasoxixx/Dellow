@@ -5,7 +5,7 @@ namespace Dellow.UI.Windows;
 public partial class MainWindow
 {
     private bool _isReadingPerson;
-    // Only has lists of files, and is removed again.
+    // Only has lists of files, and is removed when the plugin closes.
     private string? _unsavedLookFolder;
     private string? _unsavedLookPhotoFolder;
 
@@ -68,11 +68,13 @@ public partial class MainWindow
             return;
         }
 
-        var oldFolder = _unsavedLookFolder;
+        // An export of the look before can still need its list of files, or start after the window for the file.
+        if (_unsavedLookFolder != null)
+            lock (_friendExportFolders)
+                _friendExportFolders.Add(_unsavedLookFolder);
         _unsavedLookFolder = folder;
         _unsavedLookPhotoFolder = photoFolder;
         _dellow.ModelViewerWindow.Show(path);
-        DeleteUnsavedLook(oldFolder);
     }
 
     /// <summary> Where the photo of a look belongs, or null if it is only shown and has no place for one. </summary>

@@ -1,5 +1,7 @@
 using ECommons.GameHelpers;
 using Dellow.Common;
+using Dellow.Features.Pmp;
+using Dellow.Services.LookTools;
 using Dellow.Services.MaterialFixes;
 using Penumbra.GameData.Structs;
 using CharacterBase = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.CharacterBase;
@@ -39,7 +41,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
         bool notifySuccess = true
     )
     {
-        var target = await Svc.Framework.RunOnFrameworkThread(() => FindLoadTarget(characterApplyTo, objIdx))
+        var target = await GameThread.RunAsync(() => FindLoadTarget(characterApplyTo, objIdx))
             .ConfigureAwait(false);
         if (target == null)
         {
@@ -90,7 +92,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
     private async Task<bool> ApplyLoadPlanAsync(ICharacter characterApplyTo, int objIdx, LoadTarget target,
         SnapshotLoadPlan plan, string action)
     {
-        var applied = await Svc.Framework.RunOnFrameworkThread(() =>
+        var applied = await GameThread.RunAsync(() =>
         {
             if (_activeSnapshotManager.IsClosing)
                 return false;
@@ -138,7 +140,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
         {
             await Task.Delay(RedrawCheckInterval).ConfigureAwait(false);
         } while (DateTime.UtcNow < deadline
-                 && await Svc.Framework.RunOnFrameworkThread(() => IsBeingDrawn(objIdx, address))
+                 && await GameThread.RunAsync(() => IsBeingDrawn(objIdx, address))
                      .ConfigureAwait(false));
     }
 
@@ -353,6 +355,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
         var missingFileCount = 0;
         if (applyFiles && resolvedFileMap.Any())
         {
+            LookCompleter.Shared?.AddMissingFiles(path, resolvedFileMap, resolvedFileSwaps.Keys);
             moddedPaths = SnapshotBlobUtil.ResolveBlobPaths(paths.FilesDirectory, resolvedFileMap);
             var missingGamePaths = resolvedFileMap.Keys.Except(moddedPaths.Keys).ToArray();
             if (missingGamePaths.Length > 0)
@@ -363,6 +366,11 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
                 PluginLog.Warning(
                     $"Snapshot '{path}' will be applied without these missing files: {loggedPaths}"
                     + (omittedCount > 0 ? $" (and {omittedCount} more)" : string.Empty));
+                // The game has another model for most gear, and only shows nothing if it still looks for the missing one.
+                var foundPaths = moddedPaths;
+                if (PenumbraMetaCodec.TryParse(resolvedManipulations, out var changes) && changes != null && GearSettings.RemoveMissingModels(changes,
+                        file => foundPaths.ContainsKey(file) || resolvedFileSwaps.ContainsKey(file) || Svc.Data.FileExists(file)) > 0)
+                    resolvedManipulations = changes.Count == 0 ? string.Empty : PenumbraMetaCodec.CompressV1(changes);
             }
         }
 

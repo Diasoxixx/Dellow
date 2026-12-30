@@ -20,6 +20,13 @@ public static class UnsavedLookFiles
     public static bool Contains(string snapshotPath)
         => Looks.ContainsKey(SnapshotPaths.From(snapshotPath).FilesDirectory);
 
+    /// <summary>
+    /// What a look is called in an exported file. The folder of a look that is only shown has the name of its person, which nobody
+    /// chose for the file.
+    /// </summary>
+    internal static string GetExportName(string snapshotPath, string outputPath)
+        => Contains(snapshotPath) ? Path.GetFileNameWithoutExtension(outputPath) : Path.GetFileName(snapshotPath);
+
     internal static string? Find(string filesDirectory, string id)
         => Looks.TryGetValue(filesDirectory, out var files) && files.TryGetValue(id, out var path) && File.Exists(path) ? path : null;
 }

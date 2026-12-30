@@ -164,7 +164,8 @@ public sealed partial class ModelViewerWindow
                 // Shows the new version.
                 _chosenLook = null;
                 OpenSnapshot(path);
-            }, saveProblem: GetUnsavedProblem(snapshot));
+            }, saveProblem: GetUnsavedProblem(snapshot),
+            text: AlbumUi.GetButtonWidth(ItemMove.ButtonText, FontAwesomeIcon.ExchangeAlt) <= ImGui.GetContentRegionAvail().X ? ItemMove.ButtonText : "Move a piece...");
 
         ImGui.SameLine();
         // In a narrow window, it goes below.
@@ -172,6 +173,11 @@ public sealed partial class ModelViewerWindow
             ImGui.NewLine();
         _partsExport ??= new PartsExport(_dellow, _mainWindow);
         _partsExport.Draw(GetExportName(), $"{path}|{shown?.Timestamp}|{shown?.FileMapId}", () => path, shown, problem);
+
+        ImGui.SameLine();
+        if (ImGui.GetContentRegionAvail().X < AlbumUi.GetButtonWidth(PoseModExport.ButtonText, FontAwesomeIcon.Running))
+            ImGui.NewLine();
+        DrawPoseModButton();
     }
 
     private static void DrawAdjustmentNote(string text)

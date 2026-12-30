@@ -48,7 +48,7 @@ public partial class SnapshotApplicationService
     {
         try
         {
-            await Svc.Framework.RunOnFrameworkThread(() =>
+            await GameThread.RunAsync(() =>
             {
                 if (Player.Object is not { } player || !player.IsValid())
                     throw new InvalidOperationException("Your character is not in the game.");

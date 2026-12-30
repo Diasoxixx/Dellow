@@ -51,7 +51,7 @@ public sealed partial class Dellow
         {
             foreach (var folder in Configuration.SyncFolders.ToArray())
                 KnownFolders.Read(folder);
-            return Svc.Framework.RunOnFrameworkThread(ask);
+            return GameThread.RunAsync(ask);
         });
 
     /// <summary> Like <see cref="ExecuteBackgroundTask"/>, but shows a loading circle until the task is finished. </summary>

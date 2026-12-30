@@ -26,6 +26,8 @@ public static class SnapshotMigrator
             var fileReplacements = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var legacySourceFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+            var missingFiles = new List<string>();
+
             foreach (var (sourceFileName, gamePaths) in oldInfo.FileReplacements)
             {
                 var sourceFilePath = ResolveLegacyFilePath(snapshotPath, sourceFileName);
@@ -33,7 +35,11 @@ public static class SnapshotMigrator
                     throw new InvalidDataException(
                         $"Legacy snapshot payload uses a reserved state path: '{sourceFileName}'.");
                 if (!File.Exists(sourceFilePath))
-                    throw new FileNotFoundException("A legacy snapshot payload is missing.", sourceFilePath);
+                {
+                    // The rest of the look can still be used, and this file does not come back by waiting.
+                    missingFiles.Add(sourceFileName);
+                    continue;
+                }
 
                 legacySourceFiles.Add(sourceFilePath);
 
@@ -62,6 +68,14 @@ public static class SnapshotMigrator
                         throw new InvalidDataException($"Legacy snapshot contains an invalid game path: '{rawGamePath}'.");
                     fileReplacements[gamePath] = hash;
                 }
+            }
+
+            if (missingFiles.Count > 0 && missingFiles.Count == oldInfo.FileReplacements.Count)
+                throw new FileNotFoundException("All files of the look are missing.");
+            if (missingFiles.Count > 0)
+            {
+                Notify.Warning($"{missingFiles.Count} file(s) of '{Path.GetFileName(snapshotPath)}' are missing, so that look is not complete. The backup still has the old one.");
+                PluginLog.Warning($"{missingFiles.Count} file(s) of '{Path.GetFileName(snapshotPath)}' are missing: {string.Join(", ", missingFiles.Take(10))}");
             }
 
             var newInfo = SnapshotImportUtil.BuildSnapshotInfo(

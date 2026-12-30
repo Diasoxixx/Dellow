@@ -74,12 +74,16 @@ public sealed partial class Dellow : IDalamudPlugin
 
         FileDialogManager = new FileDialogs(this);
         ModExport = new ModExport(this);
-        McdfManager = new McdfManager(Configuration, SnapshotFileService, () => QueueAction(InvokeSnapshotsUpdated));
         SnapshotChangedItemService = new SnapshotChangedItemService(Log);
-        PcpManager = new PcpManager(Configuration, SnapshotFileService, SnapshotChangedItemService, () => QueueAction(InvokeSnapshotsUpdated));
+        var completer = new LookCompleter(SnapshotChangedItemService, () => Configuration.WorkingDirectory, IpcManager.PenumbraGetModDirectory,
+            IpcManager.GetMareFileCachePath);
+        LookCompleter.Shared = completer;
+        FoundFiles.Clean(false);
+        McdfManager = new McdfManager(Configuration, SnapshotFileService, () => QueueAction(InvokeSnapshotsUpdated), completer);
+        PcpManager = new PcpManager(Configuration, SnapshotFileService, SnapshotChangedItemService, () => QueueAction(InvokeSnapshotsUpdated), completer);
         LookBodies = new LookBodies(this, SnapshotChangedItemService);
         SnapshotsUpdated += LookBodies.Update;
-        PmpManager = new PmpExportManager(Configuration, SnapshotChangedItemService, IpcManager.PenumbraGetModDirectory);
+        PmpManager = new PmpExportManager(Configuration, SnapshotChangedItemService, IpcManager.PenumbraGetModDirectory, completer);
         SnapshotFS = new Luna.BaseFileSystem("DellowSnapshots", Log, false);
 
         RenameLegacyFiles();
@@ -134,6 +138,8 @@ public sealed partial class Dellow : IDalamudPlugin
         WindowSystem.AddWindow(WeatherWindow);
         ShortcutWindow = new ShortcutWindow(this);
         WindowSystem.AddWindow(ShortcutWindow);
+        TailMixWindow = new TailMixWindow(this);
+        WindowSystem.AddWindow(TailMixWindow);
         BoardHintWindow = new BoardHintWindow(this);
         WindowSystem.AddWindow(BoardHintWindow);
         CardHelperWindow = new CardHelperWindow(this);
@@ -240,6 +246,7 @@ public sealed partial class Dellow : IDalamudPlugin
     internal WorldWeather WorldWeather { get; }
     internal WeatherWindow WeatherWindow { get; }
     internal ShortcutWindow ShortcutWindow { get; }
+    internal TailMixWindow TailMixWindow { get; }
     internal BoardHintWindow BoardHintWindow { get; }
     internal CardHelperWindow CardHelperWindow { get; }
     internal PoolHelperWindow PoolHelperWindow { get; }
@@ -294,6 +301,7 @@ public sealed partial class Dellow : IDalamudPlugin
         MainWindow.ForgetUnsavedLook();
         DellowTheme.Dispose();
         ConfigWindow.Dispose();
+        FoundFiles.Clean(true);
         GPoseService.Dispose();
         (SnapshotChangedItemService as IDisposable)?.Dispose();
         IpcManager.Dispose(); // Dispose IpcManager to clean up plugin tracking

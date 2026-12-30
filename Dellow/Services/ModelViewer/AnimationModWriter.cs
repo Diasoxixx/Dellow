@@ -10,6 +10,10 @@ using Penumbra.Meta.Manipulations;
 
 namespace Dellow.Services.ModelViewer;
 
+/// <summary> A pose or emote from mods, with all files that belong together, such as its start. </summary>
+/// <param name="Group"> The kind that it is listed with. </param>
+internal sealed record ModdedPose(string Name, string Group, AnimationEntry[] Animations);
+
 /// <summary> Makes a mod for Penumbra out of the modded animations of a look, without the look itself. </summary>
 internal sealed partial class AnimationModWriter(LookFiles files, GenderRace race)
 {
@@ -45,6 +49,20 @@ internal sealed partial class AnimationModWriter(LookFiles files, GenderRace rac
             => paths.Where(path => isWanted(path.Key)).ToDictionary(path => path.Key, path => path.Value, StringComparer.OrdinalIgnoreCase);
     }
 
+    /// <summary> What the user can choose from, in the same order. These are also the switches of the mod. </summary>
+    public static IReadOnlyList<ModdedPose> FindPoses(IEnumerable<AnimationEntry> animations)
+        => Join(animations).Select(group => group.Select(item => item.Animation).ToArray())
+            .Select(group => new ModdedPose(GetName(group[0]), group[0].Group, group)).ToArray();
+
+    private static IEnumerable<IGrouping<(string, string, string), (AnimationEntry Animation, Place Place)>> Join(IEnumerable<AnimationEntry> animations)
+        => animations.Where(animation => animation.IsModded)
+            .Select(animation => (Animation: animation, Place: Place.Parse(animation.PapPath)!))
+            .Where(item => item.Place != null!)
+            .GroupBy(item => (item.Place.Folder.ToLowerInvariant(), item.Place.Stance.ToLowerInvariant(), item.Place.Stem.ToLowerInvariant()));
+
+    private static string GetName(AnimationEntry animation)
+        => StartRegex().Replace(animation.Name, string.Empty);
+
     /// <summary> Writes a mod. Music and effects have a switch, and with more than one emote, each of them does. </summary>
     /// <returns> How many emotes and poses are in it. </returns>
     /// <exception cref="FileNotFoundException"> None of the files is there anymore. </exception>
@@ -52,12 +70,8 @@ internal sealed partial class AnimationModWriter(LookFiles files, GenderRace rac
     {
         // The own animations of the character come before the ones of the races that it shares them with.
         var order = race.Dependencies().ToList();
-        var options = animations.Where(animation => animation.IsModded)
-            .Select(animation => (Animation: animation, Place: Place.Parse(animation.PapPath)))
-            .Where(item => item.Place != null)
-            .GroupBy(item => (item.Place!.Folder.ToLowerInvariant(), item.Place.Stance.ToLowerInvariant(), item.Place.Stem.ToLowerInvariant()))
-            .Select(group => CreateOption(group.OrderBy(item => order.IndexOf(item.Animation.Race) is >= 0 and var index ? index : int.MaxValue)
-                .Select(item => (item.Animation, item.Place!)).ToArray()))
+        var options = Join(animations)
+            .Select(group => CreateOption(group.OrderBy(item => order.IndexOf(item.Animation.Race) is >= 0 and var index ? index : int.MaxValue).ToArray()))
             .Where(option => !option.IsEmpty)
             .ToArray();
         if (options.Length == 0)
@@ -171,7 +185,7 @@ internal sealed partial class AnimationModWriter(LookFiles files, GenderRace rac
 
     private Option CreateOption((AnimationEntry Animation, Place Place)[] animations)
     {
-        var option = new Option(StartRegex().Replace(animations[0].Animation.Name, string.Empty),
+        var option = new Option(GetName(animations[0].Animation),
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
         // An emote starts with one file, goes on with another one, and both belong together.
         foreach (var phase in Phases)
@@ -201,23 +215,32 @@ internal sealed partial class AnimationModWriter(LookFiles files, GenderRace rac
             option.Swaps.TryAdd(target, swap);
     }
 
-    /// <summary> Adds a file of the look with all sounds and effects that it starts. </summary>
+    /// <summary>
+    /// Adds a file of the look with all sounds and effects that it starts. Mods often replace only the music of a dance, whose
+    /// name is then in a file of the game.
+    /// </summary>
     private void Add(Option option, string gamePath)
     {
         var pending = new Queue<string>([gamePath]);
+        var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         while (pending.TryDequeue(out var path))
         {
-            if (option.Files.ContainsKey(path) || option.Swaps.ContainsKey(path))
+            if (!known.Add(path) || option.Files.ContainsKey(path) || option.Swaps.ContainsKey(path))
                 continue;
 
             if (files.Look.Swaps.TryGetValue(path, out var swap))
             {
                 option.Swaps[path] = swap;
+                AddNamedByGame(path, swap);
                 continue;
             }
 
             if (!files.Look.Files.TryGetValue(path, out var hash))
+            {
+                AddNamedByGame(path, path);
                 continue;
+            }
+
             if (files.Look.FindFile(hash) is not { } file)
             {
                 _missing.Add(path);
@@ -225,9 +248,26 @@ internal sealed partial class AnimationModWriter(LookFiles files, GenderRace rac
             }
 
             option.Files[path] = file;
-            if (Path.GetExtension(path).ToLowerInvariant() is ".pap" or ".tmb" or ".avfx")
-                foreach (var name in PmpFileDependencyGraph.NamedFiles(File.ReadAllBytes(file)))
-                    pending.Enqueue(PmpFileDependencyGraph.NormalizeGamePath(name).ToLowerInvariant());
+            if (NamesOthers(path))
+                AddNamed(File.ReadAllBytes(file));
+        }
+
+        return;
+
+        static bool NamesOthers(string path)
+            => Path.GetExtension(path).ToLowerInvariant() is ".pap" or ".tmb" or ".avfx";
+
+        void AddNamedByGame(string path, string source)
+        {
+            // Not everything that looks like a name in a file is one.
+            if (NamesOthers(path) && source.Contains('/') && files.Game.ReadFile(source) is { } data)
+                AddNamed(data);
+        }
+
+        void AddNamed(byte[] data)
+        {
+            foreach (var name in PmpFileDependencyGraph.NamedFiles(data))
+                pending.Enqueue(PmpFileDependencyGraph.NormalizeGamePath(name).ToLowerInvariant());
         }
     }
 

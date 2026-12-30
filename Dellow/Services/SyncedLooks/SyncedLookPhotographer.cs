@@ -497,7 +497,7 @@ internal sealed partial class SyncedLookPhotographer(Dellow dellow, SyncedLookSt
     /// <summary> Waits for the end of a fight. </summary>
     private async Task WaitForPeaceAsync()
     {
-        while (await Svc.Framework.RunOnFrameworkThread(() => Svc.Condition[ConditionFlag.InCombat] || Svc.Condition[ConditionFlag.BetweenAreas]
+        while (await GameThread.RunAsync(() => Svc.Condition[ConditionFlag.InCombat] || Svc.Condition[ConditionFlag.BetweenAreas]
                        || Svc.Condition[ConditionFlag.BetweenAreas51]).ConfigureAwait(false))
         {
             ThrowIfDisposed();
@@ -541,7 +541,7 @@ internal sealed partial class SyncedLookPhotographer(Dellow dellow, SyncedLookSt
         if (animation == null)
             return [];
 
-        for (var tries = 0; !await Svc.Framework.RunOnFrameworkThread(dellow.ModelViewerWindow.TryBeginPose).ConfigureAwait(false); ++tries)
+        for (var tries = 0; !await GameThread.RunAsync(dellow.ModelViewerWindow.TryBeginPose).ConfigureAwait(false); ++tries)
         {
             ThrowIfDisposed();
             if (tries >= PoseTries)
@@ -558,7 +558,7 @@ internal sealed partial class SyncedLookPhotographer(Dellow dellow, SyncedLookSt
         }
         finally
         {
-            await Svc.Framework.RunOnFrameworkThread(() => dellow.ModelViewerWindow.FinishPose(isRead)).ConfigureAwait(false);
+            await GameThread.RunAsync(() => dellow.ModelViewerWindow.FinishPose(isRead)).ConfigureAwait(false);
         }
 
         animator.Update(0f);

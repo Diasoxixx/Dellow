@@ -119,7 +119,7 @@ internal sealed partial class SyncedLookPhotographer
     {
         for (var tries = 0; tries < GameReleaseTries; ++tries)
         {
-            if (await Svc.Framework.RunOnFrameworkThread(() => dellow.ModelViewerWindow.GameView.IsIdle).ConfigureAwait(false))
+            if (await GameThread.RunAsync(() => dellow.ModelViewerWindow.GameView.IsIdle).ConfigureAwait(false))
                 return;
             await Task.Delay(50).ConfigureAwait(false);
         }

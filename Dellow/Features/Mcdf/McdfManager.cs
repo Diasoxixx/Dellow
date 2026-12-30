@@ -1,6 +1,8 @@
 using LZ4;
 using System.Security.Cryptography;
 using Dellow.Common;
+using Dellow.Features.Pmp;
+using Dellow.Services.LookTools;
 using Dellow.Services.MaterialFixes;
 using Dellow.Services.SnapshotManager;
 
@@ -14,9 +16,12 @@ public class McdfManager : IMcdfManager
     private readonly ISnapshotFileService _snapshotFileService;
     private readonly Action _snapshotsUpdatedCallback;
 
+    private readonly LookCompleter? _completer;
+
     public McdfManager(Configuration configuration, ISnapshotFileService snapshotFileService,
-        Action snapshotsUpdatedCallback)
+        Action snapshotsUpdatedCallback, LookCompleter? completer = null)
     {
+        _completer = completer;
         _configuration = configuration;
         _snapshotFileService = snapshotFileService;
         _snapshotsUpdatedCallback = snapshotsUpdatedCallback;
@@ -134,13 +139,21 @@ public class McdfManager : IMcdfManager
             foreach (var gamePath in resolvedFileSwaps.Keys)
                 resolvedFileMap.Remove(gamePath);
             MaterialFixStore.Apply(paths, resolvedFileMap, resolvedFileSwaps);
+            _completer?.AddMissingFiles(snapshotPath, resolvedFileMap, resolvedFileSwaps.Keys);
             var missingFiles = SnapshotBlobUtil.RemoveMissingFiles(paths.FilesDirectory, resolvedFileMap);
             var resolvedManipulations = FileMapUtil.ResolveManipulation(snapshotInfo, fileMapId);
+
+            // Without its file, a model of a mod would leave a hole where the game has one of its own.
+            if (PenumbraMetaCodec.TryParse(resolvedManipulations, out var changes) && changes != null
+                && (_completer == null ? 0 : await _completer.AddBodyAsync(snapshotPath, glamourerEntry, resolvedFileMap, changes))
+                + GearSettings.RemoveMissingModels(changes,
+                    path => resolvedFileMap.ContainsKey(path) || resolvedFileSwaps.ContainsKey(path) || Svc.Data.FileExists(path)) > 0)
+                resolvedManipulations = changes.Count == 0 ? string.Empty : PenumbraMetaCodec.CompressV1(changes);
 
             var files = BuildMcdfFiles(paths.FilesDirectory, resolvedFileMap);
             var header = new McdfHeader(McdfHeader.CurrentVersion, new McdfData
             {
-                Description = Path.GetFileName(snapshotPath),
+                Description = UnsavedLookFiles.GetExportName(snapshotPath, outputPath),
                 GlamourerData = glamourerEntry?.GlamourerString ?? string.Empty,
                 CustomizePlusData = customizeEntry?.CustomizeData ?? string.Empty,
                 ManipulationData = resolvedManipulations,

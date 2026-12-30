@@ -49,6 +49,11 @@ public partial class MainWindow
     ];
 
     private const string LoadPartPopupId = "LoadPartPopup";
+    private const string ExportEntryPopupId = "ExportEntryPopup";
+
+    private readonly PopupReturn _entryReturn = new();
+    private HistoryEntryBase? _exportedEntry;
+    private string _entryModName = string.Empty;
 
     private static readonly (string Label, string Tooltip, SnapshotLoadComponents Components, SnapshotLookPart Part)[]
         LoadParts =
@@ -298,36 +303,14 @@ public partial class MainWindow
         var pmpDisabled = _selectedSnapshot == null || _pmpExportManager.IsExporting;
         var pmpTooltip = _pmpExportManager.IsExporting
             ? "An export is already in progress..."
-            : _dellow.ModExport.IsDirect ? "Add this entry's state to your mods in Penumbra."
-            : "Export this entry's state to a Penumbra Mod Pack (.pmp).";
+            : "Export this entry's state as a mod for Penumbra (.pmp)";
         if (UiHelpers.IconButton(FontAwesomeIcon.BoxOpen, pmpTooltip, default, pmpDisabled))
         {
-            var selectedSnapshot = _selectedSnapshot;
-            if (selectedSnapshot != null)
-            {
-                var defaultName =
-                    $"{selectedSnapshot.Name}_{PathSanitizer.SanitizeFileSystemName(entry.Description, "entry")}";
-                var snapshotPath = selectedSnapshot.FullName;
-                // Another snapshot can be selected while the dialog is open.
-                var mapId = entry is GlamourerHistoryEntry
-                    ? entry.FileMapId ?? _selectedSnapshotInfo?.CurrentFileMapId
-                    : _selectedSnapshotInfo?.CurrentFileMapId;
-                // The other entries do not know what was worn.
-                var glamourer = (entry as GlamourerHistoryEntry
-                                 ?? _glamourerHistory.Entries.LastOrDefault(other => other.FileMapId == mapId))?.GlamourerString;
-                _dellow.ModExport.Choose("Export PMP for Entry", defaultName,
-                    target =>
-                    {
-                        Notify.Info($"Starting PMP export for entry '{entry.Description ?? ""}'...");
-                        _dellow.ExecuteTrackedTask("Exporting PMP", async task =>
-                        {
-                            using var file = target;
-                            await _pmpExportManager.SnapshotToPMPAsync(snapshotPath, target.Path, mapId, glamourer, task.Report, target.CompleteAsync);
-                        });
-                    },
-                    _dellow.Configuration.WorkingDirectory);
-            }
+            (_entryModName, _exportedEntry) = (string.Empty, entry);
+            ImGui.OpenPopup(ExportEntryPopupId);
         }
+
+        DrawExportEntryPopup(entry, pmpDisabled ? pmpTooltip : null);
 
         ImGui.SameLine();
 
@@ -342,6 +325,45 @@ public partial class MainWindow
         var deleteTooltip = _historyDeleteInProgress ? "Another history entry is being deleted..." : "Delete Entry";
         if (UiHelpers.IconButton(FontAwesomeIcon.Trash, deleteTooltip, default, _historyDeleteInProgress))
             _historyEntryToDelete = entry;
+    }
+
+    private void DrawExportEntryPopup(HistoryEntryBase entry, string? problem)
+    {
+        if (_exportedEntry == entry)
+            _entryReturn.Open(ExportEntryPopupId);
+
+        // The row uses no vertical spacing.
+        using var style = ImRaii.PushStyle(ImGuiStyleVar.ItemSpacing, new Vector2(8f, 6f) * ImGuiHelpers.GlobalScale);
+        using var popup = ImRaii.Popup(ExportEntryPopupId);
+        if (!popup || _selectedSnapshot is not { } snapshot)
+            return;
+
+        var usualName = $"{GetExportName(snapshot)} - {(string.IsNullOrWhiteSpace(entry.Description) ? "entry" : entry.Description.Trim())}";
+        if (_dellow.ModExport.DrawAll(ref _entryModName, usualName, 420f * ImGuiHelpers.GlobalScale, "A mod for Penumbra with everything of this entry.",
+                problem, _entryReturn.Ask) is not { } toFolder)
+            return;
+
+        ImGui.CloseCurrentPopup();
+        // Another snapshot can be selected while the dialog is open.
+        var snapshotPath = snapshot.FullName;
+        var mapId = entry is GlamourerHistoryEntry
+            ? entry.FileMapId ?? _selectedSnapshotInfo?.CurrentFileMapId
+            : _selectedSnapshotInfo?.CurrentFileMapId;
+        // The other entries do not know what was worn.
+        var glamourer = (entry as GlamourerHistoryEntry
+                         ?? _glamourerHistory.Entries.LastOrDefault(other => other.FileMapId == mapId))?.GlamourerString;
+        var name = ModExport.GetName(_entryModName, usualName);
+        _dellow.ModExport.Choose("Export PMP for Entry", name,
+            target =>
+            {
+                Notify.Info($"Starting PMP export for '{name}'...");
+                _dellow.ExecuteTrackedTask("Exporting PMP", async task =>
+                {
+                    using var file = target;
+                    await _pmpExportManager.SnapshotToPMPAsync(snapshotPath, target.Path, mapId, glamourer, task.Report, target.CompleteAsync);
+                });
+            },
+            _dellow.Configuration.WorkingDirectory, toFolder, onCancelled: _entryReturn.Ask);
     }
 
     /// <summary> Copies a design or profile as Glamourer and Customize+ import it from the clipboard. </summary>

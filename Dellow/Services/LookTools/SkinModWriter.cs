@@ -68,6 +68,10 @@ internal sealed partial class SkinModWriter(LookFiles files)
                 AddNew(gamePath, content);
             if (missing > 0)
                 notes.Add($"{missing} file(s) of the skin are missing in this look.");
+            if (plan.RemoveDamagedFiles() is { } damaged)
+                notes.Add(damaged);
+            if (plan.OtherFiles.Count + plan.Swaps.Count == 0)
+                throw new FileNotFoundException("The files of the skin are missing in this look.");
 
             using (var archive = new ZipWriter(temporaryPath))
             {

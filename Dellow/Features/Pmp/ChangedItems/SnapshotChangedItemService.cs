@@ -113,6 +113,7 @@ public sealed partial class SnapshotChangedItemService : ISnapshotChangedItemSer
         FilterManipulationIdentifiers(manips.GlobalEqp, filtered, identifier, selectedKeys,
             static (dict, id) => dict.TryAdd(id));
 
+        AddCoveredSlots(manips, filtered, identifier, selectedKeys);
         return filtered.Count == 0 ? string.Empty : PenumbraMetaCodec.CompressV1(filtered);
     }
 
@@ -432,6 +433,23 @@ public sealed partial class SnapshotChangedItemService : ISnapshotChangedItemSer
         foreach (var (id, entry) in entries)
             if (MatchesSelection(identifier, selectedKeys, id))
                 tryAdd(filtered, id, entry);
+    }
+
+    /// <summary>
+    /// The settings of a suit for the slots that it covers are listed as other items of the same set, but without them, it could
+    /// hide the feet.
+    /// </summary>
+    private static void AddCoveredSlots(MetaDictionary manips, MetaDictionary filtered, ObjectIdentification identifier, HashSet<string> selectedKeys)
+    {
+        var others = manips.Eqp.Where(change => change.Key.Slot is not EquipSlot.Body && !filtered.TryGetValue(change.Key, out EqpEntryInternal _)).ToArray();
+        if (others.Length == 0)
+            return;
+
+        var getGameEntry = GearSettings.ReadFromGame();
+        foreach (var (id, entry) in others)
+            if (new[] { EquipSlot.Body, EquipSlot.Legs }.Any(slot => slot != id.Slot && MatchesSelection(identifier, selectedKeys, new EqpIdentifier(id.SetId, slot))
+                    && GearSettings.FindUsed(id.SetId, slot, manips, getGameEntry).Contains(id)))
+                filtered.TryAdd(id, entry);
     }
 
     private static void FilterManipulationIdentifiers<TIdentifier>(

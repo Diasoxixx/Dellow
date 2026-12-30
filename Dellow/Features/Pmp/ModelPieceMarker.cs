@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Newtonsoft.Json.Linq;
 using Penumbra.GameData.Files;
+using Penumbra.Meta.Manipulations;
 
 namespace Dellow.Features.Pmp;
 
@@ -9,7 +10,8 @@ namespace Dellow.Features.Pmp;
 /// own, in a copy of the model, so that Penumbra can turn it off. The pieces look the same as long as they are on.
 /// </summary>
 /// <param name="outputDirectory"> Where to keep the changed models until they are exported. </param>
-public sealed partial class ModelPieceMarker(string outputDirectory)
+/// <param name="state"> Everything the mods had changed when the look was saved. </param>
+public sealed partial class ModelPieceMarker(string outputDirectory, MetaDictionary state)
 {
     public const string AttributePrefix = "atrx_dellow_";
 
@@ -22,6 +24,10 @@ public sealed partial class ModelPieceMarker(string outputDirectory)
     /// <param name="Location"> Where on the body it is, if that is clear. </param>
     /// <param name="Size"> How many triangles it has, or zero if all sizes are together. </param>
     private readonly record struct Piece(string Material, string? Location, uint Size);
+
+    // An earlier export of Dellow can still hide pieces with its names, and those have nothing to do with the ones here.
+    private readonly string[] _names = Enumerable.Range(1, MaximumPieceCount + state.Atr.Count).Select(number => $"{AttributePrefix}{number:D2}")
+        .Except(state.Atr.Keys.Select(change => change.Attribute.ToString())).ToArray();
 
     // Models of the same item for other races or from other versions of a mod use the same option for the same piece.
     private readonly Dictionary<GearModel, List<Piece>> _pieces = [];
@@ -107,7 +113,7 @@ public sealed partial class ModelPieceMarker(string outputDirectory)
             if (model.Attributes.Length == MaximumPieceCount)
                 break;
 
-            model.Attributes = [.. model.Attributes, $"{AttributePrefix}{number + 1:D2}"];
+            model.Attributes = [.. model.Attributes, _names[number]];
             foreach (var index in group)
                 model.SubMeshes[index].AttributeIndexMask = 1u << (model.Attributes.Length - 1);
             isChanged = true;

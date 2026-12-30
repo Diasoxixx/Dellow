@@ -182,7 +182,15 @@ public sealed partial class SnapshotModelReader
         var worn = GlamourerDesignUtil.TryEncodeDesignJson(look.Design, out var design)
             ? await changedItemService.GetWornItemsAsync(design).ConfigureAwait(false)
             : new Dictionary<EquipSlot, WornItem>();
-        return new SnapshotModelReader(new LookFiles(game, look), worn) { Looks = looks, ShownLook = shownLook, Bodies = bodies };
+        // A bare part whose model is gone would be a hole. Without the entry, a body that fits or the one of the game is there.
+        var lost = look.Files.Where(file => GearModel.Parse(file.Key) is { IsWeapon: false, Id.Id: 0 } gear && SkinSlots.Contains(gear.Slot)
+                                                                                                     && !look.HasFile(file.Value)).Select(file => file.Key).ToHashSet();
+        if (lost.Count > 0)
+            look = look with { Files = look.Files.Where(file => !lost.Contains(file.Key)).ToDictionary(look.Files.Comparer) };
+        return new SnapshotModelReader(new LookFiles(game, look), worn)
+        {
+            Looks = looks, ShownLook = shownLook, Bodies = bodies, LostBodies = lost.Select(path => GearModel.Parse(path)!.Value.Slot).ToHashSet()
+        };
     }
 
     private List<ViewerPiece> FindPieces(IReadOnlyDictionary<EquipSlot, WornItem> worn)
@@ -461,7 +469,7 @@ public sealed partial class SnapshotModelReader
             // Hands and feet have a shape that depends on the gear, such as for high heels, so two of them cannot be mixed.
             var index = parts.FindIndex(part => part.Slot == slot);
             if (slot is HumanSlot.Hands or HumanSlot.Feet && index >= 0
-                                                          && BodyCover.GetArea(skin) <= BodyCover.GetArea(parts[index].Meshes) * SmallestSkinShare)
+                                                          && GetOwnArea(slot, skin) <= BodyCover.GetArea(parts[index].Meshes) * SmallestSkinShare)
             {
                 skins.Remove(slot);
                 continue;
@@ -482,6 +490,16 @@ public sealed partial class SnapshotModelReader
                 parts[index] = (slot, slot is HumanSlot.Hands or HumanSlot.Feet
                     ? skin
                     : [.. skin, .. parts[index].Meshes.Select(body.Fill).OfType<ViewerMesh>()]);
+        }
+
+        return;
+
+        // Long boots and gloves can have some skin of the legs and arms in them, which is no foot or hand.
+        float GetOwnArea(HumanSlot slot, List<ViewerMesh> skin)
+        {
+            var limb = new BodyCover(parts.Where(part => part.Slot == (slot == HumanSlot.Feet ? HumanSlot.Legs : HumanSlot.Body))
+                .SelectMany(part => part.Meshes).Where(mesh => mesh.Material.Surface == ViewerSurface.Skin));
+            return BodyCover.GetArea(skin.Select(limb.Fill).OfType<ViewerMesh>());
         }
     }
 

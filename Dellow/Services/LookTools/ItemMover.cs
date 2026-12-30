@@ -50,6 +50,8 @@ internal sealed partial class ItemMover
     private const string SkinShader = "skin.shpk";
     private const string BodyHairShader = "hair.shpk";
     private const string HeelsAttribute = "heels_offset";
+    // How much of a part of the body can be missing in the skin of a piece. The game has to fill that.
+    private const float LargestHole = 0.1f;
 
     private readonly GameRaceData _game;
     private readonly LookFiles _look;
@@ -71,14 +73,15 @@ internal sealed partial class ItemMover
     private GenderRace? _raceOfLook;
     private byte _materialVersion;
     private readonly byte[]? _skin;
+    private readonly bool _isCovered;
     // What the materials of the piece are called now, without the ones that nothing shows anymore.
     private readonly Dictionary<string, string> _newNames = [];
     private readonly Dictionary<int, int> _materials = [];
     private readonly Dictionary<string, byte[]> _dyed = new(StringComparer.OrdinalIgnoreCase);
 
-    private ItemMover(GameRaceData game, Look look, MovableItem source, MovableItem target, NewFiles newFiles, byte[]? skin)
+    private ItemMover(GameRaceData game, Look look, MovableItem source, MovableItem target, NewFiles newFiles, byte[]? skin, bool isCovered)
     {
-        (_game, _source, _target, _newFiles, _skin) = (game, source, target, newFiles, skin);
+        (_game, _source, _target, _newFiles, _skin, _isCovered) = (game, source, target, newFiles, skin, isCovered);
         _look = new LookFiles(game, look with { NewFiles = newFiles });
         _sourceFolder = GetFolder(source);
         _targetFolder = GetFolder(target);
@@ -107,9 +110,10 @@ internal sealed partial class ItemMover
     /// The body of the character without gear for the slot of the target, if <see cref="NeedsSkin"/>. Without one, the model of
     /// the look or the game is used.
     /// </param>
+    /// <param name="isCovered"> Whether the look wears something in the new slot, so that it does not show which skin is there. </param>
     /// <exception cref="InvalidOperationException"> The piece cannot be moved there. </exception>
     public static MovedPiece Move(GameRaceData game, Look look, MovableItem source, MovableItem target, NewFiles? newFiles = null,
-        byte[]? skin = null)
+        byte[]? skin = null, bool isCovered = true)
     {
         if (!Slots.Contains(source.Slot) || !Slots.Contains(target.Slot))
             throw new InvalidOperationException("Only gear and accessories can be moved, not weapons.");
@@ -119,7 +123,7 @@ internal sealed partial class ItemMover
         if (source.Model == target.Model && source.Slot == target.Slot)
             throw new InvalidOperationException($"'{target.Name}' uses the same model as '{source.Name}', so nothing would change.");
 
-        var mover = new ItemMover(game, look, source, target, newFiles ?? new NewFiles(), skin);
+        var mover = new ItemMover(game, look, source, target, newFiles ?? new NewFiles(), skin, isCovered);
         mover.Run();
         if (!mover._hasModdedFiles)
             throw new InvalidOperationException($"No mod of this look changes the files of '{source.Name}', so there is nothing to move.");
@@ -439,6 +443,17 @@ internal sealed partial class ItemMover
             return;
         }
 
+        if (body.Materials.All(IsGameSkin))
+        {
+            var whole = new MdlFile(pieceData);
+            Reshape(whole, ownRace, _source.Slot);
+            body = TakeSkin(body, whole) ?? body;
+        }
+
+        // Without gear in the new slot, the look shows the skin of the game there already.
+        if (body.Materials.Any(IsGameSkin) && _look.Look.Files.Keys.Any(SnapshotMixer.IsSharedBodyMaterial)
+                                           && _isCovered)
+            _notes.Add("No modded body was found for all of this part, so it shows skin of the game.");
         var naked = new MovableItem(0, _target.Slot, default, new Variant(1), "Body");
         body.Materials = Array.ConvertAll(body.Materials, name => IsSkin(name, Race) ? name : MoveMaterial(name, naked, 1));
         var content = BodyModelWriter.Write(body, new[] { body, piece }.Select(model => (model,
@@ -473,6 +488,39 @@ internal sealed partial class ItemMover
 
         _notes.Add($"The model has your body in it, so it is made for your character's race. Small gaps are possible.");
     }
+
+    /// <summary>
+    /// Uses the skin in the piece itself instead of the one of the game, such as the legs in a dress. Only if it has all of that
+    /// part, since two kinds of skin have a seam between them.
+    /// </summary>
+    /// <param name="body"> The body of the game. </param>
+    /// <param name="piece"> The piece with its skin, in the shape of the character. </param>
+    /// <returns> The body with the skin of the piece, or null if that has too little of it. </returns>
+    private MdlFile? TakeSkin(MdlFile body, MdlFile piece)
+    {
+        var bodySkin = ReadSkins(body);
+        var area = BodyCover.GetArea(bodySkin);
+        var bodyCover = new BodyCover(bodySkin);
+        var taken = ReadSkins(piece).Select(bodyCover.Take).OfType<ViewerMesh>().ToList();
+        if (taken.Count == 0 || area <= 0f)
+            return null;
+
+        var skinCover = new BodyCover(taken);
+        var rest = bodySkin.Select(skinCover.Fill).OfType<ViewerMesh>().ToList();
+        if (BodyCover.GetArea(rest) > area * LargestHole)
+            return null;
+
+        return BodyModelWriter.Write(body, taken.Select(mesh => (piece, mesh)).Concat(rest.Select(mesh => (body, mesh)))) is { } content
+            ? new MdlFile(content)
+            : null;
+
+        List<ViewerMesh> ReadSkins(MdlFile model)
+            => model.Materials.Distinct().Where(name => IsSkin(name, Race))
+                .SelectMany(name => SnapshotModelReader.ReadShape(model, name)).ToList();
+    }
+
+    private static bool IsGameSkin(string material)
+        => SnapshotMixer.VanillaBodyFileRegex().IsMatch($"/{GamePathUtil.Normalize(material)}");
 
     /// <summary> The body without gear as the look or the game has it, in the shape of the character. </summary>
     private MdlFile? ReadSkin()
@@ -676,6 +724,12 @@ internal sealed partial class ItemMover
             _manipulations.TryAdd(new EqpIdentifier(_target.Model, _target.Slot), _source.Slot == _target.Slot
                 ? _look.GetEqp(_source.Model, _source.Slot)
                 : Eqp.DefaultEntry & Eqp.Mask(_target.Slot));
+
+        // A suit that covers other slots has settings of its own for these, such as whether the feet are shown.
+        if (_source.Slot == _target.Slot)
+            foreach (var covered in GearSettings.FindUsed(_source.Model, _source.Slot, _look.Look.Manipulations, GearSettings.ReadFrom(_game)).Skip(1))
+                if (_look.GetEqp(_source.Model, covered.Slot) is var covers && covers != (_game.GetEqp(_target.Model) & Eqp.Mask(covered.Slot)))
+                    _manipulations.TryAdd(new EqpIdentifier(_target.Model, covered.Slot), covers);
 
         foreach (var race in Enum.GetValues<GenderRace>())
         {

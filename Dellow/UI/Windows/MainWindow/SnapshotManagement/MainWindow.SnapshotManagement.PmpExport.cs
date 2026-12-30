@@ -28,8 +28,9 @@ public partial class MainWindow
         ImGui.Separator();
 
         // Reserve footer for separator, toggle options and export button without guessing oversized multiples of FrameHeight.
-        var footerHeight = UiHelpers.GetLabeledIconButtonHeight()
-                           + ImGui.GetStyle().ItemSpacing.Y * 7
+        var buttonLines = GetPmpButtonLines();
+        var footerHeight = UiHelpers.GetLabeledIconButtonHeight() * buttonLines
+                           + ImGui.GetStyle().ItemSpacing.Y * (6 + buttonLines)
                            + ImGui.GetFrameHeight() * 5
                            + 1f * ImGuiHelpers.GlobalScale;
         var listHeight = Math.Max(0f, ImGui.GetContentRegionAvail().Y - footerHeight);
@@ -52,10 +53,27 @@ public partial class MainWindow
         DrawItemMoveButton();
         ImGui.SameLine();
         // The texts would be cut off in a narrow window.
-        if (ImGui.GetContentRegionAvail().X < AlbumUi.GetButtonWidth(PmpExportText, FontAwesomeIcon.BoxOpen) + ImGui.GetStyle().ItemSpacing.X
-            + ModExport.GetFolderButtonWidth(UiHelpers.GetLabeledIconButtonHeight()))
+        if (ImGui.GetContentRegionAvail().X < GetPmpExportButtonWidth())
             ImGui.NewLine();
         DrawPmpExportButton();
+    }
+
+    private float GetPmpExportButtonWidth()
+        => AlbumUi.GetButtonWidth(PmpExportText, FontAwesomeIcon.BoxOpen) + ImGui.GetStyle().ItemSpacing.X
+           + ModExport.GetFolderButtonWidth(UiHelpers.GetLabeledIconButtonHeight());
+
+    /// <summary> How many lines the buttons below the list need. In a narrow window, they are below each other. </summary>
+    private int GetPmpButtonLines()
+    {
+        var spacing = ImGui.GetStyle().ItemSpacing.X;
+        var room = ImGui.GetContentRegionAvail().X;
+        var (lines, used) = (1, AlbumUi.GetButtonWidth(SkinExport.ButtonText, FontAwesomeIcon.FileExport));
+        foreach (var width in new[] { AlbumUi.GetButtonWidth(ItemMove.ButtonText, FontAwesomeIcon.ExchangeAlt), GetPmpExportButtonWidth() })
+            if (used + spacing + width > room)
+                (lines, used) = (lines + 1, width);
+            else
+                used += spacing + width;
+        return lines;
     }
 
     /// <summary> Lets the person pick a version of the look, and starts to read what is modded in it. </summary>

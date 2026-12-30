@@ -49,20 +49,11 @@ public partial class MainWindow
         if (_selectedSnapshotInfo == null)
             return;
 
-        var fileMapId = PmpSelectedFileMapId ?? _selectedSnapshotInfo.CurrentFileMapId;
+        var info = _selectedSnapshotInfo;
+        var fileMapId = PmpSelectedFileMapId ?? info.CurrentFileMapId;
         var glamourerBase64 = PmpSelectedGlamourerBase64;
-        var resolvedFileMap = FileMapUtil.ResolveFileMap(_selectedSnapshotInfo, fileMapId);
-        var resolvedFileSwaps = FileMapUtil.ResolveFileSwaps(_selectedSnapshotInfo, fileMapId);
-
-        if (_selectedSnapshot != null)
-            MaterialFixStore.Apply(SnapshotPaths.From(_selectedSnapshot.FullName), resolvedFileMap, resolvedFileSwaps);
-        var gamePaths = resolvedFileMap.Keys.Concat(resolvedFileSwaps.Keys)
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        var manipulations = FileMapUtil.ResolveManipulation(_selectedSnapshotInfo, fileMapId);
-        var filesDirectory = _selectedSnapshot == null
-            ? null
-            : SnapshotPaths.From(_selectedSnapshot.FullName).FilesDirectory;
-        _exportableSkin = SkinModWriter.Find(gamePaths);
+        SnapshotPaths? paths = _selectedSnapshot == null ? null : SnapshotPaths.From(_selectedSnapshot.FullName);
+        _exportableSkin = default;
         _pmpIsBuilding = true;
         _pmpBuildError = null;
         _pmpChangedItems = null;
@@ -73,12 +64,21 @@ public partial class MainWindow
         {
             try
             {
-                var filtered = await FindPmpItemsAsync(gamePaths, manipulations, resolvedFileMap, filesDirectory, glamourerBase64);
+                var resolvedFileMap = FileMapUtil.ResolveFileMap(info, fileMapId);
+                var resolvedFileSwaps = FileMapUtil.ResolveFileSwaps(info, fileMapId);
+                if (paths != null)
+                    MaterialFixStore.Apply(paths, resolvedFileMap, resolvedFileSwaps);
+                var gamePaths = resolvedFileMap.Keys.Concat(resolvedFileSwaps.Keys)
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                var skin = SkinModWriter.Find(gamePaths);
+                var filtered = await FindPmpItemsAsync(gamePaths, FileMapUtil.ResolveManipulation(info, fileMapId), resolvedFileMap,
+                    paths?.FilesDirectory, glamourerBase64);
                 _dellow.QueueAction(() =>
                 {
                     if (buildToken != _pmpBuildToken)
                         return;
 
+                    _exportableSkin = skin;
                     ApplyPmpChangedItems(filtered);
                     _pmpIsBuilding = false;
                 });
@@ -104,7 +104,7 @@ public partial class MainWindow
     {
         var service = _snapshotChangedItemService;
         var wornItems = await service.GetWornItemsAsync(glamourer).ConfigureAwait(false);
-        var effects = LeftoverEffects.FromGame(wornItems, manipulations);
+        var effects = LeftoverEffects.FromGame(wornItems, manipulations, (await service.GetWornGearAsync(glamourer).ConfigureAwait(false)).Unknown);
         var leftover = effects.Find(files, filesDirectory);
         var result = await service.BuildChangedItemsAsync(gamePaths.Where(path => !leftover.Contains(path)), manipulations, files, filesDirectory).ConfigureAwait(false);
         effects.Assign(result);
