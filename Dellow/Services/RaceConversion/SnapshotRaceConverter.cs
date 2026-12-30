@@ -132,7 +132,7 @@ public sealed partial class SnapshotRaceConverter
         }
         else if ((parts & RaceConversionParts.Outfit) != 0)
         {
-            (var look, _source) = SnapshotMixer.PutOn(game, source, wearer, parts, _newFiles);
+            (var look, _source) = SnapshotMixer.PutOn(game, source, wearer, parts, _newFiles, true);
             _sourceFiles = new LookFiles(game, _source);
             _design = look.Design;
             _files = look.Files;
@@ -350,7 +350,7 @@ public sealed partial class SnapshotRaceConverter
 
             var shown = files.FindGearRace(_to, gear.Id, gear.Slot);
             var isConverted = parts.HasFlag(SnapshotMixer.GetPart(gear.Slot))
-                              && (_wearer == null || gear.Id.Id != 0 || !SnapshotMixer.KeepsOwnBody(_game, _source, _wearer, gear.Slot));
+                              && (_wearer == null || gear.Id.Id != 0 || !SnapshotMixer.KeepsOwnBody(_game, _source, _wearer, gear.Slot, true));
             if (!string.Equals(path, GamePaths.Mdl.Gear(gear.Id, shown, gear.Slot), StringComparison.OrdinalIgnoreCase)
                 || (!isConverted && _wearer == null))
                 continue;

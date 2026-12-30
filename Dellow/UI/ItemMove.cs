@@ -270,14 +270,16 @@ internal sealed class ItemMove(Dellow dellow)
         Func<SnapshotMixer.Look, Task<SnapshotModelReader>> open)
     {
         byte[]? skin = null;
+        var isCovered = true;
         if (ItemMover.NeedsSkin(piece, target))
         {
             // The body under the gear, found like for the 3D viewer. The skin in the gear says which one it is, so all of it stays on.
             var reader = await open(look).ConfigureAwait(false);
             skin = reader.GetBodiesWithoutGear(out _).FirstOrDefault(body => body.Slot == target.Slot)?.Content;
+            isCovered = reader.GetWorn(target.Slot).Any(worn => worn.Gear.Id.Id > 0);
         }
 
-        return ItemMover.Move(GameRaceData.FromGame(), look, piece, target, skin: skin);
+        return ItemMover.Move(GameRaceData.FromGame(), look, piece, target, skin: skin, isCovered: isCovered);
     }
 
     private void Save(SnapshotMixer.Look look, MovableItem piece, MovableItem target)

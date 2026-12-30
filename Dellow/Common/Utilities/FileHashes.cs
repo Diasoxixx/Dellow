@@ -101,6 +101,19 @@ public static class FileHashes
         }
     }
 
+    /// <summary> Finds files that are known to have some hashes and did not change since then, without reading any of them. </summary>
+    /// <returns> The paths by hash. </returns>
+    public static IReadOnlyDictionary<string, string> Find(IEnumerable<string> hashes)
+    {
+        var wanted = hashes.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (path, entry) in Known)
+            if (wanted.Contains(entry.Hash) && !result.ContainsKey(entry.Hash) && new FileInfo(path) is { Exists: true } file
+                && file.Length == entry.Length && file.LastWriteTimeUtc == entry.ChangedUtc && file.CreationTimeUtc == entry.CreatedUtc)
+                result[entry.Hash] = path;
+        return result;
+    }
+
     /// <summary> Can be used from every thread. </summary>
     public static string Get(string path)
     {

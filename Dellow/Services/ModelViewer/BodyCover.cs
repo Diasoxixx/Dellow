@@ -65,6 +65,15 @@ internal sealed class BodyCover
         return mesh with { Vertices = vertices, Indices = indices.ToArray() };
     }
 
+    /// <summary> The parts of a mesh that are where this skin is, or null if there are none. </summary>
+    public ViewerMesh? Take(ViewerMesh mesh)
+    {
+        var isCovered = new bool[mesh.Vertices.Length];
+        Parallel.ForEach(mesh.Indices.Distinct().ToArray(), index => isCovered[index] = FindMove(mesh.Vertices[index]) != null);
+        var indices = mesh.Indices.Chunk(3).Where(corners => corners.Length == 3 && corners.All(index => isCovered[index])).SelectMany(corners => corners).ToArray();
+        return indices.Length == 0 ? null : mesh with { Indices = indices };
+    }
+
     /// <summary> Leaves out what the skin covers, but only if that is a lot. Skins that only touch already fit together. </summary>
     public ViewerMesh? Trim(ViewerMesh mesh)
     {

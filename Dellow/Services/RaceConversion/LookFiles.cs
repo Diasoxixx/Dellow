@@ -59,13 +59,16 @@ internal sealed class LookFiles(GameRaceData game, SnapshotMixer.Look look)
     /// only a small part of a detailed model.
     /// </summary>
     public MdlFile? ReadModelNames(string gamePath)
+        => FindOnDisk(gamePath) is { } path ? ReadNames(path) : Read(gamePath) is { } data ? new MdlFile(data) : null;
+
+    /// <summary> Reads the start of a model file, and only all of it if that is not enough. </summary>
+    internal static MdlFile ReadNames(string path)
     {
         const int stackSizeOffset = 4, runtimeSizeOffset = 8;
         // The reader must not reach the end, or it could have needed more.
         const int extraSize = 1 << 12;
-        if (FindOnDisk(gamePath) is { } path)
+        using (var stream = File.OpenRead(path))
         {
-            using var stream = File.OpenRead(path);
             var header = new byte[MdlFile.FileHeaderSize];
             if (stream.ReadAtLeast(header, header.Length, false) == header.Length)
             {
@@ -83,13 +86,13 @@ internal sealed class LookFiles(GameRaceData game, SnapshotMixer.Look look)
                     }
                     catch (Exception ex)
                     {
-                        PluginLog.Verbose($"'{gamePath}' has to be read completely: {ex.Message}");
+                        PluginLog.Verbose($"'{Path.GetFileName(path)}' has to be read completely: {ex.Message}");
                     }
                 }
             }
         }
 
-        return Read(gamePath) is { } data ? new MdlFile(data) : null;
+        return new MdlFile(File.ReadAllBytes(path));
     }
 
     /// <summary> Where a file of the look is on the disk, or null if it is not from there. </summary>

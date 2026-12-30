@@ -26,11 +26,16 @@ public sealed partial class SnapshotModelReader
     private const float SmallestImprovement = 0.001f;
     // Bodies with many versions rarely have more than this many for one race.
     private const int MaximumBodies = 32;
+    // How far the skin in the gear can be from hands or feet that go on with it, in meters. Mods change the size a little.
+    private const float LargestSeam = 0.03f;
 
     private IReadOnlyDictionary<EquipSlot, WholeBody>? _wholeBodies;
 
     /// <summary> Where to find bodies for snapshots that do not have their own. Without it, holes are filled with the one of the game. </summary>
     internal BodyLibrary? Bodies { get; init; }
+
+    /// <summary> The parts without gear that the look had a model of its own for, which is gone. </summary>
+    internal IReadOnlySet<EquipSlot> LostBodies { get; set; } = new HashSet<EquipSlot>();
 
     /// <summary> A modded body for a slot where the snapshot only has the skin that its gear leaves visible. </summary>
     /// <param name="Piece"> Its model, at a path that only exists here. </param>
@@ -180,12 +185,73 @@ public sealed partial class SnapshotModelReader
             if (_worn.GetValueOrDefault(GetPart(slot))?.FirstOrDefault(piece => piece.IsModded) is { } piece
                 && TryRead(() => ReadAdjustedModel(piece)) is { } model && FindSkinMaterialName(model) is { } material)
                 worn[slot] = (model, material);
+        // The parts that the look has without gear say the most about the others.
+        foreach (var slot in SkinSlots.Where(slot => !worn.ContainsKey(slot)))
+            if (FindBodyWithoutGear(slot) is { IsModded: true } bare
+                && TryRead(() => ReadAdjustedModel(bare)) is { } model && FindSkinMaterialName(model) is { } material)
+                worn[slot] = (model, material);
         if (slots.Length == 0 || worn.Count == 0)
             return result;
 
-        var skins = worn.GroupBy(item => GetBodyKind(item.Value.Material))
-            .Select(group => (Kind: group.Key, Meshes: group.ToDictionary(item => item.Key, item => ReadShape(item.Value.Model, item.Value.Material))))
-            .MaxBy(group => BodyCover.GetArea(group.Meshes.SelectMany(item => item.Value)));
+        var kinds = worn.GroupBy(item => GetBodyKind(item.Value.Material))
+            .Select(group => new WornSkin(group.Key, group.ToDictionary(item => item.Key, item => ReadShape(item.Value.Model, item.Value.Material))))
+            .OrderByDescending(group => BodyCover.GetArea(group.Meshes.SelectMany(item => item.Value))).ToArray();
+        result = FindWholeBodies(slots, worn, kinds[0], string.Empty);
+        if (kinds.Length == 1)
+            return result;
+
+        // Pieces can be made for different bodies. Hands and feet have to go on with the skin that is next to them. The rest is
+        // of one kind, since it is mostly visible together.
+        var others = new Dictionary<string, Dictionary<EquipSlot, WholeBody>>();
+        foreach (var slot in slots)
+        {
+            // Without a whole body of the most used kind, the skin in the piece itself still says more than the game.
+            var next = slot is EquipSlot.Hands or EquipSlot.Feet ? FindKindNextTo(slot, kinds)
+                : result.ContainsKey(slot) ? null : Array.Find(kinds, kind => kind.Kind != BodyKinds.Game && kind.Meshes.ContainsKey(slot));
+            if (next == null || next == kinds[0])
+                continue;
+
+            if (!others.TryGetValue(next.Kind, out var bodies))
+                others[next.Kind] = bodies = FindWholeBodies(slots, worn, next, $"{others.Count + 2}");
+            if (bodies.TryGetValue(slot, out var body))
+                result[slot] = body;
+            else if (next.Kind == BodyKinds.Game)
+                result.Remove(slot);
+        }
+
+        return result;
+    }
+
+    /// <summary> The skin of one kind of body in everything that is worn. </summary>
+    private sealed record WornSkin(string Kind, Dictionary<EquipSlot, List<ViewerMesh>> Meshes);
+
+    /// <summary> The kind of the skin that hands or feet go on with, or null if there is only cloth. </summary>
+    private WornSkin? FindKindNextTo(EquipSlot slot, IEnumerable<WornSkin> kinds)
+    {
+        if (TryRead(() => FindBodyWithoutGear(slot) is { } piece && ReadAdjustedModel(piece) is { } model
+                          && FindSkinMaterialName(model) is { } material ? ReadShape(model, material) : null) is not { } bare)
+            return null;
+
+        var end = bare.SelectMany(mesh => mesh.Indices.Distinct().Select(index => mesh.Vertices[index].Position)).ToArray();
+        if (end.Length == 0)
+            return null;
+
+        var reach = new Vector3(LargestSeam);
+        var (minimum, maximum) = (end.Aggregate(Vector3.Min) - reach, end.Aggregate(Vector3.Max) + reach);
+        return kinds.Select(kind => (Kind: kind, Count: kind.Meshes.Where(item => item.Key != slot).SelectMany(item => item.Value)
+                .SelectMany(mesh => mesh.Indices.Distinct().Select(index => mesh.Vertices[index].Position))
+                .Where(point => Vector3.Min(point, minimum) == minimum && Vector3.Max(point, maximum) == maximum)
+                .Count(point => Array.Exists(end, other => Vector3.DistanceSquared(point, other) < LargestSeam * LargestSeam))))
+            .Where(item => item.Count > 0).OrderByDescending(item => item.Count).Select(item => item.Kind).FirstOrDefault();
+    }
+
+    /// <summary> Finds the parts of one kind of body, which fit to each other and to the skin of this kind. </summary>
+    /// <param name="slots"> The parts to find. </param>
+    /// <param name="folder"> Keeps the models of several kinds apart. </param>
+    private Dictionary<EquipSlot, WholeBody> FindWholeBodies(EquipSlot[] slots, Dictionary<EquipSlot, (MdlFile Model, string Material)> worn,
+        WornSkin skins, string folder)
+    {
+        var result = new Dictionary<EquipSlot, WholeBody>();
         var knownBones = worn.SelectMany(item => item.Value.Model.Bones).ToHashSet(StringComparer.Ordinal);
         var skeletons = new Lazy<List<string>>(ReadSkeletonTexts);
         var fits = skins.Meshes.ToDictionary(item => item.Key, item => new BodyFit(item.Value));
@@ -224,7 +290,8 @@ public sealed partial class SnapshotModelReader
             edges.AddRange(BodyFit.FindEdge(best.Meshes, moves[slot]));
         }
 
-        if (chosen.Values.All(candidate => candidate.Difference == null))
+        // Only a mod has a skin with a name of its own, so its body is right even without enough skin to compare the shape.
+        if (chosen.Values.All(candidate => candidate.Difference == null) && (skins.Kind == BodyKinds.Game || FindBodyMaterial(skins.Kind) == null))
         {
             PluginLog.Information($"[Viewer] No whole body of the kind '{skins.Kind}' fits the look, "
                                   + $"out of {candidates.Sum(item => item.Value.Length)}. The one of the game fills the holes.");
@@ -238,7 +305,7 @@ public sealed partial class SnapshotModelReader
             if (!chosen.TryGetValue(slot, out var candidate) || FindCovers(slot, candidate) is not { Count: > 0 } covers)
                 continue;
 
-            var path = $"chara/equipment/e0000/model/dellow/{Path.GetFileName(GamePaths.Mdl.Gear(default, _race, slot))}";
+            var path = $"chara/equipment/e0000/model/dellow{folder}/{Path.GetFileName(GamePaths.Mdl.Gear(default, _race, slot))}";
             var offsets = candidate.Meshes.Zip(moves[slot]).ToDictionary(item => item.First.MeshIndex, item => item.Second);
             var material = SeparateSides(candidate, offsets);
             _models[(path, false)] = _models[(path, true)] = candidate.Model;
@@ -288,7 +355,7 @@ public sealed partial class SnapshotModelReader
         HashSet<ViewerPart> FindCovers(EquipSlot slot, BodyCandidate candidate)
         {
             // The model of what is worn can be lost.
-            if (_worn.ContainsKey(GetPart(slot)) || (WornItems.TryGetValue(slot, out var item) && item.Id.Id != 0))
+            if (LostBodies.Contains(slot) || _worn.ContainsKey(GetPart(slot)) || (WornItems.TryGetValue(slot, out var item) && item.Id.Id != 0))
                 return [GetPart(slot)];
 
             var covers = new HashSet<ViewerPart>();
@@ -347,6 +414,10 @@ public sealed partial class SnapshotModelReader
 
             var candidate = TryRead(() =>
             {
+                // Models can have many megabytes, and most are of another kind. Their names are at the start.
+                if (ReadBodyKind(stored.FilePath) != kind)
+                    return null;
+
                 var hash = FileHashes.Get(stored.FilePath);
                 if (!known.Add(hash) || (KnownBodyKinds.TryGetValue(hash, out var knownKind) && knownKind != kind))
                     return null;
@@ -373,6 +444,24 @@ public sealed partial class SnapshotModelReader
             ++count;
             yield return candidate;
         }
+    }
+
+    private static readonly ConcurrentDictionary<string, (long Length, DateTime ChangedUtc, string? Kind)> KnownFileKinds = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary> The kind of body in a file, without reading all of it. </summary>
+    private static string? ReadBodyKind(string path)
+    {
+        var file = new FileInfo(path);
+        var (length, changed) = (file.Length, file.LastWriteTimeUtc);
+        if (KnownFileKinds.TryGetValue(path, out var known) && known.Length == length && known.ChangedUtc == changed)
+            return known.Kind;
+
+        // Stays like this for a file that cannot be read.
+        KnownFileKinds[path] = (length, changed, null);
+        var model = LookFiles.ReadNames(path);
+        var kind = model.LodCount > 0 && FindSkinMaterialName(model) is { } material ? GetBodyKind(material) : null;
+        KnownFileKinds[path] = (length, changed, kind);
+        return kind;
     }
 
     private static IEnumerable<string> GetNames(IEnumerable<BodyPart> parts)
@@ -403,7 +492,7 @@ public sealed partial class SnapshotModelReader
     }
 
     /// <summary> The skin of a model with everything that can be turned off, without its material. </summary>
-    private static List<ViewerMesh> ReadShape(MdlFile model, string material)
+    internal static List<ViewerMesh> ReadShape(MdlFile model, string material)
     {
         var result = new List<ViewerMesh>();
         var hiddenPartCount = 0;

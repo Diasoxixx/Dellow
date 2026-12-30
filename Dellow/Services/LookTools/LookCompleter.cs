@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using Dellow.Common;
+using Dellow.Features.Pmp;
 using Dellow.Features.Pmp.ChangedItems;
 using Dellow.Services.ModelViewer;
 using Dellow.Services.RaceConversion;
@@ -25,6 +26,7 @@ public sealed partial class LookCompleter(ISnapshotChangedItemService changedIte
     // Most of what is missing stays missing, and every load of such a look in the game would read all installed mods again.
     private const long SearchIntervalMs = 10 * 60_000;
     private const int MaximumKept = 200;
+    private const int FilesAtOnce = 32;
 
     /// <param name="Files"> What was found, as game path and hash. </param>
     private sealed record Search(long Time, Dictionary<string, string> Files);
@@ -53,7 +55,7 @@ public sealed partial class LookCompleter(ISnapshotChangedItemService changedIte
 
             var count = missing.Count;
             var wanted = missing.Keys.ToArray();
-            Find(snapshotPath, files, present.Keys, missing);
+            Find(snapshotPath, files, present, missing);
             foreach (var path in files.Keys.Where(path => !present.ContainsKey(path) && !missing.ContainsKey(path)))
                 if (FoundFiles.Find(files[path]) is { } found)
                     present[path] = found;
@@ -88,9 +90,12 @@ public sealed partial class LookCompleter(ISnapshotChangedItemService changedIte
                 return 0;
 
             var look = await SnapshotMixer.ReadLookAsync(snapshotPath, version ?? shown).ConfigureAwait(false);
+            var lost = look.Files.Keys.Where(path => !files.ContainsKey(path)).Select(GearModel.Parse).OfType<GearModel>()
+                .Where(gear => !gear.IsWeapon && gear.Id.Id == 0).Select(gear => gear.Slot).ToHashSet();
             look = look with { Files = files.ToDictionary(StringComparer.OrdinalIgnoreCase) };
             var reader = await SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), changedItemService, look, looks, version ?? shown,
                 new BodyLibrary(snapshotPath, getWorkingDirectory(), getModDirectory())).ConfigureAwait(false);
+            reader.LostBodies = lost;
             var bodies = reader.GetBodiesWithoutGear(out _).Where(body => !files.ContainsKey(body.GamePath) && !look.Swaps.ContainsKey(body.GamePath)
                                                                         && reader.HasSkinMaterials(body)).ToArray();
             foreach (var body in bodies)
@@ -105,7 +110,7 @@ public sealed partial class LookCompleter(ISnapshotChangedItemService changedIte
         }
     }
 
-    private void Find(string snapshotPath, IDictionary<string, string> files, IEnumerable<string> present, Dictionary<string, string> missing)
+    private void Find(string snapshotPath, IDictionary<string, string> files, IReadOnlyDictionary<string, string> present, Dictionary<string, string> missing)
     {
         var key = GetSearchKey(snapshotPath, files, missing.Keys);
         // Files of mods can be gone or changed by now.
@@ -146,33 +151,39 @@ public sealed partial class LookCompleter(ISnapshotChangedItemService changedIte
     private void FindSameFiles(string snapshotPath, Dictionary<string, string> missing)
     {
         var folders = GetOtherLooks(snapshotPath);
+        // Every save reads the hashes of the mods that are on, so the file of a mod is often known.
+        var known = FileHashes.Find(missing.Values);
         foreach (var group in missing.GroupBy(file => file.Value, StringComparer.OrdinalIgnoreCase).ToArray())
         {
             var gamePath = group.First().Key;
             var place = folders.Select(folder => SnapshotBlobUtil.GetPreferredBlobPath(folder, group.Key, gamePath)).FirstOrDefault(IsUsable)
-                        ?? (findSyncedFile(group.Key) is { Length: > 0 } synced && IsUsable(synced) ? synced : null);
+                        ?? (findSyncedFile(group.Key) is { Length: > 0 } synced && IsUsable(synced) ? synced : null)
+                        ?? (known.GetValueOrDefault(group.Key) is { } path && IsUsable(path) ? path : null);
             if (place == null)
                 continue;
 
             FoundFiles.Add(group.Key, place);
-            foreach (var (path, _) in group)
-                missing.Remove(path);
+            foreach (var (gamePathOfFile, _) in group)
+                missing.Remove(gamePathOfFile);
         }
     }
 
     /// <summary> Files for the same game paths, from a mod or look that has other files of this look, too. </summary>
-    private void FindOtherFiles(string snapshotPath, IDictionary<string, string> files, IEnumerable<string> present, Dictionary<string, string> missing)
+    private void FindOtherFiles(string snapshotPath, IDictionary<string, string> files, IReadOnlyDictionary<string, string> present,
+        Dictionary<string, string> missing)
     {
         var game = GameRaceData.FromGame();
         var roots = missing.Keys.Select(GetRoot).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        var known = present.Where(path => roots.Contains(GetRoot(path), StringComparer.OrdinalIgnoreCase))
-            .ToDictionary(path => path, path => files[path], StringComparer.OrdinalIgnoreCase);
+        var known = present.Keys.Where(path => roots.Contains(GetRoot(path), StringComparer.OrdinalIgnoreCase))
+            .ToDictionary(path => path, path => (Hash: files[path], new FileInfo(present[path]).Length), StringComparer.OrdinalIgnoreCase);
         var wanted = missing.Keys.Concat(known.Keys).ToArray();
         var search = new StoredFileSearch(new Regex($"^({string.Join('|', wanted.Select(Regex.Escape))})$", RegexOptions.IgnoreCase), roots);
         var sources = search.Find(snapshotPath, getWorkingDirectory(), getModDirectory()).GroupBy(file => file.Folder, StringComparer.OrdinalIgnoreCase)
             .Where(group => group.Any(file => missing.ContainsKey(file.GamePath)))
-            .Select(group => (Files: group.ToArray(), Same: group.Where(file => known.TryGetValue(file.GamePath, out var hash) && IsUsable(file.FilePath)
-                                                                             && FileHashes.Get(file.FilePath).Equals(hash, StringComparison.OrdinalIgnoreCase))
+            .Select(group => (Files: group.ToArray(), Same: group.Where(file => known.TryGetValue(file.GamePath, out var own)
+                                                                             // Files can be large, and those of another size need not be read.
+                                                                             && new FileInfo(file.FilePath) is { Exists: true, Length: > 0 } info && info.Length == own.Length
+                                                                             && FileHashes.Get(file.FilePath).Equals(own.Hash, StringComparison.OrdinalIgnoreCase))
                 .Select(file => GetRoot(file.GamePath)).ToHashSet(StringComparer.OrdinalIgnoreCase)))
             .OrderByDescending(source => source.Same.Count).ToArray();
         foreach (var gamePath in missing.Keys.ToArray())
@@ -183,8 +194,8 @@ public sealed partial class LookCompleter(ISnapshotChangedItemService changedIte
                 .SelectMany(source => source.Files)
                 .FirstOrDefault(file => file.GamePath.Equals(gamePath, StringComparison.OrdinalIgnoreCase) && IsUsable(file.FilePath))
                 // The very same file, such as the body of a mod that has nothing else of this look.
-                ?? sources.SelectMany(source => source.Files).FirstOrDefault(file => file.GamePath.Equals(gamePath, StringComparison.OrdinalIgnoreCase)
-                    && IsUsable(file.FilePath) && FileHashes.Get(file.FilePath).Equals(missing[gamePath], StringComparison.OrdinalIgnoreCase));
+                ?? FindSameFile(sources.SelectMany(source => source.Files).Where(file => file.GamePath.Equals(gamePath, StringComparison.OrdinalIgnoreCase)
+                    && IsUsable(file.FilePath)), missing[gamePath]);
             if (found == null)
                 continue;
 
@@ -194,6 +205,19 @@ public sealed partial class LookCompleter(ISnapshotChangedItemService changedIte
             missing.Remove(gamePath);
             PluginLog.Debug($"[Complete] '{gamePath}' is from {found.Source}.");
         }
+    }
+
+    /// <summary> Reads several files at the same time, and remembers their hashes also after a restart. </summary>
+    private static StoredFile? FindSameFile(IEnumerable<StoredFile> files, string hash)
+    {
+        foreach (var some in files.Chunk(FilesAtOnce))
+        {
+            var hashes = FileHashes.Get(some.Select(file => file.FilePath));
+            if (Array.Find(some, file => hash.Equals(hashes.GetValueOrDefault(file.FilePath), StringComparison.OrdinalIgnoreCase)) is { } found)
+                return found;
+        }
+
+        return null;
     }
 
     private string[] GetOtherLooks(string snapshotPath)

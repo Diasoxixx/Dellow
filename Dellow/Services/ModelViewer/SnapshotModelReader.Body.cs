@@ -104,7 +104,11 @@ public sealed partial class SnapshotModelReader
         foreach (var piece in pieces.Where(piece => !piece.IsModded))
             if (ReadHiddenSkin(piece.Slot, nothing, rules) is { Count: > 0 } skin)
                 skins[GetHumanSlot(piece)] = skin;
-        if (skins.Count == 0 && bodies.Count == 0)
+        // A mix can have the body of a race whose models this character never shows.
+        var foreign = pieces.Where(piece => piece.IsModded && !bodies.ContainsKey(GetHumanSlot(piece))
+                                                           && GetGearRace(piece.ModelPath) is var race && race != _race && race != _race.Fallback()
+                                                           && race != GenderRace.MidlanderMale).Select(GetHumanSlot).ToHashSet();
+        if (skins.Count == 0 && bodies.Count == 0 && foreign.Count == 0)
             yield break;
 
         var hiddenPartCount = 0;
@@ -117,7 +121,7 @@ public sealed partial class SnapshotModelReader
         foreach (var piece in pieces)
         {
             var slot = GetHumanSlot(piece);
-            var skin = bodies.ContainsKey(slot) ? parts.First(part => part.Slot == slot).Meshes : skins.GetValueOrDefault(slot);
+            var skin = bodies.ContainsKey(slot) || foreign.Contains(slot) ? parts.First(part => part.Slot == slot).Meshes : skins.GetValueOrDefault(slot);
             if (skin is not { Count: > 0 })
                 continue;
 

@@ -2,6 +2,7 @@ using Dellow.Features.Pmp;
 using Dellow.Services.RaceConversion;
 using System.Text.RegularExpressions;
 using Newtonsoft.Json.Linq;
+using Penumbra.GameData.Data;
 using Penumbra.GameData.Enums;
 using Penumbra.GameData.Files;
 using Penumbra.GameData.Structs;
@@ -29,12 +30,13 @@ public static partial class SnapshotMixer
     /// <summary> Puts pieces of the outfit of one look on the character of another. </summary>
     /// <param name="parts"> The pieces to take from the outfit. The character keeps their own for the others. </param>
     /// <param name="newFiles"> Gets the changed files by their content hash. </param>
+    /// <param name="isReshaped"> Whether the outfit is made to fit the race of the character afterwards. </param>
     /// <returns>
     /// The combined look, and the outfit that it was made with. Some of its materials may have moved to other paths,
     /// because the character still needs their own there.
     /// </returns>
     internal static (Look Result, Look Outfit) PutOn(GameRaceData game, Look outfit, Look character,
-        RaceConversionParts parts, NewFiles newFiles)
+        RaceConversionParts parts, NewFiles newFiles, bool isReshaped = false)
     {
         parts &= RaceConversionParts.Outfit;
         outfit = LookFiles.AddModelSettings(game, outfit, SnapshotRaceConverter.GetGenderRace(outfit.Design));
@@ -75,9 +77,9 @@ public static partial class SnapshotMixer
         }
 
         GetTextures(outfit).KeepBody(character);
-        AddOwnBody(game, result, outfit, character, parts, GetTextures(character));
+        AddOwnBody(game, result, outfit, character, parts, GetTextures(character), isReshaped);
         AddOtherClanSkin(result);
-        KeepShownParts(game, result, outfit, character, parts);
+        KeepShownParts(game, result, outfit, character, parts, isReshaped);
         return (result, outfit);
 
         bool HasBetterSkin(string path, string content)
@@ -104,25 +106,61 @@ public static partial class SnapshotMixer
     }
 
     /// <summary>
-    /// Whether the character keeps their own body under a piece of the outfit. An outfit only has the body for the pieces that
-    /// were taken off, so there would be the one of the game under all others.
+    /// Whether the character keeps their own body in a slot of the outfit. An outfit only has the body for the pieces that were
+    /// taken off, and only for its own race, so there would be the one of the game everywhere else.
     /// </summary>
-    internal static bool KeepsOwnBody(GameRaceData game, Look outfit, Look character, EquipSlot slot)
+    /// <param name="isReshaped"> Whether the outfit is made to fit the race of the character afterwards. </param>
+    internal static bool KeepsOwnBody(GameRaceData game, Look outfit, Look character, EquipSlot slot, bool isReshaped = false)
     {
         if (slot is not (EquipSlot.Body or EquipSlot.Hands or EquipSlot.Legs or EquipSlot.Feet))
             return false;
 
         var body = new GearModel(default, slot);
-        // What the outfit shows on purpose must stay as it is.
-        return HasBody(character) && !HasBody(outfit) && SnapshotRaceConverter.GetWornGear(game, outfit, slot).Id > 0;
+        if (!HasBody(character) || HasBody(outfit) && (isReshaped || IsShown(outfit)))
+            return false;
+
+        // Bare skin of the game is right next to gear that shows the same skin.
+        return SnapshotRaceConverter.GetWornGear(game, outfit, slot).Id > 0 || (!isReshaped && IsShown(character) && !ShowsOnlyGameSkin());
 
         bool HasBody(Look look)
             => look.Files.Keys.Concat(look.Swaps.Keys).Any(path => GearModel.Parse(path) == body);
+
+        bool IsShown(Look look)
+            => new LookFiles(game, look) is var files && files.IsModded(FindModel(files, default, slot));
+
+        bool ShowsOnlyGameSkin()
+        {
+            var files = new LookFiles(game, outfit);
+            var kinds = new[] { EquipSlot.Body, EquipSlot.Hands, EquipSlot.Legs, EquipSlot.Feet }
+                .Select(other => (Slot: other, Id: SnapshotRaceConverter.GetWornGear(game, outfit, other)))
+                .Where(gear => gear.Id.Id > 0).Select(gear => FindModel(files, gear.Id, gear.Slot)).Where(files.IsModded)
+                .SelectMany(path => ReadMaterials(files, path)).Select(name => OutfitFiles.SkinMaterialNameRegex().IsMatch(GamePathUtil.Normalize(name))
+                    ? VanillaBodyFileRegex().IsMatch($"/{GamePathUtil.Normalize(name)}") : (bool?)null).OfType<bool>().ToArray();
+            return kinds.Length > 0 && kinds.All(isOfGame => isOfGame);
+        }
+
+        string FindModel(LookFiles files, PrimaryId id, EquipSlot part)
+            => GamePaths.Mdl.Gear(id, files.FindGearRace(SnapshotRaceConverter.GetGenderRace(character.Design), id, part), part);
+
+        static string[] ReadMaterials(LookFiles files, string path)
+        {
+            try
+            {
+                return files.ReadModelNames(path)?.Materials ?? [];
+            }
+            catch (Exception ex)
+            {
+                // Damaged models show nothing.
+                PluginLog.Verbose($"The skin in '{path}' could not be read: {ex.Message}");
+                return [];
+            }
+        }
     }
 
-    private static void AddOwnBody(GameRaceData game, Look result, Look outfit, Look character, RaceConversionParts parts, LookTextures textures)
+    private static void AddOwnBody(GameRaceData game, Look result, Look outfit, Look character, RaceConversionParts parts, LookTextures textures,
+        bool isReshaped)
     {
-        foreach (var slot in Names.SuffixToEquipSlot.Values.Where(slot => parts.HasFlag(GetPart(slot)) && KeepsOwnBody(game, outfit, character, slot)).ToArray())
+        foreach (var slot in Names.SuffixToEquipSlot.Values.Where(slot => parts.HasFlag(GetPart(slot)) && KeepsOwnBody(game, outfit, character, slot, isReshaped)).ToArray())
         {
             var body = new GearModel(default, slot);
             var files = new OutfitFiles(game, character, outfit, GetPart(slot));
@@ -208,12 +246,12 @@ public static partial class SnapshotMixer
     /// Mods use the same names for the parts of different models, and settings can be for all slots or items at once. So those
     /// of one look must not show or hide other parts of what is from the other look.
     /// </summary>
-    private static void KeepShownParts(GameRaceData game, Look result, Look outfit, Look character, RaceConversionParts parts)
+    private static void KeepShownParts(GameRaceData game, Look result, Look outfit, Look character, RaceConversionParts parts, bool isReshaped)
     {
         var race = SnapshotRaceConverter.GetGenderRace(character.Design);
         var outfitRace = SnapshotRaceConverter.GetGenderRace(outfit.Design);
         var (outfitFiles, characterFiles) = (new LookFiles(game, outfit), new LookFiles(game, character));
-        var ownBodies = Names.SuffixToEquipSlot.Values.Where(slot => KeepsOwnBody(game, outfit, character, slot)).ToHashSet();
+        var ownBodies = Names.SuffixToEquipSlot.Values.Where(slot => KeepsOwnBody(game, outfit, character, slot, isReshaped)).ToHashSet();
         foreach (var path in result.Files.Keys.Concat(result.Swaps.Keys).Where(path => path.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase)))
         {
             HumanSlot[] slots;
