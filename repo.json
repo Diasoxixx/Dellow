@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798634600,
-    "Changelog": "Chess and checkers hints work with the newest Slappy & Grabby, and keep working after most updates of it: Dellow now finds what was moved, and only turns off the part that changed.",
+    "Changelog": "Mods and PCP files that you export now have the body under the gear, so the feet are there when the shoes come off. Mods for smallclothes and bare feet can be layered on top of it in Penumbra.",
     "DownloadCount": 253
   }
 ]

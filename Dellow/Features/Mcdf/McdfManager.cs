@@ -145,7 +145,7 @@ public class McdfManager : IMcdfManager
 
             // Without its file, a model of a mod would leave a hole where the game has one of its own.
             if (PenumbraMetaCodec.TryParse(resolvedManipulations, out var changes) && changes != null
-                && (_completer == null ? 0 : await _completer.AddBodyAsync(snapshotPath, glamourerEntry, resolvedFileMap, changes))
+                && (_completer == null ? 0 : (await _completer.AddBodyAsync(snapshotPath, glamourerEntry, resolvedFileMap, changes)).Count)
                 + GearSettings.RemoveMissingModels(changes,
                     path => resolvedFileMap.ContainsKey(path) || resolvedFileSwaps.ContainsKey(path) || Svc.Data.FileExists(path)) > 0)
                 resolvedManipulations = changes.Count == 0 ? string.Empty : PenumbraMetaCodec.CompressV1(changes);

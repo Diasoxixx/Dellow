@@ -1,4 +1,5 @@
 using Dellow.Features.Pmp;
+using Dellow.Services.RaceConversion;
 using Penumbra.GameData.Data;
 using Penumbra.GameData.Enums;
 using Penumbra.GameData.Files;
@@ -46,19 +47,61 @@ public sealed partial class SnapshotModelReader
     }
 
     /// <summary> Whether the look or the game has the skin of a body. Without it, nothing would be visible there. </summary>
-    internal bool HasSkinMaterials(BodyWithoutGear body)
-        => new MdlFile(body.Content).Materials.Select(GetSkinName).All(kind => kind.Length == 0 || FindBodyMaterial(kind) != null);
+    /// <param name="isExcluded"> Whether a file of the look cannot be used, or null if all can. </param>
+    internal bool HasSkinMaterials(BodyWithoutGear body, Func<string, bool>? isExcluded = null)
+        => new MdlFile(body.Content).Materials.Select(GetSkinName)
+            .All(kind => kind.Length == 0 || (FindBodyMaterial(kind) is { } path && isExcluded?.Invoke(path) != true));
+
+    /// <summary>
+    /// Puts a body where the game looks for it without any settings, which most races share. Body mods and other mods for bare
+    /// parts change that model, so they still work together with this one.
+    /// </summary>
+    internal BodyWithoutGear Share(BodyWithoutGear body)
+    {
+        // The setting for a model of its own can be from a mod whose body was hidden by gear, so the look does not have the model.
+        var race = Array.Find([_race, _race.Fallback()], candidate => candidate != GenderRace.MidlanderMale
+            && _files.GetEqdp(new EqdpIdentifier(default, body.Slot, candidate)).Model
+            && _files.HasContent(GamePaths.Mdl.Gear(default, candidate, body.Slot)));
+        if (race == GenderRace.Unknown)
+            race = GenderRace.MidlanderMale;
+        var path = GamePaths.Mdl.Gear(default, race, body.Slot);
+        if (race == _race || race.Split().Item1 != _race.Split().Item1 || _files.IsModded(path))
+            return body;
+
+        try
+        {
+            var model = new MdlFile(body.Content);
+            new RacialModelDeformer(_deformers.Value, _race, race).Apply(model, SnapshotRaceConverter.GetDefaultBone(body.Slot));
+            return body with { GamePath = path, Content = model.Write() };
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"[Viewer] The body stays only for its own race: {ex.Message}");
+            return body;
+        }
+    }
 
     /// <summary> Makes the game use the bodies, or the ones that the snapshot has itself. </summary>
-    internal void AddBodySettings(MetaDictionary settings, IEnumerable<BodyWithoutGear> bodies)
+    /// <param name="isExcluded"> Whether a model of the look is not used, or null if all are. </param>
+    internal void AddBodySettings(MetaDictionary settings, IEnumerable<BodyWithoutGear> bodies, Func<string, bool>? isExcluded = null)
     {
-        var made = bodies.Select(body => body.Slot).ToHashSet();
-        foreach (var slot in made)
-            UseOwnModel(slot, _race);
+        var made = new HashSet<EquipSlot>();
+        foreach (var body in bodies)
+        {
+            made.Add(body.Slot);
+            if (body.GamePath == GamePaths.Mdl.Gear(default, _race, body.Slot))
+                UseOwnModel(body.Slot, _race);
+            // The look can say that a race has no model of its own, although it has one in the game.
+            else
+                foreach (var race in _race.Dependencies().Prepend(_race))
+                    if (new EqdpIdentifier(default, body.Slot, race) is var identifier
+                        && _files.Look.Manipulations.TryGetValue(identifier, out var entry) && !entry.Model)
+                        Set(identifier, entry);
+        }
 
         // Snapshots may lack the setting that says which race the body of a mod is for.
         foreach (var piece in Pieces)
-            if (piece.IsModded && !piece.IsGlasses && SkinSlots.Contains(piece.Slot) && !made.Contains(piece.Slot)
+            if (piece.IsModded && isExcluded?.Invoke(piece.ModelPath) != true && !piece.IsGlasses && SkinSlots.Contains(piece.Slot) && !made.Contains(piece.Slot)
                 && piece.Gear == new GearModel(default, piece.Slot) && !_files.IsModded(FindGearModel(default, piece.Slot)))
                 UseOwnModel(piece.Slot, GetGearRace(piece.ModelPath));
 

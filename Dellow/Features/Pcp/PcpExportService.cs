@@ -93,7 +93,7 @@ internal sealed class PcpExportService(ISnapshotChangedItemService changedItemSe
                 var used = UnusedChanges.RemoveFrom(changes, gamePaths, wornGear,
                     await changedItemService.GetCustomizationFilterAsync(glamourerEntry?.GlamourerString), GearSettings.ReadFromGame());
                 if (completer != null)
-                    await completer.AddBodyAsync(snapshotPath, glamourerEntry, resolvedFileMap, used);
+                    await completer.AddBodyAsync(snapshotPath, glamourerEntry, resolvedFileMap, used, isShared: true);
                 GearSettings.RemoveMissingModels(used, path => resolvedFileMap.ContainsKey(path) || resolvedFileSwaps.ContainsKey(path) || Svc.Data.FileExists(path));
                 manipulations = PenumbraMetaCodec.ConvertToJObjects(used);
             }

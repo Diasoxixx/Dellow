@@ -6,6 +6,7 @@ using Dellow.Features.Pmp.ChangedItems;
 using Dellow.Services.ModelViewer;
 using Dellow.Services.RaceConversion;
 using Dellow.Services.SnapshotManager;
+using Penumbra.GameData.Enums;
 using Penumbra.Meta.Manipulations;
 
 namespace Dellow.Services.LookTools;
@@ -79,35 +80,69 @@ public sealed partial class LookCompleter(ISnapshotChangedItemService changedIte
     /// <param name="version"> The version of the look, or null for the newest one. </param>
     /// <param name="files"> The files of the look by game path, which get the models. </param>
     /// <param name="settings"> The settings of the look, which get what the models need. </param>
-    /// <returns> How many parts of the body were added. </returns>
-    public async Task<int> AddBodyAsync(string snapshotPath, GlamourerHistoryEntry? version, IDictionary<string, string> files, MetaDictionary settings)
+    /// <param name="excluded"> The game paths of the look that someone chose to leave out. The body under left out gear stays out, too. </param>
+    /// <param name="isShared"> Whether other mods have to be able to replace the body, see <see cref="SnapshotModelReader.Share"/>. </param>
+    /// <returns> The parts of the body that were added. </returns>
+    public async Task<IReadOnlyList<EquipSlot>> AddBodyAsync(string snapshotPath, GlamourerHistoryEntry? version, IDictionary<string, string> files, MetaDictionary settings,
+        IReadOnlySet<string>? excluded = null, bool isShared = false)
     {
         try
         {
             var (looks, shown) = await SnapshotModelReader.ReadLooksAsync(snapshotPath, version).ConfigureAwait(false);
             // Looks from before there were designs do not say what they wear.
             if (shown == null)
-                return 0;
+                return [];
 
             var look = await SnapshotMixer.ReadLookAsync(snapshotPath, version ?? shown).ConfigureAwait(false);
-            var lost = look.Files.Keys.Where(path => !files.ContainsKey(path)).Select(GearModel.Parse).OfType<GearModel>()
+            var isExcluded = excluded == null ? (Func<string, bool>)(_ => false) : excluded.Contains;
+            var lost = look.Files.Keys.Where(path => !files.ContainsKey(path) && !isExcluded(path)).Select(GearModel.Parse).OfType<GearModel>()
                 .Where(gear => !gear.IsWeapon && gear.Id.Id == 0).Select(gear => gear.Slot).ToHashSet();
-            look = look with { Files = files.ToDictionary(StringComparer.OrdinalIgnoreCase) };
+            var slots = GetSlotsWithBody(files.Keys.Concat(look.Swaps.Keys.Where(path => !isExcluded(path))), excluded ?? new HashSet<string>());
+            if (slots.Count == 0)
+                return [];
+
+            // The gear that was left out still says what kind of body the character has.
+            var all = files.ToDictionary(StringComparer.OrdinalIgnoreCase);
+            foreach (var (path, hash) in look.Files.Where(file => isExcluded(file.Key)))
+                all.TryAdd(path, hash);
+            look = look with { Files = all };
             var reader = await SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), changedItemService, look, looks, version ?? shown,
                 new BodyLibrary(snapshotPath, getWorkingDirectory(), getModDirectory())).ConfigureAwait(false);
             reader.LostBodies = lost;
-            var bodies = reader.GetBodiesWithoutGear(out _).Where(body => !files.ContainsKey(body.GamePath) && !look.Swaps.ContainsKey(body.GamePath)
-                                                                        && reader.HasSkinMaterials(body)).ToArray();
+            var bodies = reader.GetBodiesWithoutGear(out _).Where(body => slots.Contains(body.Slot) && !all.ContainsKey(body.GamePath)
+                                                                        && !look.Swaps.ContainsKey(body.GamePath)
+                                                                        && reader.HasSkinMaterials(body, isExcluded))
+                .Select(body => isShared ? reader.Share(body) : body).ToArray();
             foreach (var body in bodies)
                 files[body.GamePath] = FoundFiles.Add(body.Content, ".mdl");
-            reader.AddBodySettings(settings, bodies);
-            return bodies.Length;
+            reader.AddBodySettings(settings, bodies, isExcluded);
+            return [.. bodies.Select(body => body.Slot)];
         }
         catch (Exception ex)
         {
             PluginLog.Warning($"[Complete] The body under the gear could not be added: {ex}");
-            return 0;
+            return [];
         }
+    }
+
+    /// <summary> Where an export needs the body. With some gear left out, that is only below the rest of it. </summary>
+    private static IReadOnlySet<EquipSlot> GetSlotsWithBody(IEnumerable<string> gamePaths, IReadOnlySet<string> excluded)
+    {
+        var leftOut = GetSlots(excluded);
+        if (leftOut.Count == 0)
+            return new HashSet<EquipSlot> { EquipSlot.Body, EquipSlot.Hands, EquipSlot.Legs, EquipSlot.Feet };
+
+        var slots = GetSlots(gamePaths);
+        // Dresses are worn instead of trousers.
+        if (slots.Contains(EquipSlot.Body) && !leftOut.Contains(EquipSlot.Legs))
+            slots.Add(EquipSlot.Legs);
+        return slots;
+
+        static HashSet<EquipSlot> GetSlots(IEnumerable<string> paths)
+            // Gear can use the materials of another piece.
+            => paths.Where(path => path.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase)).Select(GearModel.Parse).OfType<GearModel>()
+                .Where(gear => !gear.IsWeapon && gear.Slot is EquipSlot.Body or EquipSlot.Hands or EquipSlot.Legs or EquipSlot.Feet)
+                .Select(gear => gear.Slot).ToHashSet();
     }
 
     private void Find(string snapshotPath, IDictionary<string, string> files, IReadOnlyDictionary<string, string> present, Dictionary<string, string> missing)
