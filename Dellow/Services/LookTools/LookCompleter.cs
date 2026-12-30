@@ -181,7 +181,10 @@ public sealed partial class LookCompleter(ISnapshotChangedItemService changedIte
             var isOfGame = game.FileExists(gamePath) || GameNameRegex().IsMatch(Path.GetFileName(gamePath));
             var found = sources.Where(source => !isOfGame || source.Same.Contains(GetRoot(gamePath)))
                 .SelectMany(source => source.Files)
-                .FirstOrDefault(file => file.GamePath.Equals(gamePath, StringComparison.OrdinalIgnoreCase) && IsUsable(file.FilePath));
+                .FirstOrDefault(file => file.GamePath.Equals(gamePath, StringComparison.OrdinalIgnoreCase) && IsUsable(file.FilePath))
+                // The very same file, such as the body of a mod that has nothing else of this look.
+                ?? sources.SelectMany(source => source.Files).FirstOrDefault(file => file.GamePath.Equals(gamePath, StringComparison.OrdinalIgnoreCase)
+                    && IsUsable(file.FilePath) && FileHashes.Get(file.FilePath).Equals(missing[gamePath], StringComparison.OrdinalIgnoreCase));
             if (found == null)
                 continue;
 

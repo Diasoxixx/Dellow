@@ -461,7 +461,7 @@ public sealed partial class SnapshotModelReader
             // Hands and feet have a shape that depends on the gear, such as for high heels, so two of them cannot be mixed.
             var index = parts.FindIndex(part => part.Slot == slot);
             if (slot is HumanSlot.Hands or HumanSlot.Feet && index >= 0
-                                                          && BodyCover.GetArea(skin) <= BodyCover.GetArea(parts[index].Meshes) * SmallestSkinShare)
+                                                          && GetOwnArea(slot, skin) <= BodyCover.GetArea(parts[index].Meshes) * SmallestSkinShare)
             {
                 skins.Remove(slot);
                 continue;
@@ -482,6 +482,16 @@ public sealed partial class SnapshotModelReader
                 parts[index] = (slot, slot is HumanSlot.Hands or HumanSlot.Feet
                     ? skin
                     : [.. skin, .. parts[index].Meshes.Select(body.Fill).OfType<ViewerMesh>()]);
+        }
+
+        return;
+
+        // Long boots and gloves can have some skin of the legs and arms in them, which is no foot or hand.
+        float GetOwnArea(HumanSlot slot, List<ViewerMesh> skin)
+        {
+            var limb = new BodyCover(parts.Where(part => part.Slot == (slot == HumanSlot.Feet ? HumanSlot.Legs : HumanSlot.Body))
+                .SelectMany(part => part.Meshes).Where(mesh => mesh.Material.Surface == ViewerSurface.Skin));
+            return BodyCover.GetArea(skin.Select(limb.Fill).OfType<ViewerMesh>());
         }
     }
 

@@ -153,7 +153,7 @@ public class McdfManager : IMcdfManager
             var files = BuildMcdfFiles(paths.FilesDirectory, resolvedFileMap);
             var header = new McdfHeader(McdfHeader.CurrentVersion, new McdfData
             {
-                Description = Path.GetFileName(snapshotPath),
+                Description = UnsavedLookFiles.GetExportName(snapshotPath, outputPath),
                 GlamourerData = glamourerEntry?.GlamourerString ?? string.Empty,
                 CustomizePlusData = customizeEntry?.CustomizeData ?? string.Empty,
                 ManipulationData = resolvedManipulations,

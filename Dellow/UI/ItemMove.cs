@@ -272,12 +272,8 @@ internal sealed class ItemMove(Dellow dellow)
         byte[]? skin = null;
         if (ItemMover.NeedsSkin(piece, target))
         {
-            // The body under the gear, found like for the 3D viewer.
-            var design = (JObject)look.Design.DeepClone();
-            foreach (var slot in new[] { piece.Slot, target.Slot })
-                if (design["Equipment"]?[slot.ToString()] is JObject item)
-                    item["ItemId"] = OutfitLabComposer.GetNothingId(slot);
-            var reader = await open(look with { Design = design }).ConfigureAwait(false);
+            // The body under the gear, found like for the 3D viewer. The skin in the gear says which one it is, so all of it stays on.
+            var reader = await open(look).ConfigureAwait(false);
             skin = reader.GetBodiesWithoutGear(out _).FirstOrDefault(body => body.Slot == target.Slot)?.Content;
         }
 

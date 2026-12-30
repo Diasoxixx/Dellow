@@ -190,9 +190,10 @@ public sealed partial class SnapshotModelReader
         var skeletons = new Lazy<List<string>>(ReadSkeletonTexts);
         var fits = skins.Meshes.ToDictionary(item => item.Key, item => new BodyFit(item.Value));
         var recognizer = new BodyRecognizer(KnownBody.Known);
-        var candidates = SkinSlots.ToDictionary(slot => slot, slot => FindCandidates(slot, skins.Kind, HasBone, recognizer)
-            .Select(candidate => skins.Meshes.TryGetValue(slot, out var skin) ? Compare(candidate, fits[slot], skin) : candidate)
-            .OfType<BodyCandidate>().ToArray());
+        var stored = SkinSlots.ToDictionary(slot => slot, slot => FindCandidates(slot, skins.Kind, HasBone, recognizer).ToArray());
+        var candidates = SkinSlots.ToDictionary(slot => slot, slot => !skins.Meshes.TryGetValue(slot, out var skin) ? stored[slot]
+            : stored[slot].Select(candidate => Compare(candidate, fits[slot], skin)).OfType<BodyCandidate>().ToArray() is { Length: > 0 } fitting ? fitting
+            : IsOfOtherPart(slot, skin) ? stored[slot] : []);
 
         // Older body mods use the same texture as the game, which already has a whole body.
         if (skins.Kind == BodyKinds.Game && !skins.Meshes.Any(item => IsBetterThanGame(item.Key, item.Value)))
@@ -249,6 +250,15 @@ public sealed partial class SnapshotModelReader
 
         return result;
 
+        // Boots can have some skin of the legs in them, which says nothing about the feet.
+        bool IsOfOtherPart(EquipSlot slot, List<ViewerMesh> skin)
+            => stored.Where(item => item.Key != slot).SelectMany(item => item.Value).Any(candidate =>
+            {
+                var body = new BodyFit(candidate.Meshes);
+                var (area, shared, _) = BodyFit.Measure(skin.Select(mesh => (mesh, body.FindOffsets(mesh))));
+                return shared >= area * SmallestSharedSkin;
+            });
+
         bool HasBone(string bone)
             => bone.StartsWith("j_", StringComparison.Ordinal) || bone.StartsWith("n_", StringComparison.Ordinal)
                || knownBones.Contains(bone) || skeletons.Value.Count == 0
@@ -277,7 +287,8 @@ public sealed partial class SnapshotModelReader
 
         HashSet<ViewerPart> FindCovers(EquipSlot slot, BodyCandidate candidate)
         {
-            if (_worn.ContainsKey(GetPart(slot)))
+            // The model of what is worn can be lost.
+            if (_worn.ContainsKey(GetPart(slot)) || (WornItems.TryGetValue(slot, out var item) && item.Id.Id != 0))
                 return [GetPart(slot)];
 
             var covers = new HashSet<ViewerPart>();

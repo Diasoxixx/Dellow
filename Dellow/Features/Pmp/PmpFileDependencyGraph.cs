@@ -369,13 +369,15 @@ public sealed class PmpFileDependencyGraph
         if (string.IsNullOrEmpty(fileName))
             return [];
 
+        byFileName.TryGetValue(fileName, out var candidates);
         // The game uses the skin of the character for any race in the name, so female feet can ask for the one of a man.
-        if (!byFileName.TryGetValue(fileName, out var candidates))
-            return OutfitFiles.SkinMaterialNameRegex().Match(fileName) is { Success: true } skin
-                ? byFileName.Where(group => OutfitFiles.SkinMaterialNameRegex().Match(group.Key) is { Success: true } other
-                                            && other.Groups["suffix"].Value.Equals(skin.Groups["suffix"].Value, StringComparison.OrdinalIgnoreCase))
-                    .SelectMany(group => group.Value)
-                : [];
+        // Hrothgar have the same names in a folder for each pattern of their fur.
+        if (OutfitFiles.SkinMaterialNameRegex().Match(fileName) is { Success: true } skin)
+            return candidates ?? byFileName.Where(group => OutfitFiles.SkinMaterialNameRegex().Match(group.Key) is { Success: true } other
+                                                           && other.Groups["suffix"].Value.Equals(skin.Groups["suffix"].Value, StringComparison.OrdinalIgnoreCase))
+                .SelectMany(group => group.Value);
+        if (candidates == null)
+            return [];
 
         var assetRoot = GetAssetRoot(modelPath);
         var rootedCandidates = candidates

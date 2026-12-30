@@ -109,9 +109,11 @@ public partial class MainWindow
                         var manipBase = FileMapUtil.ResolveManipulation(info, fileMapId);
                         var filteredManip = await _snapshotChangedItemService
                             .FilterManipulationsAsync(manipBase, selectedKeys);
+                        if (PenumbraMetaCodec.TryParse(manipBase, out var changes) && changes != null)
+                            filteredManip = PmpExportDependencyResolver.AddModelParts(changes, filteredManip, selectedPaths, resolvedFileMap,
+                                paths.FilesDirectory);
                         // Not every setting that the look needs belongs to something in the list, so everything also has the others.
-                        if (items.AllItems.All(item => selectedKeys.Contains(item.Key))
-                            && PenumbraMetaCodec.TryParse(manipBase, out var changes) && changes != null
+                        if (items.AllItems.All(item => selectedKeys.Contains(item.Key)) && changes != null
                             && PenumbraMetaCodec.TryParse(filteredManip, out var chosen) && chosen != null)
                         {
                             var used = UnusedChanges.RemoveFrom(changes, resolvedFileMap.Keys.Concat(resolvedFileSwaps.Keys),

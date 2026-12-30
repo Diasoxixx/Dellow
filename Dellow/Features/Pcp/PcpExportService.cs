@@ -112,7 +112,7 @@ internal sealed class PcpExportService(ISnapshotChangedItemService changedItemSe
                     actorName = Path.GetFileName(snapshotPath);
                 var actorHomeWorld = ResolveActorHomeWorld(homeWorldIdOverride ?? snapshotInfo.SourceWorldId);
 
-                var snapshotName = Path.GetFileName(snapshotPath);
+                var snapshotName = UnsavedLookFiles.GetExportName(snapshotPath, outputPath);
                 // Penumbra finds the mods that it can clean up by this tag.
                 var meta = ModMetadataBuilder.BuildSnapshotMetadata(snapshotName) with { ModTags = ["PCP"] };
                 ArchiveUtil.WriteJsonEntry(archive, "meta.json", meta);

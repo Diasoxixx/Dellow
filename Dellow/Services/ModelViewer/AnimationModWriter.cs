@@ -215,23 +215,32 @@ internal sealed partial class AnimationModWriter(LookFiles files, GenderRace rac
             option.Swaps.TryAdd(target, swap);
     }
 
-    /// <summary> Adds a file of the look with all sounds and effects that it starts. </summary>
+    /// <summary>
+    /// Adds a file of the look with all sounds and effects that it starts. Mods often replace only the music of a dance, whose
+    /// name is then in a file of the game.
+    /// </summary>
     private void Add(Option option, string gamePath)
     {
         var pending = new Queue<string>([gamePath]);
+        var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         while (pending.TryDequeue(out var path))
         {
-            if (option.Files.ContainsKey(path) || option.Swaps.ContainsKey(path))
+            if (!known.Add(path) || option.Files.ContainsKey(path) || option.Swaps.ContainsKey(path))
                 continue;
 
             if (files.Look.Swaps.TryGetValue(path, out var swap))
             {
                 option.Swaps[path] = swap;
+                AddNamedByGame(path, swap);
                 continue;
             }
 
             if (!files.Look.Files.TryGetValue(path, out var hash))
+            {
+                AddNamedByGame(path, path);
                 continue;
+            }
+
             if (files.Look.FindFile(hash) is not { } file)
             {
                 _missing.Add(path);
@@ -239,9 +248,26 @@ internal sealed partial class AnimationModWriter(LookFiles files, GenderRace rac
             }
 
             option.Files[path] = file;
-            if (Path.GetExtension(path).ToLowerInvariant() is ".pap" or ".tmb" or ".avfx")
-                foreach (var name in PmpFileDependencyGraph.NamedFiles(File.ReadAllBytes(file)))
-                    pending.Enqueue(PmpFileDependencyGraph.NormalizeGamePath(name).ToLowerInvariant());
+            if (NamesOthers(path))
+                AddNamed(File.ReadAllBytes(file));
+        }
+
+        return;
+
+        static bool NamesOthers(string path)
+            => Path.GetExtension(path).ToLowerInvariant() is ".pap" or ".tmb" or ".avfx";
+
+        void AddNamedByGame(string path, string source)
+        {
+            // Not everything that looks like a name in a file is one.
+            if (NamesOthers(path) && source.Contains('/') && files.Game.ReadFile(source) is { } data)
+                AddNamed(data);
+        }
+
+        void AddNamed(byte[] data)
+        {
+            foreach (var name in PmpFileDependencyGraph.NamedFiles(data))
+                pending.Enqueue(PmpFileDependencyGraph.NormalizeGamePath(name).ToLowerInvariant());
         }
     }
 
