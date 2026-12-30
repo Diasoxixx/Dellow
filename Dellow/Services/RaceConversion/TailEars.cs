@@ -45,13 +45,23 @@ public static class TailEars
     }
 
     /// <summary>
-    /// The ears of some races are at another place on the head, and the game moves the bones there. Ears of a tail start on the
-    /// head, so these would pull them apart. This keeps them in one piece, on the same place of the head.
+    /// The game stretches the heads of some races more to one side, and has the ears at another place. Ears of a tail would
+    /// come apart, so this only moves and resizes everything on the head as one piece.
     /// </summary>
     internal static IEnumerable<KeyValuePair<string, TransformMatrix>> GetMatrices(MdlFile model, RacialModelDeformer deformer)
-        => model.Bones.Contains(HeadBone) && deformer.GetMatrix(HeadBone) is { } matrix
-            ? model.Bones.Where(bone => bone.StartsWith(EarBone, StringComparison.Ordinal)).Distinct().Select(bone => KeyValuePair.Create(bone, matrix))
-            : [];
+    {
+        if (!model.Bones.Contains(HeadBone) || deformer.GetMatrix(HeadBone) is not { } head
+            || PartAdjustment.GetCenter(RacialModelDeformer.ReadVertices(model), vertex => vertex.GetWeight(HeadBone)) is not { } center)
+            return [];
+
+        var size = MathF.Cbrt(MathF.Abs(head.Determinant()));
+        if (!float.IsFinite(size) || size <= 0f)
+            return [];
+
+        var matrix = new TransformMatrix(Vector3.UnitX * size, Vector3.UnitY * size, Vector3.UnitZ * size, head * center - center * size);
+        return model.Bones.Where(bone => bone == HeadBone || bone.StartsWith(EarBone, StringComparison.Ordinal)).Distinct()
+            .Select(bone => KeyValuePair.Create(bone, matrix));
+    }
 
     /// <summary> A part is hidden if any of its attributes is. These are bits by their place in the list. </summary>
     private static bool IsShown(MdlFile model, uint mask, Func<string, bool> isShown)

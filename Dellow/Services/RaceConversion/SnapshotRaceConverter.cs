@@ -895,6 +895,9 @@ public sealed partial class SnapshotRaceConverter
             WriteCustomize(customize, CustomizeIndex.TailShape, shape);
     }
 
+    // Where tails start inside of the body.
+    private static readonly string[] TailRoots = ["j_kosi", "n_hara", "n_root"];
+
     private void ReshapeTail(PrimaryId sourceId, PrimaryId id, string path, bool hasWearer)
     {
         var target = GetTailModelPath(_to, id);
@@ -917,10 +920,17 @@ public sealed partial class SnapshotRaceConverter
         }
 
         CopyTailMaterials(model, null, _from, sourceId, id, materials);
-        var matrices = new Dictionary<string, TransformMatrix>(GetTailMatrices(sourceId, target) ?? new Dictionary<string, TransformMatrix>());
-        foreach (var (bone, matrix) in TailEars.GetMatrices(model, _deformer))
-            matrices[bone] = matrix;
-        _deformer.Apply(model, "j_kosi", matrices);
+        KeepTailBones(model);
+        if (!TailFitter.IsSame(_from, _to))
+        {
+            // What does not follow the tail moves like everything else on the body.
+            var matrices = new Dictionary<string, TransformMatrix>(
+                TailFitter.GetMatrices(_from, _to, TailRoots) ?? new Dictionary<string, TransformMatrix>());
+            foreach (var (bone, matrix) in TailEars.GetMatrices(model, _deformer))
+                matrices[bone] = matrix;
+            _deformer.Apply(model, "j_kosi", matrices);
+        }
+
         _tailAdjustment.Apply(model, TailFitter.FirstBone, TailFitter.IsTailBone);
         AddModel(target, ears == null ? model : TailEars.Combine(model, ears), path);
         KeepParts(model, HumanSlot.Ear, _from, sourceId, id);
@@ -1045,19 +1055,25 @@ public sealed partial class SnapshotRaceConverter
         }
     }
 
-    private IReadOnlyDictionary<string, TransformMatrix>? GetTailMatrices(PrimaryId sourceId, string target)
+    /// <summary> Lets the end of a tail move with the part before it if the new race has fewer bones for it. </summary>
+    private void KeepTailBones(MdlFile model)
     {
-        // Mods can add bones, but those of the tail stay where they are in the game.
-        if (_game.ReadFile(GamePaths.Sklb.Customization(_from, "base", new PrimaryId(1))) is { } fromSkeleton
-            && _game.ReadFile(GamePaths.Sklb.Customization(_to, "base", new PrimaryId(1))) is { } toSkeleton
-            && TailFitter.GetMatrices(SkeletonFile.Read(fromSkeleton), SkeletonFile.Read(toSkeleton)) is { } matrices)
-            return matrices;
+        if (_game.ReadFile(GamePaths.Sklb.Customization(_to, "base", new PrimaryId(1))) is not { } data)
+            return;
 
-        // The bones are the same for every tail of a race, so any unmodded one shows where they are.
-        var source = _game.ReadFile(GetTailModelPath(_from, sourceId)) ?? _game.ReadFile(GetTailModelPath(_from, new PrimaryId(1)));
-        return source == null || _game.ReadFile(target) is not { } next
-            ? null
-            : TailFitter.GetMatrices(new MdlFile(source), new MdlFile(next));
+        var skeleton = SkeletonFile.Read(data);
+        // A skeleton that cannot be read says nothing.
+        if (!skeleton.Has(TailFitter.FirstBone))
+            return;
+
+        var last = TailFitter.FirstBone;
+        foreach (var bone in model.Bones.Where(TailFitter.IsTailBone).Distinct().Order(StringComparer.Ordinal).ToArray())
+            if (skeleton.Has(bone))
+                last = bone;
+            else
+                for (var i = 0; i < model.Bones.Length; ++i)
+                    if (model.Bones[i] == bone)
+                        model.Bones[i] = last;
     }
 
     /// <summary> The second clan of a race can have its own tails, with numbers above 100. </summary>
