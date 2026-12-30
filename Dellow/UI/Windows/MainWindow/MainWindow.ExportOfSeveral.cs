@@ -117,17 +117,23 @@ public partial class MainWindow
             count => $"Saved {count} of {looks.Length} looks in {folder}.");
 
     private void AddToPenumbra(Snapshot[] looks)
-        => ExportLooks(looks, async (look, progress) =>
-        {
-            using var target = ModTarget.ToPenumbra(_dellow.IpcManager, ModTarget.GetFileName(GetExportName(look), "Look"));
-            var problem = await _pmpExportManager.WritePmpAsync(look.FullName, target.Path, progress).ConfigureAwait(false);
-            await target.CompleteAsync().ConfigureAwait(false);
-            return problem;
-        }, count => $"Penumbra is adding {count} of {looks.Length} looks to your mods.");
+        => ExportLooks(looks, (look, progress) => AddToPenumbraAsync(look.FullName, GetExportName(look), progress),
+            count => $"Penumbra is adding {count} of {looks.Length} looks to your mods.");
+
+    private async Task<string?> AddToPenumbraAsync(string path, string name, Action<float> progress)
+    {
+        using var target = ModTarget.ToPenumbra(_dellow.IpcManager, ModTarget.GetFileName(name, "Look"));
+        var problem = await _pmpExportManager.WritePmpAsync(path, target.Path, progress).ConfigureAwait(false);
+        await target.CompleteAsync().ConfigureAwait(false);
+        return problem;
+    }
+
+    private void ExportLooks(Snapshot[] looks, Func<Snapshot, Action<float>, Task<string?>> export, Func<int, string> describe)
+        => ExportLooks(looks, look => look.Name, export, describe);
 
     /// <param name="export"> Gives what is missing in the export of a look, or null. </param>
     /// <param name="describe"> Says what happened to that many looks. </param>
-    private void ExportLooks(Snapshot[] looks, Func<Snapshot, Action<float>, Task<string?>> export, Func<int, string> describe)
+    private void ExportLooks<T>(T[] looks, Func<T, string> getName, Func<T, Action<float>, Task<string?>> export, Func<int, string> describe)
     {
         if (_isExportingLooks)
         {
@@ -146,12 +152,12 @@ public partial class MainWindow
                     var missingFiles = await export(look, progress => task.Report((index + progress) / looks.Length)).ConfigureAwait(false);
                     ++count;
                     if (missingFiles != null)
-                        problems.Add($"{look.Name}: {missingFiles}");
+                        problems.Add($"{getName(look)}: {missingFiles}");
                 }
                 catch (Exception ex)
                 {
-                    PluginLog.Error($"Could not export '{look.FullName}': {ex}");
-                    problems.Add($"{look.Name}: {ex.Message}");
+                    PluginLog.Error($"Could not export '{getName(look)}': {ex}");
+                    problems.Add($"{getName(look)}: {ex.Message}");
                 }
 
             _dellow.QueueAction(() => _isExportingLooks = false);

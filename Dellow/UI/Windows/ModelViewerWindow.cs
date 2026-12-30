@@ -136,8 +136,31 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         _wantedLook = version;
     }
 
-    private static string? GetUnsavedProblem(Snapshot snapshot)
-        => UnsavedLookFiles.Contains(snapshot.FullName) ? "This look is not in your album. Save it under \"People nearby\" first, or add it on the Friends page." : null;
+    // What was changed before the look got a copy that can be saved.
+    private (string Path, LookAdjustments Adjustments)? _carriedAdjustments;
+
+    private string? GetUnsavedProblem(Snapshot snapshot)
+        => !UnsavedLookFiles.Contains(snapshot.FullName) ? null
+            : _mainWindow.IsShowingFriendLook ? $"Press \"{ChangeLookText}\" at the top first."
+            : "This look is not in your album. Save it under \"People nearby\" first, or add it on the Friends page.";
+
+    private const string ChangeLookText = "Change this look";
+
+    /// <summary> A look of a friend is shown without its own files. To save something to it, it needs a copy. </summary>
+    private void DrawChangeFriendLook(Snapshot snapshot)
+    {
+        if (!UnsavedLookFiles.Contains(snapshot.FullName) || !_mainWindow.IsShowingFriendLook)
+            return;
+
+        var problem = _mainWindow.GetFriendCopyProblem();
+        if (AlbumUi.Button(ChangeLookText, FontAwesomeIcon.Pen,
+                problem ?? "Makes a copy of this look, so that everything here can be saved. What you changed already stays.\nThe copy is removed when the plugin closes, unless you add it to your album.",
+                disabled: problem != null))
+        {
+            var shown = snapshot.FullName;
+            _mainWindow.ChangeShownFriendLook(path => _carriedAdjustments = _snapshotPath == shown ? (path, _adjustments) : null);
+        }
+    }
 
     /// <summary> A person or a new look can be shown that is not the one that is chosen in the album. </summary>
     private bool IsOpenedInstead(Snapshot snapshot)
@@ -170,6 +193,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
             : $"Showing {snapshot.Name}.");
         if (AlbumUi.Button("Back to the album look", FontAwesomeIcon.ArrowLeft))
             _opened = null;
+        DrawChangeFriendLook(snapshot);
     }
 
     private Snapshot? GetSnapshot()
@@ -227,6 +251,9 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         if (_snapshotPath != snapshot.FullName)
         {
             ForgetChanges();
+            if (_carriedAdjustments is { } carried && carried.Path == snapshot.FullName)
+                _adjustments = carried.Adjustments;
+            _carriedAdjustments = null;
             (_chosenLook, _wantedLook) = (_wantedLook, null);
             OpenSnapshot(snapshot.FullName);
         }
@@ -282,6 +309,7 @@ public sealed partial class ModelViewerWindow : DellowWindow, IDisposable
         Im.Text(UnsavedLookFiles.Contains(snapshot.FullName) ? $"{snapshot.Name} (not saved)" : snapshot.Name);
         if (_looks.Count > 1)
             DrawLookCombo(snapshot);
+        DrawChangeFriendLook(snapshot);
 
         var buttonWidth = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X;
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - buttonWidth * 2);

@@ -227,6 +227,14 @@ public partial class MainWindow
             return;
         }
 
+        if (_lookPage == LookPage.Overview)
+            DrawLookOverview(snapshot);
+        else
+            DrawLookSubPage(snapshot);
+    }
+
+    private void DrawLookSubPage(Snapshot snapshot)
+    {
         switch (_lookPage)
         {
             case LookPage.Mods:
@@ -244,9 +252,6 @@ public partial class MainWindow
             case LookPage.Versions:
                 DrawLookPageHeader("Saved versions");
                 DrawHistoryTabs();
-                break;
-            default:
-                DrawLookOverview(snapshot);
                 break;
         }
     }
@@ -307,16 +312,20 @@ public partial class MainWindow
     }
 
     private void DrawLookPageButtons(float width, float height)
-    {
-        var buttons = new (string Text, FontAwesomeIcon Icon, string Tooltip, Action Open)[]
-        {
+        => DrawButtonRow(width, height,
+        [
             ("3D", FontAwesomeIcon.Cube, "Look at it from all sides without wearing it.", () => _page = AlbumPage.Viewer),
             ("Mods", FontAwesomeIcon.PuzzlePiece, "See which of your installed mods this look uses.", () => _lookPage = LookPage.Mods),
             ("Body", FontAwesomeIcon.Child, "See which body mod the gear is made for, and whether it fits your body.", OpenBodyPage),
             ("Card", FontAwesomeIcon.IdCard, "Make a picture with the photo, gear, dyes, mods and creators, to post or send.",
                 () => _lookPage = LookPage.Card),
             ("Versions", FontAwesomeIcon.History, "Wear, rename or delete older versions of this look.", () => _lookPage = LookPage.Versions)
-        };
+        ]);
+
+    /// <param name="problem"> Why none of them works now, or null. </param>
+    private static void DrawButtonRow(float width, float height, (string Text, FontAwesomeIcon Icon, string Tooltip, Action Open)[] buttons,
+        string? problem = null)
+    {
         // Each one gets the same room around its text, since the texts are not equally long.
         var space = width - ImGui.GetStyle().ItemSpacing.X * (buttons.Length - 1);
         var showsIcons = buttons.Sum(button => AlbumUi.GetButtonWidth(button.Text, button.Icon)) <= space;
@@ -326,7 +335,7 @@ public partial class MainWindow
         {
             if (index > 0)
                 ImGui.SameLine();
-            if (AlbumUi.Button(text, showsIcons ? icon : null, tooltip, new Vector2(widths[index] + extra, height)))
+            if (AlbumUi.Button(text, showsIcons ? icon : null, problem ?? tooltip, new Vector2(widths[index] + extra, height), disabled: problem != null))
                 open();
         }
     }

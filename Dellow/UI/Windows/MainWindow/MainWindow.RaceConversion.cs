@@ -70,7 +70,9 @@ public partial class MainWindow
     {
         // Also without an open look, since several can be chosen then.
         ReadRaceSettings();
-        _raceLooks = GetChosenLooks();
+        _raceLooks = _friendRaceLooks.Length > 1 ? _friendRaceLooks
+            : _friendExport?.Copy != null ? []
+            : GetChosenLooks();
         var path = _selectedSnapshot?.FullName;
         if (path != _racePath)
         {

@@ -79,7 +79,11 @@ public partial class MainWindow
 
     /// <summary> Where the photo of a look belongs, or null if it is only shown and has no place for one. </summary>
     internal string? GetPhotoFolder(Snapshot look)
-        => !UnsavedLookFiles.Contains(look.FullName) ? look.FullName
+        => !UnsavedLookFiles.Contains(look.FullName)
+                // The copy keeps the photos of what was changed for itself.
+                ? FindFriendCopy(look.FullName) is { IsChanged: false } copy && _glamourerHistory.Entries.Count < 2 && !_dellow.ModelViewerWindow.HasUnsavedChanges
+                    ? copy.Entry.Folder
+                    : look.FullName
             : _unsavedLookFolder != null && string.Equals(Path.GetDirectoryName(look.FullName), _unsavedLookFolder, StringComparison.OrdinalIgnoreCase)
                 ? _unsavedLookPhotoFolder
                 : null;

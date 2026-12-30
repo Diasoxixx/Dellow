@@ -157,10 +157,11 @@ public partial class MainWindow
             if (index % perRow > 0)
                 ImGui.SameLine();
             if (AlbumUi.Photo($"##Chosen{index}", look.Name, _previewCache.GetTurning(look.FullName), new Vector2(width, height), false,
-                    IsFavorite(look.Name), getNote?.Invoke(look) ?? string.Empty))
+                    IsFavorite(look.Name), getNote?.Invoke(look) ?? string.Empty) && _friendRaceLooks.Length == 0)
                 OpenAlbumLook(_chosenLooks.Toggle(look.FullName));
             _previewCache.TurnWhileHovered(look.FullName);
-            Im.Tooltip.OnHover("Click to take it out.");
+            if (_friendRaceLooks.Length == 0)
+                Im.Tooltip.OnHover("Click to take it out.");
         }
     }
 

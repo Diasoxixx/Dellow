@@ -89,6 +89,22 @@ public sealed partial class ModelViewerWindow
             UpdateShown();
     }
 
+    /// <summary> Whether there are pieces or changes that are not saved. The Mix page goes on with them. </summary>
+    private bool HasStartedOutfit
+        => _labCharacter != null ? _labChoices.Count > 0 || _adjustments != LookAdjustments.None
+            : _pausedLab is { } lab && (lab.Choices.Count > 0 || lab.Adjustments != LookAdjustments.None);
+
+    /// <summary> Lets the Mix page begin with the look that is chosen now, unless an outfit was started. </summary>
+    /// <returns> Whether nothing was started. </returns>
+    internal bool LeaveEmptyOutfit()
+    {
+        if (HasStartedOutfit)
+            return false;
+
+        CloseLab();
+        return true;
+    }
+
     /// <param name="path"> Where the character is now. </param>
     private void ResumeLab(PausedLab lab, string path)
     {
@@ -271,7 +287,7 @@ public sealed partial class ModelViewerWindow
 
     private bool IsInCurrentMixSearch(OutfitLabSource offer)
     {
-        var current = ((object?)_mainWindow.Snapshots, _mixPart, _mixFilter);
+        var current = ((object?)_mainWindow.MixableLooks, _mixPart, _mixFilter);
         if (_mixFoundFor != current)
         {
             _mixFound.Clear();
@@ -287,12 +303,12 @@ public sealed partial class ModelViewerWindow
     /// <summary> Whether every word is in the name or the note of a look, or in what it has for a part. </summary>
     private bool IsInMixSearch(OutfitLabSource offer, RaceConversionParts part, string search)
     {
-        if (!ReferenceEquals(_mixSnapshots, _mainWindow.Snapshots))
+        if (!ReferenceEquals(_mixSnapshots, _mainWindow.MixableLooks))
         {
-            _mixSnapshots = _mainWindow.Snapshots;
+            _mixSnapshots = _mainWindow.MixableLooks;
             _mixLooks = new Dictionary<string, Snapshot>(StringComparer.OrdinalIgnoreCase);
-            foreach (var item in _mainWindow.Snapshots)
-                _mixLooks[item.Value.FullName] = item.Value;
+            foreach (var look in _mainWindow.MixableLooks)
+                _mixLooks[look.FullName] = look;
         }
 
         var words = GetLabParts(part).SelectMany(item => new[] { offer.Pieces.GetValueOrDefault(item), offer.Mods.GetValueOrDefault(item) });
@@ -309,17 +325,17 @@ public sealed partial class ModelViewerWindow
         if (!combo)
             return;
 
-        foreach (var (index, item) in _mainWindow.Snapshots.Index())
+        foreach (var (index, look) in _mainWindow.MixableLooks.Index())
         {
             using var id = ImRaii.PushId(index);
-            var isSelected = item.Value.FullName == _labCharacter?.FullName;
-            if (!ImGui.Selectable(item.Value.Name, isSelected) || isSelected)
+            var isSelected = look.FullName == _labCharacter?.FullName;
+            if (!ImGui.Selectable(look.Name, isSelected) || isSelected)
                 continue;
 
             // Someone else can try on the same outfit. Their own pieces do not have to be picked.
-            var choices = _labChoices.Where(choice => choice.SnapshotPath != item.Value.FullName).ToList();
+            var choices = _labChoices.Where(choice => choice.SnapshotPath != look.FullName).ToList();
             ForgetLab();
-            OpenLab(item.Value, choices);
+            OpenLab(look, choices);
             _labWidthChange = 0f;
         }
     }

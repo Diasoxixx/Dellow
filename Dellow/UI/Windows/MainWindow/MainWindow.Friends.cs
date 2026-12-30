@@ -144,7 +144,14 @@ public partial class MainWindow
         if (look == null)
         {
             if (_dellow.SyncedLooks.Entries.Count > 0)
-                AlbumUi.DrawMessage("Click a photo to see the clothes of a look and to get it back. Hold Ctrl or Shift to choose several looks.");
+                AlbumUi.DrawMessage("Click a photo to see the clothes of a look and what you can do with it. Hold Ctrl or Shift to choose several looks.");
+            return;
+        }
+
+        // The pages of the album that have no page of their own in the book.
+        if (_friendExport?.Copy is { } copy && IsFriendCopyPageOpen(copy) && _selectedSnapshot is { } snapshot)
+        {
+            DrawLookSubPage(snapshot);
             return;
         }
 
@@ -153,7 +160,9 @@ public partial class MainWindow
         var bigHeight = 42f * scale;
         var height = 34f * scale;
         var area = ImGui.GetContentRegionAvail();
-        var buttons = bigHeight + height * 2f + spacing.Y * 4f;
+        var inGpose = PluginUtil.IsInGpose();
+        var rows = inGpose ? 4f : 3f;
+        var buttons = bigHeight + height * rows + spacing.Y * (rows + 2f);
 
         using (var child = ImRaii.Child("FriendLook", new Vector2(area.X, area.Y - buttons), false))
         {
@@ -163,30 +172,62 @@ public partial class MainWindow
 
         var problem = GetFriendLookProblem(look);
         if (AlbumUi.Button("Add to my album", FontAwesomeIcon.Download,
-                problem ?? "Copies the files of this look, so that you can wear, mix and export it. It becomes a look of its own in your album, next to the others of this friend.",
+                problem ?? "Copies the files of this look, so that you keep it. It becomes a look of its own in your album, next to the others of this friend.",
                 new Vector2(area.X, bigHeight), AlbumButton.Primary, problem != null || !_dellow.Configuration.HasLookFolder))
             AddFriendLooks([look]);
 
-        DrawFriendPartButtons(look, problem, new Vector2((area.X - spacing.X) / 2f, height));
-
-        var third = new Vector2((area.X - spacing.X * 2f) / 3f, height);
         var tryOnProblem = problem ?? GetTryOnProblem();
-        if (AlbumUi.Button("Try it on", FontAwesomeIcon.Tshirt,
-                tryOnProblem ?? $"Puts it on {GetWearerName()} without adding it to your album. Its files are copied for that, and removed when the plugin closes.\n"
-                                + "A double click on its photo does the same.", third, disabled: tryOnProblem != null))
-            TryOnFriendLook(look);
-        ImGui.SameLine();
-        if (AlbumUi.Button("See in 3D##Friend", FontAwesomeIcon.Cube, problem ?? "Shows this look without copying anything. A photo that you take there can become its photo here.", third,
-                disabled: problem != null))
-            ViewFriendLook(look);
-        ImGui.SameLine();
-        if (AlbumUi.Button("Forget", FontAwesomeIcon.Trash,
-                "Hold Ctrl to remove this look from the list. The files in the sync folder and your album stay as they are.", third,
-                disabled: _isUsingFriendLook || !ImGui.GetIO().KeyCtrl))
+        var wearer = GetWearerName();
+        DrawButtonRow(area.X, height,
+        [
+            ("Wear it", FontAwesomeIcon.Tshirt, $"Puts it on {wearer} without adding it to your album. Its files are copied for that, and removed when the plugin closes.\n"
+                                                + "A double click on its photo does the same.", () => TryOnFriendLook(look)),
+            ("Only outfit", FontAwesomeIcon.HatCowboy, "Gear, accessories and weapons with their mods.\nKeeps the current face, hair, body and Customize+.",
+                () => TryOnFriendLook(look, SnapshotLoadComponents.Files | SnapshotLoadComponents.Glamourer, SnapshotLookPart.Outfit)),
+            ("Only character", FontAwesomeIcon.User, "Face, hair, body and Customize+ with their mods.\nKeeps the current outfit and weapons.",
+                () => TryOnFriendLook(look, SnapshotLoadComponents.All, SnapshotLookPart.Character))
+        ], tryOnProblem);
+        DrawFriendPageButtons(look, problem, area.X, height);
+        DrawFriendPartButtons(look, problem, area.X, height);
+        if (inGpose)
+            DrawFriendSpawnButton(look, problem, new Vector2(area.X, height));
+    }
+
+    private void DrawFriendPageButtons(SyncedLookEntry look, string? problem, float width, float height)
+    {
+        // Seeing it needs no copy. Changes from before are only in the copy.
+        var isChanged = GetChangedCopy(look) != null;
+        var buttons = new List<(string, FontAwesomeIcon, string, Action)>
         {
-            _friendLookFolder = GetLooksOfFriend(look.FullName).FirstOrDefault(other => other.Folder != look.Folder)?.Folder;
-            ForgetFriendLooks([look]);
-        }
+            ("3D", FontAwesomeIcon.Cube, isChanged ? "Look at it from all sides, with what you changed."
+                    : "Look at it from all sides without copying anything. A photo that you take there can become its photo here.",
+                () =>
+                {
+                    if (isChanged)
+                        OpenFriendCopy(look, AlbumPage.Viewer);
+                    else
+                        ViewFriendLook(look);
+                }),
+            ("Mods", FontAwesomeIcon.PuzzlePiece, "See which of your installed mods this look uses.", () => OpenFriendCopy(look, AlbumPage.Friends, LookPage.Mods)),
+            ("Body", FontAwesomeIcon.Child, "See which body mod the gear is made for, and whether it fits your body.",
+                () => OpenFriendCopy(look, AlbumPage.Friends, LookPage.Body)),
+            ("Card", FontAwesomeIcon.IdCard, "Make a picture with the photo, gear, dyes, mods and creators, to post or send.",
+                () => OpenFriendCopy(look, AlbumPage.Friends, LookPage.Card)),
+            ("Race", FontAwesomeIcon.PeopleArrows, "Make it fit another race.", () => OpenFriendCopy(look, AlbumPage.Race)),
+            ("Mix", FontAwesomeIcon.Random, "Mix it with pieces of your own looks.", () => OpenFriendMix(look))
+        };
+        if (isChanged)
+            buttons.Add(("Versions", FontAwesomeIcon.History, "Wear, rename or delete the versions that you made of this look.",
+                () => OpenFriendCopy(look, AlbumPage.Friends, LookPage.Versions)));
+        DrawButtonRow(width, height, [.. buttons], problem ?? GetFriendCopyProblem());
+    }
+
+    private void DrawFriendSpawnButton(SyncedLookEntry look, string? problem, Vector2 size)
+    {
+        problem ??= GetFriendCopyProblem() ?? GetSpawnProblem();
+        if (AlbumUi.Button("Spawn in GPose", FontAwesomeIcon.UserPlus, problem ?? "Spawn a new actor with Brio and load this look onto it.", size,
+                disabled: problem != null))
+            WithFriendCopies([look], copies => SpawnSnapshot(copies[0].Path));
     }
 
     /// <summary> Why nothing can be done with the files of a look now, or null. </summary>
@@ -203,39 +244,16 @@ public partial class MainWindow
             : null;
 
     /// <summary> Puts a look on without adding it to the album. </summary>
-    private void TryOnFriendLook(SyncedLookEntry entry)
-    {
-        var workingDirectory = _dellow.Configuration.WorkingDirectory;
-        var name = GetOwnName(entry) ?? $"Look of {entry.FullName}";
-        _isUsingFriendLook = true;
-        _dellow.ExecuteTrackedTask("Reading look", async task =>
-        {
-            string? path = null;
-            try
-            {
-                var (look, files) = ReadFriendLook(entry);
-                path = await _snapshotFileService.SaveSyncedLookAsync(look, files, task.Report,
-                    unlistedPath: _dellow.ModelViewerWindow.GetUnlistedPath(workingDirectory, name)).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                PluginLog.Error($"Could not try on the look in '{entry.Folder}': {ex}");
-                Notify.Error($"Could not put on the look of {entry.FullName}.\n{ex.Message}");
-            }
-
-            _dellow.QueueAction(() =>
-            {
-                _isUsingFriendLook = false;
-                if (path != null)
-                    WearUnsavedLook(path);
-            });
-        });
-    }
+    private void TryOnFriendLook(SyncedLookEntry entry, SnapshotLoadComponents components = SnapshotLoadComponents.All,
+        SnapshotLookPart part = SnapshotLookPart.All)
+        => WithFriendCopies([entry], copies => WearUnsavedLook(copies[0].Path, components, part));
 
     private void DrawFriendLookDetails(SyncedLookEntry look)
     {
         DrawFriendLookTitle(look);
         DrawOtherLooksOfFriend(look);
+        if (GetChangedCopy(look) != null)
+            AlbumUi.DrawMessage("You changed a copy of this look. It is gone when the plugin closes, unless you add it to your album.");
         ImGui.TextDisabled($"Last worn {look.LastSeenUtc.ToLocalTime():g}, first seen {look.FirstSeenUtc.ToLocalTime():g}");
         var width = ImGui.GetContentRegionAvail().X;
         var size = new Vector2(width, Math.Min(width, 260f * ImGuiHelpers.GlobalScale));
@@ -292,7 +310,7 @@ public partial class MainWindow
         var ownName = GetOwnName(look);
         var title = ownName ?? look.FullName;
         var spacing = 4f * ImGuiHelpers.GlobalScale;
-        var buttonsWidth = (ImGui.GetFrameHeight() + spacing) * 4f;
+        var buttonsWidth = (ImGui.GetFrameHeight() + spacing) * 5f;
         var width = ImGui.GetContentRegionAvail().X - buttonsWidth;
         var titleWidth = DellowTheme.GetTitleSize(title).X;
         // The large letters need more room than the width of the normal ones says.
@@ -328,6 +346,15 @@ public partial class MainWindow
         ImGui.SameLine(0f, spacing);
         if (AlbumUi.IconButton(FontAwesomeIcon.SlidersH, "Choose where the camera is for these photos, and how many there are.", AlbumButton.Plain))
             _showsFriendSettings = true;
+
+        ImGui.SameLine(0f, spacing);
+        if (AlbumUi.IconButton(FontAwesomeIcon.Trash, "Hold Ctrl to remove this look from the list. The files in the sync folder and your album stay as they are.",
+                AlbumButton.Plain, _isUsingFriendLook || !ImGui.GetIO().KeyCtrl))
+        {
+            _friendLookFolder = GetLooksOfFriend(look.FullName).FirstOrDefault(other => other.Folder != look.Folder)?.Folder;
+            ForgetFriendLooks([look]);
+        }
+
         if (ownName != null)
             ImGui.TextDisabled(look.FullName);
     }
@@ -538,6 +565,9 @@ public partial class MainWindow
         {
             ForgetPhotos(look.Folder);
             _friendFiles.Remove(look.Folder);
+            // One that is open can still be added to the album.
+            if (_friendExport?.Copy?.Entry.Folder != look.Folder && _friendCopies.TryRemove(look.Folder, out _))
+                ++_friendCopyCount;
             isChanged |= _dellow.Configuration.FavoriteSyncedLooks.Remove(GetFriendLookKey(look))
                          | _dellow.Configuration.SyncedLookNames.Remove(GetFriendLookKey(look));
         }
@@ -555,24 +585,28 @@ public partial class MainWindow
     private void AddFriendLooks(IReadOnlyList<SyncedLookEntry> entries)
     {
         // The settings can change while the looks are copied.
-        var looks = entries.Select(entry => (Entry: entry, OwnName: GetOwnName(entry))).ToArray();
+        var looks = entries.Select(entry => (Entry: entry, OwnName: GetOwnName(entry), Copy: _friendCopies.GetValueOrDefault(entry.Folder))).ToArray();
         _isUsingFriendLook = true;
         _dellow.ExecuteTrackedTask(looks.Length == 1 ? "Adding look" : $"Adding {looks.Length} looks", async task =>
         {
             string? added = null;
             var failed = new List<string>();
-            foreach (var (index, (entry, ownName)) in looks.Index())
+            foreach (var (index, (entry, ownName, copy)) in looks.Index())
                 try
                 {
+                    // What was changed is only in the copy.
+                    if (copy != null && Directory.Exists(copy.Path) && (copy.HasChanged() || !Directory.Exists(entry.Folder)))
+                    {
+                        added = await _snapshotFileService.CopySnapshotAsync(copy.Path, GetFreeFriendName(entry, ownName),
+                            progress => task.Report((index + progress) / looks.Length)).ConfigureAwait(false);
+                        continue;
+                    }
+
                     var (look, files) = ReadFriendLook(entry);
                     var path = await _snapshotFileService.SaveSyncedLookAsync(look, files, progress => task.Report((index + progress) / looks.Length),
                         ownName).ConfigureAwait(false) ?? throw new InvalidOperationException("The look was not saved.");
                     added = path;
-                    var picture = SnapshotPaths.From(entry.Folder).PreviewFile;
-                    var target = SnapshotPaths.From(path).PreviewFile;
-                    if (File.Exists(picture) && !File.Exists(target))
-                        File.Copy(picture, target);
-                    LookSidePhotos.TryCopy(entry.Folder, path);
+                    TryCopyFriendPhotos(entry.Folder, path);
                 }
                 catch (Exception ex)
                 {
@@ -595,6 +629,15 @@ public partial class MainWindow
                 _dellow.InvokeSnapshotsUpdated();
             });
         });
+    }
+
+    private string GetFreeFriendName(SyncedLookEntry entry, string? ownName)
+    {
+        var name = SnapshotFileService.GetSyncedLookName(entry.FullName, entry.FirstSeenUtc, ownName);
+        var free = name;
+        for (var number = 2; Directory.Exists(Path.Combine(_dellow.Configuration.WorkingDirectory, free)); ++number)
+            free = $"{name} ({number})";
+        return free;
     }
 
     private void ViewFriendLook(SyncedLookEntry entry)

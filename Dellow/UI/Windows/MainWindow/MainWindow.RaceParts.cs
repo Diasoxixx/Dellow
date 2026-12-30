@@ -219,8 +219,8 @@ public partial class MainWindow
     private string GetUsualRacePartsName(Snapshot source, RacePart[] parts, int raceCount)
     {
         var name = parts is [{ Kind: not (RacePartKind.Hair or RacePartKind.Tail) } part] ? part.Name
-            : parts.Length == 1 ? $"{source.Name} {parts[0].Name}"
-            : source.Name;
+            : parts.Length == 1 ? $"{GetExportName(source)} {parts[0].Name}"
+            : GetExportName(source);
         return raceCount > 1 ? $"{name} for {raceCount} races"
             : (_raceUseWearer ? _raceWearer : (_raceClan, _raceFemale)) is { } race ? $"{name} for {GetShortRaceName(race.Clan, race.Female)}" : name;
     }
