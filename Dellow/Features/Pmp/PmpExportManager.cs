@@ -166,13 +166,16 @@ public class PmpExportManager : IPmpExportManager
 
             var excludedPaths = FileMapUtil.ResolveFileMap(snapshotInfo, fileMapId ?? snapshotInfo.CurrentFileMapId).Keys
                 .Concat(FileMapUtil.ResolveFileSwaps(snapshotInfo, fileMapId ?? snapshotInfo.CurrentFileMapId).Keys)
-                .Where(path => !exportedPaths.Contains(path) && !resolvedFileSwaps.ContainsKey(path));
+                .Where(path => !exportedPaths.Contains(path) && !resolvedFileSwaps.ContainsKey(path))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
             var plan = await CreatePlanAsync(snapshotPath, effectiveFileMap, resolvedFileSwaps, resolvedManipulations, used,
                 isOnlyThis ? resolvedManipulations : FileMapUtil.ResolveManipulation(snapshotInfo, fileMapId ?? snapshotInfo.CurrentFileMapId),
                 glamourer, excludedPaths, exportedPaths.Except(effectiveFileMap.Keys, StringComparer.OrdinalIgnoreCase), temporaryDirectory, isOnlyThis, groups ?? []);
             if (missingFiles != null)
                 plan.Problems.Add(missingFiles);
+            if (!isOnlyThis)
+                await AddBodyAsync(snapshotPath, plan, effectiveFileMap, fileMapId ?? snapshotInfo.CurrentFileMapId, glamourer, excludedPaths);
             if (plan.RemoveDamagedFiles() is { } damagedFiles)
                 plan.Problems.Add(damagedFiles);
             // The settings must not ask for a model that was just left out.
@@ -203,6 +206,38 @@ public class PmpExportManager : IPmpExportManager
                 AtomicFileUtil.TryDelete(temporaryOutput);
             DeleteTemporaryDirectory(temporaryDirectory);
         }
+    }
+
+    /// <summary>
+    /// Whoever has the mod can take off the gear, and mods for shoes often leave out the feet. The options are not affected, since
+    /// the body is no part of what was saved.
+    /// </summary>
+    private async Task AddBodyAsync(string snapshotPath, PmpExportPlan plan, IReadOnlyDictionary<string, string> files, string? fileMapId, string? glamourer,
+        IReadOnlySet<string> excluded)
+    {
+        if (_completer == null)
+            return;
+
+        var history = await JsonUtil.DeserializeStateAsync<GlamourerHistory>(SnapshotPaths.From(snapshotPath).GlamourerHistoryFile);
+        var versions = history?.Entries.Where(entry => entry.FileMapId == fileMapId).ToArray() ?? [];
+        var version = Array.FindLast(versions, entry => entry.GlamourerString == glamourer) ?? versions.LastOrDefault()
+            ?? history?.Entries.LastOrDefault(entry => entry.GlamourerString == glamourer);
+        var complete = files.ToDictionary(StringComparer.OrdinalIgnoreCase);
+        var settings = plan.Manipulations.Clone();
+        await _completer.AddBodyAsync(snapshotPath, version, complete, settings, excluded).ConfigureAwait(false);
+        var options = plan.Groups.SelectMany(PmpExportPlan.GetContainers)
+            .SelectMany(container => PmpExportPlan.GetPaths(container, "Files").Concat(PmpExportPlan.GetPaths(container, "FileSwaps")))
+            .Select(file => file.GamePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var added = complete.Where(file => !files.ContainsKey(file.Key)).ToArray();
+        // An option or another mod that has the body already is the better one.
+        if (added.Any(file => plan.Files.ContainsKey(file.Key) || plan.OtherFiles.ContainsKey(file.Key) || plan.Swaps.ContainsKey(file.Key)
+                              || options.Contains(file.Key)))
+            return;
+
+        foreach (var (gamePath, hash) in added)
+            plan.Files[gamePath] = hash;
+        plan.Manipulations.Clear();
+        plan.Manipulations.UnionWith(settings);
     }
 
     private static void DeleteTemporaryDirectory(string path)

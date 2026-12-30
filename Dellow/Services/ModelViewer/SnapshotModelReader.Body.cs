@@ -46,11 +46,14 @@ public sealed partial class SnapshotModelReader
     }
 
     /// <summary> Whether the look or the game has the skin of a body. Without it, nothing would be visible there. </summary>
-    internal bool HasSkinMaterials(BodyWithoutGear body)
-        => new MdlFile(body.Content).Materials.Select(GetSkinName).All(kind => kind.Length == 0 || FindBodyMaterial(kind) != null);
+    /// <param name="isExcluded"> Whether a file of the look cannot be used, or null if all can. </param>
+    internal bool HasSkinMaterials(BodyWithoutGear body, Func<string, bool>? isExcluded = null)
+        => new MdlFile(body.Content).Materials.Select(GetSkinName)
+            .All(kind => kind.Length == 0 || (FindBodyMaterial(kind) is { } path && isExcluded?.Invoke(path) != true));
 
     /// <summary> Makes the game use the bodies, or the ones that the snapshot has itself. </summary>
-    internal void AddBodySettings(MetaDictionary settings, IEnumerable<BodyWithoutGear> bodies)
+    /// <param name="isExcluded"> Whether a model of the look is not used, or null if all are. </param>
+    internal void AddBodySettings(MetaDictionary settings, IEnumerable<BodyWithoutGear> bodies, Func<string, bool>? isExcluded = null)
     {
         var made = bodies.Select(body => body.Slot).ToHashSet();
         foreach (var slot in made)
@@ -58,7 +61,7 @@ public sealed partial class SnapshotModelReader
 
         // Snapshots may lack the setting that says which race the body of a mod is for.
         foreach (var piece in Pieces)
-            if (piece.IsModded && !piece.IsGlasses && SkinSlots.Contains(piece.Slot) && !made.Contains(piece.Slot)
+            if (piece.IsModded && isExcluded?.Invoke(piece.ModelPath) != true && !piece.IsGlasses && SkinSlots.Contains(piece.Slot) && !made.Contains(piece.Slot)
                 && piece.Gear == new GearModel(default, piece.Slot) && !_files.IsModded(FindGearModel(default, piece.Slot)))
                 UseOwnModel(piece.Slot, GetGearRace(piece.ModelPath));
 
