@@ -169,7 +169,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     /// <summary> Shows the hint on the board of the other plugin. </summary>
     private void DrawOverlay()
     {
-        if (!_dellow.Configuration.BoardHintsShowOnBoard || _hasOverlayFailed || _hasPlayed || _hint is not { } hint
+        if (!_dellow.Configuration.BoardHintsShowOnBoard || Svc.GameGui.GameUiHidden || _hasOverlayFailed || _hasPlayed || _hint is not { } hint
             || _board is not { IsOwnTurn: true, Position: { } position } board || _searchedKey != position.Key
             || _plugin.Current is not { } plugin || !BoardHintOverlay.IsBoardShown)
             return;

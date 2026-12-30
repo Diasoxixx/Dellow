@@ -646,7 +646,7 @@ public sealed class PoolHelperWindow : DellowWindow, IDisposable
     /// <summary> Draws on the table itself where the balls will roll. The mouse goes through it. </summary>
     private void DrawLines()
     {
-        if (!_dellow.Configuration.PoolHelperShowsLines || _advice is not { } advice || _problem != null || Svc.ClientState.IsGPosing
+        if (!_dellow.Configuration.PoolHelperShowsLines || _advice is not { } advice || _problem != null || Svc.ClientState.IsGPosing || Svc.GameGui.GameUiHidden
             || _table.State is not (PoolTableState.OwnTurn or PoolTableState.Shooting) || _plugin.Current is not { } plugin)
             return;
 

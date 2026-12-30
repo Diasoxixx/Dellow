@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798647036,
-    "Changelog": "New in the 3D viewer, under Neck, for a line between the face and the body: 'Close the seam at the neck' puts the edges of the two models onto each other, and 'Match the skin to the face' gives the body the same color and shine. Both are off until you tick them.",
+    "Changelog": "The windows of Dellow now stay open when you hide the game UI, for example with Scroll Lock. You can turn this off in Settings > General.",
     "DownloadCount": 258
   }
 ]

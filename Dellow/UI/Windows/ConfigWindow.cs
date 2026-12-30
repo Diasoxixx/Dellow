@@ -90,6 +90,17 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
         Im.Text("Behavior"u8);
         ImGui.Spacing();
 
+        var stays = _configuration.StaysWhenGameUiIsHidden;
+        if (Im.Checkbox("Keep Dellow open when the game UI is hidden", ref stays))
+        {
+            _configuration.StaysWhenGameUiIsHidden = stays;
+            Svc.PluginInterface.UiBuilder.DisableUserUiHide = stays;
+            _configuration.Save();
+        }
+
+        Im.Tooltip.OnHover("The windows of Dellow stay when you hide the interface of the game, for example with Scroll Lock.\n"
+                           + "Turn this off to hide them, too. In GPose, they always stay.");
+
         var disableRevert = _configuration.DisableAutomaticRevert;
         if (Im.Checkbox("Disable automatic revert on GPose exit", ref disableRevert))
         {

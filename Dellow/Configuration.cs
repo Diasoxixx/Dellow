@@ -50,6 +50,8 @@ public class Configuration
     public int ForgetIncompleteSyncedLooksFiles { get; set; } = 5;
     /// <summary> Whether each look of a friend has a photo of its own on the Friends page, instead of one for each friend. </summary>
     public bool SeparatesFriendLooks { get; set; }
+    /// <summary> Whether the windows of Dellow are still there while the user hides the interface of the game. </summary>
+    public bool StaysWhenGameUiIsHidden { get; set; } = true;
     /// <summary> Which notifications of Dellow are shown. </summary>
     public NotificationLevel Notifications { get; set; }
     /// <summary> The looks of friends with a heart, by the name of the person and of the folder of the look. </summary>
