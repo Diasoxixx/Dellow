@@ -102,6 +102,26 @@ internal sealed class ReshapedMesh
         return largest;
     }
 
+    /// <summary> Changes the color that the model has at a point. </summary>
+    /// <returns> How much one of the four numbers changes at most, from zero to one. Nothing without any colors. </returns>
+    public float WriteColor(int point, Vector4 color)
+    {
+        if (RacialModelDeformer.Find(_model.VertexDeclarations[_index].VertexElements, MdlFile.VertexUsage.Color) is not { } element
+            || (MdlFile.VertexType)element.Type != MdlFile.VertexType.NByte4)
+            return 0f;
+
+        var data = RacialModelDeformer.LocateElement(_model, _model.Meshes[_index], Lod, element, point);
+        var largest = 0;
+        for (var i = 0; i < 4; ++i)
+        {
+            var value = (byte)Math.Clamp(MathF.Round(color[i] * byte.MaxValue), 0f, byte.MaxValue);
+            largest = Math.Max(largest, Math.Abs(value - data[i]));
+            data[i] = value;
+        }
+
+        return largest / (float)byte.MaxValue;
+    }
+
     private Vector3[] ReadNormals()
     {
         var result = new Vector3[Positions.Length];

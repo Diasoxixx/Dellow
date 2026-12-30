@@ -25,6 +25,7 @@ public sealed partial class ModelViewerWindow
     private bool _isMeasuringHeels;
     // While the slider moves, in centimeters.
     private float _neckFade = NeckMatch.Usual.Fade * Centimeters;
+    private NeckSide _seamSide = NeckSide.Face;
     private string? _heelNote;
     private SnapshotModelReader? _heelReader;
 
@@ -145,11 +146,39 @@ public sealed partial class ModelViewerWindow
 
     private void DrawNeck(string? problem)
     {
-        DrawHeading("Skin color");
+        DrawHeading("Neck");
+        using (ImRaii.Disabled(problem != null))
+        {
+            var joins = _adjustments.Seam != null;
+            if (ImGui.Checkbox("Close the seam at the neck", ref joins))
+                Adjust(_adjustments with { Seam = joins ? _seamSide : null });
+        }
+
+        Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled,
+            problem ?? "Puts the edges of the face and the body onto each other, and gives them the same light.\n"
+            + "Use it when there is a line or a small gap at the neck, for example after you changed the face.");
+        if (_adjustments.Seam is { } side)
+        {
+            using (ImRaii.Disabled(problem != null))
+            using (ImRaii.PushIndent())
+            {
+                if (ImGui.RadioButton("Change the face", side == NeckSide.Face) && side != NeckSide.Face)
+                    Adjust(_adjustments with { Seam = _seamSide = NeckSide.Face });
+                ImGui.SameLine();
+                if (ImGui.RadioButton("Change the body", side == NeckSide.Body) && side != NeckSide.Body)
+                    Adjust(_adjustments with { Seam = _seamSide = NeckSide.Body });
+            }
+
+            Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled,
+                problem ?? "The face is usually best, because it stays the same when you change clothes.");
+            if (_adjustmentNotes?.SeamNote is { } seamNote)
+                DrawAdjustmentNote(seamNote);
+        }
+
         using (ImRaii.Disabled(problem != null))
         {
             var matches = _adjustments.Neck != null;
-            if (ImGui.Checkbox("Match the body to the face", ref matches))
+            if (ImGui.Checkbox("Match the skin color to the face", ref matches))
                 Adjust(_adjustments with { Neck = matches ? NeckMatch.Usual with { Fade = _neckFade / Centimeters } : null });
         }
 
@@ -230,7 +259,7 @@ public sealed partial class ModelViewerWindow
             return;
 
         ImGui.Spacing();
-        if (AlbumUi.Button("Undo", FontAwesomeIcon.Undo, problem ?? "Takes back the last change of the body, hat, shoes, dyes, skin color or pictures.",
+        if (AlbumUi.Button("Undo", FontAwesomeIcon.Undo, problem ?? "Takes back the last change of the body, hat, shoes, dyes, neck or pictures.",
                 disabled: problem != null || !_adjustmentHistory.CanUndo) && _adjustmentHistory.TryUndo(_adjustments, out var before))
             ShowAdjustments(before);
         ImGui.SameLine();
@@ -248,6 +277,8 @@ public sealed partial class ModelViewerWindow
             _heelHeight = height * Centimeters;
         if (adjustments.Neck is { } neck)
             _neckFade = neck.Fade * Centimeters;
+        if (adjustments.Seam is { } side)
+            _seamSide = side;
         // Pictures alone are shown without reading the look again.
         var isOnlyPictures = adjustments.WithoutStamps() == _adjustments.WithoutStamps();
         _adjustments = adjustments;
@@ -332,6 +363,8 @@ public sealed partial class ModelViewerWindow
             parts.Add("other dyes");
         if (_adjustments.HeelHeight != null)
             parts.Add("height of the shoes");
+        if (_adjustments.Seam != null)
+            parts.Add("closed seam at the neck");
         if (_adjustments.Neck != null)
             parts.Add("skin color of the face");
         if (_adjustments.Stamps.Count > 0)

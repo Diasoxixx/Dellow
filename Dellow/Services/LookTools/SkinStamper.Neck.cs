@@ -22,20 +22,19 @@ public sealed record NeckMatch(float Fade, bool IsWholeBody)
 /// </summary>
 internal static partial class SkinStamper
 {
-    // In meters. The neck of a body and a face can overlap or have a small gap.
-    private const float NeckReach = 0.012f;
+    // In meters. The skin this close to the seam gets all of the color.
+    private const float NeckReach = 0.006f;
+    // Where the colors are read: how far apart along the seam, and how far away from it.
+    private const float SampleDistance = 0.005f;
+    private static readonly float[] SampleDepths = [0.002f, 0.005f, 0.008f];
     // Points this close decide about the color of a place together, so that the pores do not matter.
     private const float NeckSpread = 0.02f;
-    private const float SmallestTurn = 0.3f;
     private const int SmallestSampleCount = 12;
     // Tattoos and makeup at the neck are no difference of the skin.
     private const float LargestOutlier = 0.35f;
     private const float LargestChange = 1.4f;
-    // The inside of the mouth can reach down into the neck. It is much darker than skin, and the teeth are much brighter.
-    private const float LargestContrast = 2.5f;
-    private const int UsualSampleCount = 2000;
     // Nobody can see less than this.
-    private const float SmallestChange = 0.025f;
+    private const float SmallestChange = 0.012f;
     private const int BandRows = 32;
     // Wide enough for the smaller versions of a texture, which mix points from outside of a piece.
     private const float NeckMargin = 2f;
@@ -114,13 +113,12 @@ internal static partial class SkinStamper
         if (face.Length == 0)
             return (look, "The skin of the face could not be read.");
 
-        var faceColors = face.SelectMany(item => ReadSkin(reader, item.Material, item.Triangles,
-            FindNear(item.Triangles, body.SelectMany(other => other.Triangles)))).ToArray();
+        var seams = NeckJoiner.FindSeams(bodies);
+        var faceColors = face.SelectMany(item => ReadSamples(reader, item.Material, item.Triangles, seams.Face)).ToArray();
         var parts = new List<(SkinColors Skin, Triangle[] Triangles, NeckPoint[] Points)>();
         foreach (var (material, triangles) in body)
         {
-            var near = FindNear(triangles, face.SelectMany(item => item.Triangles));
-            var samples = ReadSkin(reader, material, near, near);
+            var samples = ReadSamples(reader, material, triangles, seams.Body).ToArray();
             var points = faceColors.Length < SmallestSampleCount || samples.Length < SmallestSampleCount ? [] : Compare(samples, faceColors);
             if (points.Length > 0 || match.IsWholeBody)
                 parts.Add((new SkinColors(reader, material), triangles, points));
@@ -174,64 +172,39 @@ internal static partial class SkinStamper
         => meshes.SelectMany(mesh => GetTriangles(mesh, 0))
             .DistinctBy(triangle => (triangle.A.Position, triangle.B.Position, triangle.C.Position, triangle.A.Uv, triangle.B.Uv, triangle.C.Uv)).ToArray();
 
-    /// <summary> The triangles that are next to the other skin, and face the same way. </summary>
-    private static Triangle[] FindNear(IEnumerable<Triangle> triangles, IEnumerable<Triangle> others)
-    {
-        var cells = others.SelectMany(triangle => new[] { triangle.A, triangle.B, triangle.C }).Select(vertex => (vertex.Position, vertex.Normal))
-            .Distinct().ToLookup(vertex => GetCell(vertex.Position));
-        return triangles.Where(triangle =>
-        {
-            var center = (triangle.A.Position + triangle.B.Position + triangle.C.Position) / 3f;
-            var normal = GetNormal(triangle);
-            var (x, y, z) = GetCell(center);
-            for (var i = x - 1; i <= x + 1; ++i)
-            for (var j = y - 1; j <= y + 1; ++j)
-            for (var k = z - 1; k <= z + 1; ++k)
-                foreach (var (position, other) in cells[(i, j, k)])
-                    if (Vector3.DistanceSquared(position, center) < NeckReach * NeckReach
-                        && Vector3.Dot(normal, other) > SmallestTurn * other.Length())
-                        return true;
-            return false;
-        }).ToArray();
-
-        static (int, int, int) GetCell(Vector3 position)
-            => ((int)MathF.Floor(position.X / NeckReach), (int)MathF.Floor(position.Y / NeckReach), (int)MathF.Floor(position.Z / NeckReach));
-    }
-
     private static Vector3 GetNormal(in Triangle triangle)
         => triangle.A.Normal + triangle.B.Normal + triangle.C.Normal is var sum && sum.LengthSquared() > 1e-12f ? Vector3.Normalize(sum) : Vector3.UnitY;
-
-    /// <summary> The colors next to the seam, without the ones that are no skin. </summary>
-    /// <param name="all"> The triangles that tell what color the skin has. The neck of a body can already have another one than the rest. </param>
-    private static ColorSample[] ReadSkin(SnapshotModelReader reader, ViewerMaterial material, Triangle[] all, Triangle[] near)
-    {
-        if (near.Length == 0)
-            return [];
-
-        var step = Math.Max(1, all.Length / UsualSampleCount);
-        var usual = ReadSamples(reader, material, all.Where((_, index) => index % step == 0))
-            .Zip(all.Where((_, index) => index % step == 0), (sample, triangle) => (Light: GetLight(sample.Color),
-                Area: Vector3.Cross(triangle.B.Position - triangle.A.Position, triangle.C.Position - triangle.A.Position).Length()))
-            .OrderBy(item => item.Light).ToArray();
-        var rest = usual.Sum(item => item.Area) / 2f;
-        var middle = usual.FirstOrDefault(item => (rest -= item.Area) <= 0f, usual[^1]).Light;
-        return ReadSamples(reader, material, near)
-            .Where(sample => GetLight(sample.Color) is var light && light > middle / LargestContrast && light < middle * LargestContrast).ToArray();
-    }
 
     private static float GetLight(Vector3 color)
         => Vector3.Dot(color, new Vector3(0.2126f, 0.7152f, 0.0722f));
 
-    /// <summary> Only from inside of the triangles, since there can be any color next to the pieces of a texture. </summary>
-    private static IEnumerable<ColorSample> ReadSamples(SnapshotModelReader reader, ViewerMaterial material, IEnumerable<Triangle> triangles)
+    /// <summary> The colors next to a seam. Only from inside of the triangles, since there can be any color next to the pieces of a texture. </summary>
+    /// <param name="seam"> The lines of the edge where the skin ends. </param>
+    private static IEnumerable<ColorSample> ReadSamples(SnapshotModelReader reader, ViewerMaterial material, IEnumerable<Triangle> triangles,
+        IReadOnlySet<(Vector3, Vector3)> seam)
     {
         SkinColors? colors = null;
         foreach (var triangle in triangles)
-        {
-            colors ??= new SkinColors(reader, material);
-            var center = (triangle.A.Uv + triangle.B.Uv + triangle.C.Uv) / 3f;
-            yield return new ColorSample((triangle.A.Position + triangle.B.Position + triangle.C.Position) / 3f, GetNormal(triangle), colors.Sample(center));
-        }
+            foreach (var (a, b, c) in new[] { (triangle.A, triangle.B, triangle.C), (triangle.B, triangle.C, triangle.A), (triangle.C, triangle.A, triangle.B) })
+            {
+                if (!seam.Contains(NeckJoiner.GetLine(a.Position, b.Position)))
+                    continue;
+
+                colors ??= new SkinColors(reader, material);
+                var length = Vector3.Distance(a.Position, b.Position);
+                var height = Vector3.Cross(b.Position - a.Position, c.Position - a.Position).Length() / Math.Max(length, 1e-6f);
+                var count = Math.Max(1, (int)(length / SampleDistance));
+                for (var i = 0; i < count; ++i)
+                    foreach (var depth in SampleDepths)
+                    {
+                        // The part of the way to the third corner.
+                        var up = Math.Min(depth / Math.Max(height, 1e-6f), 1f / 3f);
+                        var along = (i + 0.5f) / count;
+                        var weights = new Vector3((1f - along) * (1f - up), along * (1f - up), up);
+                        yield return new ColorSample(a.Position * weights.X + b.Position * weights.Y + c.Position * weights.Z, GetNormal(triangle),
+                            colors.Sample(a.Uv * weights.X + b.Uv * weights.Y + c.Uv * weights.Z));
+                    }
+            }
     }
 
     /// <summary> Finds how the color of the body has to change at each place of the neck. </summary>
@@ -281,7 +254,7 @@ internal static partial class SkinStamper
         nearest = MathF.Sqrt(nearest);
         var rest = match.IsWholeBody ? average : Vector3.Zero;
         // The seam itself has all of it.
-        var part = 1f - Math.Clamp((nearest - NeckReach / 2f) / match.Fade, 0f, 1f);
+        var part = 1f - Math.Clamp((nearest - NeckReach) / match.Fade, 0f, 1f);
         if (part <= 0f)
             return rest;
 

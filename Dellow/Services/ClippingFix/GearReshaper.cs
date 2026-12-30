@@ -19,8 +19,9 @@ public static class GearReshaper
     /// <summary> Creates the same look with reshaped gear. The files of the snapshot are not changed. </summary>
     /// <param name="reader"> Nothing else may use it at the same time. </param>
     /// <param name="moves"> How far each point moves on the character. Points that only a shape shows move along if they have none. </param>
-    public static OutfitLabLook Apply(SnapshotModelReader reader, IReadOnlyDictionary<MeshKey, Vector3[]> moves,
-        IReadOnlyList<string> problems)
+    /// <param name="adjust"> Can change how the points of a mesh turn, and write more into it. Gets the path of its model. </param>
+    internal static OutfitLabLook Apply(SnapshotModelReader reader, IReadOnlyDictionary<MeshKey, Vector3[]> moves,
+        IReadOnlyList<string> problems, Action<string, ReshapedMesh, Quaternion?[]>? adjust = null)
     {
         var look = reader.Files.Look;
         var newFiles = (look.NewFiles as NewFiles)?.Clone() ?? new NewFiles();
@@ -35,7 +36,8 @@ public static class GearReshaper
             models.Add((group.Key, model, Move(model, group.ToDictionary(item => item.Key.MeshIndex, item => item.Value), matrices)));
         }
 
-        Write(models.Select(item => (item.Model, item.Meshes)).ToArray());
+        Write(models.Select(item => (item.Model, item.Meshes)).ToArray(),
+            adjust == null ? null : (number, mesh, turns) => adjust(models[number].Path, mesh, turns));
         foreach (var (path, model, _) in models)
         {
             files[path] = newFiles.Add(model.Write(), look.Files.GetValueOrDefault(path));
@@ -94,7 +96,9 @@ public static class GearReshaper
     }
 
     /// <summary> Changes the models. Gear can continue in the next piece, so the light needs all of them at once. </summary>
-    internal static void Write(IReadOnlyList<(MdlFile Model, IReadOnlyList<ReshapedMesh> Meshes)> models)
+    /// <param name="adjust"> Can change how the points of a mesh turn. Gets the number of its model. </param>
+    internal static void Write(IReadOnlyList<(MdlFile Model, IReadOnlyList<ReshapedMesh> Meshes)> models,
+        Action<int, ReshapedMesh, Quaternion?[]>? adjust = null)
     {
         var largest = new float[models.Count];
         foreach (var lod in models.SelectMany((item, i) => item.Meshes.Select(mesh => (Mesh: mesh, Model: i))).GroupBy(item => item.Mesh.Lod))
@@ -102,7 +106,10 @@ public static class GearReshaper
             var meshes = lod.ToArray();
             var turns = SurfaceTurner.GetTurns(Array.ConvertAll(meshes, item => item.Mesh));
             for (var i = 0; i < meshes.Length; ++i)
+            {
+                adjust?.Invoke(meshes[i].Model, meshes[i].Mesh, turns[i]);
                 largest[meshes[i].Model] = MathF.Max(largest[meshes[i].Model], meshes[i].Mesh.Write(turns[i]));
+            }
         }
 
         for (var i = 0; i < largest.Length; ++i)
