@@ -130,6 +130,8 @@ public sealed partial class LookCompleter(ISnapshotChangedItemService changedIte
         FindSameFiles(snapshotPath, missing);
         if (missing.Count > 0)
             FindOtherFiles(snapshotPath, files, present, missing);
+        if (missing.Keys.Any(IsSkin))
+            FindSkinOfOtherRaces(snapshotPath, files, present, missing);
         if (_searches.Count >= MaximumKept)
             _searches.Clear();
         _searches[key] = new Search(Environment.TickCount64,
@@ -207,6 +209,40 @@ public sealed partial class LookCompleter(ISnapshotChangedItemService changedIte
         }
     }
 
+    /// <summary> Body mods have the same skin, nails and hair for several races, but not always for the one that the look was saved with. </summary>
+    private void FindSkinOfOtherRaces(string snapshotPath, IDictionary<string, string> files, IReadOnlyDictionary<string, string> present,
+        Dictionary<string, string> missing)
+    {
+        var own = present.Where(file => IsSkin(file.Key)).DistinctBy(file => files[file.Key], StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(file => files[file.Key], file => new FileInfo(file.Value).Length, StringComparer.OrdinalIgnoreCase);
+        if (own.Count == 0)
+            return;
+
+        // Only a mod that has another skin material of this look is the right one, since all mods use the same names.
+        var sources = new StoredFileSearch(SkinRegex(), "/obj/body/b").Find(snapshotPath, getWorkingDirectory(), getModDirectory())
+            .Where(file => IsUsable(file.FilePath)).GroupBy(file => file.Folder, StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Any(file => own.ContainsValue(new FileInfo(file.FilePath).Length) && own.ContainsKey(FileHashes.Get(file.FilePath))))
+            .Select(group => group.ToArray()).ToArray();
+        foreach (var gamePath in missing.Keys.Where(IsSkin).ToArray())
+        {
+            var kind = GetKind(gamePath);
+            if (sources.SelectMany(source => source).FirstOrDefault(file => GetKind(file.GamePath).Equals(kind, StringComparison.OrdinalIgnoreCase)) is not { } found)
+                continue;
+
+            var hash = FileHashes.Get(found.FilePath);
+            FoundFiles.Add(hash, found.FilePath);
+            files[gamePath] = hash;
+            missing.Remove(gamePath);
+            PluginLog.Debug($"[Complete] '{gamePath}' is '{found.GamePath}' from {found.Source}.");
+        }
+
+        static string GetKind(string path)
+            => SkinRegex().Match(path).Groups["kind"].Value;
+    }
+
+    private static bool IsSkin(string gamePath)
+        => SkinRegex().IsMatch(gamePath);
+
     /// <summary> Reads several files at the same time, and remembers their hashes also after a restart. </summary>
     private static StoredFile? FindSameFile(IEnumerable<StoredFile> files, string hash)
     {
@@ -240,6 +276,9 @@ public sealed partial class LookCompleter(ISnapshotChangedItemService changedIte
     // game is always the first one, and the others are for the bodies of mods.
     [GeneratedRegex(@"^(?!mt_c\d{4}b\d{4}_(?!a\.))(mt_|v\d{2}_|--|skl_|phy_)*[cw]\d{4}[a-z]\d{4}(_[a-z]{1,3}\d?|_base|_norm|_mask)*\.[a-z]+$", RegexOptions.IgnoreCase)]
     private static partial Regex GameNameRegex();
+
+    [GeneratedRegex(@"^chara/human/c\d{4}/obj/body/b\d{4}/material/(v\d{4}/)?mt_c\d{4}b\d{4}_(?<kind>.+)\.mtrl$", RegexOptions.IgnoreCase)]
+    private static partial Regex SkinRegex();
 
     [GeneratedRegex(@"^chara/(equipment/e\d{4}/|accessory/a\d{4}/|weapon/w\d{4}/|human/c\d{4}/obj/[a-z]+/[a-z]\d{4}/)", RegexOptions.IgnoreCase)]
     private static partial Regex RootRegex();

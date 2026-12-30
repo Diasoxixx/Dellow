@@ -73,7 +73,10 @@ public static class SnapshotMigrator
             if (missingFiles.Count > 0 && missingFiles.Count == oldInfo.FileReplacements.Count)
                 throw new FileNotFoundException("All files of the look are missing.");
             if (missingFiles.Count > 0)
+            {
+                Notify.Warning($"{missingFiles.Count} file(s) of '{Path.GetFileName(snapshotPath)}' are missing, so that look is not complete. The backup still has the old one.");
                 PluginLog.Warning($"{missingFiles.Count} file(s) of '{Path.GetFileName(snapshotPath)}' are missing: {string.Join(", ", missingFiles.Take(10))}");
+            }
 
             var newInfo = SnapshotImportUtil.BuildSnapshotInfo(
                 Path.GetFileName(snapshotPath),

@@ -182,7 +182,15 @@ public sealed partial class SnapshotModelReader
         var worn = GlamourerDesignUtil.TryEncodeDesignJson(look.Design, out var design)
             ? await changedItemService.GetWornItemsAsync(design).ConfigureAwait(false)
             : new Dictionary<EquipSlot, WornItem>();
-        return new SnapshotModelReader(new LookFiles(game, look), worn) { Looks = looks, ShownLook = shownLook, Bodies = bodies };
+        // A bare part whose model is gone would be a hole. Without the entry, a body that fits or the one of the game is there.
+        var lost = look.Files.Where(file => GearModel.Parse(file.Key) is { IsWeapon: false, Id.Id: 0 } gear && SkinSlots.Contains(gear.Slot)
+                                                                                                     && !look.HasFile(file.Value)).Select(file => file.Key).ToHashSet();
+        if (lost.Count > 0)
+            look = look with { Files = look.Files.Where(file => !lost.Contains(file.Key)).ToDictionary(look.Files.Comparer) };
+        return new SnapshotModelReader(new LookFiles(game, look), worn)
+        {
+            Looks = looks, ShownLook = shownLook, Bodies = bodies, LostBodies = lost.Select(path => GearModel.Parse(path)!.Value.Slot).ToHashSet()
+        };
     }
 
     private List<ViewerPiece> FindPieces(IReadOnlyDictionary<EquipSlot, WornItem> worn)

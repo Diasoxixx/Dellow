@@ -61,7 +61,7 @@ public sealed partial class SnapshotModelReader
     /// <summary> The bodies that are visible with some parts hidden. </summary>
     private Dictionary<HumanSlot, WholeBody> GetWholeBodies(Func<ViewerPart, bool> isHidden)
     {
-        if (!_worn.Keys.Any(isHidden))
+        if (LostBodies.Count == 0 && !_worn.Keys.Any(isHidden))
             return [];
 
         try
@@ -74,7 +74,7 @@ public sealed partial class SnapshotModelReader
             _wholeBodies = new Dictionary<EquipSlot, WholeBody>();
         }
 
-        return _wholeBodies.Where(item => item.Value.CoveredBy.Any(isHidden))
+        return _wholeBodies.Where(item => item.Value.CoveredBy.Any(isHidden) || LostBodies.Contains(item.Key))
             .ToDictionary(item => item.Key.ToHumanSlot(), item => item.Value);
     }
 
