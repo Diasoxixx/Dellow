@@ -60,21 +60,22 @@ public sealed class RaceSim
             var type = car.GetType();
             var from = Expression.Parameter(typeof(object));
             var kart = Expression.Convert(from, type);
-            var track = Expression.PropertyOrField(kart, "Track");
+            var track = FindMember(kart, "Track");
             _copy = Expression.Lambda<Func<object, object>>(Expression.Call(from, typeof(object).GetMethod("MemberwiseClone", AllMembers)!), from).Compile();
             _read = Expression.Lambda<Func<object, RaceState>>(Expression.MemberInit(Expression.New(typeof(RaceState)),
                 typeof(RaceState).GetFields().Select(field => Expression.Bind(field, field.Name == nameof(RaceState.Half)
-                    ? Expression.Call(track, "HalfAt", null, Expression.PropertyOrField(kart, "S"))
+                    ? Expression.Call(track, "HalfAt", null, FindMember(kart, "S"))
                     : Expression.Convert(FindMember(kart, field.Name), field.FieldType)))), from).Compile();
             // Not a number if there is no jump, or if the trick was already done.
-            _toTop = Expression.Lambda<Func<object, float>>(Expression.Coalesce(Expression.PropertyOrField(kart, "ToTop"), Expression.Constant(float.NaN)), from).Compile();
+            _toTop = Expression.Lambda<Func<object, float>>(Expression.Coalesce(FindMember(kart, "ToTop"), Expression.Constant(float.NaN)), from).Compile();
 
             var controls = Expression.Parameter(typeof(RaceControls));
             var goes = Expression.Parameter(typeof(bool));
             var step = type.GetMethod("Step", AllMembers) ?? throw new MissingMethodException(type.Name, "Step");
             var parameters = step.GetParameters();
             _step = Expression.Lambda<Action<object, RaceControls, bool>>(
-                Expression.Call(kart, step, CreateInput(parameters[0].ParameterType, controls), goes, Expression.Constant(null, parameters[2].ParameterType)), from, controls, goes).Compile();
+                Expression.Call(kart, step, [CreateInput(parameters[0].ParameterType, controls), goes, Expression.Constant(null, parameters[2].ParameterType),
+                    .. parameters.Skip(3).Select(parameter => Expression.Constant(parameter.DefaultValue, parameter.ParameterType))]), from, controls, goes).Compile();
         }
         catch (Exception ex) when (ex is not InvalidDataException)
         {

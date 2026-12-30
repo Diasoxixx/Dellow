@@ -20,14 +20,23 @@ public static class SlappyButtons
     private const float BlackjackHeight = 98;
     private const float BlackjackWidth = 272;
     private const float WidthPerCard = 30;
+    /// <summary> With the button to surrender, all others are further left. </summary>
+    private const float SurrenderWidth = 42;
+    private static readonly Vector2 InsuranceSize = new(304, 98);
     /// <summary> How far the sizes may be off, as a part of them. With more, this version looks different. </summary>
     private const float Tolerance = 0.01f;
 
     /// <returns> Null if the plugin has its buttons in other places now. </returns>
     public static SlappyMark? FindBlackjack(SlappyControls controls, int cardCount, BlackjackMove move)
     {
-        if (GetScale(controls, new Vector2(BlackjackWidth + WidthPerCard * cardCount, BlackjackHeight)) is not { } scale)
-            return null;
+        var width = BlackjackWidth + WidthPerCard * cardCount;
+        var further = 0f;
+        if (GetScale(controls, new Vector2(width, BlackjackHeight)) is not { } scale)
+        {
+            if (GetScale(controls, new Vector2(width + SurrenderWidth, BlackjackHeight)) is not { } wider)
+                return null;
+            (scale, further) = (wider, SurrenderWidth);
+        }
 
         // Counted from the lower right corner.
         var (center, size) = move switch
@@ -35,10 +44,17 @@ public static class SlappyButtons
             BlackjackMove.Hit => (new Vector2(-178, -54), new Vector2(72, 34)),
             BlackjackMove.Stand => (new Vector2(-98, -54), new Vector2(80, 34)),
             BlackjackMove.Double => (new Vector2(-148, -19), new Vector2(132, 27)),
+            BlackjackMove.Surrender => (new Vector2(-8, -54), new Vector2(88, 27)),
             _ => (new Vector2(-42, -19), new Vector2(70, 27))
         };
-        return new SlappyMark(controls.Max + center * scale, size * scale, "Press this", controls.Max.Y);
+        return new SlappyMark(controls.Max + (center - new Vector2(further, 0)) * scale, size * scale, "Press this", controls.Max.Y);
     }
+
+    /// <returns> Null if the plugin has its buttons in other places now. </returns>
+    public static SlappyMark? FindInsurance(SlappyControls controls, bool takesIt)
+        => GetScale(controls, InsuranceSize) is not { } scale ? null
+            : takesIt ? new SlappyMark(controls.Max + new Vector2(-210, -26) * scale, new Vector2(160, 34) * scale, "Press this", controls.Max.Y)
+            : new SlappyMark(controls.Max + new Vector2(-68, -26) * scale, new Vector2(108, 34) * scale, "Press this", controls.Max.Y);
 
     /// <summary> A raise can take two steps: the bet is chosen first, and then the button is pressed. </summary>
     /// <returns> Null if the plugin has its buttons in other places now. </returns>

@@ -1,5 +1,6 @@
 using System.Collections;
-using static Dellow.Services.BoardGames.SlappyBoardReader;
+using Dellow.Services.BoardGames;
+using static Dellow.Services.BoardGames.SlappyLookup;
 
 namespace Dellow.Services.CardGames;
 
@@ -9,14 +10,16 @@ namespace Dellow.Services.CardGames;
 /// </summary>
 public static class SlappyCardReader
 {
+    private static bool _hasMemoryFailed;
+
     /// <summary> Has to be called while windows are drawn, because the plugin changes its tables then. </summary>
     /// <exception cref="InvalidDataException"> The plugin works differently now. </exception>
     /// <param name="memory"> Gets to see what the others do at a poker table. </param>
     public static CardTable Read(object plugin, PokerMemory memory)
     {
-        var tables = Get<object>(Get<object>(plugin, "games"), "Cards");
-        var key = Get<string>(tables, "cardMine");
-        if (key.Length == 0 || Get<IDictionary>(tables, "cardLives")[key] is not { } table || Find(table, "Heard") is not { } heard)
+        var tables = FindCards(plugin);
+        var key = tables.Get<string>("cardMine");
+        if (key.Length == 0 || tables.Get<IDictionary>("cardLives")[key] is not { } table || Find(table, "Heard") is not { } heard)
             return new CardTable(CardTableState.NoTable);
 
         var game = Get<object>(heard, "Game");
@@ -25,11 +28,11 @@ public static class SlappyCardReader
             return new CardTable(CardTableState.NoTable);
         var seats = Get<Array>(game, "Seats").Cast<object>().ToArray();
         if (kind == "Poker")
-            memory.Look(ReadView(key, game, seats));
-        if (Get<bool>(tables, "cardIsDealer"))
+            Remember(memory, key, game, seats);
+        if (tables.Get<bool>("cardIsDealer"))
             return new CardTable(CardTableState.Dealer);
 
-        var ownName = Get<string>(tables, "CardMe");
+        var ownName = tables.Get<string>("CardMe");
         var ownSeat = ownName.Length == 0 ? -1 : Array.FindIndex(seats, seat => Get<string>(seat, "Who") == ownName);
         if (ownSeat < 0)
             return new CardTable(CardTableState.NoTable);
@@ -41,24 +44,68 @@ public static class SlappyCardReader
         if (!Get<bool>(seats[ownSeat], "In"))
             return new CardTable(CardTableState.Waiting);
 
+        if (kind == "Blackjack" && AsksForInsurance(table))
+            return ReadInsurance(game, seats, ownSeat);
+
         var isOwnTurn = Get<int>(game, "Turn") == ownSeat;
-        return kind == "Blackjack" ? ReadBlackjack(game, seats, ownSeat, isOwnTurn, rules) : ReadPoker(tables, heard, game, seats, ownSeat, isOwnTurn, memory);
+        return kind == "Blackjack" ? ReadBlackjack(table, game, seats, ownSeat, isOwnTurn, rules) : ReadPoker(tables, heard, game, seats, ownSeat, isOwnTurn, memory);
     }
 
     /// <summary> Where the buttons are now. Null if the user can't press any, also because they just did. </summary>
     /// <exception cref="InvalidDataException"> The plugin works differently now. </exception>
     public static SlappyControls? ReadControls(object plugin)
     {
-        var tables = PartOf(Get<object>(Get<object>(plugin, "games"), "Cards"), "Moves");
+        var tables = FindCards(plugin).Part("Moves");
         // They are faded in and out.
-        if (Get<float>(tables, "cardBar") < 0.6f)
+        if (tables.Get<float>("cardBar") < 0.6f)
             return null;
 
-        var (min, max) = Get<(Vector2, Vector2)>(tables, "cardActsBox");
-        return min == max ? null : new SlappyControls(min, max, Get<long>(tables, "cardTo"));
+        var (min, max) = tables.Get<(Vector2, Vector2)>("cardActsBox");
+        return min == max ? null : new SlappyControls(min, max, tables.Get<long>("cardTo"));
     }
 
-    private static CardTable ReadBlackjack(object game, object[] seats, int ownSeat, bool isOwnTurn, BlackjackRules rules)
+    private static SlappyPart FindCards(object plugin)
+        => FindTables(plugin, "Cards", "cardMine");
+
+    /// <summary> Without the memory, the helper only knows less about how the others play. </summary>
+    private static void Remember(PokerMemory memory, string key, object game, object[] seats)
+    {
+        try
+        {
+            memory.Look(ReadView(key, game, seats));
+        }
+        catch (InvalidDataException ex)
+        {
+            if (!_hasMemoryFailed)
+                PluginLog.Warning($"Could not see what the others do at the card table: {ex}");
+            _hasMemoryFailed = true;
+        }
+    }
+
+    /// <summary> The rules that only newer versions have. They are shown to everybody at the table. </summary>
+    private static object? FindExtras(object table)
+        => TryFind(table, "Care", out var care) && care != null && TryFind(care, "Extras", out var extras) ? extras : null;
+
+    private static bool HasSurrender(object table)
+        => FindExtras(table) is { } extras && TryFind(extras, "Terms", out var terms) && terms != null && GetOr(terms, "Surrender", false);
+
+    /// <summary> Everybody is asked at the same time, before the first turn. </summary>
+    private static bool AsksForInsurance(object table)
+        => FindExtras(table) is { } extras && GetOr(extras, "Asking", false);
+
+    private static CardTable ReadInsurance(object game, object[] seats, int ownSeat)
+    {
+        var dealer = OpenCards(Get<IEnumerable<int>>(game, "Table"));
+        var hand = Get<List<int>[]>(seats[ownSeat], "Hands")[0].ToArray();
+        return dealer.Length == 1 && hand.Length == 2 && OpenCards(hand).Length == 2
+            ? new CardTable(CardTableState.BlackjackInsurance, true, Insurance: new InsuranceSpot(FindSeen(seats, dealer)))
+            : new CardTable(CardTableState.Waiting);
+    }
+
+    private static int[] FindSeen(object[] seats, int[] dealer)
+        => [.. seats.SelectMany(seat => Get<List<int>[]>(seat, "Hands")).SelectMany(OpenCards), .. dealer];
+
+    private static CardTable ReadBlackjack(object table, object game, object[] seats, int ownSeat, bool isOwnTurn, BlackjackRules rules)
     {
         var own = seats[ownSeat];
         var dealer = OpenCards(Get<IEnumerable<int>>(game, "Table"));
@@ -71,7 +118,6 @@ public static class SlappyCardReader
         if (hand.Length < 2 || OpenCards(hand).Length != hand.Length)
             return new CardTable(CardTableState.Waiting);
 
-        var seen = seats.SelectMany(seat => Get<List<int>[]>(seat, "Hands")).SelectMany(OpenCards).Concat(dealer).ToArray();
         var bet = Get<long[]>(own, "Bets")[which];
         var money = Get<long>(own, "Money");
         var allBets = seats.Sum(seat => Get<long[]>(seat, "Bets").Sum());
@@ -82,15 +128,16 @@ public static class SlappyCardReader
             BlackjackSplit.SameRank => CardTable.RankOf(hand[0]) == CardTable.RankOf(hand[1]),
             _ => false
         };
-        return new CardTable(CardTableState.Blackjack, true, new BlackjackSpot(hand, dealer[0], seen, rules.CharlieCards,
-            hand.Length == 2 && CanAdd(1), canSplit && CanAdd(1), CanAdd(2)));
+        return new CardTable(CardTableState.Blackjack, true, new BlackjackSpot(hand, dealer[0], FindSeen(seats, dealer), rules.CharlieCards,
+            hand.Length == 2 && CanAdd(1), canSplit && CanAdd(1), CanAdd(2),
+            which == 0 && hand.Length == 2 && hands[1].Count == 0 && HasSurrender(table)));
 
         // The dealer has to be able to pay everybody.
         bool CanAdd(int bets)
             => money >= bets * bet && allBets * 3 / 2 + bets * bet * 3 / 2 <= bank;
     }
 
-    private static CardTable ReadPoker(object tables, object heard, object game, object[] seats, int ownSeat, bool isOwnTurn, PokerMemory memory)
+    private static CardTable ReadPoker(SlappyPart tables, object heard, object game, object[] seats, int ownSeat, bool isOwnTurn, PokerMemory memory)
     {
         var own = seats[ownSeat];
         if (Get<bool>(own, "Folded") || !IsBetting(game) || ReadOwnCards(tables, heard) is not { } hand)
@@ -149,15 +196,8 @@ public static class SlappyCardReader
         => Get<object>(game, "Stage").ToString() is "First" or "Flop" or "Turn" or "River";
 
     /// <summary> The two cards of the user, in the way in which the plugin gets them to show them. Null as long as they are not dealt. </summary>
-    private static int[]? ReadOwnCards(object tables, object heard)
-    {
-        if (Find(tables, "cardMe") is not { } player)
-            return null;
-
-        var getCards = player.GetType().GetMethod("Cards", Members, [heard.GetType()])
-                       ?? throw new InvalidDataException("The plugin has no Cards.");
-        return getCards.Invoke(player, [heard]) is int[] { Length: 2 } cards && OpenCards(cards).Length == 2 ? [.. cards] : null;
-    }
+    private static int[]? ReadOwnCards(SlappyPart tables, object heard)
+        => tables.Find("cardMe") is { } player && Call(player, "Cards", heard) is int[] { Length: 2 } cards && OpenCards(cards).Length == 2 ? [.. cards] : null;
 
     private static int[] OpenCards(IEnumerable<int> cards)
         => cards.Where(card => card is >= 0 and < CardTable.DeckSize).ToArray();

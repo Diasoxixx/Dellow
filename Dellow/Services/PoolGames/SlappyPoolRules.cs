@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Reflection;
-using static Dellow.Services.BoardGames.SlappyBoardReader;
+using Dellow.Services.BoardGames;
+using static Dellow.Services.BoardGames.SlappyLookup;
 
 namespace Dellow.Services.PoolGames;
 
@@ -10,11 +11,9 @@ namespace Dellow.Services.PoolGames;
 /// </summary>
 public sealed class SlappyPoolRules : IPoolRules
 {
-    private const BindingFlags AllMembers = Members | BindingFlags.Static;
-
-    private readonly MethodInfo _run;
-    private readonly MethodInfo _played;
-    private readonly MethodInfo _after;
+    private readonly SlappyMethod _run;
+    private readonly SlappyMethod _played;
+    private readonly SlappyMethod _after;
     private readonly ConstructorInfo _shot;
 
     /// <param name="game"> The game that will be played on. </param>
@@ -25,13 +24,13 @@ public sealed class SlappyPoolRules : IPoolRules
         var run = FindType(game, "PoolRun");
         var shot = FindType(game, "PoolShot");
         _shot = shot.GetConstructor(AllMembers, [typeof(int), typeof(int), typeof(int), typeof(int)]) ?? throw Missing("PoolShot");
-        _run = run.GetMethod("Of", AllMembers, [Get<Array>(game, "Balls").GetType(), shot]) ?? throw Missing("Of");
-        _played = type.GetMethod("Played", AllMembers, [shot, typeof(int), typeof(int)]) ?? throw Missing("Played");
-        _after = type.GetMethod("After", AllMembers, [run]) ?? throw Missing("After");
+        _run = FindMethod(run, "Of", Get<Array>(game, "Balls").GetType(), shot) ?? throw Missing("Of");
+        _played = FindMethod(type, "Played", shot, typeof(int), typeof(int)) ?? throw Missing("Played");
+        _after = FindMethod(type, "After", run) ?? throw Missing("After");
     }
 
     internal static Type FindType(object game, string name)
-        => game.GetType().Assembly.GetType($"{game.GetType().Namespace}.{name}") ?? throw Missing(name);
+        => SlappyLookup.FindType(game.GetType().Assembly, game.GetType().Namespace!, name);
 
     private static InvalidDataException Missing(string name)
         => new($"The pool table has no {name} of the expected kind.");
@@ -69,9 +68,9 @@ public sealed class SlappyPoolRules : IPoolRules
     public PoolResult Play(PoolLayout layout, PoolShot shot, bool wantsPaths = false)
     {
         var hit = _shot.Invoke([shot.Way, shot.Speed, shot.Aside, shot.Up]);
-        var game = _played.Invoke(layout.Source, [hit, shot.WhiteX, shot.WhiteY])!;
-        var run = _run.Invoke(null, [Get<Array>(game, "Balls"), hit])!;
-        var after = _after.Invoke(game, [run])!;
+        var game = _played.Invoke(layout.Source, hit, shot.WhiteX, shot.WhiteY)!;
+        var run = _run.Invoke(null, Get<Array>(game, "Balls"), hit)!;
+        var after = _after.Invoke(game, run)!;
         var layoutAfter = ReadLayout(after);
         var potted = new List<PoolPotted>();
         foreach (var entry in Get<IEnumerable>(run, "In"))
@@ -86,7 +85,10 @@ public sealed class SlappyPoolRules : IPoolRules
             : layoutAfter.CanPlace ? PoolEnd.Foul
             // Somebody who plays alone always has the next turn, so the turn does not tell it.
             : Get<object>(after, "News").ToString() is "Potted" or "Group" or "BlackSpot" ? PoolEnd.GoesOn : PoolEnd.Passes;
-        return new PoolResult(end, layoutAfter, [.. potted], wantsPaths ? ReadPaths(run) : []);
+        return new PoolResult(end, layoutAfter, [.. potted], wantsPaths ? ReadPaths(run) : [])
+        {
+            FirstBall = wantsPaths ? Math.Max(0, GetOr(run, "First", 0)) : 0
+        };
     }
 
     private static PoolPoint[][] ReadPaths(object run)

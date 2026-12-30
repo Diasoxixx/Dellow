@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Reflection;
-using static Dellow.Services.BoardGames.SlappyBoardReader;
+using Dellow.Services.BoardGames;
+using static Dellow.Services.BoardGames.SlappyLookup;
 
 namespace Dellow.Services.RaceGames;
 
@@ -48,13 +49,11 @@ public readonly record struct RaceRival(float S, float Off, float Run, float Spe
 /// </summary>
 public static class SlappyRaceReader
 {
-    private const BindingFlags AllMembers = Members | BindingFlags.Static;
-
     /// <exception cref="InvalidDataException"> The plugin works differently now. </exception>
     public static SlappyRace Read(object plugin)
     {
-        var races = Get<object>(Get<object>(plugin, "games"), "Races");
-        if (Get<string>(races, "raceMine") is not { Length: > 0 } key || Get<IDictionary>(races, "raceLives")[key] is not { } live)
+        var races = FindTables(plugin, "Races", "raceMine");
+        if (races.Get<string>("raceMine") is not { Length: > 0 } key || races.Get<IDictionary>("raceLives")[key] is not { } live)
             return new SlappyRace(RacePhase.NoRace);
 
         var world = Get<object>(live, "World");
@@ -63,14 +62,14 @@ public static class SlappyRaceReader
             return new SlappyRace(RacePhase.NoRace);
 
         var told = Get<object>(world, "Told");
-        var now = Get<double>(races, "RaceNow");
+        var now = races.Get<double>("RaceNow");
         var phase = Get<object>(told, "Phase").ToString() switch
         {
             _ when Get<bool>(car, "Done") => RacePhase.Finished,
             "Lights" or "Races" => Call<bool>(world, "Goes", now) ? RacePhase.Driving : RacePhase.Lights,
             _ => RacePhase.Waiting
         };
-        return new SlappyRace(phase, races, world, car, kart, Call<double>(world, "Clock", now), Get<double>(told, "Start"));
+        return new SlappyRace(phase, races.Tables, world, car, kart, Call<double>(world, "Clock", now), Get<double>(told, "Start"));
     }
 
     /// <summary> Which place the user is on, and how many drive. </summary>
@@ -137,8 +136,9 @@ public static class SlappyRaceReader
     /// <exception cref="InvalidDataException"> The plugin works differently now. </exception>
     public static void Drive(object races, RaceControls? controls)
     {
-        var keys = PartOf(races, "Keys");
-        var field = keys.GetType().GetField("raceTestInput", Members) ?? throw new InvalidDataException("The races have no wheel that can be held.");
+        const string name = "raceTestInput";
+        var keys = new SlappyPart(races, races).Part("Keys").OwnerOf(name);
+        var field = FindExact(keys.GetType(), name) as FieldInfo ?? throw new InvalidDataException("The races have no wheel that can be held.");
         if (controls is not { } wanted)
         {
             field.SetValue(keys, null);
@@ -158,12 +158,5 @@ public static class SlappyRaceReader
     /// <param name="place"> 0 or 1. </param>
     /// <exception cref="InvalidDataException"> The plugin works differently now. </exception>
     public static void Use(SlappyRace race, int place)
-        => Get<bool[]>(PartOf(race.Races!, "Keys"), "raceUse")[place] = true;
-
-    private static T Call<T>(object owner, string name, params object[] arguments)
-    {
-        var method = owner.GetType().GetMethod(name, AllMembers, [.. arguments.Select(argument => argument.GetType())])
-                     ?? throw new InvalidDataException($"{owner.GetType().Name} has no {name} of the expected kind.");
-        return method.Invoke(owner, arguments) is T value ? value : throw new InvalidDataException($"{name} of {owner.GetType().Name} is of another kind.");
-    }
+        => new SlappyPart(race.Races!, race.Races!).Part("Keys").Get<bool[]>("raceUse")[place] = true;
 }

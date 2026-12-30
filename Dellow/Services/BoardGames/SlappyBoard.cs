@@ -1,5 +1,5 @@
 using System.Collections;
-using System.Reflection;
+using static Dellow.Services.BoardGames.SlappyLookup;
 
 namespace Dellow.Services.BoardGames;
 
@@ -45,19 +45,21 @@ public sealed record SlappyBoard(SlappyBoardState State, IBoardPosition? Positio
 public static class SlappyBoardReader
 {
     public const string PluginName = "GrabbySlappy";
-    internal const BindingFlags Members = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+    private static readonly (SlappyGame Game, string Name, string Key)[] Games =
+    [
+        (SlappyGame.Cards, "Cards", "cardMine"), (SlappyGame.Boards, "Boards", "boardMine"), (SlappyGame.Pool, "Pool", "poolMine"), (SlappyGame.Race, "Races", "raceMine")
+    ];
 
     /// <summary> Has to be called while windows are drawn, because the plugin changes its boards then. </summary>
     /// <exception cref="InvalidDataException"> The plugin works differently now. </exception>
     public static SlappyBoard Read(object plugin)
     {
-        var games = Get<object>(plugin, "games");
-        var tables = Get<object>(games, "Boards");
-        var key = Get<string>(tables, "boardMine");
+        var tables = FindBoards(plugin);
+        var key = tables.Get<string>("boardMine");
         if (key.Length == 0 || FindTable(tables, key) is not { } table || Find(table, "Game") is not { } game)
             return new SlappyBoard(SlappyBoardState.NoBoard);
 
-        var ownName = ReadOwnName(games);
+        var ownName = ReadOwnName(plugin);
         var (seat, otherName) = (-1, string.Empty);
         var seats = Get<Array>(game, "Seats");
         for (var index = 0; index < seats.Length; index++)
@@ -100,8 +102,8 @@ public static class SlappyBoardReader
             || board.Position?.Key != expected.Position?.Key)
             return false;
 
-        var tables = Get<object>(Get<object>(plugin, "games"), "Boards");
-        if (FindTable(tables, Get<string>(tables, "boardMine")) is not { } table)
+        var tables = FindBoards(plugin);
+        if (FindTable(tables, tables.Get<string>("boardMine")) is not { } table)
             return false;
 
         var isChess = board.Position is ChessPosition;
@@ -111,10 +113,7 @@ public static class SlappyBoardReader
             if (Get<int>(move, "From") == hint.From && Get<int[]>(move, "Path").SequenceEqual(hint.Path)
                 && (!isChess || Get<int>(move, "Becomes") == hint.Promotion))
             {
-                var hud = PartOf(tables, "Hud");
-                var make = hud.GetType().GetMethod("BoardMoves", Members, [table.GetType(), typeof(int)])
-                           ?? throw new InvalidDataException("The plugin has no BoardMoves.");
-                make.Invoke(hud, [table, number]);
+                tables.Part("Hud").Call("BoardMoves", table, number);
                 return true;
             }
 
@@ -127,16 +126,22 @@ public static class SlappyBoardReader
     public static bool CanPlay(SlappyBoard board, OwnPlayers players)
         => !board.HasStake || players.IsDeveloper || players.IsOther(board.OtherName);
 
-    /// <summary> A part of the tables that has its own class in newer versions of the plugin. In older ones, the tables did it all. </summary>
-    internal static object PartOf(object tables, string name)
-        => TryFind(tables, name, out var part) && part != null ? part : tables;
+    /// <exception cref="InvalidDataException"> The plugin works differently now. </exception>
+    internal static SlappyPart FindBoards(object plugin)
+        => FindTables(plugin, "Boards", "boardMine");
 
     /// <summary> What the plugin calls the user. It is empty while there is no character. </summary>
-    internal static string ReadOwnName(object games)
-        => TryFind(games, "People", out var people) && people != null ? Get<string>(people, "Me") : Get<string>(Get<object>(games, "Cards"), "CardMe");
+    internal static string ReadOwnName(object plugin)
+    {
+        if (!TryFind(plugin, "games", out var games) || games == null)
+            games = FindElsewhere(plugin, "People", HasMember("People"));
+        return games != null && TryFind(games, "People", out var people) && people != null
+            ? Get<string>(people, "Me")
+            : FindTables(plugin, "Cards", "cardMine").Get<string>("CardMe");
+    }
 
-    internal static object? FindTable(object tables, string key)
-        => Get<IDictionary>(tables, "boardLives")[key];
+    internal static object? FindTable(SlappyPart boards, string key)
+        => boards.Get<IDictionary>("boardLives")[key];
 
     private static (IBoardPosition Position, int QuietMoves) ReadChess(object rules)
     {
@@ -162,12 +167,11 @@ public static class SlappyBoardReader
             var takes = Get<int[]>(move, "Takes").Aggregate(0UL, (all, square) => all | 1UL << square);
             return new CheckersMove(Get<int>(move, "From"), Get<int>(move, "To"), steps, path.Length, takes, Get<int>(move, "Becomes") != 0);
         }, moves[..position.FindMoves(moves)]);
-        // Newer versions write it large.
-        return (position, TryFind(rules, "dull", out var quiet) && quiet is int quietMoves ? quietMoves : Get<int>(rules, "Dull"));
+        return (position, Get<int>(rules, "Dull"));
     }
 
     private static int[] ReadSquares(object rules)
-        => Get<sbyte[]>(rules, "At").Select(piece => (int)piece).ToArray();
+        => Get<Array>(rules, "At").Cast<object>().Select(Convert.ToInt32).ToArray();
 
     /// <summary> Both have to agree on the moves. Otherwise something was read wrong, and a hint would be of no use. </summary>
     private static void CheckMoves<T>(object rules, Func<object, T> convert, IEnumerable<T> expected)
@@ -176,60 +180,28 @@ public static class SlappyBoardReader
             throw new InvalidDataException("The moves on the board are not the ones that were expected.");
     }
 
+    /// <summary> A game that this version keeps in another way does not hide the others. </summary>
     /// <param name="onlyBoards"> For users who only have hints for board games. </param>
     /// <exception cref="InvalidDataException"> The plugin works differently now. </exception>
     public static SlappyGame FindGame(object plugin, bool onlyBoards)
     {
-        var games = Get<object>(plugin, "games");
-        if (onlyBoards)
-            return Get<string>(Get<object>(games, "Boards"), "boardMine").Length > 0 ? SlappyGame.Boards : SlappyGame.None;
-        if (Get<string>(Get<object>(games, "Cards"), "cardMine").Length > 0)
-            return SlappyGame.Cards;
-        if (Get<string>(Get<object>(games, "Boards"), "boardMine").Length > 0)
-            return SlappyGame.Boards;
-        if (Get<string>(Get<object>(games, "Pool"), "poolMine").Length > 0)
-            return SlappyGame.Pool;
-        return Get<string>(Get<object>(games, "Races"), "raceMine").Length > 0 ? SlappyGame.Race : SlappyGame.None;
-    }
-
-    internal static T Get<T>(object owner, string name)
-        => Find(owner, name) is T value ? value : throw new InvalidDataException($"{owner.GetType().Name} has no {name} of the expected kind.");
-
-    /// <summary> Nothing about the types is kept, because the plugin could not be unloaded then. </summary>
-    internal static object? Find(object owner, string name)
-        => TryFind(owner, name, out var value) ? value : throw new InvalidDataException($"{owner.GetType().Name} has no {name}.");
-
-    /// <summary> Changes a value of the plugin. In newer versions many of them are properties. </summary>
-    /// <exception cref="InvalidDataException"> There is none with this name and kind. </exception>
-    internal static void Set(object owner, string name, object value)
-    {
-        var type = owner.GetType();
-        if (type.GetField(name, Members) is { } field && field.FieldType == value.GetType())
-            field.SetValue(owner, value);
-        else if (type.GetProperty(name, Members) is { CanWrite: true } property && property.PropertyType == value.GetType())
-            property.SetValue(owner, value);
-        else
-            throw new InvalidDataException($"{type.Name} has no {name} of the expected kind.");
-    }
-
-    private static bool TryFind(object owner, string name, out object? value)
-    {
-        for (var type = owner.GetType(); type != null; type = type.BaseType)
+        InvalidDataException? problem = null;
+        foreach (var (game, name, key) in Games)
         {
-            if (type.GetField(name, Members) is { } field)
-            {
-                value = field.GetValue(owner);
-                return true;
-            }
+            if (onlyBoards && game != SlappyGame.Boards)
+                continue;
 
-            if (type.GetProperty(name, Members) is { CanRead: true } property)
+            try
             {
-                value = property.GetValue(owner);
-                return true;
+                if (FindTables(plugin, name, key).Get<string>(key).Length > 0)
+                    return game;
+            }
+            catch (InvalidDataException ex)
+            {
+                problem = ex;
             }
         }
 
-        value = null;
-        return false;
+        return problem == null ? SlappyGame.None : throw problem;
     }
 }
