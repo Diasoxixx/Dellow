@@ -165,16 +165,18 @@ public partial class MainWindow
         ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight() * 5f - spacing * 4f);
         // Everything here belongs to the look of the album, and somebody else can be shown instead.
         var look = viewer.IsShowingSomebodyElse ? null : _selectedSnapshot;
-        const string noLook = "Choose a look first";
-        var isFavorite = look != null && IsFavorite(look.Name);
+        // The heart and the note are for the album.
+        var albumLook = _friendExport == null ? look : null;
+        var noLook = look == null ? "Choose a look first" : "Add this look to your album first";
+        var isFavorite = albumLook != null && IsFavorite(albumLook.Name);
         using (ImRaii.PushColor(ImGuiCol.Text, DellowTheme.Accent, isFavorite))
-            if (AlbumUi.IconButton(FontAwesomeIcon.Heart, look == null ? noLook : isFavorite ? "Remove from your favorites" : "Add to your favorites",
-                    disabled: look == null))
-                SetFavorite(look!.Name, !isFavorite);
+            if (AlbumUi.IconButton(FontAwesomeIcon.Heart, albumLook == null ? noLook : isFavorite ? "Remove from your favorites" : "Add to your favorites",
+                    disabled: albumLook == null))
+                SetFavorite(albumLook!.Name, !isFavorite);
 
         ImGui.SameLine();
-        if (AlbumUi.IconButton(FontAwesomeIcon.StickyNote, look == null ? noLook : look.Note.Length == 0 ? "Add a note or #tags" : $"{look.Note}\nClick to change this note.",
-                disabled: look == null))
+        if (AlbumUi.IconButton(FontAwesomeIcon.StickyNote, albumLook == null ? noLook : albumLook.Note.Length == 0 ? "Add a note or #tags" : $"{albumLook.Note}\nClick to change this note.",
+                disabled: albumLook == null))
             _openNotePopup = true;
 
         ImGui.SameLine();
@@ -189,8 +191,8 @@ public partial class MainWindow
         ImGui.SameLine();
         DrawViewerNeighbor(viewer, FontAwesomeIcon.ArrowRight, "Next look of the album", true);
 
-        if (look != null)
-            DrawNotePopup(look);
+        if (albumLook != null)
+            DrawNotePopup(albumLook);
         _snapshotCombo.Draw("##ViewerLook", _selectedSnapshot?.Name ?? "Choose a look...", ImGui.GetContentRegionAvail().X);
     }
 

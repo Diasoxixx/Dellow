@@ -30,6 +30,13 @@ public partial class MainWindow
         using (ImRaii.PushColor(ImGuiCol.Text, DellowTheme.MutedText))
             Im.Text(AlbumUi.Shorten(string.Join(", ", _raceLooks.Select(look => look.Name)), width));
         Im.Tooltip.OnHover(string.Join('\n', _raceLooks.Select(look => look.Name)));
+        if (_friendRaceLooks.Length > 0)
+        {
+            if (AlbumUi.Button("Back to Friends", FontAwesomeIcon.ArrowLeft))
+                _page = AlbumPage.Friends;
+            return;
+        }
+
         if (_selectedSnapshot is { } selected
             && AlbumUi.Button(AlbumUi.Shorten($"Only '{selected.Name}'", width * 0.8f), null, "Convert one look, and choose only that one in the album."))
         {

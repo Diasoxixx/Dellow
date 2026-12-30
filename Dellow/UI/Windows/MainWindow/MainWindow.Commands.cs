@@ -225,9 +225,12 @@ public partial class MainWindow
 
     /// <param name="path"> A look that is not in the album. </param>
     internal void WearUnsavedLook(string path)
+        => WearUnsavedLook(path, SnapshotLoadComponents.All, SnapshotLookPart.All);
+
+    private void WearUnsavedLook(string path, SnapshotLoadComponents components, SnapshotLookPart part)
     {
         if (GetCommandActor() is { } actor)
-            LoadSnapshotOnto(actor, actor.ObjectIndex, path, null, SnapshotLoadComponents.All, SnapshotLookPart.All);
+            LoadSnapshotOnto(actor, actor.ObjectIndex, path, null, components, part);
     }
 
     /// <summary> The one that is chosen in the window in GPose, or the own character. Says what is wrong if it returns null. </summary>

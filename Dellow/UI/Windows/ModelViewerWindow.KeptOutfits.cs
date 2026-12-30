@@ -51,6 +51,9 @@ public sealed partial class ModelViewerWindow
         var current = _labCharacter == null || _labChoices.Count == 0 ? null : KeptOutfit.Create(name, _labCharacter.FullName, _labChoices);
         var same = current == null ? null : outfits.Find(current.HasSamePieces);
         var problem = current == null ? "Pick at least one piece first."
+            // It is found again by the names of the looks in the album.
+            : IsUnlisted(_labCharacter!.FullName) || _labChoices.Any(choice => choice.SnapshotPath is { } path && IsUnlisted(path))
+                ? "Something is from a look of a friend that is not in your album. Add that look first, or save this as a new look."
             : same != null && same.Name == name ? "You keep this outfit already. Type another name to rename it."
             : name.Length == 0 ? "Type a name first."
             : same != null && sameName >= 0 && outfits[sameName] != same ? "Another outfit has this name."

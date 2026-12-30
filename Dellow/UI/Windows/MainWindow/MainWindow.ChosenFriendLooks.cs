@@ -43,7 +43,7 @@ public partial class MainWindow
         var area = ImGui.GetContentRegionAvail();
         var missing = looks.Count(look => GetFriendFiles(look) is { MissingWornCount: > 0 });
         var noteHeight = missing > 0 ? ImGui.GetTextLineHeightWithSpacing() : 0f;
-        using (var child = ImRaii.Child("ChosenFriendLooks", new Vector2(area.X, area.Y - bigHeight - height - noteHeight - spacing.Y * 3f), false))
+        using (var child = ImRaii.Child("ChosenFriendLooks", new Vector2(area.X, area.Y - bigHeight - height * 2f - noteHeight - spacing.Y * 4f), false))
         {
             if (child)
                 DrawChosenFriendPhotos(looks);
@@ -65,6 +65,21 @@ public partial class MainWindow
                 problem ?? "Copies the files of these looks, so that you can wear, mix and export them. Each becomes a look of its own.",
                 new Vector2(area.X, bigHeight), AlbumButton.Primary, problem != null))
             AddFriendLooks(usable);
+
+        DrawButtonRow(area.X, height,
+        [
+            ("Files...", FontAwesomeIcon.FileExport, "Save a file for each to share, or add a mod of each to Penumbra. They do not get into your album.",
+                () => ImGui.OpenPopup(FriendFilesPopupId)),
+            ("Race...", FontAwesomeIcon.PeopleArrows, "Makes a new look of each for another race.", () => OpenFriendRace(usable)),
+            ("Spawn all", FontAwesomeIcon.UserPlus, GetFriendSpawnProblem() ?? "Spawns a new actor for each of them with Brio, one after the other.", () =>
+            {
+                if (GetFriendSpawnProblem() is { } spawnProblem)
+                    Notify.Info(spawnProblem);
+                else
+                    WithFriendCopies(usable, copies => SpawnSnapshots(Array.ConvertAll(copies, copy => copy.Path)));
+            })
+        ], problem ?? (_isExportingLooks ? "Looks are being exported..." : null));
+        DrawFriendFilesPopup(usable);
 
         var third = new Vector2((area.X - spacing.X * 2f) / 3f, height);
         var allHaveHearts = looks.All(IsFavorite);
@@ -97,6 +112,9 @@ public partial class MainWindow
             _chosenFriendLooks.Clear();
         }
     }
+
+    private string? GetFriendSpawnProblem()
+        => PluginUtil.IsInGpose() ? GetSpawnProblem() : "Enter GPose first.";
 
     private void DrawChosenFriendPhotos(SyncedLookEntry[] looks)
     {

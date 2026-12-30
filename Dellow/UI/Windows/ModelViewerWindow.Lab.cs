@@ -41,7 +41,7 @@ public sealed partial class ModelViewerWindow
     private IReadOnlyList<OutfitLabSource>? _labOffersSources;
     private string? _labOffersCharacter;
     // The list of the main window that the sources were read for. It is replaced after every change to a snapshot.
-    private IReadOnlyList<Luna.IFileSystemData<Snapshot>> _labSnapshots = [];
+    private IReadOnlyList<Snapshot> _labSnapshots = [];
     private bool _isReadingLabSources;
     private Task _labSourcesTask = Task.CompletedTask;
     private int _labSourcesVersion;
@@ -552,8 +552,8 @@ public sealed partial class ModelViewerWindow
     private void ReadLabSources()
     {
         var version = ++_labSourcesVersion;
-        _labSnapshots = _mainWindow.Snapshots;
-        var paths = _labSnapshots.Select(item => item.Value.FullName).ToArray();
+        _labSnapshots = _mainWindow.MixableLooks;
+        var paths = _labSnapshots.Select(look => look.FullName).ToArray();
         _isReadingLabSources = true;
         var previous = _labSourcesTask;
         _labSourcesTask = Task.Run(async () =>
@@ -586,7 +586,7 @@ public sealed partial class ModelViewerWindow
     /// </summary>
     private void UpdateLabSources()
     {
-        if (_labCharacter is not { } character || ReferenceEquals(_labSnapshots, _mainWindow.Snapshots))
+        if (_labCharacter is not { } character || ReferenceEquals(_labSnapshots, _mainWindow.MixableLooks))
             return;
 
         var path = FindLabLook(character.FullName);
@@ -620,9 +620,9 @@ public sealed partial class ModelViewerWindow
         if (Directory.Exists(path))
             return path;
 
-        var time = _labSnapshots.FirstOrDefault(item => item.Value.FullName == path)?.Value.CreatedUtc ?? DateTime.MinValue;
-        return time == DateTime.MinValue ? null : _mainWindow.Snapshots.Select(item => item.Value)
-            .FirstOrDefault(look => look.CreatedUtc == time && _labSnapshots.All(known => known.Value.FullName != look.FullName))?.FullName;
+        var time = _labSnapshots.FirstOrDefault(look => look.FullName == path)?.CreatedUtc ?? DateTime.MinValue;
+        return time == DateTime.MinValue ? null : _mainWindow.MixableLooks
+            .FirstOrDefault(look => look.CreatedUtc == time && _labSnapshots.All(known => known.FullName != look.FullName))?.FullName;
     }
 
     private OutfitLabSource? GetLabSource(string path)

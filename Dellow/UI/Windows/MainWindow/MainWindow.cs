@@ -71,6 +71,10 @@ public partial class MainWindow : DellowWindow, IDisposable
     private string? _pathToSelect;
 
     internal Snapshot? SelectedSnapshot
+        => _friendExport is { Copy: null } export ? export.Previous : _selectedSnapshot;
+
+    /// <summary> Also while the look of a friend is open instead of it. </summary>
+    private Snapshot? SelectedAlbumLook
         => _friendExport == null ? _selectedSnapshot : _friendExport.Previous;
 
     private SnapshotInfo? _selectedSnapshotInfo;
@@ -229,8 +233,10 @@ public partial class MainWindow : DellowWindow, IDisposable
     {
         HandlePopups();
         DrawNavigation();
-        if (_page != AlbumPage.Export)
-            LeaveFriendExport();
+        LeaveFriendExport();
+        if (_page != AlbumPage.Race)
+            _friendRaceLooks = [];
+        DrawFriendCopyBar();
 
         var bottomBarHeight = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.Y;
         var height = ImGui.GetContentRegionAvail().Y - bottomBarHeight;

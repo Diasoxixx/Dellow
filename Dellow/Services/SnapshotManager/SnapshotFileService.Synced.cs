@@ -16,8 +16,7 @@ public partial class SnapshotFileService
                     .ConfigureAwait(false);
 
             // Every look gets its own place in the album, so that two of the same person are never mixed.
-            var name = PathSanitizer.SanitizeFileSystemName(ownName
-                ?? string.Create(CultureInfo.InvariantCulture, $"{look.FullName} {look.FirstSeenUtc.ToLocalTime():yyyy-MM-dd HH.mm.ss}"), "Look");
+            var name = GetSyncedLookName(look.FullName, look.FirstSeenUtc, ownName);
             var snapshotPath = Path.Combine(_configuration.WorkingDirectory, name);
             for (var number = 2; Directory.Exists(snapshotPath); ++number)
                 snapshotPath = Path.Combine(_configuration.WorkingDirectory, $"{name} ({number})");
@@ -29,6 +28,11 @@ public partial class SnapshotFileService
             _snapshotMutationGate.Release();
         }
     }
+
+    /// <summary> What a remembered look is called in the album. </summary>
+    internal static string GetSyncedLookName(string fullName, DateTime firstSeenUtc, string? ownName)
+        => PathSanitizer.SanitizeFileSystemName(ownName
+            ?? string.Create(CultureInfo.InvariantCulture, $"{fullName} {firstSeenUtc.ToLocalTime():yyyy-MM-dd HH.mm.ss}"), "Look");
 
     public string ReadUnsavedSyncedLook(SyncedLook look, IReadOnlyDictionary<string, SyncedFile> files, string parentFolder)
         => CreateUnsavedLook(CreateCapture(look, files), parentFolder);
