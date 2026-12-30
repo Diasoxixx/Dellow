@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Text;
 using Penumbra.GameData.Data;
@@ -135,13 +136,47 @@ public sealed class PmpFileDependencyGraph
     {
         try
         {
-            return new AvfxFile(bytes).Textures.Distinct().ToArray();
+            return ReadEffect(bytes).Textures.Distinct().ToArray();
         }
         catch (Exception ex)
         {
             PluginLog.Verbose($"[PMP] Failed to read the textures of '{entry.OriginalPath}': {ex.Message}");
             return [];
         }
+    }
+
+    /// <summary>
+    /// The reader makes room for as many bytes as a block says it has before it reads them, so a damaged effect can ask for
+    /// gigabytes.
+    /// </summary>
+    private static AvfxFile ReadEffect(byte[] bytes)
+    {
+        const int headerSize = 2 * sizeof(uint);
+        long position = headerSize;
+        var end = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(sizeof(uint)));
+        while (position < end)
+        {
+            if (position + headerSize > bytes.Length)
+                throw new InvalidDataException("The effect is cut off.");
+
+            // Blocks are filled up to four bytes.
+            var next = position + headerSize
+                + (BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan((int)position + sizeof(uint))) + 3L) / 4 * 4;
+            if (next > bytes.Length)
+            {
+                if (end > bytes.Length)
+                    throw new InvalidDataException("The effect is cut off.");
+
+                // Everything before the damage is still good.
+                bytes = (byte[])bytes.Clone();
+                BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(sizeof(uint)), (uint)position);
+                break;
+            }
+
+            position = next;
+        }
+
+        return new AvfxFile(bytes);
     }
 
     private static References ReadMaterial(byte[] bytes)
@@ -263,7 +298,7 @@ public sealed class PmpFileDependencyGraph
         var names = NamedFiles(effect);
         try
         {
-            names.AddRange(new AvfxFile(effect).Textures);
+            names.AddRange(ReadEffect(effect).Textures);
         }
         catch (Exception ex)
         {

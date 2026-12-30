@@ -26,8 +26,9 @@ public sealed record RacePart(string Key, string Name, string Detail, RacePartKi
 /// <param name="Design"> What the converted character looks like. </param>
 /// <param name="Hairstyle"> The hairstyle that the hair replaces, or null if there is none. </param>
 /// <param name="Tail"> The tail that the tail replaces, or null if there is none. </param>
+/// <param name="Made"> The chosen parts that are in it. </param>
 /// <param name="LeftOut"> The chosen parts that could not be converted. </param>
 /// <param name="BoneNote"> What the user should know about the skeleton, or null. </param>
 public sealed record RacePartsResult(string SnapshotPath, IReadOnlyDictionary<string, string> Files,
     IReadOnlyDictionary<string, string> Swaps, string Manipulations, string Design, RaceConversionResult Conversion,
-    byte? Hairstyle, byte? Tail, IReadOnlyList<string> LeftOut, string? BoneNote);
+    byte? Hairstyle, byte? Tail, IReadOnlyList<RacePart> Made, IReadOnlyList<string> LeftOut, string? BoneNote);

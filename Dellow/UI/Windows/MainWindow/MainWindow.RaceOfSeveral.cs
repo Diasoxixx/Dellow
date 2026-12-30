@@ -43,13 +43,14 @@ public partial class MainWindow
         ReadSeveralRaces();
         var area = ImGui.GetContentRegionAvail();
         var convertHeight = 42f * ImGuiHelpers.GlobalScale;
-        var footer = convertHeight + ImGui.GetTextLineHeight() * 5f + ImGui.GetStyle().ItemSpacing.Y * 3f;
+        var footer = convertHeight + ImGui.GetFrameHeightWithSpacing() + ImGui.GetTextLineHeight() * 5f + ImGui.GetStyle().ItemSpacing.Y * 3f;
         using (var child = ImRaii.Child("RaceLooks", new Vector2(area.X, area.Y - footer), false))
         {
             if (child)
                 DrawChosenPhotos(_raceLooks, GetRaceNote);
         }
 
+        DrawAddRaceToPenumbra();
         var problem = _raceConversionInProgress ? "Other looks are being converted..."
             : GetRaceParts() == RaceConversionParts.None ? "Select what to convert first."
             : _raceUseWearer && GetRaceWearerProblem() is { } wearerProblem ? wearerProblem
@@ -69,7 +70,7 @@ public partial class MainWindow
             ConvertSeveral(_raceLooks);
         AlbumUi.DrawMessage((_dellow.Configuration.RaceConversion.OnlyParts ? "A mod of only the parts can be made of one look at a time. " : string.Empty)
                             + "The new looks are called like the old ones, with \"converted\" behind it. Looks that have this race and gender already are left out. "
-                            + "Faces, horns and ears that are not part of a tail mod are not converted.");
+                            + "Faces are not converted, and neither are their ears and horns.");
     }
 
     private void ReadSeveralRaces()
@@ -127,12 +128,13 @@ public partial class MainWindow
         }).ToArray();
         var options = GetRaceOptions();
         var skeletons = _dellow.CreateSkeletonLibrary();
+        var addsToPenumbra = _dellow.Configuration.RaceConversion.AddToPenumbra && _dellow.IpcManager.PenumbraIsLoaded();
         _raceConversionInProgress = true;
         var stop = _severalRacesStop = new CancellationTokenSource();
         _dellow.ExecuteTrackedTask($"Converting {looks.Length} looks", async task =>
         {
             var problems = new List<string>();
-            var (created, skipped, left) = (0, 0, 0);
+            var (created, skipped, left, added) = (0, 0, 0, 0);
             try
             {
                 var target = options.WearerPath == null ? (options.Clan, options.Female) : await ReadRaceAsync(options.WearerPath).ConfigureAwait(false)
@@ -160,7 +162,7 @@ public partial class MainWindow
                         RaceConversionResult result;
                         using (_snapshotFileService.BlockChanges())
                             result = await SnapshotRaceConverter.CreateAsync(GameRaceData.FromGame(), workingDirectory, path, newName,
-                                options with { Parts = parts }, skeletons, progress => task.Report((index + progress) / looks.Length)).ConfigureAwait(false);
+                                options with { Parts = parts }, skeletons, progress => task.Report((index + (addsToPenumbra ? progress * ConvertPart : progress)) / looks.Length)).ConfigureAwait(false);
                         ++created;
                         if (result.Problems.Count > 0)
                             problems.Add($"{newName}: {result.Problems.Count} model(s) could not be converted.");
@@ -168,6 +170,15 @@ public partial class MainWindow
                             problems.Add($"{newName}: {result.MissingFileCount} mod file(s) were already missing from the original.");
                         foreach (var problem in result.Problems)
                             PluginLog.Warning($"'{newName}': {problem}");
+                        if (!addsToPenumbra)
+                            continue;
+
+                        var mod = await AddRaceToPenumbraAsync(Path.Combine(workingDirectory, newName),
+                            progress => task.Report((index + ConvertPart + progress * (1f - ConvertPart)) / looks.Length)).ConfigureAwait(false);
+                        if (mod.IsProblem)
+                            problems.Add(mod.Text);
+                        else
+                            ++added;
                     }
                     catch (Exception ex)
                     {
@@ -188,13 +199,13 @@ public partial class MainWindow
 
             if (created > 0)
                 _dellow.InvokeSnapshotsUpdated();
-            NotifySeveralConverted(created, skipped, left, problems);
+            NotifySeveralConverted(created, skipped, left, added, problems);
         });
     }
 
-    private static void NotifySeveralConverted(int created, int skipped, int left, IReadOnlyList<string> problems)
+    private static void NotifySeveralConverted(int created, int skipped, int left, int added, IReadOnlyList<string> problems)
     {
-        var text = $"Converted {created} look(s)." + (skipped > 0 ? $" Left out {skipped}, because there was nothing to convert." : string.Empty)
+        var text = $"Converted {created} look(s)." + (added > 0 ? $" Penumbra is adding {added} of them to your mods." : string.Empty) + (skipped > 0 ? $" Left out {skipped}, because there was nothing to convert." : string.Empty)
                    + (left > 0 ? $" Stopped before the other {left}." : string.Empty);
         if (problems.Count == 0)
         {

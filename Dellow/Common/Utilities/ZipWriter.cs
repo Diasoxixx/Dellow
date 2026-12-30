@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Text;
 
@@ -16,6 +18,7 @@ public sealed class ZipWriter : IDisposable
     // Larger ones need the ZIP64 format. This leaves room for files that get larger when they are compressed.
     private const long LargestSmallFile = 0xF0000000L;
     private const int CopyBufferSize = 1 << 17;
+    private const int LargestKeptBuffer = 8 << 20;
 
     private const ushort UsesUtf8 = 1 << 11;
     private const ushort Deflate = 8;
@@ -31,6 +34,8 @@ public sealed class ZipWriter : IDisposable
     private readonly FileStream _output;
     private readonly BinaryWriter _writer;
     private readonly List<Entry> _entries = [];
+    // Buffers that grow from nothing for each of thousands of files would leave a lot to clean up.
+    private readonly ConcurrentBag<MemoryStream> _buffers = [];
     private readonly Queue<(byte[] Name, uint Time, long Size, Task<(Content Content, MemoryStream Data)> Work)> _pending = [];
     private long _pendingSize;
 
@@ -98,7 +103,8 @@ public sealed class ZipWriter : IDisposable
         _pending.Enqueue((name, time, size, Task.Run(() =>
         {
             using var input = open();
-            var data = new MemoryStream();
+            if (!_buffers.TryTake(out var data))
+                data = new MemoryStream();
             return (Compress(input, data, level), data);
         })));
     }
@@ -113,6 +119,12 @@ public sealed class ZipWriter : IDisposable
         var entry = new Entry(name, time, false, _output.Position, content);
         WriteHeader(entry);
         data.WriteTo(_output);
+        if (data.Capacity <= LargestKeptBuffer)
+        {
+            data.SetLength(0);
+            _buffers.Add(data);
+        }
+
         _entries.Add(entry);
     }
 
@@ -135,12 +147,12 @@ public sealed class ZipWriter : IDisposable
     private static Content Compress(Stream input, Stream output, CompressionLevel level)
     {
         var start = output.Position;
-        var buffer = new byte[CopyBufferSize];
+        var buffer = ArrayPool<byte>.Shared.Rent(CopyBufferSize);
         var checksum = uint.MaxValue;
         var length = 0L;
         using (var compressor = new DeflateStream(output, level, true))
         {
-            while (input.Read(buffer) is > 0 and var count)
+            while (input.Read(buffer, 0, CopyBufferSize) is > 0 and var count)
             {
                 checksum = ArchiveUtil.UpdateChecksum(checksum, buffer.AsSpan(0, count));
                 compressor.Write(buffer, 0, count);
@@ -148,6 +160,7 @@ public sealed class ZipWriter : IDisposable
             }
         }
 
+        ArrayPool<byte>.Shared.Return(buffer);
         // Nothing at all would not be valid.
         if (output.Position == start)
             output.Write([3, 0]);

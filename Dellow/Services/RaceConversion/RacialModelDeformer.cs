@@ -28,6 +28,9 @@ public sealed class RacialModelDeformer
 
     private readonly List<Step> _steps = [];
 
+    /// <summary> The game is still running, and stutters if nothing is left for it. </summary>
+    internal static readonly ParallelOptions LeaveCoresForGame = new() { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) };
+
     public readonly record struct Vertex(Vector3 Position, Vector2 Uv,
         IReadOnlyList<(string Bone, float Weight)> Weights)
     {
@@ -67,7 +70,7 @@ public sealed class RacialModelDeformer
         {
             // Every point only reads, so detailed models can use several cores here as well.
             var result = new TransformMatrix[mesh.Weights.Length];
-            Parallel.For(0, result.Length, i => result[i] = Blend(mesh.Weights[i], bones, defaultBone, ownMatrices));
+            Parallel.For(0, result.Length, LeaveCoresForGame, i => result[i] = Blend(mesh.Weights[i], bones, defaultBone, ownMatrices));
             return result;
         }).ToArray();
         if (smooth)
@@ -125,12 +128,20 @@ public sealed class RacialModelDeformer
     }
 
     /// <summary> The vertices of the most detailed version of a model. </summary>
-    public static IReadOnlyList<Vertex> ReadVertices(MdlFile model)
-        => ReadMeshes(model).Where(mesh => mesh.Lod == 0)
-            .SelectMany(mesh => mesh.Positions.Select((position, i) => new Vertex(position, mesh.Uvs[i], mesh.Weights[i])))
-            .ToArray();
+    /// <param name="hasWeights"> Whether to read the bones that they follow, which takes most of the time and memory. </param>
+    public static IReadOnlyList<Vertex> ReadVertices(MdlFile model, bool hasWeights = true)
+    {
+        var meshes = ReadMeshes(model, true, hasWeights);
+        var result = new List<Vertex>(meshes.Sum(mesh => mesh.Positions.Length));
+        foreach (var mesh in meshes)
+            for (var i = 0; i < mesh.Positions.Length; ++i)
+                result.Add(new Vertex(mesh.Positions[i], mesh.Uvs[i], hasWeights ? mesh.Weights[i] : []));
+        return result;
+    }
 
-    private static List<MeshData> ReadMeshes(MdlFile model)
+    /// <param name="isOnlyDetailed"> Whether to leave out the versions that are shown from far away. </param>
+    /// <param name="hasWeights"> Whether to read the bones that the points follow. </param>
+    private static List<MeshData> ReadMeshes(MdlFile model, bool isOnlyDetailed = false, bool hasWeights = true)
     {
         var meshes = new List<MeshData>();
         var handled = new HashSet<uint>();
@@ -138,8 +149,9 @@ public sealed class RacialModelDeformer
         {
             var mesh = model.Meshes[i];
             var lod = FindLod(model, i);
-            if (lod != UnusedLod && mesh.VertexCount > 0 && handled.Add(model.VertexOffset[lod] + mesh.VertexBufferOffset1))
-                meshes.Add(ReadMesh(model, i, lod));
+            if (lod != UnusedLod && mesh.VertexCount > 0 && handled.Add(model.VertexOffset[lod] + mesh.VertexBufferOffset1)
+                && (lod == 0 || !isOnlyDetailed))
+                meshes.Add(ReadMesh(model, i, lod, hasWeights));
         }
 
         return meshes;
@@ -189,13 +201,13 @@ public sealed class RacialModelDeformer
             => meshIndex >= start && meshIndex < start + count;
     }
 
-    private static MeshData ReadMesh(MdlFile model, int meshIndex, int lod)
+    private static MeshData ReadMesh(MdlFile model, int meshIndex, int lod, bool hasWeights)
     {
         var mesh = model.Meshes[meshIndex];
         var elements = model.VertexDeclarations[meshIndex].VertexElements;
         var (position, positions) = ReadPositions(model, meshIndex, lod);
         return new MeshData(meshIndex, mesh, lod, elements, position, positions, ReadUvs(model, mesh, elements, lod),
-            ReadWeights(model, mesh, elements, lod));
+            hasWeights ? ReadWeights(model, mesh, elements, lod) : []);
     }
 
     internal static (MdlStructs.VertexElement Element, Vector3[] Positions) ReadPositions(MdlFile model, int meshIndex, int lod)
@@ -218,12 +230,12 @@ public sealed class RacialModelDeformer
     {
         var positions = meshes.SelectMany(item => item.Mesh.Positions).ToArray();
         var matrices = meshes.SelectMany(item => item.Matrices).ToArray();
-        var triangles = new List<(int, int, int)>();
+        var corners = meshes.Select(item => ReadIndices(model, item.Mesh.Mesh, item.Mesh.Lod)).ToArray();
+        var triangles = new List<(int, int, int)>(corners.Sum(indices => indices.Length / 3));
         var replacements = new List<SurfaceSmoother.Replacement>();
         var start = 0;
-        foreach (var (mesh, own) in meshes)
+        foreach (var ((mesh, own), indices) in meshes.Zip(corners))
         {
-            var indices = ReadIndices(model, mesh.Mesh, mesh.Lod);
             for (var i = 0; i + 2 < indices.Length; i += 3)
                 if (Math.Max(indices[i], Math.Max(indices[i + 1], indices[i + 2])) < own.Length)
                     triangles.Add((start + indices[i], start + indices[i + 1], start + indices[i + 2]));
@@ -278,23 +290,20 @@ public sealed class RacialModelDeformer
         var directions = elements.Where(IsDirection).ToArray();
 
         // Fitting compares each vertex with thousands of points, which is too slow for detailed models on one core.
-        var results = new (Vector3 Position, TransformMatrix Matrix)[positions.Length];
-        Parallel.For(0, positions.Length, i =>
+        // Nothing else needs the old positions and matrices, so the new ones replace them.
+        Parallel.For(0, positions.Length, LeaveCoresForGame, i =>
         {
-            var matrix = matrices[i];
-            var moved = matrix * positions[i];
-            if (fitter != null)
-            {
-                moved = fitter.Move(moved, out var turn);
-                matrix = matrix.Append(turn);
-            }
+            positions[i] = matrices[i] * positions[i];
+            if (fitter == null)
+                return;
 
-            results[i] = (moved, matrix);
+            positions[i] = fitter.Move(positions[i], out var turn);
+            matrices[i] = matrices[i].Append(turn);
         });
 
         for (var i = 0; i < positions.Length; ++i)
         {
-            var (moved, matrix) = results[i];
+            var (moved, matrix) = (positions[i], matrices[i]);
             WriteVector(Locate(position, i), position.Type, new Vector4(moved, 1f), true);
             bounds.Add(moved);
 
@@ -396,6 +405,8 @@ public sealed class RacialModelDeformer
         var table = mesh.BoneTableIndex < model.BoneTables.Length ? model.BoneTables[mesh.BoneTableIndex].BoneIndex : null;
         // There are hundreds of thousands of points, and lists that grow would leave a lot to clean up.
         Span<(string, float)> found = new (string, float)[8];
+        // Most points move exactly like another one, so they share a list. Nobody changes these.
+        var known = new Dictionary<(ulong Weights, ulong Indices), List<(string, float)>>();
         for (var i = 0; i < result.Length; ++i)
         {
             if (weightElement is not { } weight || indexElement is not { } index || table == null)
@@ -414,16 +425,23 @@ public sealed class RacialModelDeformer
             count = Math.Min(count, (MdlFile.VertexType)index.Type == MdlFile.VertexType.UShort4 ? 8 : 4);
             var weightData = LocateElement(model, mesh, lod, weight, i);
             var indexData = LocateElement(model, mesh, lod, index, i);
+            var key = (ReadBytes(weightData, count), ReadBytes(indexData, count));
+            if (known.TryGetValue(key, out result[i]!))
+                continue;
+
             var used = 0;
             for (var j = 0; j < count; ++j)
                 if (weightData[j] > 0 && indexData[j] < table.Length && table[indexData[j]] < model.Bones.Length)
                     found[used++] = (model.Bones[table[indexData[j]]], weightData[j] / 255f);
-            var list = result[i] = new List<(string, float)>(used);
+            var list = result[i] = known[key] = new List<(string, float)>(used);
             CollectionsMarshal.SetCount(list, used);
             found[..used].CopyTo(CollectionsMarshal.AsSpan(list));
         }
 
         return result;
+
+        static ulong ReadBytes(ReadOnlySpan<byte> data, int count)
+            => count == 8 ? BinaryPrimitives.ReadUInt64LittleEndian(data) : BinaryPrimitives.ReadUInt32LittleEndian(data);
     }
 
     /// <summary>

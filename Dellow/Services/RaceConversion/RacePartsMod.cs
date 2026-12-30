@@ -418,7 +418,7 @@ internal static partial class RacePartsMod
         // This is only about models that the game reshapes itself, because they are of another race.
         if (files.IsModded(GamePaths.Pbd.Path) && users.Any(model => !model.Path.Contains($"c{to.ToRaceCode()}", StringComparison.OrdinalIgnoreCase)))
             result.Add(GamePaths.Pbd.Path);
-        note = "It also has a skeleton with extra bones that these parts need. This one counts for all characters of the new race, "
+        note = "It also has a skeleton with extra bones that these parts need. This one counts for all characters of this race, "
                + "so give it a lower priority than your own skeleton mod if you have one.";
         return result;
     }
@@ -490,10 +490,10 @@ internal static partial class RacePartsMod
     private static bool IsAnimation(string path)
         => GetAnimationKey(path) != null;
 
-    private static string GetAnimationPath(GenderRace race, string key)
+    internal static string GetAnimationPath(GenderRace race, string key)
         => $"chara/human/c{race.ToRaceCode()}/animation/{key}";
 
-    private static string GetFolder(GenderRace race, BodySlot slot, PrimaryId id)
+    internal static string GetFolder(GenderRace race, BodySlot slot, PrimaryId id)
         => $"chara/human/c{race.ToRaceCode()}/obj/{slot.ToSuffix()}/{slot.ToAbbreviation()}{id.Id:D4}/";
 
     private static bool IsModel(string path)

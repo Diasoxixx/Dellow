@@ -12,11 +12,13 @@ namespace Dellow.Services.RaceConversion;
 /// </summary>
 public static class TailEars
 {
-    private const string EarBone = "j_mimi";
-    private const string HeadBone = "j_kao";
+    internal const string EarBone = "j_mimi";
+    internal const string HeadBone = "j_kao";
     // Ears also follow the head where they start.
     private const float SmallestShare = 0.25f;
     private const float SmallestWeight = 0.3f;
+    // Everything else on the head is only a part of it if most of it is there.
+    private const float SmallestHeadShare = 0.5f;
 
     // The ears, and what else can be on a head.
     private static readonly string[] HeadBones = [EarBone, HeadBone, "j_kubi", "j_kami", "j_zer", "j_f_", "j_ago", "j_ex_h", "j_ear", "n_ear"];
@@ -45,23 +47,36 @@ public static class TailEars
     }
 
     /// <summary>
-    /// The ears of some races are at another place on the head, and the game moves the bones there. Ears of a tail start on the
-    /// head, so these would pull them apart. This keeps them in one piece, on the same place of the head.
+    /// The game stretches the heads of some races more to one side, and has the ears at another place. Ears of a tail would
+    /// come apart, so this only moves and resizes everything on the head as one piece.
     /// </summary>
     internal static IEnumerable<KeyValuePair<string, TransformMatrix>> GetMatrices(MdlFile model, RacialModelDeformer deformer)
-        => model.Bones.Contains(HeadBone) && deformer.GetMatrix(HeadBone) is { } matrix
-            ? model.Bones.Where(bone => bone.StartsWith(EarBone, StringComparison.Ordinal)).Distinct().Select(bone => KeyValuePair.Create(bone, matrix))
-            : [];
+    {
+        if (!model.Bones.Contains(HeadBone) || deformer.GetMatrix(HeadBone) is not { } head
+            || PartAdjustment.GetCenter(RacialModelDeformer.ReadVertices(model), vertex => vertex.GetWeight(HeadBone)) is not { } center)
+            return [];
+
+        var size = MathF.Cbrt(MathF.Abs(head.Determinant()));
+        if (!float.IsFinite(size) || size <= 0f)
+            return [];
+
+        var matrix = new TransformMatrix(Vector3.UnitX * size, Vector3.UnitY * size, Vector3.UnitZ * size, head * center - center * size);
+        return model.Bones.Where(bone => bone == HeadBone || bone.StartsWith(EarBone, StringComparison.Ordinal)).Distinct()
+            .Select(bone => KeyValuePair.Create(bone, matrix));
+    }
 
     /// <summary> A part is hidden if any of its attributes is. These are bits by their place in the list. </summary>
-    private static bool IsShown(MdlFile model, uint mask, Func<string, bool> isShown)
+    internal static bool IsShown(MdlFile model, uint mask, Func<string, bool> isShown)
         => !model.Attributes.Take(32).Index().Any(item => (mask & (1u << item.Index)) != 0 && !isShown(item.Item));
 
     /// <summary> Takes the ears out of hair or a face. Everything else stays, also the shapes for hats. </summary>
+    /// <param name="isTail"> Whether this is a tail. Earrings and the like on its head go with the ears then. </param>
     /// <returns> Whether there were any. </returns>
-    public static bool RemoveFrom(MdlFile model)
+    public static bool RemoveFrom(MdlFile model, bool isTail = false)
     {
         var ears = FindEars(model).ToArray();
+        if (isTail && ears.Length > 0)
+            ears = [.. ears, .. FindPieces(model, FindOnHead, SmallestHeadShare)];
         foreach (var (mesh, lod, isEar) in ears)
         {
             var indices = GetIndices(model, mesh, lod);
@@ -97,7 +112,7 @@ public static class TailEars
             tail.SubMeshes[i].AttributeIndexMask = 0;
         }
 
-        return BodyModelWriter.Write(tail, [(tail, mesh => FindOnHead(tail, mesh))]) is { } data ? new MdlFile(data) : null;
+        return BodyModelWriter.Write(tail, [(tail, mesh => FindOnHead(tail, mesh, 0))]) is { } data ? new MdlFile(data) : null;
     }
 
     /// <summary> Puts a tail and what <see cref="TakeFrom"/> returns in one model. </summary>
@@ -107,9 +122,9 @@ public static class TailEars
                ?? throw new InvalidDataException("The tail and the ears are empty."));
 
     /// <returns> For each point of a mesh, whether it is on the head. </returns>
-    private static bool[] FindOnHead(MdlFile model, int mesh)
+    private static bool[] FindOnHead(MdlFile model, int mesh, int lod)
     {
-        return RacialModelDeformer.ReadWeights(model, model.Meshes[mesh], model.VertexDeclarations[mesh].VertexElements, 0)
+        return RacialModelDeformer.ReadWeights(model, model.Meshes[mesh], model.VertexDeclarations[mesh].VertexElements, lod)
             .Select(weights => weights.Sum(item => IsOnHead(item.Bone) ? item.Weight : -item.Weight) > 0f).ToArray();
 
         static bool IsOnHead(string bone)
@@ -117,32 +132,37 @@ public static class TailEars
     }
 
     /// <summary> The meshes that have ears, and which of their points belong to these. </summary>
-    private static IEnumerable<(int Mesh, int Lod, bool[] IsEar)> FindEars(MdlFile model)
-    {
-        if (!model.Bones.Any(bone => bone.StartsWith(EarBone, StringComparison.OrdinalIgnoreCase)))
-            yield break;
+    internal static IEnumerable<(int Mesh, int Lod, bool[] IsEar)> FindEars(MdlFile model)
+        => model.Bones.Any(bone => bone.StartsWith(EarBone, StringComparison.OrdinalIgnoreCase)) ? FindPieces(model, FindMoved, SmallestShare) : [];
 
+    /// <param name="find"> Tells for each point of a mesh in a level whether it counts. </param>
+    /// <param name="smallestShare"> How many of the points of a connected piece have to count. </param>
+    private static IEnumerable<(int Mesh, int Lod, bool[] IsIncluded)> FindPieces(MdlFile model, Func<MdlFile, int, int, bool[]> find, float smallestShare)
+    {
         for (var i = 0; i < model.Meshes.Length; ++i)
         {
             var lod = RacialModelDeformer.FindLod(model, i);
             if (lod < 0 || lod >= model.LodCount || model.Meshes[i].VertexCount == 0 || model.Meshes[i].IndexCount == 0)
                 continue;
 
-            var isEar = FindEars(model, i, lod);
-            if (isEar.Contains(true))
-                yield return (i, lod, isEar);
+            var isIncluded = FindPieces(model, i, lod, find(model, i, lod), smallestShare);
+            if (isIncluded.Contains(true))
+                yield return (i, lod, isIncluded);
         }
     }
 
-    /// <summary> Finds the connected pieces that follow the ears at least partly. </summary>
-    private static bool[] FindEars(MdlFile model, int number, int lod)
-    {
-        var mesh = model.Meshes[number];
-        var isMoved = RacialModelDeformer.ReadWeights(model, mesh, model.VertexDeclarations[number].VertexElements, lod)
+    /// <returns> For each point of a mesh, whether it follows the ears at least partly. </returns>
+    private static bool[] FindMoved(MdlFile model, int number, int lod)
+        => RacialModelDeformer.ReadWeights(model, model.Meshes[number], model.VertexDeclarations[number].VertexElements, lod)
             .Select(weights => weights.Where(item => item.Bone.StartsWith(EarBone, StringComparison.OrdinalIgnoreCase))
                 .Sum(item => item.Weight) >= SmallestWeight).ToArray();
+
+    /// <summary> Finds the connected pieces that have enough of the points. </summary>
+    private static bool[] FindPieces(MdlFile model, int number, int lod, bool[] isWanted, float smallestShare)
+    {
+        var mesh = model.Meshes[number];
         var result = new bool[mesh.VertexCount];
-        if (!isMoved.Contains(true))
+        if (!isWanted.Contains(true))
             return result;
 
         // Points at the same place belong together, even if the texture has a seam there.
@@ -165,11 +185,11 @@ public static class TailEars
             isUsed[a] = isUsed[b] = isUsed[c] = true;
         }
 
-        var ears = Enumerable.Range(0, mesh.VertexCount).Where(i => isUsed[i]).GroupBy(Find)
-            .Where(piece => piece.Average(i => isMoved[i] ? 1f : 0f) >= SmallestShare)
+        var pieces = Enumerable.Range(0, mesh.VertexCount).Where(i => isUsed[i]).GroupBy(Find)
+            .Where(piece => piece.Average(i => isWanted[i] ? 1f : 0f) >= smallestShare)
             .Select(piece => piece.Key).ToHashSet();
         for (var i = 0; i < result.Length; ++i)
-            result[i] = isUsed[i] && ears.Contains(Find(i));
+            result[i] = isUsed[i] && pieces.Contains(Find(i));
         return result;
 
         int Find(int point)

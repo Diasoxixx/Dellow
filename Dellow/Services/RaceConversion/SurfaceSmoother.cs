@@ -1,3 +1,4 @@
+using System.Runtime.Intrinsics;
 using Penumbra.GameData.Data;
 
 namespace Dellow.Services.RaceConversion;
@@ -20,7 +21,7 @@ internal sealed class SurfaceSmoother
     // Pieces only meet at the open ends of large parts, such as the waist. Small open parts are details like studs.
     private const float SmallPartSize = 0.05f;
 
-    private const int ValueCount = 12;
+    private const int RowCount = 3;
     private const int MaximumStepCount = 300;
     private const double Tolerance = 1e-6;
 
@@ -33,11 +34,11 @@ internal sealed class SurfaceSmoother
     private readonly (int Point, double Weight)[] _neighbors;
     private readonly double[] _diagonal;
 
-    private SurfaceSmoother(IReadOnlyList<Vector3> positions, IEnumerable<(int A, int B, int C)> triangles,
+    private SurfaceSmoother(IReadOnlyList<Vector3> positions, IReadOnlyCollection<(int A, int B, int C)> triangles,
         IEnumerable<Replacement> replacements)
     {
         // Vertices are doubled where textures or meshes meet. They have to stay together.
-        var points = new Dictionary<Vector3, int>();
+        var points = new Dictionary<Vector3, int>(positions.Count);
         _points = new int[positions.Count];
         for (var i = 0; i < _points.Length; ++i)
             if (!points.TryGetValue(positions[i], out _points[i]))
@@ -55,7 +56,7 @@ internal sealed class SurfaceSmoother
     /// Changes the matrices in place. Open ends keep theirs, because other pieces may continue there. Only vertices at the
     /// same place always get the same one, or the seam between them would open.
     /// </summary>
-    public static void Smooth(IReadOnlyList<Vector3> positions, IEnumerable<(int A, int B, int C)> triangles,
+    public static void Smooth(IReadOnlyList<Vector3> positions, IReadOnlyCollection<(int A, int B, int C)> triangles,
         IEnumerable<Replacement> replacements, TransformMatrix[] matrices)
     {
         var smoother = new SurfaceSmoother(positions, triangles, replacements);
@@ -65,8 +66,8 @@ internal sealed class SurfaceSmoother
 
     private void Smooth(TransformMatrix[] matrices)
     {
-        var values = new double[ValueCount][];
-        Parallel.For(0, ValueCount, i => values[i] = Solve(Average(matrices, i / 4, i % 4)));
+        var rows = new Vector256<double>[RowCount][];
+        Parallel.For(0, RowCount, RacialModelDeformer.LeaveCoresForGame, row => Solve(rows[row] = Average(matrices, row)));
         for (var i = 0; i < matrices.Length; ++i)
         {
             var point = _points[i];
@@ -78,31 +79,34 @@ internal sealed class SurfaceSmoother
         return;
 
         Vector4 GetRow(int row, int point)
-            => new((float)values[row * 4][point], (float)values[row * 4 + 1][point], (float)values[row * 4 + 2][point],
-                (float)values[row * 4 + 3][point]);
+            => new((float)rows[row][point][0], (float)rows[row][point][1], (float)rows[row][point][2], (float)rows[row][point][3]);
     }
 
-    private double[] Average(TransformMatrix[] matrices, int row, int column)
+    private Vector256<double>[] Average(TransformMatrix[] matrices, int row)
     {
-        var result = new double[_positions.Count];
+        var result = new Vector256<double>[_positions.Count];
         var counts = new int[_positions.Count];
         for (var i = 0; i < matrices.Length; ++i)
         {
-            result[_points[i]] += matrices[i][row, column];
+            ref readonly var matrix = ref matrices[i];
+            result[_points[i]] += Vector256.Create((double)matrix[row, 0], matrix[row, 1], matrix[row, 2], matrix[row, 3]);
             ++counts[_points[i]];
         }
 
         for (var i = 0; i < result.Length; ++i)
-            result[i] /= counts[i];
+            result[i] /= Vector256.Create((double)counts[i]);
         return result;
     }
 
     /// <summary> Collects the edges, and finds the points at edges that belong to only one triangle. </summary>
-    private bool[] FindOpenEnds(IEnumerable<(int A, int B, int C)> triangles, IEnumerable<Replacement> replacements)
+    private bool[] FindOpenEnds(IReadOnlyCollection<(int A, int B, int C)> triangles, IEnumerable<Replacement> replacements)
     {
         // Both sides of thin cloth often use the same points, which must not hide where it ends.
-        var known = new HashSet<(int, int, int)>();
-        var counts = new Dictionary<(int, int), int>();
+        // A closed surface has twice as many triangles as points, and two triangles share each edge. Damaged models have more.
+        var size = Math.Min(triangles.Count, 2 * _positions.Count);
+        var known = new HashSet<(int, int, int)>(size);
+        var counts = new Dictionary<(int, int), int>(size * 3 / 2);
+        _edges.EnsureCapacity(size * 3 / 2);
         foreach (var triangle in triangles)
         {
             var (a, b, c) = (_points[triangle.A], _points[triangle.B], _points[triangle.C]);
@@ -216,62 +220,66 @@ internal sealed class SurfaceSmoother
 
     /// <summary>
     /// Finds the values that differ the least from both the given ones and their neighbors, with the conjugate gradient
-    /// method. Fixed points keep their value.
+    /// method. Fixed points keep their value. The four values of a row are independent, but the processor can do them at once.
     /// </summary>
-    private double[] Solve(double[] given)
+    /// <param name="values"> The given values, which this replaces. </param>
+    private void Solve(Vector256<double>[] values)
     {
-        var values = (double[])given.Clone();
-        var rest = new double[given.Length];
-        var direction = new double[given.Length];
-        var change = new double[given.Length];
+        var rest = new Vector256<double>[values.Length];
+        var direction = new Vector256<double>[values.Length];
+        var change = new Vector256<double>[values.Length];
         Multiply(values, rest);
 
-        var product = 0.0;
-        for (var i = 0; i < given.Length; ++i)
+        var product = Vector256<double>.Zero;
+        for (var i = 0; i < values.Length; ++i)
         {
-            rest[i] = _isFixed[i] ? 0.0 : given[i] - rest[i];
-            direction[i] = rest[i] / _diagonal[i];
+            rest[i] = _isFixed[i] ? Vector256<double>.Zero : values[i] - rest[i];
+            direction[i] = rest[i] / Vector256.Create(_diagonal[i]);
             product += rest[i] * direction[i];
         }
 
-        for (var step = 0; step < MaximumStepCount && product > Tolerance * Tolerance; ++step)
+        // Each value is done at its own time, and must not change after that.
+        var isOpen = Vector256<double>.AllBitsSet;
+        for (var step = 0; step < MaximumStepCount; ++step)
         {
+            isOpen &= Vector256.GreaterThan(product, Vector256.Create(Tolerance * Tolerance));
+            if (isOpen == Vector256<double>.Zero)
+                break;
+
             Multiply(direction, change);
-            var length = 0.0;
-            for (var i = 0; i < given.Length; ++i)
+            var length = Vector256<double>.Zero;
+            for (var i = 0; i < values.Length; ++i)
                 length += direction[i] * change[i];
 
             var factor = product / length;
-            var nextProduct = 0.0;
-            for (var i = 0; i < given.Length; ++i)
+            var nextProduct = Vector256<double>.Zero;
+            for (var i = 0; i < values.Length; ++i)
             {
-                values[i] += factor * direction[i];
+                values[i] = Vector256.ConditionalSelect(isOpen, values[i] + factor * direction[i], values[i]);
                 rest[i] -= factor * change[i];
-                nextProduct += rest[i] * rest[i] / _diagonal[i];
+                nextProduct += rest[i] * rest[i] / Vector256.Create(_diagonal[i]);
             }
 
             factor = nextProduct / product;
             product = nextProduct;
-            for (var i = 0; i < given.Length; ++i)
-                direction[i] = rest[i] / _diagonal[i] + factor * direction[i];
+            for (var i = 0; i < values.Length; ++i)
+                direction[i] = rest[i] / Vector256.Create(_diagonal[i]) + factor * direction[i];
         }
-
-        return values;
     }
 
-    private void Multiply(double[] values, double[] result)
+    private void Multiply(Vector256<double>[] values, Vector256<double>[] result)
     {
         for (var i = 0; i < values.Length; ++i)
         {
             if (_isFixed[i])
             {
-                result[i] = 0.0;
+                result[i] = Vector256<double>.Zero;
                 continue;
             }
 
-            var sum = _diagonal[i] * values[i];
-            for (var j = _starts[i]; j < _starts[i + 1]; ++j)
-                sum -= _neighbors[j].Weight * values[_neighbors[j].Point];
+            var sum = Vector256.Create(_diagonal[i]) * values[i];
+            foreach (ref readonly var neighbor in _neighbors.AsSpan(_starts[i], _starts[i + 1] - _starts[i]))
+                sum -= Vector256.Create(neighbor.Weight) * values[neighbor.Point];
             result[i] = sum;
         }
     }

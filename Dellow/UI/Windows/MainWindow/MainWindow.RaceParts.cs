@@ -1,3 +1,4 @@
+using System.Threading;
 using Dalamud.Interface.Colors;
 using Dellow.Features.Pmp;
 using Dellow.Services;
@@ -162,7 +163,8 @@ public partial class MainWindow
         // It may have been turned off just now.
         var parts = MakesRaceParts ? GetChosenRaceParts() : [];
         Im.Text("Name of the mod"u8);
-        var usualName = GetUsualRacePartsName(source, parts);
+        var raceCount = GetRacePartsTargets(parts).Count;
+        var usualName = GetUsualRacePartsName(source, parts, raceCount);
         ImGui.SetNextItemWidth(area.X);
         ImGui.InputTextWithHint("##RacePartsName", usualName, ref _racePartsName, MaximumModNameLength);
         var name = string.IsNullOrWhiteSpace(_racePartsName) ? usualName : _racePartsName.Trim();
@@ -174,8 +176,18 @@ public partial class MainWindow
             : parts.Length == 0 && _raceSource != null ? "Choose at least one part on the left first."
             : GetRaceProblem(source);
         var isLoaded = _dellow.IpcManager.PenumbraIsLoaded();
-        if (AlbumUi.Button(isLoaded ? "Convert and add to Penumbra###ConvertParts" : "Convert and save as a mod (.pmp)...###ConvertParts",
-                FontAwesomeIcon.PeopleArrows,
+        var label = isLoaded ? "Convert and add to Penumbra" : "Convert and save as a mod (.pmp)...";
+        var longLabel = label.Replace("Convert", $"Convert for {raceCount} races");
+        if (raceCount > 1 && AlbumUi.GetButtonWidth(longLabel, FontAwesomeIcon.PeopleArrows) <= area.X)
+            label = longLabel;
+        if (_racePartsStop is { } stop)
+        {
+            var isStopping = stop.IsCancellationRequested;
+            if (AlbumUi.Button(isStopping ? "Stopping..." : "Stop", FontAwesomeIcon.Stop,
+                    "The race that is being converted now is still finished. No mod is made.", new Vector2(area.X, convertHeight), disabled: isStopping))
+                stop.Cancel();
+        }
+        else if (AlbumUi.Button($"{label}###ConvertParts", FontAwesomeIcon.PeopleArrows,
                 problem ?? (isLoaded ? "Converts only the chosen parts, and adds them to your mods in Penumbra right away."
                     : "Penumbra is not running, so the mod is saved as a file."),
                 new Vector2(area.X, convertHeight), AlbumButton.Primary, problem != null))
@@ -187,23 +199,27 @@ public partial class MainWindow
                             + "Small gaps or clipping are possible, most of all around horns and between genders.");
     }
 
-    private string GetUsualRacePartsName(Snapshot source, RacePart[] parts)
+    private string GetUsualRacePartsName(Snapshot source, RacePart[] parts, int raceCount)
     {
         var name = parts is [{ Kind: not (RacePartKind.Hair or RacePartKind.Tail) } part] ? part.Name
             : parts.Length == 1 ? $"{source.Name} {parts[0].Name}"
             : source.Name;
-        return (_raceUseWearer ? _raceWearer : (_raceClan, _raceFemale)) is { } race ? $"{name} for {GetShortRaceName(race.Clan, race.Female)}" : name;
+        return raceCount > 1 ? $"{name} for {raceCount} races"
+            : (_raceUseWearer ? _raceWearer : (_raceClan, _raceFemale)) is { } race ? $"{name} for {GetShortRaceName(race.Clan, race.Female)}" : name;
     }
 
     /// <summary> Mods for one clan also show on the other one. </summary>
     private static string GetShortRaceName(SubRace clan, bool female)
-        => $"{(clan.ToRace() == Race.Hyur ? clan.ToName() : clan.ToRace().ToName())}, {(female ? "Female" : "Male")}";
+        => $"{RacePartsTarget.GetName(clan)}, {(female ? "Female" : "Male")}";
 
     private void ConvertRaceParts(Snapshot source, string name, RacePart[] parts, bool intoPenumbra, bool toFolder = false)
     {
         RememberRaceChoices();
         // The choices can change while the window for the file is open.
-        var options = GetRaceOptions();
+        var targets = GetRacePartsTargets(parts);
+        if (targets.Count == 0)
+            return;
+
         var version = _raceVersionCombo.Selection;
         _dellow.ModExport.Choose("Save Mod", name, target =>
         {
@@ -216,28 +232,37 @@ public partial class MainWindow
 
             var skeletons = _dellow.CreateSkeletonLibrary();
             _raceConversionInProgress = true;
-            _dellow.ExecuteTrackedTask("Converting parts", task => ConvertRacePartsAsync(target, source.FullName, version, parts, options, skeletons, task.Report));
+            // The conversion of one race cannot be stopped.
+            var stop = _racePartsStop = targets.Count > 1 ? new CancellationTokenSource() : null;
+            _dellow.ExecuteTrackedTask("Converting parts", task => ConvertRacePartsAsync(target, source.FullName, version, parts, targets, skeletons,
+                stop?.Token ?? CancellationToken.None, task.Report));
         }, _dellow.Configuration.WorkingDirectory, toFolder, intoPenumbra);
     }
 
     private async Task ConvertRacePartsAsync(ModTarget target, string sourcePath, GlamourerHistoryEntry? version, RacePart[] parts,
-        RaceConversionOptions options, SkeletonLibrary skeletons, Action<float> progress)
+        IReadOnlyList<RacePartsTarget> targets, SkeletonLibrary skeletons, CancellationToken stop, Action<float> progress)
     {
-        const float convertPart = 0.8f;
-        var folder = Path.Combine(Path.GetTempPath(), "Dellow", "Unsaved", Guid.NewGuid().ToString("N"));
+        var folders = new List<string>();
         using var _ = target;
         try
         {
-            RacePartsResult result;
-            using (_snapshotFileService.BlockChanges())
-                result = await SnapshotRaceConverter.CreatePartsAsync(GameRaceData.FromGame(), folder, sourcePath, parts, options, skeletons,
-                    value => progress(value * convertPart), version).ConfigureAwait(false);
+            var game = GameRaceData.FromGame();
+            var (results, failed) = await new RacePartsBatch(game, sourcePath, version, parts, skeletons, CreateFolder, _snapshotFileService.BlockChanges)
+                .ConvertAsync(targets, value => progress(value * ConvertPart), stop).ConfigureAwait(false);
             // Another export may have been started in the meantime, and the work should not be lost for that.
             while (_pmpExportManager.IsExporting)
-                await Task.Delay(250).ConfigureAwait(false);
-            var plan = await _pmpExportManager.WritePartsAsync(result.SnapshotPath, target.Path, result.Files, result.Swaps, result.Manipulations,
-                result.Design, value => progress(convertPart + value * (1f - convertPart))).ConfigureAwait(false);
-            NotifyRaceParts(await target.CompleteAsync().ConfigureAwait(false), result, plan);
+                await Task.Delay(250, stop).ConfigureAwait(false);
+
+            // It cannot be stopped from here on.
+            _dellow.QueueAction(() => _racePartsStop = null);
+            var mod = RacePartsMerger.Merge(game, results.Select(item => (item.Target.Name, item.Result)).ToArray());
+            var plan = await _pmpExportManager.WritePartsAsync(mod.SnapshotPath, target.Path, mod.Files, mod.Swaps, mod.Manipulations,
+                mod.Design, value => progress(ConvertPart + value * (1f - ConvertPart)), mod.Groups).ConfigureAwait(false);
+            NotifyRaceParts(await target.CompleteAsync().ConfigureAwait(false), results, failed, mod.Groups.Count > 0, plan);
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            Notify.Info("Stopped. No mod was made.");
         }
         catch (Exception ex)
         {
@@ -246,32 +271,42 @@ public partial class MainWindow
         }
         finally
         {
-            DeleteUnsavedLook(folder);
-            _dellow.QueueAction(() => _raceConversionInProgress = false);
+            foreach (var folder in folders)
+                DeleteUnsavedLook(folder);
+            _dellow.QueueAction(() => (_raceConversionInProgress, _racePartsStop) = (false, null));
+        }
+
+        return;
+
+        string CreateFolder()
+        {
+            folders.Add(Path.Combine(Path.GetTempPath(), "Dellow", "Unsaved", Guid.NewGuid().ToString("N")));
+            return folders[^1];
         }
     }
 
-    private static void NotifyRaceParts(string saved, RacePartsResult result, PmpExportPlan plan)
+    private static void NotifyRaceParts(string saved, IReadOnlyList<(RacePartsTarget Target, RacePartsResult Result)> results,
+        IReadOnlyList<string> failed, bool hasRaceOption, PmpExportPlan plan)
     {
         var options = plan.Groups.Sum(group => (group["Options"] as JArray)?.Count ?? 0);
         var lines = new List<string> { options == 0 ? saved : $"{saved} It has {options} option(s) in {plan.Groups.Count} group(s)." };
-        if (result.Hairstyle is { } hairstyle)
-            lines.Add($"The hair replaces hairstyle {hairstyle}. Choose this one on your character to see it.");
-        if (result.Tail is { } tail)
-            lines.Add($"The tail replaces tail {tail}. Choose this one on your character to see it.");
-        if (result.BoneNote is { } note)
-            lines.Add(note);
+        if (hasRaceOption)
+            lines.Add($"Some races need different files at the same place. Choose yours at \"{RacePartsMerger.GroupName}\" in the options of the mod.");
+        AddNumbers("hair", "hairstyle", result => result.Hairstyle);
+        AddNumbers("tail", "tail", result => result.Tail);
+        lines.AddRange(PutTogether(result => result.BoneNote is { } note ? [note] : []));
         lines.AddRange(plan.Notes);
 
-        var warnings = new List<string>();
-        if (result.LeftOut.Count > 0)
-            warnings.Add($"Could not be converted and not in the mod: {string.Join(", ", result.LeftOut)}.");
-        var problems = result.Conversion.Problems;
+        var warnings = failed.Select(problem => $"Not in the mod: {problem}").ToList();
+        warnings.AddRange(PutTogether(result => result.LeftOut.Count > 0
+            ? [$"Could not be converted and not in the mod: {string.Join(", ", result.LeftOut)}."]
+            : []));
+        var problems = PutTogether(result => result.Conversion.Problems).ToArray();
         warnings.AddRange(problems.Take(5));
-        if (problems.Count > 5)
-            warnings.Add($"and {problems.Count - 5} more problem(s)");
-        if (result.Conversion.MissingFileCount > 0)
-            warnings.Add($"{result.Conversion.MissingFileCount} mod file(s) were already missing from the original.");
+        if (problems.Length > 5)
+            warnings.Add($"and {problems.Length - 5} more problem(s)");
+        if (results.Max(item => item.Result.Conversion.MissingFileCount) is > 0 and var missing)
+            warnings.Add($"{missing} mod file(s) were already missing from the original.");
         warnings.AddRange(plan.Problems);
 
         var message = string.Join('\n', lines.Concat(warnings));
@@ -279,5 +314,22 @@ public partial class MainWindow
             Notify.Warning(message);
         else
             Notify.Success(message);
+        return;
+
+        void AddNumbers(string part, string kind, Func<RacePartsResult, byte?> getNumber)
+        {
+            var numbers = results.Where(item => getNumber(item.Result) != null).GroupBy(item => getNumber(item.Result), item => item.Target).ToArray();
+            if (numbers.Length == 1)
+                lines.Add($"The {part} replaces {kind} {numbers[0].Key}. Choose this one on your character to see it.");
+            else if (numbers.Length > 1)
+                lines.Add($"The {part} replaces {kind} {string.Join("; ", numbers.Select(group => $"{group.Key} for {JoinRaces(group)}"))}. "
+                          + "Choose the one of your race on your character to see it.");
+        }
+
+        // What is the same for all races does not name them.
+        IEnumerable<string> PutTogether(Func<RacePartsResult, IEnumerable<string>> getTexts)
+            => results.SelectMany(item => getTexts(item.Result).Distinct().Select(text => (Text: text, item.Target)))
+                .GroupBy(item => item.Text, item => item.Target)
+                .Select(group => group.Count() == results.Count ? group.Key : $"{JoinRaces(group)}: {group.Key}");
     }
 }
