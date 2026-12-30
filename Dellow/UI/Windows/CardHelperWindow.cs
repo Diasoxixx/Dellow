@@ -370,7 +370,8 @@ public sealed class CardHelperWindow : DellowWindow, IDisposable
     /// <summary> Points at the button on the screen. The mouse goes through it. </summary>
     private void DrawMark()
     {
-        if (!_dellow.Configuration.CardHelperMarksButtons || !_table.IsOwnTurn || _problem != null || Svc.ClientState.IsGPosing || _plugin.Current is not { } plugin)
+        if (!_dellow.Configuration.CardHelperMarksButtons || !_table.IsOwnTurn || _problem != null || Svc.ClientState.IsGPosing || Svc.GameGui.GameUiHidden
+            || _plugin.Current is not { } plugin)
             return;
 
         SlappyMark? found;

@@ -172,6 +172,7 @@ public sealed partial class Dellow : IDalamudPlugin
         Svc.PluginInterface.UiBuilder.Draw += DrawUI;
         Svc.PluginInterface.UiBuilder.OpenConfigUi += DrawConfigUI;
         Svc.PluginInterface.UiBuilder.DisableGposeUiHide = true;
+        Svc.PluginInterface.UiBuilder.DisableUserUiHide = Configuration.StaysWhenGameUiIsHidden;
         Svc.PluginInterface.UiBuilder.OpenMainUi += ToggleMainUI;
         Svc.ClientState.Logout += OnLogout;
         _codePreparer = new CodePreparer("Dellow.UI");
@@ -311,6 +312,7 @@ public sealed partial class Dellow : IDalamudPlugin
         Svc.PluginInterface.UiBuilder.OpenConfigUi -= DrawConfigUI;
         Svc.PluginInterface.UiBuilder.OpenMainUi -= ToggleMainUI;
         Svc.PluginInterface.UiBuilder.DisableGposeUiHide = false;
+        Svc.PluginInterface.UiBuilder.DisableUserUiHide = false;
         _imSharpContext.Dispose();
         Configuration.SaveIfDue(true);
         ECommonsMain.Dispose();
