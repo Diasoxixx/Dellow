@@ -224,7 +224,7 @@ public class PmpExportManager : IPmpExportManager
             ?? history?.Entries.LastOrDefault(entry => entry.GlamourerString == glamourer);
         var complete = files.ToDictionary(StringComparer.OrdinalIgnoreCase);
         var settings = plan.Manipulations.Clone();
-        await _completer.AddBodyAsync(snapshotPath, version, complete, settings, excluded).ConfigureAwait(false);
+        var parts = await _completer.AddBodyAsync(snapshotPath, version, complete, settings, excluded, true).ConfigureAwait(false);
         var options = plan.Groups.SelectMany(PmpExportPlan.GetContainers)
             .SelectMany(container => PmpExportPlan.GetPaths(container, "Files").Concat(PmpExportPlan.GetPaths(container, "FileSwaps")))
             .Select(file => file.GamePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -236,6 +236,11 @@ public class PmpExportManager : IPmpExportManager
 
         foreach (var (gamePath, hash) in added)
             plan.Files[gamePath] = hash;
+        // Looks also have the settings of bare parts that nobody saw. They hide something of the ones in other mods, and the
+        // body here only has what is visible.
+        foreach (var identifier in settings.Imc.Keys.Where(imc => imc.PrimaryId.Id == 0 && imc.ObjectType == ObjectType.Equipment
+                                                                                       && parts.Contains(imc.EquipSlot)).ToArray())
+            settings.Remove(identifier);
         plan.Manipulations.Clear();
         plan.Manipulations.UnionWith(settings);
     }
