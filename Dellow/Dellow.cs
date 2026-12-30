@@ -77,6 +77,7 @@ public sealed partial class Dellow : IDalamudPlugin
         SnapshotChangedItemService = new SnapshotChangedItemService(Log);
         var completer = new LookCompleter(SnapshotChangedItemService, () => Configuration.WorkingDirectory, IpcManager.PenumbraGetModDirectory,
             IpcManager.GetMareFileCachePath);
+        LookCompleter.Shared = completer;
         FoundFiles.Clean(false);
         McdfManager = new McdfManager(Configuration, SnapshotFileService, () => QueueAction(InvokeSnapshotsUpdated), completer);
         PcpManager = new PcpManager(Configuration, SnapshotFileService, SnapshotChangedItemService, () => QueueAction(InvokeSnapshotsUpdated), completer);

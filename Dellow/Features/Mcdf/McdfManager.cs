@@ -139,7 +139,7 @@ public class McdfManager : IMcdfManager
             foreach (var gamePath in resolvedFileSwaps.Keys)
                 resolvedFileMap.Remove(gamePath);
             MaterialFixStore.Apply(paths, resolvedFileMap, resolvedFileSwaps);
-            _completer?.AddMissingFiles(snapshotPath, resolvedFileMap);
+            _completer?.AddMissingFiles(snapshotPath, resolvedFileMap, resolvedFileSwaps.Keys);
             var missingFiles = SnapshotBlobUtil.RemoveMissingFiles(paths.FilesDirectory, resolvedFileMap);
             var resolvedManipulations = FileMapUtil.ResolveManipulation(snapshotInfo, fileMapId);
 

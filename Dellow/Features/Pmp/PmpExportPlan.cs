@@ -32,6 +32,9 @@ public sealed class PmpExportPlan(IReadOnlyDictionary<string, string> files, IRe
     /// <summary> Files of the snapshot that someone chose not to export. </summary>
     public HashSet<string> ExcludedPaths { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary> Files that the look uses, but does not have. </summary>
+    public HashSet<string> MissingPaths { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     public MetaDictionary Manipulations { get; } = manipulations;
 
     /// <summary> The option groups in the format of Penumbra, but with full paths to their files. </summary>
@@ -104,36 +107,37 @@ public sealed class PmpExportPlan(IReadOnlyDictionary<string, string> files, IRe
                 removed.Add(gamePath);
             return result;
         }
+    }
 
-        static bool IsReadable(string gamePath, string filePath)
+    /// <summary> Whether Penumbra can add a file of a mod. </summary>
+    internal static bool IsReadable(string gamePath, string filePath)
+    {
+        const int textureHeaderSize = 80;
+        try
         {
-            const int textureHeaderSize = 80;
-            try
-            {
-                // The name in the archive ends like one of them.
-                if (Has(".tex") && new FileInfo(filePath).Length < textureHeaderSize)
-                    return false;
-                if (!Has(".mdl"))
+            // The name in the archive ends like one of them.
+            if (Has(".tex") && new FileInfo(filePath).Length < textureHeaderSize)
+                return false;
+            if (!Has(".mdl"))
+                return true;
+
+            using (var reader = new BinaryReader(File.OpenRead(filePath)))
+                if (reader.ReadUInt32() != MdlFile.V5)
                     return true;
 
-                using (var reader = new BinaryReader(File.OpenRead(filePath)))
-                    if (reader.ReadUInt32() != MdlFile.V5)
-                        return true;
-
-                var model = new MdlFile(File.ReadAllBytes(filePath));
-                model.ConvertV5ToV6();
-                model.Write();
-                return true;
-            }
-            catch (Exception ex)
-            {
-                PluginLog.Verbose($"[PMP] '{gamePath}' is damaged: {ex.Message}");
-                return false;
-            }
-
-            bool Has(string extension)
-                => gamePath.EndsWith(extension, StringComparison.OrdinalIgnoreCase) || filePath.EndsWith(extension, StringComparison.OrdinalIgnoreCase);
+            var model = new MdlFile(File.ReadAllBytes(filePath));
+            model.ConvertV5ToV6();
+            model.Write();
+            return true;
         }
+        catch (Exception ex)
+        {
+            PluginLog.Verbose($"[PMP] '{gamePath}' is damaged: {ex.Message}");
+            return false;
+        }
+
+        bool Has(string extension)
+            => gamePath.EndsWith(extension, StringComparison.OrdinalIgnoreCase) || filePath.EndsWith(extension, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary> Writes everything except for the files of the snapshot, which have to be in the archive already. </summary>

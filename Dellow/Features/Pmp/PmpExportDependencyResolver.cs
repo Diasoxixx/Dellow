@@ -36,18 +36,27 @@ public static class PmpExportDependencyResolver
         if (!PenumbraMetaCodec.TryParse(base64Manipulations, out var manipulations) || manipulations == null)
             return [];
 
-        var folders = manipulations.Est.Select(change => (change.Key.GenderRace.ToRaceCode(), GetFolder(change.Key.Slot, change.Value.Value)))
-            .Select(item => $"chara/human/c{item.Item1}/skeleton/{item.Item2}/").ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var folders = manipulations.Est.Select(change => GetSkeletonFolder(change.Key, change.Value)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return fileMap.Where(path => PmpFileDependencyGraph.NormalizeGamePath(path) is var normalized
                                      && folders.Contains(normalized[..(normalized.LastIndexOf('/') + 1)]));
-
-        static string GetFolder(EstType type, ushort id)
-            => type switch
-            {
-                EstType.Hair => $"hair/h{id:D4}",
-                EstType.Face => $"face/f{id:D4}",
-                EstType.Body => $"top/t{id:D4}",
-                _ => $"met/m{id:D4}"
-            };
     }
+
+    /// <summary> Where the additional bones are that a setting asks for. </summary>
+    internal static string GetSkeletonFolder(EstIdentifier identifier, EstEntry entry)
+    {
+        var part = identifier.Slot switch
+        {
+            EstType.Hair => $"hair/h{entry.Value:D4}",
+            EstType.Face => $"face/f{entry.Value:D4}",
+            EstType.Body => $"top/t{entry.Value:D4}",
+            _ => $"met/m{entry.Value:D4}"
+        };
+        return $"chara/human/c{identifier.GenderRace.ToRaceCode()}/skeleton/{part}/";
+    }
+
+    /// <summary> The skeleton with the additional bones that a setting asks for, or null if it asks for none. </summary>
+    internal static string? GetSkeletonPath(EstIdentifier identifier, EstEntry entry)
+        => entry.Value == 0 ? null
+            : GetSkeletonFolder(identifier, entry) is var folder
+                ? $"{folder}skl_c{identifier.GenderRace.ToRaceCode()}{folder[^6..^1]}.sklb" : null;
 }

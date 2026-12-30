@@ -1,5 +1,7 @@
 using System.Text.RegularExpressions;
+using Dellow.Features.Pmp;
 using Dellow.Services.BodySwap;
+using Dellow.Services.LookTools;
 using Dellow.Services.MaterialFixes;
 using Dellow.Services.RaceConversion;
 using Newtonsoft.Json.Linq;
@@ -59,7 +61,8 @@ public static partial class SnapshotMixer
         /// <summary> Where a file of one of the snapshots is, or null. </summary>
         public string? FindFile(string hash)
             => OtherFiles.GetValueOrDefault(hash)
-               ?? OtherPaths.Prepend(Paths).Select(paths => paths.FindAnyExistingHashedFilePath(hash)).FirstOrDefault(path => path != null);
+               ?? OtherPaths.Prepend(Paths).Select(paths => paths.FindAnyExistingHashedFilePath(hash)).FirstOrDefault(path => path != null)
+               ?? FoundFiles.Find(hash);
     }
 
     /// <param name="parts"> The pieces to take from the outfit. The character keeps their own for the others. </param>
@@ -67,8 +70,8 @@ public static partial class SnapshotMixer
         string outfitPath, string characterPath, string name, RaceConversionParts parts, SkeletonLibrary? skeletons = null,
         Action<float>? progress = null)
     {
-        var outfit = await ReadLookAsync(outfitPath).ConfigureAwait(false);
-        var character = await ReadLookAsync(characterPath).ConfigureAwait(false);
+        var outfit = await ReadCompleteLookAsync(outfitPath).ConfigureAwait(false);
+        var character = await ReadCompleteLookAsync(characterPath).ConfigureAwait(false);
         var newFiles = new NewFiles();
         var (mix, _) = PutOn(game, outfit, character, parts, newFiles);
         ExtraBones.Keep(game, skeletons, outfit, character,
@@ -86,7 +89,7 @@ public static partial class SnapshotMixer
     public static async Task<SnapshotMixResult> SplitOffAsync(string workingDirectory, string snapshotPath, GlamourerHistoryEntry entry,
         string name, Action<float>? progress = null)
     {
-        var look = await ReadLookAsync(snapshotPath, entry).ConfigureAwait(false);
+        var look = await ReadCompleteLookAsync(snapshotPath, entry).ConfigureAwait(false);
         var description = string.IsNullOrWhiteSpace(entry.Description) ? $"From {Path.GetFileName(snapshotPath)}" : entry.Description;
         return WriteSnapshot(workingDirectory, name, description, entry.GlamourerString, look.Files, look.Swaps, look.Manipulations,
             look.CustomizePlus, [look.Paths], new NewFiles(), progress);
@@ -106,6 +109,13 @@ public static partial class SnapshotMixer
             var paths = SnapshotPaths.From(Path.Combine(stagingPath, name));
             Directory.CreateDirectory(paths.FilesDirectory);
             var missingFileCount = CopyFiles(files, sources, newFiles, paths, progress);
+            if (missingFileCount > 0)
+            {
+                // Without its file, a model of a mod would leave a hole where the game has one of its own.
+                manipulations = manipulations.Clone();
+                GearSettings.RemoveMissingModels(manipulations,
+                    path => files.ContainsKey(path) || swaps.ContainsKey(path) || Svc.Data.FileExists(path));
+            }
 
             // Without a source actor, saving either character later cannot update the mix by accident.
             var info = SnapshotImportUtil.BuildSnapshotInfo(string.Empty, null,
@@ -263,6 +273,15 @@ public static partial class SnapshotMixer
             FindCustomizePlus(entry, customizeHistory));
     }
 
+    /// <summary> Also finds something for the files that are missing, for a new look or mod. The result must not be saved in the look itself. </summary>
+    /// <param name="entry"> One of the looks that the snapshot has saved, or null for the newest one. </param>
+    internal static async Task<Look> ReadCompleteLookAsync(string snapshotPath, GlamourerHistoryEntry? entry = null)
+    {
+        var look = await ReadLookAsync(snapshotPath, entry).ConfigureAwait(false);
+        LookCompleter.Shared?.AddMissingFiles(snapshotPath, look.Files, look.Swaps.Keys);
+        return look;
+    }
+
     private static CustomizeHistoryEntry? FindCustomizePlus(GlamourerHistoryEntry entry, CustomizeHistory? history)
     {
         // Entries from before Customize+ data was stored with the look do not know which profile belongs to them.
@@ -404,6 +423,14 @@ public static partial class SnapshotMixer
             // Files are named after their content, so it does not matter which snapshot a shared one comes from.
             if (!existing.TryGetValue(hash, out var source))
             {
+                // What stands in for a missing file can change or go away, so the look needs its own copy.
+                if (FoundFiles.Find(hash) is { } found)
+                {
+                    if (written.Add(hash))
+                        File.Copy(found, target.GetPreferredHashedFilePath(hash, gamePath));
+                    continue;
+                }
+
                 files.Remove(gamePath);
                 missing++;
                 continue;

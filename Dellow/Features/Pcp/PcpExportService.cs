@@ -69,15 +69,28 @@ internal sealed class PcpExportService(ISnapshotChangedItemService changedItemSe
             MaterialFixStore.Apply(paths, resolvedFileMap, resolvedFileSwaps);
             var resolvedManipulations = FileMapUtil.ResolveManipulation(snapshotInfo, fileMapId);
             var worn = await changedItemService.GetWornItemsAsync(glamourerEntry?.GlamourerString);
-            foreach (var leftover in LeftoverEffects.FromGame(worn, resolvedManipulations).Find(resolvedFileMap, paths.FilesDirectory))
+            var wornGear = await changedItemService.GetWornGearAsync(glamourerEntry?.GlamourerString);
+            foreach (var leftover in LeftoverEffects.FromGame(worn, resolvedManipulations, wornGear.Unknown).Find(resolvedFileMap, paths.FilesDirectory))
                 resolvedFileMap.Remove(leftover);
             var gamePaths = resolvedFileMap.Keys.Concat(resolvedFileSwaps.Keys).ToArray();
-            completer?.AddMissingFiles(snapshotPath, resolvedFileMap);
+            completer?.AddMissingFiles(snapshotPath, resolvedFileMap, resolvedFileSwaps.Keys);
             var missingFiles = SnapshotBlobUtil.RemoveMissingFiles(paths.FilesDirectory, resolvedFileMap);
+            // Penumbra stops with the whole file if it cannot read one of these.
+            var damaged = resolvedFileMap.Where(file => !PmpExportPlan.IsReadable(file.Key, SnapshotBlobUtil.ResolveBlobPath(paths.FilesDirectory, file.Value, file.Key)))
+                .Select(file => file.Key).ToArray();
+            foreach (var path in damaged)
+                resolvedFileMap.Remove(path);
+            if (damaged.Length > 0)
+            {
+                PluginLog.Warning($"[PCP] Left out damaged files: {string.Join(", ", damaged.Take(10))}");
+                var note = $"{damaged.Length} damaged file(s) were left out, because Penumbra cannot add them.";
+                missingFiles = missingFiles == null ? note : $"{missingFiles} {note}";
+            }
+
             List<JObject> manipulations;
             if (PenumbraMetaCodec.TryParse(resolvedManipulations, out var changes) && changes != null)
             {
-                var used = UnusedChanges.RemoveFrom(changes, gamePaths, await changedItemService.GetWornGearAsync(glamourerEntry?.GlamourerString),
+                var used = UnusedChanges.RemoveFrom(changes, gamePaths, wornGear,
                     await changedItemService.GetCustomizationFilterAsync(glamourerEntry?.GlamourerString), GearSettings.ReadFromGame());
                 if (completer != null)
                     await completer.AddBodyAsync(snapshotPath, glamourerEntry, resolvedFileMap, used);

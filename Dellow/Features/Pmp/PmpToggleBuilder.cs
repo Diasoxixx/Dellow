@@ -308,7 +308,12 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
             foreach (var (identifier, entry) in state.Atr.Where(change => change.Key.Attribute == key))
                 entries.TrySet(identifier.Slot, identifier.Id, identifier.GenderRaceCondition, entry.Value, out _);
 
-            var visible = GetWornSlots(id, slot).All(modelSlot => entries.CheckEntry(modelSlot, id, race) != false);
+            // Nobody knows which one is right if it is shown as a hat, but not as glasses. Then it stays as the mod had it.
+            var shown = GetWornSlots(id, slot).Select(modelSlot => entries.CheckEntry(modelSlot, id, race) != false).Distinct().ToArray();
+            if (shown.Length > 1)
+                continue;
+
+            var visible = shown[0];
             if (visible || showAll)
                 defaultSettings |= 1ul << options.Count;
 
@@ -350,7 +355,9 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
             if (changes.Any(change => change.Key.ConnectorCondition != ShapeConnectorCondition.None))
                 continue;
 
-            var enabled = IsEnabled(changes);
+            if (IsEnabled(changes) is not { } enabled)
+                continue;
+
             if (enabled)
                 defaultSettings |= 1ul << options.Count;
 
@@ -381,12 +388,14 @@ public sealed partial class PmpToggleBuilder(MetaDictionary state, GenderRace ra
 
         return options.Count == 0 ? null : CreateGroup($"{name} - Shapes", "Multi", defaultSettings, options);
 
-        bool IsEnabled(IEnumerable<KeyValuePair<ShpIdentifier, ShpEntry>> changes)
+        // Null if it is not the same for hats and glasses, and nobody knows what this was worn as.
+        bool? IsEnabled(IEnumerable<KeyValuePair<ShpIdentifier, ShpEntry>> changes)
         {
             var entries = new ShapeAttributeHashSet();
             foreach (var (identifier, entry) in changes)
                 entries.TrySet(identifier.Slot, identifier.Id, identifier.GenderRaceCondition, entry.Value, out _);
-            return GetWornSlots(id, slot).Any(modelSlot => entries.CheckEntry(modelSlot, id, race) == true);
+            var shown = GetWornSlots(id, slot).Select(modelSlot => entries.CheckEntry(modelSlot, id, race) == true).Distinct().ToArray();
+            return shown.Length == 1 ? shown[0] : null;
         }
     }
 

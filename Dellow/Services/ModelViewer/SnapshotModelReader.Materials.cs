@@ -21,7 +21,7 @@ public sealed partial class SnapshotModelReader
                 path => _files.IsModded(path) ? _files.Read(path) : null)).ToArray();
 
     /// <summary> What the game itself could have next to a material of a mod. </summary>
-    private static IEnumerable<string> GetOriginalPaths(string path)
+    internal static IEnumerable<string> GetOriginalPaths(string path)
     {
         var folder = path[..(path.LastIndexOf('/') + 1)];
         if (OriginalNameRegex().Match(path[folder.Length..]) is not { Success: true } match)

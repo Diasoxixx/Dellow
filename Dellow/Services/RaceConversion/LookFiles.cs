@@ -32,6 +32,21 @@ internal sealed class LookFiles(GameRaceData game, SnapshotMixer.Look look)
     public bool HasModdedContent(string gamePath)
         => look.Files.TryGetValue(gamePath, out var hash) ? look.HasFile(hash) : look.Swaps.ContainsKey(gamePath);
 
+    /// <summary> Whether a material and all of its textures are there. Without one of them, the skin is black or not shown at all. </summary>
+    public bool IsCompleteMaterial(string gamePath)
+    {
+        try
+        {
+            return Read(gamePath) is { } data && new MtrlFile(data).Textures.All(texture => texture.Path.Length == 0 || HasContent(texture.Path)
+                || (GamePaths.Tex.HandleDx11Path(texture, out var other) && HasContent(other)));
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Verbose($"'{gamePath}' could not be read: {ex.Message}");
+            return false;
+        }
+    }
+
     public byte[]? Read(string gamePath)
     {
         if (look.Files.TryGetValue(gamePath, out var hash))

@@ -15,12 +15,15 @@ namespace Dellow.Features.Pmp;
 /// <param name="worn"> What the look wears. Nothing is left over if that is not known. </param>
 /// <param name="changes"> What the mods of the look change. </param>
 /// <param name="readGameFile"> Reads a file of the game. </param>
-public sealed partial class LeftoverEffects(IReadOnlyDictionary<EquipSlot, WornItem> worn, MetaDictionary changes, Func<string, byte[]?> readGameFile)
+/// <param name="unknown"> Slots with something in them that nobody can name, such as an item of a newer version of the game. </param>
+public sealed partial class LeftoverEffects(IReadOnlyDictionary<EquipSlot, WornItem> worn, MetaDictionary changes, Func<string, byte[]?> readGameFile,
+    IReadOnlySet<EquipSlot>? unknown = null)
 {
     /// <param name="manipulations"> What the mods of the look change, in the format of Penumbra. </param>
-    public static LeftoverEffects FromGame(IReadOnlyDictionary<EquipSlot, WornItem> worn, string? manipulations)
+    /// <param name="unknown"> The slots with something in them that nobody can name. </param>
+    public static LeftoverEffects FromGame(IReadOnlyDictionary<EquipSlot, WornItem> worn, string? manipulations, IReadOnlySet<EquipSlot>? unknown = null)
         => new(worn, PenumbraMetaCodec.TryParse(manipulations ?? string.Empty, out var changes) && changes != null ? changes : new MetaDictionary(),
-            path => Svc.Data.FileExists(path) ? Svc.Data.GetFile(path)?.Data : null);
+            path => Svc.Data.FileExists(path) ? Svc.Data.GetFile(path)?.Data : null, unknown);
 
     /// <summary> The effects of gear that is not worn, with what only they use. </summary>
     /// <param name="files"> All files of the look, as game path and hash. </param>
@@ -37,12 +40,19 @@ public sealed partial class LeftoverEffects(IReadOnlyDictionary<EquipSlot, WornI
         known.UnionWith(files.Keys.Where(path => path.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase))
             .Select(path => GearFolderRegex().Match(PmpFileDependencyGraph.NormalizeGamePath(path))).Where(match => match.Success)
             .Select(match => match.Groups["gear"].Value));
+        // An effect can be all that a look has of such an item, because its model is the one of the game.
+        var models = files.Keys.Where(path => path.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase)).Select(GearModel.Parse).OfType<GearModel>()
+            .Select(gear => gear.Slot).ToHashSet();
+        var nameless = (unknown ?? new HashSet<EquipSlot>()).Where(slot => slot is not (EquipSlot.MainHand or EquipSlot.OffHand) && !models.Contains(slot))
+            .Select(slot => slot.IsAccessory()).ToHashSet();
         foreach (var path in files.Keys)
             if (GearFolderRegex().Match(PmpFileDependencyGraph.NormalizeGamePath(path)) is { Success: true } match
-                && match.Groups["effect"].Success && !known.Contains(match.Groups["gear"].Value))
+                && match.Groups["effect"].Success && !known.Contains(match.Groups["gear"].Value)
+                && !nameless.Contains(match.Groups["gear"].Value[0] is 'a' or 'A'))
                 result.Add(path);
         // Of a set, one piece can have an effect that the pieces that are worn do not have.
-        result.UnionWith(files.Keys.Where(path => FindUsers(path) is { Count: 0 }));
+        result.UnionWith(files.Keys.Where(path => FindUsers(path) is { Count: 0 }
+            && !nameless.Contains(EffectRegex().Match(PmpFileDependencyGraph.NormalizeGamePath(path)).Groups["kind"].Value is "a" or "A")));
         if (result.Count == 0)
             return result;
 

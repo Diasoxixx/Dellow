@@ -27,6 +27,24 @@ public static class GearSettings
             }
         };
 
+    /// <summary> Which races have their own model for a piece in the unmodded game. Most have none, so that is the answer if this cannot be read. </summary>
+    public static Func<EqdpIdentifier, EqdpEntryInternal> ReadModelsFromGame()
+    {
+        var game = GameRaceData.FromGame();
+        return identifier =>
+        {
+            try
+            {
+                return game.GetEqdp(identifier);
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Verbose($"The models of e{identifier.SetId.Id:D4} could not be read: {ex.Message}");
+                return default;
+            }
+        };
+    }
+
     /// <summary>
     /// What the game reads to know what a piece hides. A suit that covers the legs also takes the place of the trousers, so its
     /// own settings for legs decide whether feet are shown, and trousers that cover the feet do the same for shoes.
@@ -55,6 +73,7 @@ public static class GearSettings
     /// <summary>
     /// Mods say which races have a model of their own, mostly for all races and all pieces of the mod. A look only has the models
     /// that it shows. The game shows nothing at all if one is not there, but another one that fits if it does not look for it.
+    /// The same goes for settings that ask for a skeleton.
     /// </summary>
     /// <param name="exists"> Whether there is a file for a game path, in the export or in the game. </param>
     /// <returns> How many settings were removed. </returns>
@@ -65,6 +84,12 @@ public static class GearSettings
             .Select(change => change.Key).ToArray();
         foreach (var change in missing)
             changes.Remove(change);
-        return missing.Length;
+
+        // The game uses its own additional bones without the setting, and has none at all if the skeleton is not there.
+        var skeletons = changes.Est.Where(change => PmpExportDependencyResolver.GetSkeletonPath(change.Key, change.Value) is { } path && !exists(path))
+            .Select(change => change.Key).ToArray();
+        foreach (var change in skeletons)
+            changes.Remove(change);
+        return missing.Length + skeletons.Length;
     }
 }

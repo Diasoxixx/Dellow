@@ -45,6 +45,10 @@ public sealed partial class SnapshotModelReader
         }
     }
 
+    /// <summary> Whether the look or the game has the skin of a body. Without it, nothing would be visible there. </summary>
+    internal bool HasSkinMaterials(BodyWithoutGear body)
+        => new MdlFile(body.Content).Materials.Select(GetSkinName).All(kind => kind.Length == 0 || FindBodyMaterial(kind) != null);
+
     /// <summary> Makes the game use the bodies, or the ones that the snapshot has itself. </summary>
     internal void AddBodySettings(MetaDictionary settings, IEnumerable<BodyWithoutGear> bodies)
     {

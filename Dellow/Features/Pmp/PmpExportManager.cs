@@ -151,16 +151,17 @@ public class PmpExportManager : IPmpExportManager
             {
                 MaterialFixStore.Apply(paths, effectiveFileMap, resolvedFileSwaps);
                 var worn = await _changedItemService.GetWornItemsAsync(glamourer);
-                foreach (var leftover in LeftoverEffects.FromGame(worn, resolvedManipulations).Find(effectiveFileMap, paths.FilesDirectory))
+                var wornGear = await _changedItemService.GetWornGearAsync(glamourer);
+                foreach (var leftover in LeftoverEffects.FromGame(worn, resolvedManipulations, wornGear.Unknown).Find(effectiveFileMap, paths.FilesDirectory))
                     effectiveFileMap.Remove(leftover);
                 if (manipulationOverride == null && PenumbraMetaCodec.TryParse(resolvedManipulations, out var changes) && changes != null)
                     used = UnusedChanges.RemoveFrom(changes, effectiveFileMap.Keys.Concat(resolvedFileSwaps.Keys),
-                        await _changedItemService.GetWornGearAsync(glamourer), await _changedItemService.GetCustomizationFilterAsync(glamourer),
+                        wornGear, await _changedItemService.GetCustomizationFilterAsync(glamourer),
                         GearSettings.ReadFromGame());
             }
 
             var exportedPaths = effectiveFileMap.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            _completer?.AddMissingFiles(snapshotPath, effectiveFileMap);
+            _completer?.AddMissingFiles(snapshotPath, effectiveFileMap, [.. resolvedFileSwaps.Keys], fileMapOverride == null);
             var missingFiles = SnapshotBlobUtil.RemoveMissingFiles(paths.FilesDirectory, effectiveFileMap);
 
             var excludedPaths = FileMapUtil.ResolveFileMap(snapshotInfo, fileMapId ?? snapshotInfo.CurrentFileMapId).Keys
@@ -169,11 +170,13 @@ public class PmpExportManager : IPmpExportManager
 
             var plan = await CreatePlanAsync(snapshotPath, effectiveFileMap, resolvedFileSwaps, resolvedManipulations, used,
                 isOnlyThis ? resolvedManipulations : FileMapUtil.ResolveManipulation(snapshotInfo, fileMapId ?? snapshotInfo.CurrentFileMapId),
-                glamourer, excludedPaths, temporaryDirectory, isOnlyThis, groups ?? []);
+                glamourer, excludedPaths, exportedPaths.Except(effectiveFileMap.Keys, StringComparer.OrdinalIgnoreCase), temporaryDirectory, isOnlyThis, groups ?? []);
             if (missingFiles != null)
                 plan.Problems.Add(missingFiles);
             if (plan.RemoveDamagedFiles() is { } damagedFiles)
                 plan.Problems.Add(damagedFiles);
+            // The settings must not ask for a model that was just left out.
+            RemoveMissingModels(plan);
 
             using (var archive = new ZipWriter(temporaryOutput))
             {
@@ -215,17 +218,36 @@ public class PmpExportManager : IPmpExportManager
         }
     }
 
+    private static void RemoveMissingModels(PmpExportPlan plan)
+    {
+        var containers = plan.Groups.SelectMany(PmpExportPlan.GetContainers).ToArray();
+        var options = containers
+            .SelectMany(container => PmpExportPlan.GetPaths(container, "Files").Concat(PmpExportPlan.GetPaths(container, "FileSwaps")))
+            .Select(file => file.GamePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        GearSettings.RemoveMissingModels(plan.Manipulations, Exists);
+        foreach (var container in containers)
+            if (container["Manipulations"]?.ToObject<MetaDictionary>() is { Eqdp.Count: > 0 } changes
+                && GearSettings.RemoveMissingModels(changes, Exists) > 0)
+                container["Manipulations"] = JArray.FromObject(PenumbraMetaCodec.ConvertToJObjects(changes));
+        return;
+
+        bool Exists(string path)
+            => plan.Files.ContainsKey(path) || plan.OtherFiles.ContainsKey(path) || plan.Swaps.ContainsKey(path) || options.Contains(path)
+               || Svc.Data.FileExists(path);
+    }
+
     /// <summary> Decides what the mod always changes, and what becomes an option. </summary>
     /// <param name="exported"> The changes to export. </param>
     /// <param name="used"> Only those of them that have to do with the look, or null for all. </param>
     /// <param name="original"> All changes of the snapshot, which may be more if only some items are exported. </param>
     /// <param name="excludedPaths"> The files of the snapshot that are not exported. </param>
+    /// <param name="missingPaths"> The files that should be exported, but that the snapshot does not have. </param>
     /// <param name="temporaryDirectory"> A folder for changed models, which is deleted after the export. </param>
     /// <param name="isOnlyThis"> Whether nothing may be added from installed mods and other looks. </param>
     /// <param name="groups"> Options that the mod gets in any case. </param>
     private async Task<PmpExportPlan> CreatePlanAsync(string snapshotPath, IReadOnlyDictionary<string, string> files,
         IReadOnlyDictionary<string, string> swaps, string exported, MetaDictionary? used, string original, string? glamourer,
-        IEnumerable<string> excludedPaths, string temporaryDirectory, bool isOnlyThis,
+        IEnumerable<string> excludedPaths, IEnumerable<string> missingPaths, string temporaryDirectory, bool isOnlyThis,
         IReadOnlyList<JObject> groups)
     {
         // The export changes them, and they are needed again if the options do not work.
@@ -238,6 +260,7 @@ public class PmpExportManager : IPmpExportManager
         var filesDirectory = SnapshotPaths.From(snapshotPath).FilesDirectory;
         var plan = new PmpExportPlan(files, swaps, manipulations, filesDirectory);
         plan.ExcludedPaths.UnionWith(excludedPaths.Select(GamePathUtil.Normalize));
+        plan.MissingPaths.UnionWith(missingPaths.Select(GamePathUtil.Normalize));
         AddGroups(plan);
         try
         {
@@ -250,7 +273,7 @@ public class PmpExportManager : IPmpExportManager
 
             if (_configuration.UseInstalledModsInPmp && !isOnlyThis)
             {
-                var mods = new InstalledModOptions(plan, state, modelNames, ReadGameFile).Add(_getModDirectory());
+                var mods = new InstalledModOptions(plan, state, modelNames, ReadGameFile, race, GearSettings.ReadModelsFromGame()).Add(_getModDirectory());
                 if (mods.Count > 0)
                     plan.Notes.Add($"It has the options of these installed mods: {string.Join(", ", mods)}.");
             }
@@ -275,7 +298,6 @@ public class PmpExportManager : IPmpExportManager
                 && builder.AddTo(plan, _configuration.ShowHiddenPartsInPmp) is var withoutOptions and > 0
                 && !_configuration.SplitPiecesInPmp)
                 plan.Notes.Add($"{withoutOptions} item(s) have no toggles. \"Toggles for every piece\" may be able to add some.");
-            RemoveMissingModels(plan);
             return plan;
         }
         catch (Exception ex)
@@ -288,21 +310,11 @@ public class PmpExportManager : IPmpExportManager
                 Problems = { "Its options could not be recreated, so it only looks like the saved look." }
             };
             AddGroups(simple);
-            RemoveMissingModels(simple);
             return simple;
         }
 
         static byte[]? ReadGameFile(string path)
             => Svc.Data.FileExists(path) ? Svc.Data.GetFile(path)?.Data : null;
-
-        static void RemoveMissingModels(PmpExportPlan target)
-        {
-            var options = target.Groups.SelectMany(PmpExportPlan.GetContainers)
-                .SelectMany(container => PmpExportPlan.GetPaths(container, "Files").Concat(PmpExportPlan.GetPaths(container, "FileSwaps")))
-                .Select(file => file.GamePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            GearSettings.RemoveMissingModels(target.Manipulations, path => target.Files.ContainsKey(path) || target.OtherFiles.ContainsKey(path)
-                || target.Swaps.ContainsKey(path) || options.Contains(path) || Svc.Data.FileExists(path));
-        }
 
         void AddGroups(PmpExportPlan target)
         {

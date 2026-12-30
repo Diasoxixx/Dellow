@@ -2,6 +2,7 @@ using System.Collections;
 using Dellow.Features.Mods;
 using Newtonsoft.Json.Linq;
 using Penumbra.GameData.Data;
+using Penumbra.GameData.Enums;
 using Penumbra.GameData.Files;
 using Penumbra.GameData.Structs;
 using Penumbra.Meta.Files;
@@ -18,7 +19,10 @@ namespace Dellow.Features.Pmp;
 /// <param name="state"> Everything the mods had changed when the snapshot was saved. </param>
 /// <param name="modelNames"> The custom attributes and shapes of the exported models. </param>
 /// <param name="readGameFile"> Reads a file of the unmodded game. </param>
-public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state, IReadOnlySet<string> modelNames, Func<string, byte[]?> readGameFile)
+/// <param name="race"> The race of the character, or unknown. </param>
+/// <param name="getModelSettings"> Whether a race has its own model for a piece of gear in the unmodded game. </param>
+public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state, IReadOnlySet<string> modelNames, Func<string, byte[]?> readGameFile,
+    GenderRace race, Func<EqdpIdentifier, EqdpEntryInternal> getModelSettings)
 {
     // More at once would only be slower on a hard disk.
     private const int MaximumThreads = 4;
@@ -77,6 +81,9 @@ public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state
     private readonly Dictionary<string, byte[]?> _gameFiles = [];
     private readonly HashSet<GearModel> _gear = plan.Files.Keys.Concat(plan.Swaps.Keys)
         .Select(GearModel.Parse).OfType<GearModel>().SelectMany(gear => new[] { gear, gear.GetPartOwner() }).ToHashSet();
+
+    private readonly HashSet<GearModel> _modeledGear = plan.Files.Keys.Concat(plan.Swaps.Keys).Concat(plan.MissingPaths)
+        .Where(path => path.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase)).Select(GearModel.Parse).OfType<GearModel>().ToHashSet();
 
     /// <summary> Adds the options and returns the names of the mods that they are from. </summary>
     /// <param name="modDirectory"> Where Penumbra keeps the installed mods. </param>
@@ -547,6 +554,8 @@ public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state
             ? current.Equals(entry)
             // The snapshot has all custom attributes and shapes that were set, so this one was not.
             : (identifier is AtrIdentifier or ShpIdentifier && IsExported(identifier))
+              || (identifier is EqdpIdentifier model && model.GenderRace == race && IsExportedGear(model) == true
+                  && getModelSettings(model) != (EqdpEntryInternal)entry)
               || (identifier is ImcIdentifier item && IsExportedGear(item) == true && IsOtherThanInGame(item, (ImcEntry)entry))
                 ? false
                 : null;
@@ -580,12 +589,18 @@ public sealed class InstalledModOptions(PmpExportPlan plan, MetaDictionary state
     private IEnumerable<(string GamePath, bool? Matches)> FindPaths(JObject container)
     {
         foreach (var (path, file) in PmpExportPlan.GetPaths(container, "Files"))
-            yield return (path, _files.ContainsKey(path) ? IsSnapshotFile(path, file) : _swaps.ContainsKey(path) ? false : null);
+            yield return (path, _files.ContainsKey(path) ? IsSnapshotFile(path, file) : _swaps.ContainsKey(path) || IsUnusedModel(path) ? false : null);
         foreach (var (path, target) in PmpExportPlan.GetPaths(container, "FileSwaps"))
             yield return (path, _swaps.TryGetValue(path, out var swap)
                 ? string.Equals(swap, GamePathUtil.Normalize(target), StringComparison.OrdinalIgnoreCase)
-                : _files.ContainsKey(path) ? false : null);
+                : _files.ContainsKey(path) || IsUnusedModel(path) ? false : null);
     }
+
+    /// <summary> A look has all models that its character shows. So if it has none for an item, no option with one was on. </summary>
+    private bool IsUnusedModel(string path)
+        => race != GenderRace.Unknown && path.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase) && !plan.MissingPaths.Contains(path)
+           && GearModel.Parse(path) is { IsWeapon: false } gear && _gear.Contains(gear) && !_modeledGear.Contains(gear)
+           && path.Contains($"c{race.ToRaceCode()}", StringComparison.OrdinalIgnoreCase);
 
     private bool IsSnapshotFile(string gamePath, string filePath)
     {

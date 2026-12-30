@@ -139,7 +139,7 @@ public sealed class OutfitLabComposer(Func<GameRaceData> createGameData, ISnapsh
 
         if (!_sources.TryGetValue(step.SnapshotPath, out var source))
             _sources[step.SnapshotPath] = source =
-                await SnapshotMixer.ReadLookAsync(step.SnapshotPath).ConfigureAwait(false);
+                await SnapshotMixer.ReadCompleteLookAsync(step.SnapshotPath).ConfigureAwait(false);
 
         var result = wearer;
         var parts = step.Parts;

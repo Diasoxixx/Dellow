@@ -1,6 +1,7 @@
 using ECommons.GameHelpers;
 using Dellow.Common;
 using Dellow.Features.Pmp;
+using Dellow.Services.LookTools;
 using Dellow.Services.MaterialFixes;
 using Penumbra.GameData.Structs;
 using CharacterBase = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.CharacterBase;
@@ -354,6 +355,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
         var missingFileCount = 0;
         if (applyFiles && resolvedFileMap.Any())
         {
+            LookCompleter.Shared?.AddMissingFiles(path, resolvedFileMap, resolvedFileSwaps.Keys);
             moddedPaths = SnapshotBlobUtil.ResolveBlobPaths(paths.FilesDirectory, resolvedFileMap);
             var missingGamePaths = resolvedFileMap.Keys.Except(moddedPaths.Keys).ToArray();
             if (missingGamePaths.Length > 0)

@@ -18,25 +18,42 @@ namespace Dellow.Services.LookTools;
 public sealed partial class LookCompleter(ISnapshotChangedItemService changedItemService, Func<string> getWorkingDirectory, Func<string> getModDirectory,
     Func<string, string?> findSyncedFile)
 {
+    /// <summary> The one of the plugin, for what creates new looks. Null in tests of single parts. </summary>
+    public static LookCompleter? Shared { get; set; }
+
     /// <summary> Replaces the missing files of a look. </summary>
     /// <param name="files"> The files of the look by game path. What is found gets into it. </param>
+    /// <param name="swaps"> The game paths that show another file of the game. </param>
+    /// <param name="isWhole"> Whether these are all files of the look, and not only some that were picked. </param>
     /// <returns> How many files were replaced. </returns>
-    public int AddMissingFiles(string snapshotPath, IDictionary<string, string> files)
+    public int AddMissingFiles(string snapshotPath, IDictionary<string, string> files, IReadOnlyCollection<string> swaps, bool isWhole = true)
     {
         try
         {
             var filesDirectory = SnapshotPaths.From(snapshotPath).FilesDirectory;
             var present = SnapshotBlobUtil.ResolveBlobPaths(filesDirectory, files.AsReadOnly());
             var missing = files.Where(file => !present.ContainsKey(file.Key)).ToDictionary(StringComparer.OrdinalIgnoreCase);
+            var substitutes = new SubstituteFiles(GameRaceData.FromGame(), files, present, swaps);
             if (missing.Count == 0)
+            {
+                if (isWhole)
+                    substitutes.AddTextures([], true);
                 return 0;
+            }
 
             var count = missing.Count;
             FindSameFiles(snapshotPath, missing);
             if (missing.Count > 0)
                 FindOtherFiles(snapshotPath, files, present.Keys, missing);
-            PluginLog.Information($"[Complete] Found {count - missing.Count} of {count} missing files for '{Path.GetFileName(snapshotPath)}'.");
-            return count - missing.Count;
+            foreach (var path in files.Keys.Where(path => !present.ContainsKey(path) && !missing.ContainsKey(path)))
+                if (FoundFiles.Find(files[path]) is { } found)
+                    present[path] = found;
+
+            var rest = missing.Keys.ToList();
+            substitutes.AddMaterials(rest);
+            substitutes.AddTextures(rest, isWhole);
+            PluginLog.Information($"[Complete] Found {count - rest.Count} of {count} missing files for '{Path.GetFileName(snapshotPath)}'.");
+            return count - rest.Count;
         }
         catch (Exception ex)
         {
@@ -60,15 +77,11 @@ public sealed partial class LookCompleter(ISnapshotChangedItemService changedIte
                 return 0;
 
             var look = await SnapshotMixer.ReadLookAsync(snapshotPath, version ?? shown).ConfigureAwait(false);
-            look = look with
-            {
-                Files = files.ToDictionary(StringComparer.OrdinalIgnoreCase),
-                OtherFiles = files.Values.Distinct(StringComparer.OrdinalIgnoreCase).Select(hash => (Hash: hash, Path: FoundFiles.Find(hash)))
-                    .Where(file => file.Path != null).ToDictionary(file => file.Hash, file => file.Path!, StringComparer.OrdinalIgnoreCase)
-            };
+            look = look with { Files = files.ToDictionary(StringComparer.OrdinalIgnoreCase) };
             var reader = await SnapshotModelReader.OpenAsync(GameRaceData.FromGame(), changedItemService, look, looks, version ?? shown,
                 new BodyLibrary(snapshotPath, getWorkingDirectory(), getModDirectory())).ConfigureAwait(false);
-            var bodies = reader.GetBodiesWithoutGear(out _).Where(body => !files.ContainsKey(body.GamePath) && !look.Swaps.ContainsKey(body.GamePath)).ToArray();
+            var bodies = reader.GetBodiesWithoutGear(out _).Where(body => !files.ContainsKey(body.GamePath) && !look.Swaps.ContainsKey(body.GamePath)
+                                                                        && reader.HasSkinMaterials(body)).ToArray();
             foreach (var body in bodies)
                 files[body.GamePath] = FoundFiles.Add(body.Content, ".mdl");
             reader.AddBodySettings(settings, bodies);
@@ -117,7 +130,7 @@ public sealed partial class LookCompleter(ISnapshotChangedItemService changedIte
         foreach (var gamePath in missing.Keys.ToArray())
         {
             // Other mods replace the same files of the game with something else. The own names of a mod are only in that mod.
-            var isOfGame = game.FileExists(gamePath);
+            var isOfGame = game.FileExists(gamePath) || GameNameRegex().IsMatch(Path.GetFileName(gamePath));
             var found = sources.Where(source => !isOfGame || source.Same.Contains(GetRoot(gamePath)))
                 .SelectMany(source => source.Files)
                 .FirstOrDefault(file => file.GamePath.Equals(gamePath, StringComparison.OrdinalIgnoreCase) && IsUsable(file.FilePath));
@@ -147,6 +160,11 @@ public sealed partial class LookCompleter(ISnapshotChangedItemService changedIte
     /// <summary> The folder of the item, hairstyle and the like that a file belongs to. </summary>
     internal static string GetRoot(string gamePath)
         => RootRegex().Match(gamePath) is { Success: true } match ? match.Value : gamePath[..(gamePath.LastIndexOf('/') + 1)];
+
+    // Also for races and versions that the game has no file for, since mods add those to the items of the game. The skin of the
+    // game is always the first one, and the others are for the bodies of mods.
+    [GeneratedRegex(@"^(?!mt_c\d{4}b\d{4}_(?!a\.))(mt_|v\d{2}_|--|skl_|phy_)*[cw]\d{4}[a-z]\d{4}(_[a-z]{1,3}\d?|_base|_norm|_mask)*\.[a-z]+$", RegexOptions.IgnoreCase)]
+    private static partial Regex GameNameRegex();
 
     [GeneratedRegex(@"^chara/(equipment/e\d{4}/|accessory/a\d{4}/|weapon/w\d{4}/|human/c\d{4}/obj/[a-z]+/[a-z]\d{4}/)", RegexOptions.IgnoreCase)]
     private static partial Regex RootRegex();
