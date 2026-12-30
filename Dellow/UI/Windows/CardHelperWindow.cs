@@ -189,6 +189,13 @@ public sealed class CardHelperWindow : DellowWindow, IDisposable
                 DrawPoker(spot);
                 DrawOptions(CardWords.PokerRules);
                 break;
+            case { Insurance: { } spot }:
+                DrawPress(spot.IsGood ? "Insure" : "No thanks");
+                DrawText(spot.IsGood
+                    ? $"So many small cards are open that the dealer has a blackjack in {100 * spot.Chance:0} of 100 rounds. The insurance is worth it from 34 on."
+                    : $"The dealer has a blackjack in only {100 * spot.Chance:0} of 100 rounds. The insurance is worth it from 34 on.");
+                DrawOptions(CardWords.BlackjackRules);
+                break;
             case { State: CardTableState.BlackjackBets }:
                 DrawBlackjackBets(_table.Rules);
                 DrawOptions(CardWords.BlackjackRules);
@@ -373,6 +380,8 @@ public sealed class CardHelperWindow : DellowWindow, IDisposable
             {
                 ({ Blackjack: { } spot }, { } advice, _) when SlappyCardReader.ReadControls(plugin) is { } controls
                     => SlappyButtons.FindBlackjack(controls, spot.Hand.Length, advice.Moves[0].Move),
+                ({ Insurance: { } spot }, _, _) when SlappyCardReader.ReadControls(plugin) is { } controls
+                    => SlappyButtons.FindInsurance(controls, spot.IsGood),
                 ({ Poker: { } spot }, _, { } advice) when SlappyCardReader.ReadControls(plugin) is { } controls
                     => SlappyButtons.FindPoker(controls, spot, advice.Options[0]),
                 _ => null

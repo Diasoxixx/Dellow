@@ -7,7 +7,8 @@ public enum BlackjackMove
     Stand,
     Hit,
     Double,
-    Split
+    Split,
+    Surrender
 }
 
 /// <param name="Moves"> What each move wins or loses on average, as a part of the bet. The best one is first. </param>
@@ -105,6 +106,8 @@ public sealed class BlackjackSolver
             moves.Add((BlackjackMove.Double, Double(total, isSoft, spot.Hand.Length)));
         if (spot.CanSplit)
             moves.Add((BlackjackMove.Split, Split(ValueOf(spot.Hand[0]), spot.CanDoubleAfterSplit)));
+        if (spot.CanSurrender)
+            moves.Add((BlackjackMove.Surrender, -0.5));
         return new BlackjackAdvice(moves.OrderByDescending(move => move.Value).ToArray(), PlayDealer()[Bust],
             Average(value => Add(total, isSoft, value).Total > 21 ? 1 : 0));
     }

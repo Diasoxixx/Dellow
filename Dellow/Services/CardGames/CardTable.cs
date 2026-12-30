@@ -10,6 +10,8 @@ public enum CardTableState
     Waiting,
     /// <summary> Bets for the next round of blackjack can be made. </summary>
     BlackjackBets,
+    /// <summary> The dealer shows an ace, and asks whether anybody wants to bet that it becomes a blackjack. </summary>
+    BlackjackInsurance,
     Blackjack,
     Poker
 }
@@ -18,7 +20,7 @@ public enum CardTableState
 /// What the user can see at a card table. A card is a number from 0 to 51. The suits come one after the other, each from ace to king.
 /// </summary>
 public sealed record CardTable(CardTableState State, bool IsOwnTurn = false, BlackjackSpot? Blackjack = null, PokerSpot? Poker = null,
-    BlackjackRules Rules = default)
+    BlackjackRules Rules = default, InsuranceSpot? Insurance = null)
 {
     private static readonly string[] Ranks = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
     private static readonly string[] Suits = ["spades", "hearts", "diamonds", "clubs"];
@@ -47,16 +49,30 @@ public enum BlackjackSplit
 /// <param name="CharlieCards"> A hand with this many cards wins if it is not over 21. 0 if there is no such rule. </param>
 public readonly record struct BlackjackRules(BlackjackSplit Split, int CharlieCards);
 
+/// <param name="Seen"> All open cards on the table. </param>
+public sealed record InsuranceSpot(int[] Seen)
+{
+    /// <summary> How likely the hidden card of the dealer counts as ten. The deck is new in every round, so it is just as likely as any other. </summary>
+    public double Chance
+        => (16 - Seen.Count(card => CardTable.RankOf(card) >= 9)) / (double)(CardTable.DeckSize - Seen.Length);
+
+    /// <summary> It pays twice the bet. </summary>
+    public bool IsGood
+        => Chance > 1 / 3d;
+}
+
 /// <param name="Hand"> The hand of the user that is played now. </param>
 /// <param name="DealerCard"> The open card of the dealer. </param>
 /// <param name="Seen"> All open cards on the table, with these. </param>
 /// <param name="CharlieCards"> A hand with this many cards wins if it is not over 21. 0 if there is no such rule. </param>
 /// <param name="CanDoubleAfterSplit"> Whether the money is enough to split and then double one of the hands. </param>
-public sealed record BlackjackSpot(int[] Hand, int DealerCard, int[] Seen, int CharlieCards, bool CanDouble, bool CanSplit, bool CanDoubleAfterSplit)
+/// <param name="CanSurrender"> Whether the user can give up the hand and get half the bet back. </param>
+public sealed record BlackjackSpot(int[] Hand, int DealerCard, int[] Seen, int CharlieCards, bool CanDouble, bool CanSplit, bool CanDoubleAfterSplit,
+    bool CanSurrender = false)
 {
     /// <summary> The same for the same cards and choices. </summary>
     public string Key
-        => $"{string.Join(',', Hand)}|{DealerCard}|{string.Join(',', Seen)}|{CharlieCards}|{CanDouble}|{CanSplit}|{CanDoubleAfterSplit}";
+        => $"{string.Join(',', Hand)}|{DealerCard}|{string.Join(',', Seen)}|{CharlieCards}|{CanDouble}|{CanSplit}|{CanDoubleAfterSplit}|{CanSurrender}";
 }
 
 /// <param name="Board"> The open cards in the middle. </param>

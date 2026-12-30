@@ -51,6 +51,7 @@ public sealed class PoolHelperWindow : DellowWindow, IDisposable
     private float _strength;
     private PoolAim _aim;
     private PoolAimZone _zone;
+    private PoolHit _hit = new(0, default, []);
     private int _turn;
     private bool _isAimCorrected;
     private bool _hasFailed;
@@ -58,6 +59,8 @@ public sealed class PoolHelperWindow : DellowWindow, IDisposable
     private bool _playsAlone;
     private bool _hasPlayed;
     private bool _haveLinesFailed;
+    private bool _hasAimFailed;
+    private bool _hasCorrectionFailed;
 
     /// <summary> A key that is held down comes again and again. </summary>
     private const long KeyPauseMs = 800;
@@ -101,6 +104,7 @@ public sealed class PoolHelperWindow : DellowWindow, IDisposable
         _problem = null;
         _playsAlone = false;
         _nextRead = 0;
+        (_haveLinesFailed, _hasAimFailed, _hasCorrectionFailed) = (false, false, false);
         _plugin.Forget();
     }
 
@@ -140,18 +144,29 @@ public sealed class PoolHelperWindow : DellowWindow, IDisposable
         if (_advice is not { } advice || _table.State is not (PoolTableState.OwnTurn or PoolTableState.Shooting) || _plugin.Current is not { } plugin)
             return;
 
+        // Dellow itself has already set everything for its own shots.
+        if (_dellow.Configuration is { PoolHelperIsForHand: true, PoolHelperCorrectsAim: true } && !advice.PutsWhite && !_hasCorrectionFailed)
+        {
+            try
+            {
+                _isAimCorrected = SlappyPoolReader.CorrectAim(plugin, _turn, advice.Shot, _zone);
+            }
+            catch (Exception ex)
+            {
+                _hasCorrectionFailed = true;
+                PluginLog.Warning($"Could not correct the aim at the pool table: {ex}");
+            }
+        }
+
         try
         {
-            // Dellow itself has already set everything for its own shots.
-            if (_dellow.Configuration is { PoolHelperIsForHand: true, PoolHelperCorrectsAim: true } && !advice.PutsWhite)
-                _isAimCorrected = SlappyPoolReader.CorrectAim(plugin, _turn, advice.Shot, _zone);
             _aim = SlappyPoolReader.ReadAim(plugin);
         }
         catch (Exception ex)
         {
-            if (!_haveLinesFailed)
+            if (!_hasAimFailed)
                 PluginLog.Warning($"Could not read the aim at the pool table: {ex}");
-            _haveLinesFailed = true;
+            _hasAimFailed = true;
         }
     }
 
@@ -237,7 +252,7 @@ public sealed class PoolHelperWindow : DellowWindow, IDisposable
                 if (advice == null)
                     return;
 
-                (_zone, _turn) = (PoolAimZone.Find(layout, advice.Shot), turn);
+                (_zone, _hit, _turn) = (PoolAimZone.Find(layout, advice.Shot), PoolHit.Find(layout, advice.Result.Paths[0], advice.Result.FirstBall), turn);
                 ReadStrength(advice);
             });
             return Task.CompletedTask;
@@ -423,7 +438,20 @@ public sealed class PoolHelperWindow : DellowWindow, IDisposable
         }
 
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Draws where the white ball will roll, and the balls that go in.");
+            ImGui.SetTooltip("Marks the ball to hit, and draws the way to it and into the pocket.");
+        if (!lines)
+            return;
+
+        using var indent = ImRaii.PushIndent();
+        var allLines = _dellow.Configuration.PoolHelperShowsAllLines;
+        if (ImGui.Checkbox("Show all other lines too", ref allLines))
+        {
+            _dellow.Configuration.PoolHelperShowsAllLines = allLines;
+            _dellow.Configuration.Save();
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Also draws thin lines for where the white ball goes after the hit, and for every other ball that goes in.");
     }
 
     private void DrawShot()
@@ -501,8 +529,8 @@ public sealed class PoolHelperWindow : DellowWindow, IDisposable
         using (ImRaii.PushColor(ImGuiCol.Text, isGood ? GoodColor : MarkColor))
             DellowTheme.DrawTitle(isGood ? "Your aim is good" : $"Aim {(Math.Abs(off) > 5 ? "far" : Math.Abs(off) > 1 ? "more" : "a tiny bit")} to the {(off > 0 ? "left" : "right")}");
         DrawText(isGood ? "Now draw back until the bar is green, and let go."
-            : Math.Abs(off) > 1 ? "Point the mouse along the white line on the table."
-            : "Turn the mouse wheel for this. Hold Shift to turn it in tiny steps.");
+            : Math.Abs(off) > 1 ? _hit.Ball == 0 ? "Point the mouse along the white line on the table." : $"Point the mouse along the white line. It has to hit the {NameOf(_hit.Ball)} ball."
+            : "Hold Shift and turn the mouse wheel for this.");
         using (ImRaii.PushColor(ImGuiCol.Text, DellowTheme.MutedText))
             DrawText(advice.Safety > 0.85 ? "This one is easy." : advice.Safety > 0.5 ? "Aim well for this one." : "This one is hard. Aim as well as you can.");
     }
@@ -640,28 +668,41 @@ public sealed class PoolHelperWindow : DellowWindow, IDisposable
         var scale = ImGuiHelpers.GlobalScale;
         var draw = ImGui.GetBackgroundDrawList();
         var paths = advice.Result.Paths;
-        foreach (var potted in advice.Result.Potted.Where(potted => potted.Ball != 0).DistinctBy(potted => potted.Ball))
-        {
-            DrawPath(potted.Ball, 3.5f * scale);
-            if (paths[potted.Ball] is [.., var last])
-                DrawRing(last, 1.5f, ColorOf(potted.Ball));
-        }
-
-        DrawPath(0, 2.5f * scale);
         if (paths[0] is not [var first, .., var stop])
             return;
 
-        DrawRing(stop, 1f, ColorOf(0));
-        if (!advice.PutsWhite)
-            return;
-
-        DrawRing(first, 1.4f, MarkColor);
-        if (ToScreen(first) is { } spot)
+        var potted = advice.Result.Potted.Select(potted => potted.Ball).Where(ball => ball != 0).Distinct().ToArray();
+        if (_dellow.Configuration.PoolHelperShowsAllLines)
         {
-            const string text = "White ball here";
-            var at = spot + new Vector2(-ImGui.CalcTextSize(text).X / 2, 14 * scale);
-            draw.AddText(at + new Vector2(scale), ImGui.GetColorU32(ButtonColor with { W = 1f }), text);
-            draw.AddText(at, ImGui.GetColorU32(MarkColor), text);
+            DrawPath(paths[0], ColorOf(0) with { W = 0.45f }, 1.5f * scale);
+            DrawRing(stop, 1f, ColorOf(0) with { W = 0.45f }, 1.5f * scale);
+            foreach (var ball in potted)
+                DrawPath(paths[ball], ColorOf(ball) with { W = 0.45f }, 1.5f * scale);
+        }
+
+        // Only one ball, so that nobody has to look for the one that matters.
+        var goal = potted.Contains(_hit.Ball) ? _hit.Ball : potted.FirstOrDefault();
+        if (goal != 0 && paths[goal] is [.., var last])
+        {
+            DrawPath(paths[goal], ColorOf(goal), 3f * scale);
+            DrawRing(last, 1.5f, ColorOf(goal), 2.5f * scale);
+        }
+
+        DrawPath(_hit.Way, ColorOf(0), 4.5f * scale);
+        if (_hit.Way is [.., var touch])
+            DrawRing(touch, 1f, ColorOf(0), 2f * scale);
+        if (_hit.Ball != 0)
+        {
+            var beat = 0.5f + 0.5f * MathF.Sin(Environment.TickCount64 % 1_000 / 1_000f * MathF.Tau);
+            DrawRing(_hit.At, 1.4f + 0.25f * beat, ButtonColor, 7f * scale);
+            DrawRing(_hit.At, 1.4f + 0.25f * beat, MarkColor, 4f * scale);
+            DrawLabel(_hit.At, advice.PutsWhite ? "2. Hit this" : "Hit this", true);
+        }
+
+        if (advice.PutsWhite)
+        {
+            DrawRing(first, 1.4f, MarkColor, 3f * scale);
+            DrawLabel(first, "1. White ball here", false);
         }
 
         return;
@@ -669,23 +710,46 @@ public sealed class PoolHelperWindow : DellowWindow, IDisposable
         Vector2? ToScreen(PoolPoint point)
             => Svc.GameGui.WorldToScreen(place.ToWorld(point.X, point.Y, (float)PoolLayout.Radius), out var screen) ? screen : null;
 
-        void DrawPath(int ball, float thickness)
+        // Above or below the ring around the ball, with a tip that points at it.
+        void DrawLabel(PoolPoint point, string text, bool isAbove)
+        {
+            const float ring = 1.8f;
+            var radius = (float)PoolLayout.Radius * ring;
+            Vector2?[] corners = [ToScreen(point), ToScreen(point with { X = point.X + radius }), ToScreen(point with { X = point.X - radius }),
+                ToScreen(point with { Y = point.Y + radius }), ToScreen(point with { Y = point.Y - radius })];
+            if (corners.Any(corner => corner == null))
+                return;
+
+            var way = isAbove ? -1f : 1f;
+            var size = ImGui.CalcTextSize(text);
+            var room = new Vector2(8, 4) * scale;
+            var tip = new Vector2(corners[0]!.Value.X, way * corners.Max(corner => way * corner!.Value.Y) + way * 4 * scale);
+            var side = tip.Y + way * 8 * scale;
+            var start = new Vector2(tip.X - size.X / 2 - room.X, isAbove ? side - size.Y - 2 * room.Y : side);
+            var end = start + size + 2 * room;
+            var color = ImGui.GetColorU32(MarkColor);
+            draw.AddRectFilled(start, end, color, 5 * scale);
+            draw.AddTriangleFilled(tip, tip + new Vector2(-7, 9 * way) * scale, tip + new Vector2(7, 9 * way) * scale, color);
+            draw.AddText(start + room, ImGui.GetColorU32(ButtonColor with { W = 1f }), text);
+        }
+
+        void DrawPath(IReadOnlyList<PoolPoint> path, Vector4 color, float thickness)
         {
             Vector2? before = null;
-            foreach (var point in paths[ball])
+            foreach (var point in path)
             {
                 var now = ToScreen(point);
                 if (before is { } from && now is { } to)
                 {
-                    draw.AddLine(from, to, ImGui.GetColorU32(new Vector4(0, 0, 0, 0.5f)), thickness + 2 * scale);
-                    draw.AddLine(from, to, ImGui.GetColorU32(ColorOf(ball)), thickness);
+                    draw.AddLine(from, to, ImGui.GetColorU32(new Vector4(0, 0, 0, 0.5f * color.W)), thickness + 2 * scale);
+                    draw.AddLine(from, to, ImGui.GetColorU32(color), thickness);
                 }
 
                 before = now;
             }
         }
 
-        void DrawRing(PoolPoint point, float size, Vector4 color)
+        void DrawRing(PoolPoint point, float size, Vector4 color, float thickness)
         {
             const int corners = 20;
             Vector2? before = null;
@@ -695,7 +759,7 @@ public sealed class PoolHelperWindow : DellowWindow, IDisposable
                 var radius = (float)PoolLayout.Radius * size;
                 var now = ToScreen(point with { X = point.X + radius * cos, Y = point.Y + radius * sin });
                 if (before is { } from && now is { } to)
-                    draw.AddLine(from, to, ImGui.GetColorU32(color), 2.5f * scale);
+                    draw.AddLine(from, to, ImGui.GetColorU32(color), thickness);
                 before = now;
             }
         }

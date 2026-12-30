@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798631196,
-    "Changelog": "Exports: hands, feet and legs under shoes and other gear are there again in PCP and MCDF files, rebuilt from the body the look uses. Missing files are taken from your other looks, mods and sync plugins. The 3D viewer can export modded poses and animations. Race page: converted tails keep the size they have in the look, and you can combine the tail of one mod with the ears of another (experimental). Loading a look with missing files no longer freezes the game, and many export fixes.",
+    "Changelog": "Chess and checkers hints work with the newest Slappy & Grabby, and keep working after most updates of it: Dellow now finds what was moved, and only turns off the part that changed.",
     "DownloadCount": 250
   }
 ]

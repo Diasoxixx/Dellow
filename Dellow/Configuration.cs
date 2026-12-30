@@ -116,6 +116,8 @@ public class Configuration
     public bool CardHelperShowsNumbers { get; set; }
     /// <summary> Whether the pool helper draws on the table where the balls will roll. </summary>
     public bool PoolHelperShowsLines { get; set; } = true;
+    /// <summary> Whether it also draws the ways that do not matter for the aim. </summary>
+    public bool PoolHelperShowsAllLines { get; set; }
     /// <summary> Whether the user aims and hits, so that the pool helper looks for easy shots. </summary>
     public bool PoolHelperIsForHand { get; set; }
     /// <summary> Whether the pool helper looks for shots with spin that put in several balls at a time. </summary>

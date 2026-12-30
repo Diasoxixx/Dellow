@@ -11,7 +11,9 @@ public static class CardWords
         + "Hit: take one more card.\n"
         + "Stand: stop, and keep what you have.\n"
         + "Double: bet the same again, and take exactly one more card.\n"
-        + "Split: make two hands out of two equal cards. The second one gets its own bet.";
+        + "Split: make two hands out of two equal cards. The second one gets its own bet.\n"
+        + "Surrender: give up, and get half your bet back. Not every table has this.\n"
+        + "Insurance: a side bet that the dealer has a blackjack. Not every table has this.";
 
     public const string PokerRules =
         "You have two cards, and up to five more open cards are for everybody. The best five of these seven count.\n"
@@ -63,6 +65,7 @@ public static class CardWords
             BlackjackMove.Hit => $"{total} is probably not enough to win. One more card brings you over 21 in {OfHundred(advice.HitBust)}, but stopping here is worse.",
             BlackjackMove.Double => "This is a good moment to bet more. You get exactly one more card, and then the dealer plays.",
             BlackjackMove.Split => "Two hands with one of these cards each are better than this one. You bet the same again for the second hand.",
+            BlackjackMove.Surrender => "This hand loses more than half of your bet on average. Give it up, and you get half of it back.",
             _ when total >= 19 => $"{total} is a strong hand. Keep it.",
             _ when total >= 17 => $"{total} can win, and one more card would only make it worse most of the time. Keep it.",
             _ when !isSoft && advice.HitBust >= 0.5 => $"One more card would bring you over 21 in {OfHundred(advice.HitBust)}. Stop here, and hope that the dealer goes over. That happens in {OfHundred(advice.DealerBust)}.",

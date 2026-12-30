@@ -95,7 +95,11 @@ public readonly record struct PoolPoint(float Time, float X, float Y);
 public readonly record struct PoolPotted(int Ball, int Hole);
 
 /// <param name="Paths"> Where each ball has rolled. Empty for those that did not move, and only there if it was asked for. </param>
-public sealed record PoolResult(PoolEnd End, PoolLayout After, PoolPotted[] Potted, PoolPoint[][] Paths);
+public sealed record PoolResult(PoolEnd End, PoolLayout After, PoolPotted[] Potted, PoolPoint[][] Paths)
+{
+    /// <summary> The ball that the white one touches first, or 0 if that is not known. </summary>
+    public int FirstBall { get; init; }
+}
 
 /// <summary> Knows how the balls roll and what the rules say. </summary>
 public interface IPoolRules
