@@ -505,6 +505,11 @@ internal static partial class SkinStamper
 
     /// <summary> Goes through the pixels of a triangle on the texture, and those that are close to it. </summary>
     private static void Visit(Level level, in Triangle triangle, float margin, PixelAction action)
+        => Visit(level, triangle, margin, 0, level.Height, action);
+
+    /// <param name="top"> The first row of pixels to visit. </param>
+    /// <param name="height"> How many rows to visit. </param>
+    private static void Visit(Level level, in Triangle triangle, float margin, int top, int height, PixelAction action)
     {
         var (a, b, c) = GetPixels(level, triangle);
         var area = Cross(b - a, c - a);
@@ -518,22 +523,28 @@ internal static partial class SkinStamper
             return;
 
         for (var y = (int)MathF.Ceiling(minimum.Y); y <= maximum.Y; ++y)
-        for (var x = (int)MathF.Ceiling(minimum.X); x <= maximum.X; ++x)
         {
-            var pixel = new Vector2(x + 0.5f, y + 0.5f);
-            var weights = new Vector3(Cross(b - pixel, c - pixel), Cross(c - pixel, a - pixel), Cross(a - pixel, b - pixel)) / area;
-            var distance = 0f;
-            if (weights.X < 0f || weights.Y < 0f || weights.Z < 0f)
+            var row = Wrap(y, level.Height);
+            if (row < top || row >= top + height)
+                continue;
+
+            for (var x = (int)MathF.Ceiling(minimum.X); x <= maximum.X; ++x)
             {
-                if (margin <= 0f)
-                    continue;
+                var pixel = new Vector2(x + 0.5f, y + 0.5f);
+                var weights = new Vector3(Cross(b - pixel, c - pixel), Cross(c - pixel, a - pixel), Cross(a - pixel, b - pixel)) / area;
+                var distance = 0f;
+                if (weights.X < 0f || weights.Y < 0f || weights.Z < 0f)
+                {
+                    if (margin <= 0f)
+                        continue;
 
-                distance = MathF.Sqrt(Math.Min(GetDistance(pixel, a, b), Math.Min(GetDistance(pixel, b, c), GetDistance(pixel, c, a))));
-                if (distance > margin)
-                    continue;
+                    distance = MathF.Sqrt(Math.Min(GetDistance(pixel, a, b), Math.Min(GetDistance(pixel, b, c), GetDistance(pixel, c, a))));
+                    if (distance > margin)
+                        continue;
+                }
+
+                action(Wrap(x, level.Width), row, weights, distance);
             }
-
-            action(Wrap(x, level.Width), Wrap(y, level.Height), weights, distance);
         }
     }
 

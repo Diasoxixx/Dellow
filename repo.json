@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798639469,
-    "Changelog": "Mods and PCP files that you export now have the body under the gear, so the feet are there when the shoes come off. Mods for smallclothes and bare feet can be layered on top of it in Penumbra.",
+    "Changelog": "New in the 3D viewer, under Neck, for a line between the face and the body: 'Close the seam at the neck' puts the edges of the two models onto each other, and 'Match the skin to the face' gives the body the same color and shine. Both are off until you tick them.",
     "DownloadCount": 255
   }
 ]

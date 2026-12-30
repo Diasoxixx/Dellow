@@ -23,6 +23,9 @@ public sealed partial class ModelViewerWindow
     // While the slider moves, in centimeters.
     private float _heelHeight;
     private bool _isMeasuringHeels;
+    // While the slider moves, in centimeters.
+    private float _neckFade = NeckMatch.Usual.Fade * Centimeters;
+    private NeckSide _seamSide = NeckSide.Face;
     private string? _heelNote;
     private SnapshotModelReader? _heelReader;
 
@@ -102,6 +105,7 @@ public sealed partial class ModelViewerWindow
         if ((_adjustments.HeelHeight == null ? _heelNote : _adjustmentNotes?.HeelNote ?? _heelNote) is { } heelNote)
             DrawAdjustmentNote(heelNote);
         DrawDyes(problem ?? (_isMeasuringHeels ? "The shoes are being measured..." : null));
+        DrawNeck(problem ?? (_isMeasuringHeels ? "The shoes are being measured..." : null));
         DrawHeading("Pictures on skin and gear");
         DrawStamps(problem);
         DrawHeading("Move or export parts");
@@ -138,6 +142,68 @@ public sealed partial class ModelViewerWindow
 
         DrawSavePopup(AdjustSavePopupId, problem, ShownLabLook, DescribeAdjustments());
         DrawWearButton(problem, () => ShownLabLook!);
+    }
+
+    private void DrawNeck(string? problem)
+    {
+        DrawHeading("Neck");
+        using (ImRaii.Disabled(problem != null))
+        {
+            var joins = _adjustments.Seam != null;
+            if (ImGui.Checkbox("Close the seam at the neck", ref joins))
+                Adjust(_adjustments with { Seam = joins ? _seamSide : null });
+        }
+
+        Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled,
+            problem ?? "Puts the edges of the face and the body onto each other, and gives them the same light.\n"
+            + "Use it when there is a line or a small gap at the neck, for example after you changed the face.");
+        if (_adjustments.Seam is { } side)
+        {
+            using (ImRaii.Disabled(problem != null))
+            using (ImRaii.PushIndent())
+            {
+                if (ImGui.RadioButton("Change the face", side == NeckSide.Face) && side != NeckSide.Face)
+                    Adjust(_adjustments with { Seam = _seamSide = NeckSide.Face });
+                ImGui.SameLine();
+                if (ImGui.RadioButton("Change the body", side == NeckSide.Body) && side != NeckSide.Body)
+                    Adjust(_adjustments with { Seam = _seamSide = NeckSide.Body });
+            }
+
+            Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled,
+                problem ?? "The face is usually best, because it stays the same when you change clothes.");
+            if (_adjustmentNotes?.SeamNote is { } seamNote)
+                DrawAdjustmentNote(seamNote);
+        }
+
+        using (ImRaii.Disabled(problem != null))
+        {
+            var matches = _adjustments.Neck != null;
+            if (ImGui.Checkbox("Match the skin to the face", ref matches))
+                Adjust(_adjustments with { Neck = matches ? NeckMatch.Usual with { Fade = _neckFade / Centimeters } : null });
+        }
+
+        Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled,
+            problem ?? "Removes the difference in color and shine at the neck, for example after you changed the face.\n"
+            + "The skin of the body looks like the one of the face there. Tattoos and details stay, and the face does not change.");
+        if (_adjustments.Neck is not { } neck)
+            return;
+
+        using (ImRaii.Disabled(problem != null))
+        {
+            ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
+            ImGui.SliderFloat("##NeckFade", ref _neckFade, NeckMatch.SmallestFade * Centimeters, NeckMatch.LargestFade * Centimeters,
+                "Blend over %.0f cm", ImGuiSliderFlags.AlwaysClamp);
+            if (ImGui.IsItemDeactivatedAfterEdit() && MathF.Abs(_neckFade - neck.Fade * Centimeters) > 0.1f)
+                Adjust(_adjustments with { Neck = neck with { Fade = _neckFade / Centimeters } });
+            var isWholeBody = neck.IsWholeBody;
+            if (ImGui.Checkbox("Change the whole body", ref isWholeBody))
+                Adjust(_adjustments with { Neck = neck with { IsWholeBody = isWholeBody } });
+        }
+
+        Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled,
+            problem ?? "Also gives the rest of the body the tone of the face. Better for large differences, but it takes longer.");
+        if (_adjustmentNotes?.NeckNote is { } note)
+            DrawAdjustmentNote(note);
     }
 
     /// <summary> They work with the saved look. Moving a piece adds its own version. </summary>
@@ -193,7 +259,7 @@ public sealed partial class ModelViewerWindow
             return;
 
         ImGui.Spacing();
-        if (AlbumUi.Button("Undo", FontAwesomeIcon.Undo, problem ?? "Takes back the last change of the body, hat, shoes, dyes or pictures.",
+        if (AlbumUi.Button("Undo", FontAwesomeIcon.Undo, problem ?? "Takes back the last change of the body, hat, shoes, dyes, neck or pictures.",
                 disabled: problem != null || !_adjustmentHistory.CanUndo) && _adjustmentHistory.TryUndo(_adjustments, out var before))
             ShowAdjustments(before);
         ImGui.SameLine();
@@ -209,6 +275,10 @@ public sealed partial class ModelViewerWindow
         _chosenStamp = Math.Clamp(_chosenStamp, 0, Math.Max(0, adjustments.Stamps.Count - 1));
         if (adjustments.HeelHeight is { } height)
             _heelHeight = height * Centimeters;
+        if (adjustments.Neck is { } neck)
+            _neckFade = neck.Fade * Centimeters;
+        if (adjustments.Seam is { } side)
+            _seamSide = side;
         // Pictures alone are shown without reading the look again.
         var isOnlyPictures = adjustments.WithoutStamps() == _adjustments.WithoutStamps();
         _adjustments = adjustments;
@@ -293,6 +363,10 @@ public sealed partial class ModelViewerWindow
             parts.Add("other dyes");
         if (_adjustments.HeelHeight != null)
             parts.Add("height of the shoes");
+        if (_adjustments.Seam != null)
+            parts.Add("closed seam at the neck");
+        if (_adjustments.Neck != null)
+            parts.Add("skin like the face");
         if (_adjustments.Stamps.Count > 0)
             parts.Add(_adjustments.Stamps.All(stamp => stamp.GearPath == null) ? "own tattoo" : "own picture");
         var text = string.Join(", ", parts);

@@ -21,16 +21,22 @@ public sealed record LookAdjustments(bool FitsHair, float? HeelHeight, IReadOnly
     /// <summary> Other dyes for the gear. </summary>
     public IReadOnlyList<DyeChoice> Dyes { get; init; } = [];
 
+    /// <summary> How the skin of the body gets the color of the face, or null to leave it as it is. </summary>
+    public NeckMatch? Neck { get; init; }
+
+    /// <summary> Which model is changed so that the face and the body fit together, or null to leave both as they are. </summary>
+    public NeckSide? Seam { get; init; }
+
     public bool Equals(LookAdjustments? other)
         => other != null && FitsHair == other.FitsHair && HeelHeight == other.HeelHeight && Stamps.SequenceEqual(other.Stamps)
-           && Bodies.SequenceEqual(other.Bodies) && Dyes.SequenceEqual(other.Dyes);
+           && Bodies.SequenceEqual(other.Bodies) && Dyes.SequenceEqual(other.Dyes) && Neck == other.Neck && Seam == other.Seam;
 
     /// <summary> The viewer can draw pictures on its own, so the look only needs them when it is saved. </summary>
     public LookAdjustments WithoutStamps()
         => Stamps.Count == 0 ? this : this with { Stamps = [] };
 
     public override int GetHashCode()
-        => HashCode.Combine(FitsHair, HeelHeight, Stamps.Count, Bodies.Count, Dyes.Count);
+        => HashCode.Combine(FitsHair, HeelHeight, Stamps.Count, Bodies.Count, Dyes.Count, Neck, Seam);
 }
 
 /// <param name="Look"> The changed look. </param>
@@ -41,6 +47,12 @@ public sealed record AdjustedLook(OutfitLabLook Look, string? HairNote, string? 
 {
     /// <summary> What happened to the gear for another body, or null if nothing was asked for. </summary>
     internal BodySwapResult? BodyResult { get; init; }
+
+    /// <summary> What happened to the color of the neck, or null if nothing was asked for. </summary>
+    public string? NeckNote { get; init; }
+
+    /// <summary> What happened to the edges of the models at the neck, or null if nothing was asked for. </summary>
+    public string? SeamNote { get; init; }
 }
 
 /// <summary> Changes the models of a look in ways that do not need anything from another one. </summary>
@@ -75,10 +87,16 @@ public static class LookAdjuster
             (look, heelNote) = SetHeels(look, height, await open(look.Look).ConfigureAwait(false));
         if (adjustments.FitsHair)
             (look, hairNote) = await FitHairAsync(look, open).ConfigureAwait(false);
+        string? seamNote = null;
+        if (adjustments.Seam is { } side)
+            (look, seamNote) = JoinNeck(look, side, await open(look.Look).ConfigureAwait(false));
+        string? neckNote = null;
+        if (adjustments.Neck is { } neck)
+            (look, neckNote) = MatchNeck(look, neck, await open(look.Look).ConfigureAwait(false));
         string? stampNote = null;
         if (adjustments.Stamps.Count > 0)
             (look, stampNote) = await StampAsync(look, adjustments.Stamps, open).ConfigureAwait(false);
-        return new AdjustedLook(look, hairNote, heelNote, stampNote) { BodyResult = bodyResult };
+        return new AdjustedLook(look, hairNote, heelNote, stampNote) { BodyResult = bodyResult, NeckNote = neckNote, SeamNote = seamNote };
     }
 
     /// <returns> The changed look, and a note for the user or null. </returns>
@@ -97,6 +115,34 @@ public static class LookAdjuster
 
         var (changed, note) = SkinStamper.Apply(reader, ReadBodies(reader), stamps, newFiles);
         return (new OutfitLabLook(changed, newFiles, look.Problems), sideNote ?? note);
+    }
+
+    private static (OutfitLabLook, string) JoinNeck(OutfitLabLook look, NeckSide side, SnapshotModelReader reader)
+    {
+        try
+        {
+            return NeckJoiner.Join(look, reader, ReadBodies(reader), side);
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Error($"[Neck] The seam could not be closed: {ex}");
+            return (look, $"The seam could not be closed. {ex.Message}");
+        }
+    }
+
+    private static (OutfitLabLook, string) MatchNeck(OutfitLabLook look, NeckMatch match, SnapshotModelReader reader)
+    {
+        try
+        {
+            var newFiles = look.NewFiles.Clone();
+            var (changed, note) = SkinStamper.MatchNeck(reader, ReadBodies(reader), match, newFiles);
+            return (ReferenceEquals(changed, look.Look) ? look : new OutfitLabLook(changed, newFiles, look.Problems), note);
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Error($"[Neck] The colors could not be matched: {ex}");
+            return (look, $"The colors could not be matched. {ex.Message}");
+        }
     }
 
     /// <summary> The character as it is, and without clothes. </summary>
