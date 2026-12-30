@@ -10,11 +10,13 @@ public enum PokerMove
     Raise
 }
 
-/// <summary> The raises that can be chosen with one click in the plugin Slappy and Grabby. </summary>
+/// <summary> How a raise is chosen in the plugin Slappy and Grabby: all but the ones in between need only one click. </summary>
 public enum PokerRaiseSize
 {
     None,
     Least,
+    ThirdPot,
+    TwicePot,
     HalfPot,
     Pot,
     AllIn
@@ -46,6 +48,9 @@ public static class PokerSolver
     private const double MostEarlySize = 2;
     /// <summary> A raise has to be better by this part of the pot, because more money is at risk in the later rounds. </summary>
     private const double RaiseMargin = 0.07;
+    private const double ThirdPot = 0.33;
+    /// <summary> How much more often than usual somebody stays in who is worth a very large bet. </summary>
+    private const double OftenStays = 0.1;
 
     /// <exception cref="OperationCanceledException" />
     public static PokerAdvice Solve(PokerSpot spot, CancellationToken token, int games = UsualGames, int boards = UsualBoards)
@@ -230,6 +235,12 @@ public static class PokerSolver
             ((spot.HighestBet + pot / 2) / spot.Step * spot.Step, PokerRaiseSize.HalfPot),
             ((spot.HighestBet + pot) / spot.Step * spot.Step, PokerRaiseSize.Pot)
         };
+        // Against only one player from the start, a small bet with many hands wins more than fewer large ones.
+        if (spot.Opponents.Length == 1 && spot.FoldedPut == 0 && spot.Board.Length >= 3)
+            raises.Insert(1, ((spot.HighestBet + (long)(ThirdPot * pot)) / spot.Step * spot.Step, PokerRaiseSize.ThirdPot));
+        // Those who seldom give up pay for a very large bet as well.
+        if (spot.Opponents.Average(opponent => opponent.Habits.Stay) > PokerHabits.Usual.Stay + OftenStays)
+            raises.Add(((spot.HighestBet + 2 * pot) / spot.Step * spot.Step, PokerRaiseSize.TwicePot));
         raises.RemoveAll(raise => raise.To < least || raise.To >= spot.MostRaise);
         // What a smaller bet can still win in later rounds is not counted. Without this limit, all in would look too good early on.
         if (spot.Board.Length == 5 || spot.MostRaise <= spot.HighestBet + MostEarlySize * (spot.Pot + spot.ToCall))

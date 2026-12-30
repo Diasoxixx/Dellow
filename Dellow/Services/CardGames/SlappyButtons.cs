@@ -56,6 +56,7 @@ public static class SlappyButtons
             {
                 PokerRaiseSize.HalfPot => (new Vector2(-322, -23), new Vector2(48, 22), "First press this"),
                 PokerRaiseSize.Pot => (new Vector2(-278, -23), new Vector2(36, 22), "First press this"),
+                PokerRaiseSize.ThirdPot or PokerRaiseSize.TwicePot => (new Vector2(-128, -23), new Vector2(240, 22), $"First pull this to {CardWords.Short(option.To)}"),
                 PokerRaiseSize.AllIn => (new Vector2(-128, -23), new Vector2(240, 22), "First pull this all the way to the right"),
                 _ => (new Vector2(-128, -23), new Vector2(240, 22), "First pull this all the way to the left")
             }
