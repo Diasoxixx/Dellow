@@ -28,6 +28,8 @@ internal sealed partial class SubstituteFiles(GameRaceData game, IDictionary<str
     // Files are called after their content, so this never changes.
     private static readonly ConcurrentDictionary<string, (string Path, uint SamplerId)[]> KnownTextures = new(StringComparer.OrdinalIgnoreCase);
 
+    private readonly HashSet<string> _swaps = new(swaps, StringComparer.OrdinalIgnoreCase);
+
     /// <summary> Uses a material that is there for the same item or skin. </summary>
     /// <param name="missing"> The game paths that the look has no files for. Loses the ones that were replaced. </param>
     public void AddMaterials(ICollection<string> missing)
@@ -53,6 +55,45 @@ internal sealed partial class SubstituteFiles(GameRaceData game, IDictionary<str
         }
     }
 
+    /// <summary> The materials of models that neither the look nor the game has. </summary>
+    public List<string> FindNeededMaterials(IEnumerable<string> models)
+    {
+        var result = new List<string>();
+        foreach (var path in models.Where(path => HasExtension(path, ".mdl") && present.ContainsKey(path)))
+        {
+            string[] names;
+            try
+            {
+                names = new MdlFile(File.ReadAllBytes(present[path])).Materials;
+            }
+            catch (Exception ex)
+            {
+                PluginLog.Verbose($"[Complete] The materials of '{path}' could not be read: {ex.Message}");
+                continue;
+            }
+
+            foreach (var name in names.Select(name => name.TrimStart('/')).Where(name => name.Length > 0 && !name.Contains('/')))
+            {
+                if (present.Keys.Concat(_swaps).Any(other => Path.GetFileName(other).Equals(name, StringComparison.OrdinalIgnoreCase)))
+                    continue;
+
+                if (SkinRegex().Match(name) is { Success: true } skin)
+                {
+                    result.Add($"chara/human/c{skin.Groups["race"].Value}/obj/body/b{skin.Groups["body"].Value}/material/v0001/{name}");
+                    continue;
+                }
+
+                // The version is in the settings of the item, and the other materials of it are in the right folder already.
+                var root = LookCompleter.GetRoot(path);
+                result.AddRange(present.Keys.Where(other => HasExtension(other, ".mtrl") && other.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                    .Select(other => other[..(other.LastIndexOf('/') + 1)]).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+                    .Select(folder => folder + name));
+            }
+        }
+
+        return [.. result.Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
+
     /// <summary> Adds plain textures. </summary>
     /// <param name="missing"> The game paths that the look has no files for. Loses the ones that were replaced. </param>
     /// <param name="isWhole"> Whether these are all files of the look, so that textures it does not even know about are missing, too. </param>
@@ -64,7 +105,7 @@ internal sealed partial class SubstituteFiles(GameRaceData game, IDictionary<str
         foreach (var (material, location) in present.Where(file => HasExtension(file.Key, ".mtrl")).ToArray())
             foreach (var (path, samplerId) in GetTextures(files[material], location))
             {
-                if (present.ContainsKey(path) || swaps.Contains(path) || game.FileExists(path))
+                if (present.ContainsKey(path) || _swaps.Contains(path) || game.FileExists(path))
                     continue;
 
                 var name = missing.FirstOrDefault(other => other.Equals(path, StringComparison.OrdinalIgnoreCase));
@@ -154,6 +195,9 @@ internal sealed partial class SubstituteFiles(GameRaceData game, IDictionary<str
         catch (Exception ex)
         {
             PluginLog.Verbose($"[Complete] The textures of a material could not be read: {ex.Message}");
+            // The file can be fine, and only in use by something else at the moment.
+            if (ex is IOException or UnauthorizedAccessException)
+                return [];
         }
 
         if (KnownTextures.Count >= MaximumKept)
@@ -194,7 +238,7 @@ internal sealed partial class SubstituteFiles(GameRaceData game, IDictionary<str
     private static bool HasExtension(string path, string extension)
         => path.EndsWith(extension, StringComparison.OrdinalIgnoreCase);
 
-    [GeneratedRegex(@"^mt_c(?<race>\d{4})b\d{4}_(?<kind>.+)\.mtrl$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^mt_c(?<race>\d{4})b(?<body>\d{4})_(?<kind>.+)\.mtrl$", RegexOptions.IgnoreCase)]
     private static partial Regex SkinRegex();
 
     [GeneratedRegex(@"^mt_c\d{4}[a-z]\d{4}_(?<part>[a-z]{3})_", RegexOptions.IgnoreCase)]

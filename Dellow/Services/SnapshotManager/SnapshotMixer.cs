@@ -6,6 +6,7 @@ using Dellow.Services.MaterialFixes;
 using Dellow.Services.RaceConversion;
 using Newtonsoft.Json.Linq;
 using Penumbra.GameData.Enums;
+using Penumbra.Meta;
 using Penumbra.Meta.Manipulations;
 using Dellow.Common;
 using Dellow.Features.Mods;
@@ -74,8 +75,10 @@ public static partial class SnapshotMixer
         var character = await ReadCompleteLookAsync(characterPath).ConfigureAwait(false);
         var newFiles = new NewFiles();
         var (mix, _) = PutOn(game, outfit, character, parts, newFiles);
-        ExtraBones.Keep(game, skeletons, outfit, character,
-            mix with { NewFiles = newFiles, OtherPaths = [outfit.Paths] }, newFiles);
+        var whole = mix with { NewFiles = newFiles, OtherPaths = [outfit.Paths] };
+        ExtraBones.Keep(game, skeletons, outfit, character, whole, newFiles);
+        // Mods can say that a race has a model of its own, also for the body under the gear, but the looks may not have it.
+        GearSettings.RemoveMissingModels(mix.Manipulations, new LookFiles(game, whole).HasContent);
         if (!GlamourerDesignUtil.TryEncodeDesignJson(mix.Design, out var design))
             throw new InvalidDataException("The combined Glamourer look could not be saved.");
 
@@ -387,20 +390,72 @@ public static partial class SnapshotMixer
             foreach (var (id, entry) in look.Est)
                 if (id.Slot is EstType.Body or EstType.Head == isOutfit)
                     result.TryAdd(id, entry);
+        }
+
+        AddShapes(result, outfit, character, RaceConversionParts.Outfit);
+        return result;
+    }
+
+    /// <summary>
+    /// Adds the shapes and attributes of two looks. Settings can be for all slots at once. Those become one for each slot of
+    /// their look, or they would also change what is from the other one.
+    /// </summary>
+    /// <param name="parts"> The pieces that are from the outfit. </param>
+    private static void AddShapes(MetaDictionary result, MetaDictionary outfit, MetaDictionary character, RaceConversionParts parts)
+    {
+        // If both looks have the same settings for all slots, they can stay as they are.
+        var sharedShapes = FindShared(outfit.Shp.Where(item => item.Key.Slot == HumanSlot.Unknown).ToDictionary(),
+            character.Shp.Where(item => item.Key.Slot == HumanSlot.Unknown).ToDictionary(), id => id.Shape);
+        var sharedAttributes = FindShared(outfit.Atr.Where(item => item.Key.Slot == HumanSlot.Unknown).ToDictionary(),
+            character.Atr.Where(item => item.Key.Slot == HumanSlot.Unknown).ToDictionary(), id => id.Attribute);
+        foreach (var (look, isOutfit) in new[] { (outfit, true), (character, false) })
+        {
             foreach (var (id, entry) in look.Shp)
-                if (BelongsTo(id.Slot, isOutfit))
+                if (id.Slot == HumanSlot.Unknown ? sharedShapes.Contains(id.Shape) : IsFromOutfit(id.Slot, parts) == isOutfit)
                     result.TryAdd(id, entry);
             foreach (var (id, entry) in look.Atr)
-                if (BelongsTo(id.Slot, isOutfit))
+                if (id.Slot == HumanSlot.Unknown ? sharedAttributes.Contains(id.Attribute) : IsFromOutfit(id.Slot, parts) == isOutfit)
                     result.TryAdd(id, entry);
         }
 
-        return result;
+        // Settings for a single slot win against those for all of them, so these come last.
+        foreach (var (look, isOutfit) in new[] { (outfit, true), (character, false) })
+            foreach (var slot in ShapeSlots.Where(slot => IsFromOutfit(slot, parts) == isOutfit))
+            {
+                foreach (var (id, entry) in look.Shp)
+                    if (id.Slot == HumanSlot.Unknown && !sharedShapes.Contains(id.Shape) && id with { Slot = slot } is var single && single.Validate())
+                        result.TryAdd(single, entry);
+                foreach (var (id, entry) in look.Atr)
+                    if (id.Slot == HumanSlot.Unknown && !sharedAttributes.Contains(id.Attribute))
+                        result.TryAdd(id with { Slot = slot }, entry);
+            }
 
-        // Unknown means that it applies to all slots.
-        static bool BelongsTo(HumanSlot slot, bool isOutfit)
-            => slot == HumanSlot.Unknown || slot is HumanSlot.Hair or HumanSlot.Face or HumanSlot.Ear != isOutfit;
+        return;
+
+        static HashSet<ShapeAttributeString> FindShared<TKey, TEntry>(Dictionary<TKey, TEntry> first, Dictionary<TKey, TEntry> second,
+            Func<TKey, ShapeAttributeString> getName) where TKey : notnull
+        {
+            var result = first.Keys.Concat(second.Keys).Select(getName).ToHashSet();
+            result.ExceptWith(first.Except(second).Concat(second.Except(first)).Select(item => getName(item.Key)));
+            return result;
+        }
     }
+
+    // All models of a character that mods can have shapes and attributes for.
+    internal static readonly HumanSlot[] ShapeSlots =
+    [
+        HumanSlot.Head, HumanSlot.Body, HumanSlot.Hands, HumanSlot.Legs, HumanSlot.Feet, HumanSlot.Ears, HumanSlot.Neck,
+        HumanSlot.Wrists, HumanSlot.RFinger, HumanSlot.LFinger, HumanSlot.Glasses, HumanSlot.Hair, HumanSlot.Face, HumanSlot.Ear
+    ];
+
+    /// <summary> Whether the model in a slot is from the outfit, if only these pieces are. </summary>
+    internal static bool IsFromOutfit(HumanSlot slot, RaceConversionParts parts)
+        => slot switch
+        {
+            HumanSlot.Hair or HumanSlot.Face or HumanSlot.Ear => false,
+            HumanSlot.Glasses => parts.HasFlag(RaceConversionParts.Head),
+            _ => (GetPart(slot) & parts) != 0
+        };
 
     private static int CopyFiles(Dictionary<string, string> files, IReadOnlyList<SnapshotPaths> sources,
         NewFiles newFiles, SnapshotPaths target, Action<float>? progress)

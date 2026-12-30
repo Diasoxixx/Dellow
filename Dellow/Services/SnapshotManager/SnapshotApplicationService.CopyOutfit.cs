@@ -25,7 +25,7 @@ public partial class SnapshotApplicationService
 
     public async Task<bool> CopyOutfitAsync(ICharacter source, string sourceName, ICharacter target, string targetName)
     {
-        var (loadTarget, objIdx, outfit) = await Svc.Framework.RunOnFrameworkThread(() =>
+        var (loadTarget, objIdx, outfit) = await GameThread.RunAsync(() =>
         {
             // The memory of an actor that left may not be read, not even for its index.
             if (!Svc.Objects.Any(item => item.Address == source.Address)

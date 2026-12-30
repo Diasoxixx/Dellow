@@ -49,7 +49,7 @@ public partial class SnapshotFileService : ISnapshotFileService
     public async Task<string?> UpdateSnapshotAsync(ICharacter character, bool isLocalPlayer,
         Action<float>? progress = null, LookSaveRequest? request = null)
     {
-        var capture = await Svc.Framework.RunOnFrameworkThread(() =>
+        var capture = await GameThread.RunAsync(() =>
             CaptureSnapshotState(character, isLocalPlayer)).ConfigureAwait(false);
         if (capture == null)
             return null;

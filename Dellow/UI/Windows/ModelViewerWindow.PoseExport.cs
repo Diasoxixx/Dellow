@@ -203,14 +203,14 @@ public sealed partial class ModelViewerWindow
     /// <summary> Reading poses uses the code of the game, which has to be noted down before. </summary>
     private async Task<T> ReadPoseAsync<T>(Func<Task<T>> read)
     {
-        await Svc.Framework.RunOnFrameworkThread(BeginPose).ConfigureAwait(false);
+        await GameThread.RunAsync(BeginPose).ConfigureAwait(false);
         try
         {
             return await read().ConfigureAwait(false);
         }
         finally
         {
-            await Svc.Framework.RunOnFrameworkThread(() => FinishPose(false)).ConfigureAwait(false);
+            await GameThread.RunAsync(() => FinishPose(false)).ConfigureAwait(false);
         }
     }
 

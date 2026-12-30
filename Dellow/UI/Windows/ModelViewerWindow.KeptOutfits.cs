@@ -277,7 +277,7 @@ public sealed partial class ModelViewerWindow
     internal async Task<string> CreateOutfitLookAsync(string name)
     {
         var workingDirectory = _dellow.Configuration.WorkingDirectory;
-        var (outfit, character, choices, missing, skeletons) = await Svc.Framework.RunOnFrameworkThread(() =>
+        var (outfit, character, choices, missing, skeletons) = await GameThread.RunAsync(() =>
         {
             var found = FindKeptOutfit(name) ?? throw new InvalidOperationException("You do not keep this outfit anymore.");
             var wearer = GetWearer(found) ?? throw new InvalidOperationException($"The look '{found.Character}' is not in your album anymore.");

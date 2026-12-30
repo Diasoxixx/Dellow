@@ -7,7 +7,7 @@ public partial class SnapshotFileService
 {
     public async Task<string?> ReadUnsavedLookAsync(ICharacter character, bool isLocalPlayer, string parentFolder)
     {
-        var capture = await Svc.Framework.RunOnFrameworkThread(() =>
+        var capture = await GameThread.RunAsync(() =>
             CaptureSnapshotState(character, isLocalPlayer)).ConfigureAwait(false);
         return capture == null ? null : await Task.Run(() => CreateUnsavedLook(capture, parentFolder)).ConfigureAwait(false);
     }

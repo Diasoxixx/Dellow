@@ -122,7 +122,8 @@ public static class SnapshotBlobUtil
     {
         var folder = new DirectoryInfo(filesDirectory);
         var names = folder.Exists ? folder.EnumerateFiles().Select(file => file.Name).ToHashSet(StringComparer.OrdinalIgnoreCase) : [];
-        var result = new Dictionary<string, string>(fileMap.Count);
+        // Materials can name their textures with capital letters.
+        var result = new Dictionary<string, string>(fileMap.Count, StringComparer.OrdinalIgnoreCase);
         // Only made if it is needed. Asking the disk for every ending of a file that is gone takes long.
         Dictionary<string, string>? namesById = null;
         foreach (var (gamePath, hash) in fileMap)

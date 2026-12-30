@@ -41,7 +41,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
         bool notifySuccess = true
     )
     {
-        var target = await Svc.Framework.RunOnFrameworkThread(() => FindLoadTarget(characterApplyTo, objIdx))
+        var target = await GameThread.RunAsync(() => FindLoadTarget(characterApplyTo, objIdx))
             .ConfigureAwait(false);
         if (target == null)
         {
@@ -92,7 +92,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
     private async Task<bool> ApplyLoadPlanAsync(ICharacter characterApplyTo, int objIdx, LoadTarget target,
         SnapshotLoadPlan plan, string action)
     {
-        var applied = await Svc.Framework.RunOnFrameworkThread(() =>
+        var applied = await GameThread.RunAsync(() =>
         {
             if (_activeSnapshotManager.IsClosing)
                 return false;
@@ -140,7 +140,7 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
         {
             await Task.Delay(RedrawCheckInterval).ConfigureAwait(false);
         } while (DateTime.UtcNow < deadline
-                 && await Svc.Framework.RunOnFrameworkThread(() => IsBeingDrawn(objIdx, address))
+                 && await GameThread.RunAsync(() => IsBeingDrawn(objIdx, address))
                      .ConfigureAwait(false));
     }
 

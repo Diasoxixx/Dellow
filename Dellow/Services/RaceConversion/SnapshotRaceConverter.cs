@@ -349,7 +349,8 @@ public sealed partial class SnapshotRaceConverter
                 continue;
 
             var shown = files.FindGearRace(_to, gear.Id, gear.Slot);
-            var isConverted = parts.HasFlag(SnapshotMixer.GetPart(gear.Slot));
+            var isConverted = parts.HasFlag(SnapshotMixer.GetPart(gear.Slot))
+                              && (_wearer == null || gear.Id.Id != 0 || !SnapshotMixer.KeepsOwnBody(_game, _source, _wearer, gear.Slot));
             if (!string.Equals(path, GamePaths.Mdl.Gear(gear.Id, shown, gear.Slot), StringComparison.OrdinalIgnoreCase)
                 || (!isConverted && _wearer == null))
                 continue;
@@ -401,9 +402,12 @@ public sealed partial class SnapshotRaceConverter
 
     /// <summary> The model of the gear that the look wears, or zero if there is nothing to see. </summary>
     private PrimaryId GetWornGear(EquipSlot slot)
-        => _source.Design["Equipment"]?[slot.ToString()]?["ItemId"] is JValue { Type: JTokenType.Integer } value
+        => GetWornGear(_game, _source, slot);
+
+    internal static PrimaryId GetWornGear(GameRaceData game, Look look, EquipSlot slot)
+        => look.Design["Equipment"]?[slot.ToString()]?["ItemId"] is JValue { Type: JTokenType.Integer } value
            && ulong.TryParse(value.ToString(CultureInfo.InvariantCulture), out var item)
-            ? _game.GetGearModel(new CustomItemId(item))
+            ? game.GetGearModel(new CustomItemId(item))
             : default;
 
     /// <summary>
@@ -801,19 +805,37 @@ public sealed partial class SnapshotRaceConverter
             if (!ShapeAttributeString.TryRead(name, out var shape) || !shape.ValidateCustomShapeString())
                 continue;
 
-            var isOn = IsOn(source, sourceId, race);
-            var identifier = new ShpIdentifier(slot, id, shape, ShapeConnectorCondition.None, targetRace);
-            if (isOn != IsOn(target, id, targetRace) && !target.TryAdd(identifier, new ShpEntry(isOn)))
-                target.Update(identifier, new ShpEntry(isOn));
+            // Shapes that connect two pieces are also on by themselves if both have them, unless something turns them off.
+            var isConnector = shape.IsWrist() || shape.IsWaist() || shape.IsAnkle();
+            foreach (var condition in Enum.GetValues<ShapeConnectorCondition>())
+            {
+                var identifier = new ShpIdentifier(slot, id, shape, condition, targetRace);
+                if (!identifier.Validate())
+                    continue;
+
+                var isOn = IsOn(source, sourceId, race, condition);
+                if (isConnector && condition == ShapeConnectorCondition.None && isOn == null)
+                    foreach (var key in target.Shp.Keys.Where(key => key.Shape == shape && key.ConnectorCondition == condition && key.Slot == slot
+                                 && key.Id == id && key.GenderRaceCondition is var other && (other == targetRace || other == GenderRace.Unknown)).ToArray())
+                        target.Remove(key);
+
+                var current = IsOn(target, id, targetRace, condition);
+                var isSame = isConnector && condition == ShapeConnectorCondition.None && isOn != null
+                    ? isOn == current
+                    : (isOn ?? false) == (current ?? false);
+                if (!isSame && !target.TryAdd(identifier, new ShpEntry(isOn ?? false)))
+                    target.Update(identifier, new ShpEntry(isOn ?? false));
+            }
+
             continue;
 
-            bool IsOn(MetaDictionary manipulations, PrimaryId part, GenderRace partRace)
+            bool? IsOn(MetaDictionary manipulations, PrimaryId part, GenderRace partRace, ShapeConnectorCondition condition)
             {
                 var entries = new ShapeAttributeHashSet();
                 foreach (var (item, entry) in manipulations.Shp)
-                    if (item.Shape == shape && item.ConnectorCondition == ShapeConnectorCondition.None)
+                    if (item.Shape == shape && item.ConnectorCondition == condition)
                         entries.TrySet(item.Slot, item.Id, item.GenderRaceCondition, entry.Value, out _);
-                return entries.CheckEntry(slot, part, partRace) ?? false;
+                return entries.CheckEntry(slot, part, partRace);
             }
         }
     }
@@ -1485,20 +1507,38 @@ public sealed partial class SnapshotRaceConverter
     /// <summary> Shapes and attributes can be limited to a race, so those of the old one have to apply to the new one. </summary>
     private void AddRaceConditions(Func<HumanSlot, bool> isIncluded, Func<PrimaryId, PrimaryId> getId)
     {
-        foreach (var (id, entry) in _source.Manipulations.Shp)
-            if (isIncluded(id.Slot) && (id.GenderRaceCondition == _from || id.GenderRaceCondition == GenderRace.Unknown))
-                _manipulations.TryAdd(id with
-                {
-                    Id = id.Id is { } value ? getId(value) : null,
-                    GenderRaceCondition = id.GenderRaceCondition == _from ? _to : id.GenderRaceCondition
-                }, entry);
-        foreach (var (id, entry) in _source.Manipulations.Atr)
-            if (isIncluded(id.Slot) && (id.GenderRaceCondition == _from || id.GenderRaceCondition == GenderRace.Unknown))
-                _manipulations.TryAdd(id with
-                {
-                    Id = id.Id is { } value ? getId(value) : null,
-                    GenderRaceCondition = id.GenderRaceCondition == _from ? _to : id.GenderRaceCondition
-                }, entry);
+        // Settings for all slots must not change what the wearer keeps. Those for a single slot win against them, so they are first.
+        foreach (var isForAll in new[] { false, true })
+        {
+            foreach (var (id, entry) in _source.Manipulations.Shp)
+                if (id.Slot == HumanSlot.Unknown == isForAll && (id.GenderRaceCondition == _from || id.GenderRaceCondition == GenderRace.Unknown))
+                    foreach (var slot in GetSlots(id.Slot))
+                    {
+                        var identifier = id with
+                        {
+                            Slot = slot,
+                            Id = id.Id is { } value ? getId(value) : null,
+                            GenderRaceCondition = id.GenderRaceCondition == _from ? _to : id.GenderRaceCondition
+                        };
+                        if (identifier.Validate())
+                            _manipulations.TryAdd(identifier, entry);
+                    }
+
+            foreach (var (id, entry) in _source.Manipulations.Atr)
+                if (id.Slot == HumanSlot.Unknown == isForAll && (id.GenderRaceCondition == _from || id.GenderRaceCondition == GenderRace.Unknown))
+                    foreach (var slot in GetSlots(id.Slot))
+                        _manipulations.TryAdd(id with
+                        {
+                            Slot = slot,
+                            Id = id.Id is { } value ? getId(value) : null,
+                            GenderRaceCondition = id.GenderRaceCondition == _from ? _to : id.GenderRaceCondition
+                        }, entry);
+        }
+
+        return;
+
+        IEnumerable<HumanSlot> GetSlots(HumanSlot slot)
+            => !isIncluded(slot) ? [] : slot == HumanSlot.Unknown && _wearer != null ? SnapshotMixer.ShapeSlots.Where(isIncluded) : [slot];
     }
 
     private bool TryConvertOrRestore(string name, string path, Action convert)

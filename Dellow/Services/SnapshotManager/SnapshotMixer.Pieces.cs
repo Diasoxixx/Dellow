@@ -41,10 +41,10 @@ public static partial class SnapshotMixer
         character = LookFiles.AddModelSettings(game, character, SnapshotRaceConverter.GetGenderRace(character.Design));
         // A file that is only listed must not stand in the way of one that is there. The same goes for skin without its textures.
         var (outfitPaths, characterPaths) = (new LookFiles(game, outfit), new LookFiles(game, character));
-        var missing = character.Files.Where(file => outfit.Files.TryGetValue(file.Key, out var hash) && !string.Equals(hash, file.Value, StringComparison.OrdinalIgnoreCase)
-            && (IsSharedBodyMaterial(file.Key)
-                ? !characterPaths.IsCompleteMaterial(file.Key) && outfitPaths.IsCompleteMaterial(file.Key)
-                : !character.HasFile(file.Value) && outfit.HasFile(hash))).Select(file => file.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var missing = character.Files.Where(file => IsSharedBodyMaterial(file.Key)
+            ? HasBetterSkin(file.Key, file.Value)
+            : outfit.Files.TryGetValue(file.Key, out var hash) && !string.Equals(hash, file.Value, StringComparison.OrdinalIgnoreCase)
+              && !character.HasFile(file.Value) && outfit.HasFile(hash)).Select(file => file.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (missing.Count > 0)
             character = character with { Files = character.Files.Where(file => !missing.Contains(file.Key)).ToDictionary(StringComparer.OrdinalIgnoreCase) };
         outfit = FitSkinSides(game, outfit, character, parts, newFiles);
@@ -75,9 +75,16 @@ public static partial class SnapshotMixer
         }
 
         GetTextures(outfit).KeepBody(character);
+        AddOwnBody(game, result, outfit, character, parts, GetTextures(character));
         AddOtherClanSkin(result);
         KeepShownParts(game, result, outfit, character, parts);
         return (result, outfit);
+
+        bool HasBetterSkin(string path, string content)
+            => new[] { path, GetOtherClanSkin(path) }.OfType<string>().Any(other
+                   => outfit.Files.TryGetValue(other, out var hash) && !string.Equals(hash, content, StringComparison.OrdinalIgnoreCase)
+                                                                    && outfitPaths.IsCompleteMaterial(other))
+               && !characterPaths.IsCompleteMaterial(path);
 
         // The other character must not bring their skin along if no piece shows it.
         static Dictionary<string, string> WithoutCharacter(Dictionary<string, string> paths, OutfitFiles files)
@@ -97,25 +104,104 @@ public static partial class SnapshotMixer
     }
 
     /// <summary>
+    /// Whether the character keeps their own body under a piece of the outfit. An outfit only has the body for the pieces that
+    /// were taken off, so there would be the one of the game under all others.
+    /// </summary>
+    internal static bool KeepsOwnBody(GameRaceData game, Look outfit, Look character, EquipSlot slot)
+    {
+        if (slot is not (EquipSlot.Body or EquipSlot.Hands or EquipSlot.Legs or EquipSlot.Feet))
+            return false;
+
+        var body = new GearModel(default, slot);
+        // What the outfit shows on purpose must stay as it is.
+        return HasBody(character) && !HasBody(outfit) && SnapshotRaceConverter.GetWornGear(game, outfit, slot).Id > 0;
+
+        bool HasBody(Look look)
+            => look.Files.Keys.Concat(look.Swaps.Keys).Any(path => GearModel.Parse(path) == body);
+    }
+
+    private static void AddOwnBody(GameRaceData game, Look result, Look outfit, Look character, RaceConversionParts parts, LookTextures textures)
+    {
+        foreach (var slot in Names.SuffixToEquipSlot.Values.Where(slot => parts.HasFlag(GetPart(slot)) && KeepsOwnBody(game, outfit, character, slot)).ToArray())
+        {
+            var body = new GearModel(default, slot);
+            var files = new OutfitFiles(game, character, outfit, GetPart(slot));
+            foreach (var model in files.Models.Where(model => GearModel.Parse(model.Path) == body))
+            {
+                Add(model.Path);
+                // The character still has the skin itself.
+                foreach (var material in model.Materials.SelectMany(name => files.FindMaterials(model.Path, name)).Where(path => !IsSharedBodyMaterial(path)))
+                {
+                    Add(material);
+                    textures.Keep([material]);
+                }
+            }
+
+            var settings = result.Manipulations;
+            foreach (var id in settings.Eqdp.Keys.Where(id => id.SetId.Id == 0 && id.Slot == slot).ToArray())
+                settings.Remove(id);
+            foreach (var (id, entry) in character.Manipulations.Eqdp.Where(item => item.Key.SetId.Id == 0 && item.Key.Slot == slot))
+                settings.TryAdd(id, entry);
+            foreach (var (id, entry) in character.Manipulations.Eqp.Where(item => item.Key.SetId.Id == 0 && item.Key.Slot == slot))
+            {
+                settings.Remove(id);
+                settings.TryAdd(id, entry);
+            }
+
+            foreach (var (id, entry) in character.Manipulations.Imc.Where(item => item.Key.PrimaryId.Id == 0 && item.Key.EquipSlot == slot))
+                settings.TryAdd(id, entry);
+            if (slot != EquipSlot.Body)
+                continue;
+
+            foreach (var id in settings.Est.Keys.Where(id => id.Slot == EstType.Body && id.SetId.Id == 0).ToArray())
+                settings.Remove(id);
+            foreach (var (id, entry) in character.Manipulations.Est.Where(item => item.Key.Slot == EstType.Body && item.Key.SetId.Id == 0))
+            {
+                settings.TryAdd(id, entry);
+                var folder = $"chara/human/c{id.GenderRace.ToRaceCode()}/skeleton/top/t{entry.Value:D4}/";
+                foreach (var path in character.Files.Keys.Concat(character.Swaps.Keys)
+                             .Where(path => path.StartsWith(folder, StringComparison.OrdinalIgnoreCase)))
+                    Add(path);
+            }
+        }
+
+        bool Add(string path)
+        {
+            if (result.Files.ContainsKey(path) || result.Swaps.ContainsKey(path))
+                return false;
+            if (character.Files.TryGetValue(path, out var hash))
+                result.Files[path] = hash;
+            else if (character.Swaps.TryGetValue(path, out var swap))
+                result.Swaps[path] = swap;
+            else
+                return false;
+            return true;
+        }
+    }
+
+    /// <summary>
     /// Raen and Xaela show the same gear, but each clan has a body of its own. Looks only have the skin of a body mod for the one
     /// that was saved, so gear of the other clan would show no skin.
     /// </summary>
     private static void AddOtherClanSkin(Look result)
     {
-        const string first = "b0001", second = "b0101";
         foreach (var paths in new[] { result.Files, result.Swaps })
             foreach (var (path, value) in paths.ToArray())
-            {
-                if (!IsSharedBodyMaterial(path) || SnapshotRaceConverter.SkinMaterialRegex().Match(path) is not { Success: true } match
-                    || match.Groups["race"].Value is not ("1301" or "1401"))
-                    continue;
-
-                var other = match.Groups["body"].Value == first[1..]
-                    ? path.Replace(first, second, StringComparison.OrdinalIgnoreCase)
-                    : path.Replace(second, first, StringComparison.OrdinalIgnoreCase);
-                if (!result.Files.ContainsKey(other) && !result.Swaps.ContainsKey(other))
+                if (GetOtherClanSkin(path) is { } other && !result.Files.ContainsKey(other) && !result.Swaps.ContainsKey(other))
                     paths[other] = value;
-            }
+    }
+
+    /// <summary> Where the other clan of the Au Ra has the same skin of a body mod, or null for all other files. </summary>
+    private static string? GetOtherClanSkin(string path)
+    {
+        const string first = "b0001", second = "b0101";
+        if (!IsSharedBodyMaterial(path) || SnapshotRaceConverter.SkinMaterialRegex().Match(path) is not { Success: true } match
+            || match.Groups["race"].Value is not ("1301" or "1401"))
+            return null;
+
+        return match.Groups["body"].Value == first[1..]
+            ? path.Replace(first, second, StringComparison.OrdinalIgnoreCase)
+            : path.Replace(second, first, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -127,6 +213,7 @@ public static partial class SnapshotMixer
         var race = SnapshotRaceConverter.GetGenderRace(character.Design);
         var outfitRace = SnapshotRaceConverter.GetGenderRace(outfit.Design);
         var (outfitFiles, characterFiles) = (new LookFiles(game, outfit), new LookFiles(game, character));
+        var ownBodies = Names.SuffixToEquipSlot.Values.Where(slot => KeepsOwnBody(game, outfit, character, slot)).ToHashSet();
         foreach (var path in result.Files.Keys.Concat(result.Swaps.Keys).Where(path => path.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase)))
         {
             HumanSlot[] slots;
@@ -137,7 +224,7 @@ public static partial class SnapshotMixer
                 // Glasses use the same kind of model as head gear.
                 slots = gear.Slot == EquipSlot.Head ? [HumanSlot.Head, HumanSlot.Glasses] : [gear.Slot.ToHumanSlot()];
                 id = gear.Id;
-                isOutfit = parts.HasFlag(GetPart(gear.Slot));
+                isOutfit = parts.HasFlag(GetPart(gear.Slot)) && (id.Id != 0 || !ownBodies.Contains(gear.Slot));
             }
             else if (HumanPartRegex().Match(path) is { Success: true } match)
             {
@@ -330,12 +417,6 @@ public static partial class SnapshotMixer
             foreach (var (id, entry) in look.Est)
                 if (IsTaken(id.Slot == EstType.Head ? RaceConversionParts.Head : RaceConversionParts.Body))
                     result.TryAdd(id, entry);
-            foreach (var (id, entry) in look.Shp)
-                if (IsTaken(GetPart(id.Slot)))
-                    result.TryAdd(id, entry);
-            foreach (var (id, entry) in look.Atr)
-                if (IsTaken(GetPart(id.Slot)))
-                    result.TryAdd(id, entry);
             foreach (var id in look.GlobalEqp)
                 if (IsTaken(id.Type.HasCondition() ? RaceConversionParts.Accessories : RaceConversionParts.Head))
                     result.TryAdd(id);
@@ -347,11 +428,11 @@ public static partial class SnapshotMixer
                     result.TryAdd(id, entry);
             continue;
 
-            // Some shapes and attributes apply to all slots.
             bool IsTaken(RaceConversionParts part)
                 => part == RaceConversionParts.None || taken.HasFlag(part);
         }
 
+        AddShapes(result, outfit, character, parts);
         return result;
     }
 

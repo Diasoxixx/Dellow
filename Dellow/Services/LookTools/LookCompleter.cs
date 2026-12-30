@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using Dellow.Common;
 using Dellow.Features.Pmp.ChangedItems;
@@ -21,6 +22,15 @@ public sealed partial class LookCompleter(ISnapshotChangedItemService changedIte
     /// <summary> The one of the plugin, for what creates new looks. Null in tests of single parts. </summary>
     public static LookCompleter? Shared { get; set; }
 
+    // Most of what is missing stays missing, and every load of such a look in the game would read all installed mods again.
+    private const long SearchIntervalMs = 10 * 60_000;
+    private const int MaximumKept = 200;
+
+    /// <param name="Files"> What was found, as game path and hash. </param>
+    private sealed record Search(long Time, Dictionary<string, string> Files);
+
+    private readonly ConcurrentDictionary<string, Search> _searches = new();
+
     /// <summary> Replaces the missing files of a look. </summary>
     /// <param name="files"> The files of the look by game path. What is found gets into it. </param>
     /// <param name="swaps"> The game paths that show another file of the game. </param>
@@ -42,15 +52,16 @@ public sealed partial class LookCompleter(ISnapshotChangedItemService changedIte
             }
 
             var count = missing.Count;
-            FindSameFiles(snapshotPath, missing);
-            if (missing.Count > 0)
-                FindOtherFiles(snapshotPath, files, present.Keys, missing);
+            var wanted = missing.Keys.ToArray();
+            Find(snapshotPath, files, present.Keys, missing);
             foreach (var path in files.Keys.Where(path => !present.ContainsKey(path) && !missing.ContainsKey(path)))
                 if (FoundFiles.Find(files[path]) is { } found)
                     present[path] = found;
 
             var rest = missing.Keys.ToList();
             substitutes.AddMaterials(rest);
+            // A model of another mod can need materials that this look never had.
+            substitutes.AddMaterials(substitutes.FindNeededMaterials(wanted.Where(path => !missing.ContainsKey(path))));
             substitutes.AddTextures(rest, isWhole);
             PluginLog.Information($"[Complete] Found {count - rest.Count} of {count} missing files for '{Path.GetFileName(snapshotPath)}'.");
             return count - rest.Count;
@@ -92,6 +103,43 @@ public sealed partial class LookCompleter(ISnapshotChangedItemService changedIte
             PluginLog.Warning($"[Complete] The body under the gear could not be added: {ex}");
             return 0;
         }
+    }
+
+    private void Find(string snapshotPath, IDictionary<string, string> files, IEnumerable<string> present, Dictionary<string, string> missing)
+    {
+        var key = GetSearchKey(snapshotPath, files, missing.Keys);
+        // Files of mods can be gone or changed by now.
+        if (_searches.TryGetValue(key, out var known) && Environment.TickCount64 - known.Time < SearchIntervalMs
+            && known.Files.Values.All(hash => FoundFiles.Find(hash) != null))
+        {
+            foreach (var (path, hash) in known.Files)
+            {
+                files[path] = hash;
+                missing.Remove(path);
+            }
+
+            return;
+        }
+
+        var wanted = missing.Keys.ToArray();
+        FindSameFiles(snapshotPath, missing);
+        if (missing.Count > 0)
+            FindOtherFiles(snapshotPath, files, present, missing);
+        if (_searches.Count >= MaximumKept)
+            _searches.Clear();
+        _searches[key] = new Search(Environment.TickCount64,
+            wanted.Where(path => !missing.ContainsKey(path)).ToDictionary(path => path, path => files[path], StringComparer.OrdinalIgnoreCase));
+    }
+
+    /// <summary> Is another one if the look changes, or if there is another mod or look by now. </summary>
+    private string GetSearchKey(string snapshotPath, IDictionary<string, string> files, IEnumerable<string> missing)
+    {
+        var text = new StringBuilder().AppendLine(snapshotPath);
+        foreach (var folder in new[] { getWorkingDirectory(), getModDirectory() })
+            text.AppendLine(folder).AppendLine(folder.Length > 0 ? $"{Directory.GetLastWriteTimeUtc(folder).Ticks}" : string.Empty);
+        foreach (var (path, hash) in files)
+            text.Append(path).Append('|').AppendLine(hash);
+        return PluginUtil.GetFileHash(Encoding.UTF8.GetBytes(text.AppendJoin('\n', missing).ToString()));
     }
 
     /// <summary> The very same files can be in another look, or in the storage of a sync plugin. </summary>

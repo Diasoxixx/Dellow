@@ -91,7 +91,7 @@ public sealed class ModTarget : IDisposable
                 : $"Saved '{System.IO.Path.GetFileName(Path)}'.";
 
         // Penumbra only notes it down here, and reads the file later.
-        _isTaken = await Svc.Framework.RunOnFrameworkThread(() => ipcManager.PenumbraInstallMod(Path, name, DeleteTemporaryFolder)).ConfigureAwait(false);
+        _isTaken = await GameThread.RunAsync(() => ipcManager.PenumbraInstallMod(Path, name, DeleteTemporaryFolder)).ConfigureAwait(false);
         if (_isTaken)
             return $"Penumbra is adding '{name}' to your mods.";
 
