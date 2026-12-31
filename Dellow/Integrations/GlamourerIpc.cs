@@ -19,6 +19,7 @@ public sealed class GlamourerIpc : IpcSubscriber
 
     private bool _reflectionInitialized;
     private object? _stateManager;
+    private object? _designConverter;
     private object? _actorObjectManager;
     private FieldInfo? _actorObjectsField;
     private PropertyInfo? _objectsIndexer;
@@ -101,6 +102,44 @@ public sealed class GlamourerIpc : IpcSubscriber
         catch (Exception ex)
         {
             PluginLog.Warning($"Glamourer did not reset the advanced dyes: {ex}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Does the same as pasting a design onto a character in Glamourer, but only with its gear. Its interface marks changes as
+    /// those of a plugin, which are not always shown the same way. Returns false if that is not possible.
+    /// </summary>
+    public bool PasteGear(string base64, ICharacter obj)
+    {
+        if (!IsReady() || string.IsNullOrEmpty(base64)) return false;
+
+        try
+        {
+            if (FindState(obj.ObjectIndex) is not { } state || _combinationField!.GetValue(state) is not 0u || _designConverter == null)
+                return false;
+
+            var read = _designConverter.GetType().GetMethod("FromBase64", BindingFlags.Instance | BindingFlags.Public,
+                [typeof(string), typeof(bool), typeof(bool), typeof(byte).MakeByRefType()]);
+            var apply = _stateManager!.GetType().GetMethods(BindingFlags.Instance | BindingFlags.Public)
+                .FirstOrDefault(method => method.Name == "ApplyDesign" && method.GetParameters() is { Length: 3 } parameters
+                    && parameters[1].ParameterType == read?.ReturnType);
+            var settingsType = apply?.GetParameters()[2].ParameterType;
+            var settings = settingsType?.GetField("ManualWithLinks", BindingFlags.Static | BindingFlags.Public)?.GetValue(null);
+            if (read == null || apply == null || settings == null)
+                return false;
+
+            settingsType!.GetProperty("IsFinal")?.SetValue(settings, true);
+            const bool withCustomizations = false, withGear = true;
+            if (read.Invoke(_designConverter, [base64, withCustomizations, withGear, (byte)0]) is not { } design)
+                return false;
+
+            apply.Invoke(_stateManager, [state, design, settings]);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"Glamourer did not take the gear like a pasted design: {ex}");
             return false;
         }
     }
@@ -316,6 +355,7 @@ public sealed class GlamourerIpc : IpcSubscriber
                 return;
 
             _stateManager = stateApiType.GetField("_stateManager", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(stateApi);
+            _designConverter = stateApiType.GetField("_converter", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(stateApi);
             _actorObjectManager = stateApiType.GetField("_objects", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(stateApi);
             if (_stateManager == null || _actorObjectManager == null)
                 return;
@@ -351,6 +391,7 @@ public sealed class GlamourerIpc : IpcSubscriber
     {
         _reflectionInitialized = false;
         _stateManager = null;
+        _designConverter = null;
         _actorObjectManager = null;
         _actorObjectsField = null;
         _objectsIndexer = null;

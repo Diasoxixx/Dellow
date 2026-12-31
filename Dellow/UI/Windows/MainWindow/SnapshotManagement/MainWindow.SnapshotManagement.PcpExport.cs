@@ -96,7 +96,7 @@ public partial class MainWindow
                 DrawApplyToSelfButton("Apply Customize+", FontAwesomeIcon.Child,
                     profile == null ? "No Customize+ profile was saved with this look." : null,
                     "Makes a new profile in Customize+ and turns it on for your own character.\nIt gets a higher priority than your other profiles, which stay as they are.",
-                    lookName => _snapshotApplicationService.AddCustomizePlusProfileToSelfAsync(profile!, lookName));
+                    snapshot => _snapshotApplicationService.AddCustomizePlusProfileToSelfAsync(profile!, snapshot.Name));
             }
         }
 
@@ -159,15 +159,15 @@ public partial class MainWindow
         var missing = design == null ? "This look has no Glamourer design." : null;
         DrawApplyToSelfButton("Apply gear only", FontAwesomeIcon.Tshirt, missing,
             "Changes your own Glamourer look to the gear, accessories, weapons and dyes of the design, also outside of GPose.\nResets your advanced dyes first. Keeps your appearance, Customize+ and mods.",
-            lookName => _snapshotApplicationService.ApplyDesignToSelfAsync(design!.GlamourerString, SnapshotLookPart.Outfit, lookName));
+            snapshot => _snapshotApplicationService.ApplyDesignToSelfAsync(snapshot.FullName, design!, SnapshotLookPart.Outfit));
         DrawApplyToSelfButton("Apply customizations only", FontAwesomeIcon.User, missing,
             "Changes your own Glamourer look to the face, hair, body and colors of the design, also outside of GPose.\nKeeps your gear, Customize+ and mods.",
-            lookName => _snapshotApplicationService.ApplyDesignToSelfAsync(design!.GlamourerString, SnapshotLookPart.Character, lookName));
+            snapshot => _snapshotApplicationService.ApplyDesignToSelfAsync(snapshot.FullName, design!, SnapshotLookPart.Character));
     }
 
     /// <summary> For the own character of the user, no matter who is chosen on the left. </summary>
     private void DrawApplyToSelfButton(string label, FontAwesomeIcon icon, string? missing, string tooltip,
-        Func<string, Task<bool>> apply)
+        Func<Snapshot, Task<bool>> apply)
     {
         var problem = missing
                       ?? (_isSnapshotLoadInProgress ? "Another look is being loaded..."
@@ -177,8 +177,7 @@ public partial class MainWindow
                 disabled: problem != null) || _selectedSnapshot is not { } snapshot)
             return;
 
-        var lookName = snapshot.Name;
-        _dellow.ExecuteTrackedTask(label, _ => apply(lookName));
+        _dellow.ExecuteTrackedTask(label, _ => apply(snapshot));
     }
 
     private void DrawCharacterExportButtons()

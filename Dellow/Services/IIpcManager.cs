@@ -58,6 +58,7 @@ public interface IIpcManager : IDisposable
     /// <param name="key"> The key if the look is locked already, or 0. </param>
     bool ChangeGlamourerState(string base64, ICharacter c, uint key);
     bool ResetGlamourerAdvancedDyes(ICharacter c);
+    bool PasteGlamourerGear(string base64, ICharacter c);
 
     /// <summary>
     /// Applies a state to a character that only exists for a while. Returns what makes Glamourer forget it, which also works

@@ -20,7 +20,9 @@ public interface ISnapshotApplicationService
     /// Changes the own Glamourer look of the user to the gear or the customizations of a design, also outside of GPose.
     /// It is not a look that Dellow takes back later. Can be called from any thread.
     /// </summary>
-    Task<bool> ApplyDesignToSelfAsync(string glamourerString, SnapshotLookPart part, string lookName);
+    /// <param name="snapshotPath"> The snapshot of the look. </param>
+    /// <param name="entry"> The version of it to use. </param>
+    Task<bool> ApplyDesignToSelfAsync(string snapshotPath, GlamourerHistoryEntry entry, SnapshotLookPart part);
 
     /// <summary> Adds a profile to Customize+ and turns it on for the own character. Can be called from any thread. </summary>
     Task<bool> AddCustomizePlusProfileToSelfAsync(CustomizeHistoryEntry entry, string lookName);
