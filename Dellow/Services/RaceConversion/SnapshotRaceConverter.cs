@@ -3,6 +3,7 @@ using Dellow.Services.Bodies;
 using Dellow.Services.ModelViewer;
 using System.Buffers.Binary;
 using System.Text.RegularExpressions;
+using Dellow.Services.LookTools;
 using Dellow.Services.SnapshotManager;
 using Newtonsoft.Json.Linq;
 using Penumbra.Collections.Cache;
@@ -86,6 +87,8 @@ public sealed partial class SnapshotRaceConverter
     private readonly GenderRace _from;
     private readonly GenderRace _to;
     private readonly PbdFile _deformers;
+    private const RaceConversionParts BodyParts = RaceConversionParts.Body | RaceConversionParts.Hands | RaceConversionParts.Legs | RaceConversionParts.Feet;
+
     private readonly RacialModelDeformer _deformer;
 
     private readonly Look? _wearer;
@@ -154,7 +157,17 @@ public sealed partial class SnapshotRaceConverter
         Action<float>? progress = null, GlamourerHistoryEntry? version = null)
     {
         const float convertPart = 0.7f;
-        var source = AddModelSettings(game, await SnapshotMixer.ReadCompleteLookAsync(sourcePath, version).ConfigureAwait(false));
+        var read = await SnapshotMixer.ReadCompleteLookAsync(sourcePath, version).ConfigureAwait(false);
+        // Looks only have the skin that their gear shows. Without the rest, the new race would have the body of the game where gear
+        // is taken off, and mods for the old race are often no help for the new one.
+        if (options.WearerPath == null && (options.Parts & BodyParts) != 0 && LookCompleter.Shared is { } completer)
+        {
+                await completer.AddBodyAsync(sourcePath, version, read.Files, read.Manipulations, isShared: true).ConfigureAwait(false);
+            // Otherwise, the settings can lead to a model that is not there instead of the body.
+            GearSettings.RemoveMissingModels(read.Manipulations, new LookFiles(game, read).HasContent);
+        }
+
+        var source = AddModelSettings(game, read);
         var wearer = options.WearerPath == null
             ? null
             : AddModelSettings(game, await SnapshotMixer.ReadCompleteLookAsync(options.WearerPath).ConfigureAwait(false));

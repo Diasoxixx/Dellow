@@ -23,6 +23,9 @@ public sealed class RaceConversionSettings
     /// <summary> The gender to convert to, or null for the one of the look as long as none was picked. </summary>
     public bool? Female { get; set; }
 
+    /// <summary> Whether to convert to the race that the own character has at that time. </summary>
+    public bool FollowsCharacter { get; set; } = true;
+
     public bool Hair { get; set; } = true;
     public bool Tail { get; set; } = true;
     public bool Gear { get; set; } = true;
