@@ -69,12 +69,12 @@ public sealed partial class Dellow : IDalamudPlugin
         GPoseService = new GPoseService(ActiveSnapshotManager);
         SnapshotFileService = new SnapshotFileService(Configuration, IpcManager, SnapshotIndexService,
             ActiveSnapshotManager.GetFilesInUse);
-        SnapshotApplicationService = new SnapshotApplicationService(IpcManager, ActiveSnapshotManager,
-            Configuration);
 
         FileDialogManager = new FileDialogs(this);
         ModExport = new ModExport(this);
         SnapshotChangedItemService = new SnapshotChangedItemService(Log);
+        SnapshotApplicationService = new SnapshotApplicationService(IpcManager, ActiveSnapshotManager,
+            Configuration, SnapshotChangedItemService);
         var completer = new LookCompleter(SnapshotChangedItemService, () => Configuration.WorkingDirectory, IpcManager.PenumbraGetModDirectory,
             IpcManager.GetMareFileCachePath);
         LookCompleter.Shared = completer;

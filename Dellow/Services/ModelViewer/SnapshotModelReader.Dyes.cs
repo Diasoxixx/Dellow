@@ -1,3 +1,5 @@
+using Dellow.Common;
+using Dellow.Services.LookTools;
 using Penumbra.GameData.Enums;
 using Penumbra.GameData.Files;
 using Penumbra.GameData.Structs;
@@ -40,6 +42,45 @@ public sealed partial class SnapshotModelReader
         }
 
         return result;
+    }
+
+    /// <summary> All materials of what the look has on, with the places of their advanced dyes. </summary>
+    internal IReadOnlyList<WornMaterial> GetWornMaterials()
+    {
+        var problems = _problems;
+        _problems = [];
+        var result = new List<WornMaterial>();
+        try
+        {
+            foreach (var piece in _worn.Values.SelectMany(pieces => pieces))
+            {
+                try
+                {
+                    var source = CreateSource(piece, _ => false);
+                    var materials = source.Model.Materials.Select((name, index) =>
+                    {
+                        var content = source.FindMaterial(name) is { } path ? _files.Read(path) : null;
+                        // A missing one is not known to have none.
+                        var canHaveDyes = content == null
+                            ? !SkinMaterialNameRegex().IsMatch(GamePathUtil.Normalize(name))
+                            : new MtrlFile(content).Table != null;
+                        return new WornMaterial(ViewerDyes.GetKey(piece, index), piece.Gear, piece.Name, GearDyeFitter.GetName(name), content,
+                            canHaveDyes);
+                    }).ToArray();
+                    result.AddRange(materials);
+                }
+                catch (Exception ex)
+                {
+                    PluginLog.Debug($"[Viewer] The materials of '{piece.Name}' could not be read: {ex.Message}");
+                }
+            }
+        }
+        finally
+        {
+            _problems = problems;
+        }
+
+        return [.. result.DistinctBy(material => material.Key)];
     }
 
     /// <summary>

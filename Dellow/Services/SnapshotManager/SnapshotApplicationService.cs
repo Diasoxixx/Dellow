@@ -1,6 +1,7 @@
 using ECommons.GameHelpers;
 using Dellow.Common;
 using Dellow.Features.Pmp;
+using Dellow.Features.Pmp.ChangedItems;
 using Dellow.Services.LookTools;
 using Dellow.Services.MaterialFixes;
 using Penumbra.GameData.Structs;
@@ -12,6 +13,7 @@ namespace Dellow.Services.SnapshotManager;
 public partial class SnapshotApplicationService : ISnapshotApplicationService
 {
     private readonly IActiveSnapshotManager _activeSnapshotManager;
+    private readonly ISnapshotChangedItemService _changedItemService;
     private readonly Configuration _configuration;
     private readonly IIpcManager _ipcManager;
     private readonly MareSnapshotDataBuilder _mareSnapshotDataBuilder;
@@ -22,8 +24,9 @@ public partial class SnapshotApplicationService : ISnapshotApplicationService
     private const string EmptyCustomizePlusProfileJson = "{\"Bones\":{}}";
 
     public SnapshotApplicationService(IIpcManager ipcManager, IActiveSnapshotManager activeSnapshotManager,
-        Configuration configuration)
+        Configuration configuration, ISnapshotChangedItemService changedItemService)
     {
+        _changedItemService = changedItemService;
         _configuration = configuration;
         _mareSnapshotDataBuilder = new MareSnapshotDataBuilder(ipcManager);
         _ipcManager = ipcManager;

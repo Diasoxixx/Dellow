@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798757854,
-    "Changelog": "Apply gear only now really resets your advanced dyes: it puts the gear on without any, waits until your character is drawn again, and then applies the advanced dyes of the look.",
+    "Changelog": "Apply gear only now shows the advanced dyes of the look the way they should be: it reverts your advanced dyes in Glamourer first, and then puts the gear on like a pasted design. Leftover dyes of older outfits are skipped, and Dellow tells you which pieces can look different because you have other mods for them.",
     "DownloadCount": 272
   }
 ]
