@@ -3,7 +3,7 @@
     "Author": "Diasoxixx, Eqbot, ViviAshe, astrodoobs, BeSlightly",
     "Name": "Dellow",
     "InternalName": "Dellow",
-    "AssemblyVersion": "0.54.36.0",
+    "AssemblyVersion": "0.54.37.0",
     "Description": "Want to export your character and mods exactly as-is in a single collection *without* Mare? This plugin saves and loads your character's current appearance, and allows you to share modded characters without relying on MCDF.",
     "RepoUrl": "https://github.com/Diasoxixx/Dellow",
     "ApplicableVersion": "any",
@@ -22,12 +22,12 @@
     "Punchline": "Plugin to save current appearance and applied mods of a character",
     "AcceptsFeedback": false,
     "IsTestingExclusive": "False",
-    "DownloadLinkInstall": "https://github.com/Diasoxixx/Dellow/releases/download/v0.54.36.0/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/Diasoxixx/Dellow/releases/download/v0.54.36.0/latest.zip",
+    "DownloadLinkInstall": "https://github.com/Diasoxixx/Dellow/releases/download/v0.54.37.0/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/Diasoxixx/Dellow/releases/download/v0.54.37.0/latest.zip",
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
-    "LastUpdate": 1798658055,
+    "LastUpdate": 1798757004,
     "Changelog": "Matching the skin to the face now gives the whole body the color and shine of the face, and the neck gets the same pores and soft shadows on both sides, so the line at the neck is much weaker. The race converter starts with the race that you really have now, also when Glamourer changes it, and converted looks bring their modded body along instead of the vanilla one. Apply gear only resets your advanced dyes first, so the ones of the look are applied cleanly. The weather that you picked stays in fights.",
-    "DownloadCount": 265
+    "DownloadCount": 269
   }
 ]
