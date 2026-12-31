@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798757004,
-    "Changelog": "Matching the skin to the face now gives the whole body the color and shine of the face, and the neck gets the same pores and soft shadows on both sides, so the line at the neck is much weaker. The race converter starts with the race that you really have now, also when Glamourer changes it, and converted looks bring their modded body along instead of the vanilla one. Apply gear only resets your advanced dyes first, so the ones of the look are applied cleanly. The weather that you picked stays in fights.",
+    "Changelog": "Apply gear only now really resets your advanced dyes: it puts the gear on without any, waits until your character is drawn again, and then applies the advanced dyes of the look.",
     "DownloadCount": 269
   }
 ]
