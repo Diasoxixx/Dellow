@@ -248,6 +248,13 @@ public static partial class SnapshotMixer
         return hasRemoved && GlamourerDesignUtil.TryEncodeDesignJson(result, out var encoded) ? encoded : design;
     }
 
+    /// <summary> The same design without advanced dyes, or null if it has none. </summary>
+    public static string? TakeOffDyes(string design)
+        => GlamourerDesignUtil.TryDecodeDesignJson(design, out var result) && result?["Materials"] is JObject { HasValues: true }
+           && result.Remove("Materials") && GlamourerDesignUtil.TryEncodeDesignJson(result, out var withoutDyes)
+            ? RemoveOldDyes(withoutDyes, design, out _)
+            : null;
+
     /// <param name="entry"> One of the looks that the snapshot has saved, or null for the newest one. </param>
     internal static async Task<Look> ReadLookAsync(string snapshotPath, GlamourerHistoryEntry? entry = null)
     {

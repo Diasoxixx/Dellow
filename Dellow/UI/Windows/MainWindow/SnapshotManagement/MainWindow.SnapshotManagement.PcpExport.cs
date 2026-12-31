@@ -158,7 +158,7 @@ public partial class MainWindow
     {
         var missing = design == null ? "This look has no Glamourer design." : null;
         DrawApplyToSelfButton("Apply gear only", FontAwesomeIcon.Tshirt, missing,
-            "Changes your own Glamourer look to the gear, accessories, weapons and dyes of the design, also outside of GPose.\nKeeps your appearance, Customize+ and mods.",
+            "Changes your own Glamourer look to the gear, accessories, weapons and dyes of the design, also outside of GPose.\nResets your advanced dyes first. Keeps your appearance, Customize+ and mods.",
             lookName => _snapshotApplicationService.ApplyDesignToSelfAsync(design!.GlamourerString, SnapshotLookPart.Outfit, lookName));
         DrawApplyToSelfButton("Apply customizations only", FontAwesomeIcon.User, missing,
             "Changes your own Glamourer look to the face, hair, body and colors of the design, also outside of GPose.\nKeeps your gear, Customize+ and mods.",

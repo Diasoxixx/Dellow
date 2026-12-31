@@ -16,8 +16,16 @@ public partial class SnapshotApplicationService
             design = SnapshotMixer.RemoveOldDyes(design, current, out var hasRemovedDyes);
             // Without this key, Glamourer does not change a character that wears a look of Dellow.
             var isWearingLook = _activeSnapshotManager.IsActorLockedByDellow(player);
-            if (!_ipcManager.ChangeGlamourerState(design, player, isWearingLook ? Constants.GlamourerLockKey : 0))
+            var key = isWearingLook ? Constants.GlamourerLockKey : 0;
+            // Glamourer mixes new advanced dyes with the ones that are still there, so all of them are reset first.
+            var hasReset = part == SnapshotLookPart.Outfit && SnapshotMixer.TakeOffDyes(current) is { } withoutDyes
+                           && _ipcManager.ChangeGlamourerState(withoutDyes, player, key);
+            if (!_ipcManager.ChangeGlamourerState(design, player, key))
+            {
+                if (hasReset)
+                    _ipcManager.ChangeGlamourerState(current, player, key);
                 throw new InvalidOperationException("Glamourer did not accept the design. Another plugin may have locked your look.");
+            }
 
             // Glamourer does not draw gear again that only lost its advanced dyes.
             if (hasRemovedDyes)
