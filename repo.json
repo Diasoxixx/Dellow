@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798658055,
-    "Changelog": "The Friends page can now do nearly everything that the album can, without adding the look first: export it, wear only the outfit or only the character, spawn it in GPose, see its mods and body, make a card, change its race, mix it, and change it in 3D. Several looks can be exported, converted or spawned at once. Changes are in a copy that is removed when the plugin closes, unless you press Add to my album.",
+    "Changelog": "Matching the skin to the face now gives the whole body the color and shine of the face, and the neck gets the same pores and soft shadows on both sides, so the line at the neck is much weaker. The race converter starts with the race that you really have now, also when Glamourer changes it, and converted looks bring their modded body along instead of the vanilla one. Apply gear only resets your advanced dyes first, so the ones of the look are applied cleanly. The weather that you picked stays in fights.",
     "DownloadCount": 265
   }
 ]

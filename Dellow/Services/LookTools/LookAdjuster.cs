@@ -93,6 +93,8 @@ public static class LookAdjuster
         string? neckNote = null;
         if (adjustments.Neck is { } neck)
             (look, neckNote) = MatchNeck(look, neck, await open(look.Look).ConfigureAwait(false));
+        if (adjustments.Seam != null || adjustments.Neck != null)
+            look = FixNeckRing(look, await open(look.Look).ConfigureAwait(false));
         string? stampNote = null;
         if (adjustments.Stamps.Count > 0)
             (look, stampNote) = await StampAsync(look, adjustments.Stamps, open).ConfigureAwait(false);
@@ -127,6 +129,20 @@ public static class LookAdjuster
         {
             PluginLog.Error($"[Neck] The seam could not be closed: {ex}");
             return (look, $"The seam could not be closed. {ex.Message}");
+        }
+    }
+
+    private static OutfitLabLook FixNeckRing(OutfitLabLook look, SnapshotModelReader reader)
+    {
+        try
+        {
+            return NeckRing.Fix(look, reader, ReadBodies(reader));
+        }
+        catch (Exception ex)
+        {
+            // Everything else still helps.
+            PluginLog.Error($"[Neck] The ring between the head and the body could not be changed: {ex}");
+            return look;
         }
     }
 

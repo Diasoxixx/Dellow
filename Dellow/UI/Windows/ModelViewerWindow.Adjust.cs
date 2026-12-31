@@ -179,12 +179,17 @@ public sealed partial class ModelViewerWindow
         {
             var matches = _adjustments.Neck != null;
             if (ImGui.Checkbox("Match the skin to the face", ref matches))
-                Adjust(_adjustments with { Neck = matches ? NeckMatch.Usual with { Fade = _neckFade / Centimeters } : null });
+                // A gap between the models would still show as a line, so this closes it as well.
+                Adjust(matches
+                    ? _adjustments with { Neck = NeckMatch.Usual with { Fade = _neckFade / Centimeters }, Seam = _adjustments.Seam ?? _seamSide }
+                    : _adjustments with { Neck = null });
         }
 
         Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled,
-            problem ?? "Removes the difference in color and shine at the neck, for example after you changed the face.\n"
-            + "The skin of the body looks like the one of the face there. Tattoos and details stay, and the face does not change.");
+            problem ?? "Removes the difference in color, shine and light between the face and the body, for example after you changed the face.\n"
+            + "The skin of the body looks like the one of the face. Tattoos and details stay.\n"
+            + "If only one of them has a painted neck, the body follows the face.\n"
+            + "This also closes the seam, since both together leave the least of a line. You can turn that off again above.");
         if (_adjustments.Neck is not { } neck)
             return;
 
@@ -201,7 +206,7 @@ public sealed partial class ModelViewerWindow
         }
 
         Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled,
-            problem ?? "Also gives the rest of the body the tone of the face. Better for large differences, but it takes longer.");
+            problem ?? "Gives all of the body the tone of the face. Without it, only the skin close to the neck changes.");
         if (_adjustmentNotes?.NeckNote is { } note)
             DrawAdjustmentNote(note);
     }

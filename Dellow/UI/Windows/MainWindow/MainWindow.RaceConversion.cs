@@ -31,6 +31,8 @@ public partial class MainWindow
     private bool _raceConversionInProgress;
     private SubRace _raceClan = SubRace.Raen;
     private bool _raceFemale;
+    // Until another race was picked.
+    private bool _raceFollowsCharacter;
     // Until one was picked for the first time.
     private bool _raceFollowsGender;
     private (SubRace Clan, bool Female)? _raceSource;
@@ -336,6 +338,7 @@ public partial class MainWindow
         _raceClan = settings.Clan;
         _raceFemale = settings.Female ?? false;
         _raceFollowsGender = settings.Female == null;
+        _raceFollowsCharacter = settings.FollowsCharacter;
         _raceRefine = settings.Refine;
         _raceHair = settings.Hair;
         _raceTail = settings.Tail;
@@ -359,6 +362,7 @@ public partial class MainWindow
         if (last != null)
         {
             (_raceClan, _raceFemale) = (last.Clan, last.Female);
+            _raceFollowsCharacter &= ActorService.GetOwnRace() == (last.Clan, last.Female);
             _raceUseWearer = last.WearerPath != null;
             if (_raceUseWearer)
                 _raceWearerCombo.SetSelection(Array.Find(_snapshotList, item => item.Value.FullName == last.WearerPath));
@@ -454,35 +458,33 @@ public partial class MainWindow
 
     private void DrawRaceSelection(float width)
     {
+        // It is not known for a moment while the character is being redrawn.
+        var own = ActorService.GetOwnRace();
+        if (_raceFollowsCharacter && own is { } race && Clans.Contains(race.Clan))
+            (_raceClan, _raceFemale, _raceFollowsGender) = (race.Clan, race.Female, false);
+
         ImGui.SetNextItemWidth(width);
         using (var combo = ImRaii.Combo("##RaceClan", GetClanName(_raceClan)))
         {
             if (combo)
                 foreach (var clan in Clans)
                     if (ImGui.Selectable(GetClanName(clan), clan == _raceClan))
-                        _raceClan = clan;
+                        (_raceClan, _raceFollowsCharacter) = (clan, false);
         }
 
         if (ImGui.RadioButton("Female", _raceFemale))
-            (_raceFemale, _raceFollowsGender) = (true, false);
+            (_raceFemale, _raceFollowsGender, _raceFollowsCharacter) = (true, false, false);
         ImGui.SameLine();
         if (ImGui.RadioButton("Male", !_raceFemale))
-            (_raceFemale, _raceFollowsGender) = (false, false);
+            (_raceFemale, _raceFollowsGender, _raceFollowsCharacter) = (false, false, false);
 
-        if (ECommons.GameHelpers.Player.Object is not { } player)
+        if (own == null && !_raceFollowsCharacter)
             return;
 
         ImGui.SameLine();
-        if (ImGui.SmallButton("My character"))
-        {
-            var customize = player.Customize;
-            var clan = (SubRace)customize[(int)Dalamud.Game.ClientState.Objects.Enums.CustomizeIndex.Tribe];
-            if (Clans.Contains(clan))
-                (_raceClan, _raceFemale, _raceFollowsGender) =
-                    (clan, customize[(int)Dalamud.Game.ClientState.Objects.Enums.CustomizeIndex.Gender] == 1, false);
-        }
-
-        Im.Tooltip.OnHover("Takes the race and gender of the character that you are playing.");
+        ImGui.Checkbox("My character", ref _raceFollowsCharacter);
+        Im.Tooltip.OnHover("Always uses the race and gender that your character has right now, also if Glamourer changed them.\n"
+            + "Choose another race or gender to turn it off.");
     }
 
     private void DrawRaceParts()
@@ -879,6 +881,7 @@ public partial class MainWindow
         if (!_raceUseWearer)
         {
             settings.Female = _raceFemale;
+            settings.FollowsCharacter = _raceFollowsCharacter;
             _raceFollowsGender = false;
         }
 

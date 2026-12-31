@@ -211,8 +211,9 @@ public sealed class WeatherWindow : DellowWindow
             Settings.RemembersOnLogin, isOn => Settings.RemembersOnLogin = isOn);
         DrawOption("Also in cutscenes", "Many cutscenes have a weather that belongs to the story. GPose always works.", Settings.ShowsInCutscenes,
             isOn => Settings.ShowsInCutscenes = isOn);
-        DrawOption("Also in fights", "The weather is a warning in some fights, so you may miss something.", Settings.ShowsInFights,
-            isOn => Settings.ShowsInFights = isOn);
+        DrawOption("Real weather in fights", "Shows the weather and time of the game while you fight. In some fights, the weather is a warning.",
+            Settings.HidesInFights,
+            isOn => Settings.HidesInFights = isOn);
     }
 
     private void DrawOption(string name, string tooltip, bool isOn, Action<bool> set)

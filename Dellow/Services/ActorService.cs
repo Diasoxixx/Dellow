@@ -1,8 +1,10 @@
 using Dalamud.Game.ClientState.Objects.SubKinds;
 using ECommons.GameFunctions;
 using ECommons.GameHelpers;
+using Penumbra.GameData.Enums;
 using Penumbra.GameData.Structs;
 using CharacterBase = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.CharacterBase;
+using Human = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.Human;
 using GameObject = FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject;
 
 namespace Dellow.Services;
@@ -38,6 +40,23 @@ public class ActorService : IActorService
         return model == null
             ? actor is IPlayerCharacter
             : model->GetModelType() == CharacterBase.ModelType.Human;
+    }
+
+    /// <summary>
+    /// The race and gender that the own character is drawn with, or null while there is no model. The character itself always says
+    /// the ones it was created with, also if Glamourer changed them.
+    /// </summary>
+    public static unsafe (SubRace Clan, bool Female)? GetOwnRace()
+    {
+        if (Player.Object is not { } player)
+            return null;
+
+        var model = (CharacterBase*)((GameObject*)player.Address)->DrawObject;
+        if (model == null || model->GetModelType() != CharacterBase.ModelType.Human)
+            return null;
+
+        ref var customize = ref ((Human*)model)->Customize;
+        return ((SubRace)customize.Tribe, customize.Sex == 1);
     }
 
     public List<ICharacter> GetSelectableActors()

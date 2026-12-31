@@ -246,7 +246,7 @@ public sealed class WorldWeather : IDisposable
         if (Svc.Condition[ConditionFlag.BetweenAreas] || Svc.Condition[ConditionFlag.BetweenAreas51])
             return false;
 
-        if (Svc.Condition[ConditionFlag.InCombat] && !Settings.ShowsInFights)
+        if (Svc.Condition[ConditionFlag.InCombat] && Settings.HidesInFights)
             return false;
 
         // GPose counts as a cutscene for the game.

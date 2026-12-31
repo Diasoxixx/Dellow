@@ -1170,14 +1170,15 @@ struct ModelOutput
 };
 
 // Faces look dirty with it, and eyes and hair have their own shading.
-float GetOcclusionAmount()
+float GetOcclusionAmount(PixelInput input)
 {
     if (Surface == SURFACE_EYE || Surface == SURFACE_REFLECTION)
         return 0.0;
     if (Surface == SURFACE_FACE || Surface == SURFACE_FACE_HAIR || Surface == SURFACE_TATTOO)
         return 0.2;
+    // Up the neck, it gets less and less until it is the same as on the face. Otherwise there is a line where they meet.
     if (Surface == SURFACE_SKIN || Surface == SURFACE_FUR)
-        return 0.6;
+        return lerp(0.6, 0.2, smoothstep(0.0, 0.5, input.EyeSides.x));
     return Surface == SURFACE_HAIR ? 0.5 : 1.0;
 }
 
@@ -1201,7 +1202,7 @@ ModelOutput SolidMain(PixelInput input, bool isFront : SV_IsFrontFace)
     clip(surface.Opacity - SolidOpacity);
     ModelOutput output;
     output.Color = float4(Shade(surface, input.WorldPosition).rgb, 1.0);
-    output.Details = float4(GetOcclusionAmount(), GetGlow(surface), PackDirection(surface.Surface));
+    output.Details = float4(GetOcclusionAmount(input), GetGlow(surface), PackDirection(surface.Surface));
     return output;
 }
 
@@ -1214,6 +1215,6 @@ ModelOutput TransparentMain(PixelInput input, bool isFront : SV_IsFrontFace)
     ModelOutput output;
     output.Color = Shade(surface, input.WorldPosition);
     output.Color.a = FinishOpacity(output.Color.rgb, output.Color.a);
-    output.Details = float4(GetOcclusionAmount(), GetGlow(surface), 0.0, output.Color.a);
+    output.Details = float4(GetOcclusionAmount(input), GetGlow(surface), 0.0, output.Color.a);
     return output;
 }
