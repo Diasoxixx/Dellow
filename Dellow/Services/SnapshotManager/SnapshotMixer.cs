@@ -249,6 +249,26 @@ public static partial class SnapshotMixer
         return GlamourerDesignUtil.TryEncodeDesignJson(result, out var encoded) ? encoded : design;
     }
 
+    /// <summary> How many advanced dyes a design has, and how many of them a character does not have. </summary>
+    public static (int Count, int Missing) CompareDyes(string design, string currentDesign)
+    {
+        // The game saves these numbers with less precision.
+        const float tolerance = 0.02f;
+        var current = Read(currentDesign);
+        var wanted = Read(design).Properties().Where(dye => dye.Value is JObject value
+                                                            && value.Value<bool?>("Enabled") == true
+                                                            && value.Value<bool?>("Revert") != true).ToList();
+        return (wanted.Count, wanted.Count(dye => current[dye.Name] is not JObject value || !IsSame((JObject)dye.Value, value)));
+
+        static JObject Read(string value)
+            => value.Length > 0 && GlamourerDesignUtil.TryDecodeDesignJson(value, out var result)
+               && result?["Materials"] is JObject dyes ? dyes : [];
+
+        static bool IsSame(JObject dye, JObject other)
+            => new[] { "DiffuseR", "DiffuseG", "DiffuseB", "EmissiveR", "EmissiveG", "EmissiveB" }
+                .All(name => Math.Abs((dye.Value<float?>(name) ?? 0f) - (other.Value<float?>(name) ?? 0f)) <= tolerance);
+    }
+
     /// <param name="entry"> One of the looks that the snapshot has saved, or null for the newest one. </param>
     internal static async Task<Look> ReadLookAsync(string snapshotPath, GlamourerHistoryEntry? entry = null)
     {

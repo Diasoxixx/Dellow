@@ -76,6 +76,36 @@ public sealed class GlamourerIpc : IpcSubscriber
     }
 
     /// <summary>
+    /// Does the same as the button of Glamourer that reverts the advanced dyes, which its interface has no function for.
+    /// Returns false if that is not possible. Not for a locked look, because it would be unlocked.
+    /// </summary>
+    public bool ResetAdvancedDyes(ICharacter obj)
+    {
+        if (!IsReady()) return false;
+
+        try
+        {
+            if (FindState(obj.ObjectIndex) is not { } state || _combinationField!.GetValue(state) is not 0u)
+                return false;
+
+            var reset = _stateManager!.GetType().GetMethods(BindingFlags.Instance | BindingFlags.Public)
+                .FirstOrDefault(method => method.Name == "ResetAdvancedDyes" && method.GetParameters() is { Length: 3 } parameters
+                    && parameters[0].ParameterType == state.GetType() && parameters[1].ParameterType.IsEnum
+                    && parameters[2].ParameterType == typeof(uint));
+            if (reset == null)
+                return false;
+
+            reset.Invoke(_stateManager, [state, Enum.Parse(reset.GetParameters()[1].ParameterType, "Manual"), 0u]);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning($"Glamourer did not reset the advanced dyes: {ex}");
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Applies a state to a character that only exists for a while. Returns what makes Glamourer forget it, or null if it was
     /// not applied.
     /// </summary>

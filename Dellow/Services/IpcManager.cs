@@ -133,6 +133,11 @@ public class IpcManager : IIpcManager, IDisposable
         return !_isDisposed && _glamourer.ChangeState(base64, c, key);
     }
 
+    public bool ResetGlamourerAdvancedDyes(ICharacter c)
+    {
+        return !_isDisposed && _glamourer.ResetAdvancedDyes(c);
+    }
+
     public Action? ApplyTemporaryGlamourerState(string base64, ICharacter c)
     {
         return _glamourer.ApplyTemporaryState(base64, c);

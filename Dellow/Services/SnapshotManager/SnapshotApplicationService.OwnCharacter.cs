@@ -1,6 +1,7 @@
 using Dellow.Common;
 using ECommons.GameHelpers;
 using Newtonsoft.Json.Linq;
+using Penumbra.GameData.Structs;
 
 namespace Dellow.Services.SnapshotManager;
 
@@ -23,37 +24,79 @@ public partial class SnapshotApplicationService
     private async Task<bool> ApplyGearToSelfAsync(string glamourerString, string lookName)
     {
         const string action = "change your Glamourer look";
-        var (current, design, hasDyes, index, address) = (string.Empty, string.Empty, false, 0, nint.Zero);
+        const int maximumTries = 3;
+        var (current, design, hasDyes) = (string.Empty, string.Empty, false);
         var isChanged = await RunForSelfAsync(action, player =>
         {
             current = _ipcManager.GetGlamourerState(player);
             design = MixIntoOwnDesign(glamourerString, current, SnapshotLookPart.Outfit);
-            var withoutDyes = SnapshotMixer.TakeOffDyes(design, current, out hasDyes);
-            (index, address) = (player.ObjectIndex, player.Address);
-            ChangeOwnDesign(player, withoutDyes);
+            var hasReset = _ipcManager.ResetGlamourerAdvancedDyes(player);
+            ChangeOwnDesign(player, SnapshotMixer.TakeOffDyes(design, current, out hasDyes));
+            PluginLog.Information($"Own gear: had {CountDyes(current)} advanced dyes, reset by "
+                                  + $"{(hasReset ? "Glamourer" : "the design")}, {CountDyes(_ipcManager.GetGlamourerState(player))} are left.");
             // Glamourer does not draw gear again that only lost its advanced dyes.
-            _ipcManager.PenumbraRedraw(index);
+            _ipcManager.PenumbraRedraw(player.ObjectIndex);
             if (!hasDyes)
                 NotifyOwnDesign(player, "gear", lookName);
         }).ConfigureAwait(false);
         if (!isChanged || !hasDyes)
             return isChanged;
 
-        await WaitForRedrawAsync(index, address).ConfigureAwait(false);
+        var missing = 0;
+        for (var attempt = 1; attempt <= maximumTries && (attempt == 1 || missing > 0); ++attempt)
+        {
+            await WaitForOwnRedrawAsync().ConfigureAwait(false);
+            if (!await RunForSelfAsync(action, player => ApplyOwnDyes(player, design, current, missing > 0)).ConfigureAwait(false))
+                return false;
+
+            // Glamourer drops advanced dyes when the gear is loaded again with other colors.
+            await WaitForOwnRedrawAsync().ConfigureAwait(false);
+            if (!await RunForSelfAsync(action, player =>
+                {
+                    (var count, missing) = SnapshotMixer.CompareDyes(design, _ipcManager.GetGlamourerState(player));
+                    PluginLog.Information($"Own gear: try {attempt} applied {count - missing} of {count} advanced dyes.");
+                }).ConfigureAwait(false))
+                return false;
+        }
+
         return await RunForSelfAsync(action, player =>
         {
-            try
-            {
-                ChangeOwnDesign(player, design);
-            }
-            catch
-            {
-                _ipcManager.ChangeGlamourerState(current, player, GetOwnKey(player));
-                throw;
-            }
-
             NotifyOwnDesign(player, "gear", lookName);
+            if (missing > 0)
+                Notify.Warning($"Glamourer did not keep {missing} advanced dye(s) of '{lookName}'.");
         }).ConfigureAwait(false);
+
+        static int CountDyes(string state)
+            => SnapshotMixer.CompareDyes(state, state).Count;
+    }
+
+    /// <param name="previous"> What the character had before, for the case that Glamourer does not accept the design. </param>
+    private void ApplyOwnDyes(ICharacter player, string design, string previous, bool isRetry)
+    {
+        // Glamourer mixes the new ones with what is left of the last try.
+        if (isRetry && !_ipcManager.ResetGlamourerAdvancedDyes(player))
+            ChangeOwnDesign(player, SnapshotMixer.TakeOffDyes(design, _ipcManager.GetGlamourerState(player), out _));
+        try
+        {
+            ChangeOwnDesign(player, design);
+        }
+        catch
+        {
+            _ipcManager.ChangeGlamourerState(previous, player, GetOwnKey(player));
+            throw;
+        }
+    }
+
+    /// <summary> In GPose, Penumbra redraws the character there instead of the one in the world. </summary>
+    private static async Task WaitForOwnRedrawAsync()
+    {
+        var (index, address) = await GameThread.RunAsync(() =>
+        {
+            var shown = (PluginUtil.IsInGpose() ? Svc.Objects[ObjectIndex.GPosePlayer.Index] : null) ?? Player.Object;
+            return ((int)(shown?.ObjectIndex ?? 0), shown?.Address ?? nint.Zero);
+        }).ConfigureAwait(false);
+        await Task.Delay(RedrawCheckInterval).ConfigureAwait(false);
+        await WaitForRedrawAsync(index, address).ConfigureAwait(false);
     }
 
     private static string MixIntoOwnDesign(string glamourerString, string current, SnapshotLookPart part)
