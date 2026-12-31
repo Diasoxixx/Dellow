@@ -41,6 +41,7 @@ public sealed partial class SnapshotModelReader
     private const uint WhiteEyeColorId = 0x11C90091;
     private const uint DiffuseColorId = 0x2C2A34DD;
     private const uint NormalScaleId = 0xB5545FBB;
+    private const string NeckBone = "j_kubi";
     private const uint LipRoughnessId = 0x3632401A;
     private const uint TileIndexId = 0x4255F2F4;
     private const uint TileAlphaId = 0x12C6AC9F;
@@ -703,6 +704,8 @@ public sealed partial class SnapshotModelReader
             Report($"    {material.Description}");
 
             var vertices = GetVertices(source, meshIndex);
+            if (material.Surface is ViewerSurface.Skin or ViewerSurface.Fur)
+                AddNeck(vertices);
             var isTurned = TurnForward(vertices, indices);
             result.Add(new ViewerMesh(vertices, indices, material)
             {
@@ -800,6 +803,21 @@ public sealed partial class SnapshotModelReader
             for (var j = 0; j < count; ++j)
                 shares[j] = (GetBoneNumber(own[j].Bone), own[j].Weight / total);
             vertices[i] = vertices[i] with { Weights = ViewerBoneWeights.Create(shares[..count]) };
+        }
+    }
+
+    /// <summary> Finds how much of the skin of the body is the neck. That is the most at the border to the face. </summary>
+    private void AddNeck(ViewerVertex[] vertices)
+    {
+        var neck = _boneNumbers.TryGetValue(NeckBone, out var number) ? number : -1;
+        for (var i = 0; i < vertices.Length; ++i)
+        {
+            var weights = vertices[i].Weights;
+            var amount = 0;
+            for (var j = 0; j < ViewerBoneWeights.Count; ++j)
+                if (weights.Amounts[j] > 0 && weights.Bones[j] == neck)
+                    amount += weights.Amounts[j];
+            vertices[i] = vertices[i] with { EyeSides = new Vector2(amount / (float)byte.MaxValue, 0f) };
         }
     }
 

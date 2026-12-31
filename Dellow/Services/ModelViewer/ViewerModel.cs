@@ -116,7 +116,10 @@ public sealed record ViewerMesh(ViewerVertex[] Vertices, ushort[] Indices, Viewe
 /// The direction along the surface in which the texture goes up. The last number is 1 or -1, for whether the texture is
 /// mirrored. All of it is zero if the model does not say.
 /// </param>
-/// <param name="EyeSides"> How much of the color of the left and of the right eye it has. Only used for eyes. </param>
+/// <param name="EyeSides">
+/// How much of the color of the left and of the right eye it has. On the skin of the body, the first number is how much it follows
+/// the neck. Not used for anything else.
+/// </param>
 [StructLayout(LayoutKind.Sequential)]
 public readonly record struct ViewerVertex(Vector3 Position, Vector3 Normal, Vector4 Upward, Vector2 Uv, Vector2 SecondUv,
     Vector2 EyeSides)

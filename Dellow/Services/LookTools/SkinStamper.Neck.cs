@@ -51,8 +51,13 @@ internal static partial class SkinStamper
     private const int MostSplits = 3;
     // Muscles that hardly show would need changes that are much too large.
     private const float SmallestBump = 0.3f;
-    // The pattern of the pores and how strong it is. Its size depends on the layout of the texture, so that one stays.
+    // The pattern of the pores and how strong it is.
     private static readonly uint[] PoreIds = [0x4255F2F4, 0x12C6AC9F];
+    // How often the pattern repeats on the texture, to the side and up.
+    private const uint PoreRepeatId = 0x2E60B071;
+    // Pores of another size reflect the light differently, which looks like a line. Nobody sees less than this.
+    private const float SmallestPoreChange = 1.04f;
+    private const float LargestPoreChange = 6f;
     private const int BandRows = 32;
     // Wide enough for the smaller versions of a texture, which mix points from outside of a piece.
     private const float NeckMargin = 2f;
@@ -206,7 +211,10 @@ internal static partial class SkinStamper
         var (gloss, hasShine) = GetAverage(shine, SmallestShineChange);
         var (_, hasBumps) = GetAverage(parts.SelectMany(part => part.Bumps).ToArray(), SmallestBumpChange);
         // The one with the most of the seam.
-        var pores = ReadPores(new MtrlFile(reader.Files.Read(faceSkins.MaxBy(item => item.Samples.Length).Material.Path)!));
+        var faceSkin = faceSkins.MaxBy(item => item.Samples.Length).Material;
+        var faceMaterial = new MtrlFile(reader.Files.Read(faceSkin.Path)!);
+        var pores = ReadPores(faceMaterial);
+        var poreSize = GetPoreSize(faceMaterial, face.First(item => item.Material == faceSkin).Triangles, seams.Face);
         var files = new Dictionary<string, string>(look.Files, StringComparer.OrdinalIgnoreCase);
         var swaps = new Dictionary<string, string>(look.Swaps, StringComparer.OrdinalIgnoreCase);
         var replaced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -220,7 +228,7 @@ internal static partial class SkinStamper
             // Away from the neck, the body keeps its own ones.
             if (hasBumps && part.Bumps.Length > 0 && part.Skin.Bumps is { } bumps)
                 hasChanged |= Change(part, bumps, part.Bumps, Vector3.Zero, NeckChange.Bumps);
-            if (WritePores(part.Skin.Material, pores))
+            if (WritePores(part.Skin.Material, pores) | WritePoreSize(part.Skin.Material, GetPoreSize(part.Skin.Material, part.Triangles, seams.Body), poreSize))
                 hasChanged = hasPores = true;
             if (!hasChanged)
                 continue;
@@ -280,6 +288,43 @@ internal static partial class SkinStamper
         }
 
         return hasChanged;
+    }
+
+    /// <returns> In meters, how large the pattern of the pores is next to a seam, or null if there is none. </returns>
+    private static float? GetPoreSize(MtrlFile material, Triangle[] triangles, IReadOnlySet<(Vector3, Vector3)> seam)
+    {
+        var repeats = material.ShaderPackage.Constants.Where(constant => constant.Id == PoreRepeatId)
+            .Select(constant => material.GetConstantValue<float>(constant).ToArray()).FirstOrDefault(values => values is [> 0f, > 0f]);
+        if (repeats == null)
+            return null;
+
+        var near = triangles.Where(triangle => IsAt(triangle.A, triangle.B) || IsAt(triangle.B, triangle.C) || IsAt(triangle.C, triangle.A)).ToArray();
+        var (area, flat) = (0f, 0f);
+        // Skin that is not next to the face is measured as a whole.
+        foreach (var (a, b, c, _) in near.Length > 0 ? near : triangles)
+        {
+            area += Vector3.Cross(b.Position - a.Position, c.Position - a.Position).Length();
+            var (first, second) = (b.Uv - a.Uv, c.Uv - a.Uv);
+            flat += MathF.Abs(first.X * second.Y - first.Y * second.X);
+        }
+
+        return MathF.Sqrt(area / (flat * repeats[0] * repeats[1])) is var size && float.IsFinite(size) && size > 0f ? size : null;
+
+        bool IsAt(in ViewerVertex first, in ViewerVertex second)
+            => seam.Contains(NeckJoiner.GetLine(first.Position, second.Position));
+    }
+
+    /// <returns> Whether something is different now. </returns>
+    private static bool WritePoreSize(MtrlFile material, float? size, float? wanted)
+    {
+        var change = size / wanted ?? 1f;
+        if (Math.Max(change, 1f / change) is < SmallestPoreChange or > LargestPoreChange)
+            return false;
+
+        foreach (var constant in material.ShaderPackage.Constants.Where(constant => constant.Id == PoreRepeatId))
+            foreach (ref var repeat in material.GetConstantValue<float>(constant))
+                repeat *= change;
+        return true;
     }
 
     private static string Describe(Vector3? color, Vector3? shine, bool hasBumps)
