@@ -18,8 +18,8 @@ public sealed class WorldWeatherSettings
     /// <summary> In seconds of the game world. </summary>
     public double? LastTime { get; set; }
 
-    /// <summary> Whether they are also there while the character fights. Some fights warn with their weather. </summary>
-    public bool ShowsInFights { get; set; }
+    /// <summary> Whether the game shows its own ones while the character fights. Some fights warn with their weather. </summary>
+    public bool HidesInFights { get; set; }
 
     /// <summary> How long the change to another weather takes. </summary>
     public float FadeSeconds { get; set; } = 1f;

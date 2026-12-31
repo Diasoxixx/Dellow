@@ -74,6 +74,9 @@ internal static class NeckJoiner
             var own = Connect(neck, face);
             foreach (var path in GetPaths(skin, own).Where(path => !isUndressed || look.Look.Files.ContainsKey(path)))
                 changes.TryAdd(path, own);
+            // The ring between them moves along, or it would come out of the skin.
+            foreach (var ring in body.Meshes.Where(mesh => NeckRing.IsRing(mesh) && changes.Count > 0))
+                changes.TryAdd(ring.ModelPath, own);
         }
 
         if (!hasNeck)
@@ -136,7 +139,7 @@ internal static class NeckJoiner
     }
 
     private static ViewerMesh[] GetSkin(ViewerModel body, ViewerSurface surface)
-        => body.Meshes.Where(mesh => mesh.TakesSkinPictures && mesh.Material.Surface == surface).ToArray();
+        => body.Meshes.Where(mesh => mesh.TakesSkinPictures && mesh.Material.Surface == surface && !NeckRing.IsRing(mesh)).ToArray();
 
     private static string Describe(float gap, float angle)
     {

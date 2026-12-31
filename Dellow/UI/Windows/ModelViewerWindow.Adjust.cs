@@ -179,12 +179,16 @@ public sealed partial class ModelViewerWindow
         {
             var matches = _adjustments.Neck != null;
             if (ImGui.Checkbox("Match the skin to the face", ref matches))
-                Adjust(_adjustments with { Neck = matches ? NeckMatch.Usual with { Fade = _neckFade / Centimeters } : null });
+                // A gap between the models would still show as a line, so this closes it as well.
+                Adjust(matches
+                    ? _adjustments with { Neck = NeckMatch.Usual with { Fade = _neckFade / Centimeters }, Seam = _adjustments.Seam ?? _seamSide }
+                    : _adjustments with { Neck = null });
         }
 
         Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled,
-            problem ?? "Removes the difference in color and shine at the neck, for example after you changed the face.\n"
-            + "The skin of the body looks like the one of the face there. Tattoos and details stay, and the face does not change.");
+            problem ?? "Removes the difference in color, shine and light at the neck, for example after you changed the face.\n"
+            + "The skin of the body looks like the one of the face there. Tattoos and details stay.\n"
+            + "This also closes the seam, since both together leave the least of a line. You can turn that off again above.");
         if (_adjustments.Neck is not { } neck)
             return;
 
