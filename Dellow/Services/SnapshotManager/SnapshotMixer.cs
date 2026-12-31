@@ -220,40 +220,34 @@ public static partial class SnapshotMixer
     }
 
     /// <summary>
-    /// Glamourer keeps advanced dyes that a design does not mention when it is applied like a change of the user, so the
-    /// ones of the previous gear have to be taken back by the design.
+    /// The same design without advanced dyes. Glamourer keeps the ones that a design does not mention when it is applied
+    /// like a change of the user, so the ones that are there now have to be taken back by the design.
     /// </summary>
-    public static string RemoveOldDyes(string design, string currentDesign, out bool hasRemoved)
+    public static string TakeOffDyes(string design, string currentDesign, out bool hasDyes)
     {
-        hasRemoved = false;
-        if (!GlamourerDesignUtil.TryDecodeDesignJson(design, out var result) || result == null
-            || !GlamourerDesignUtil.TryDecodeDesignJson(currentDesign, out var current)
-            || current?["Materials"] is not JObject oldDyes)
+        hasDyes = false;
+        if (!GlamourerDesignUtil.TryDecodeDesignJson(design, out var result) || result == null)
             return design;
 
-        var dyes = result["Materials"] as JObject ?? [];
-        foreach (var (key, value) in oldDyes)
+        hasDyes = result["Materials"] is JObject { HasValues: true };
+        var removals = new JObject();
+        if (GlamourerDesignUtil.TryDecodeDesignJson(currentDesign, out var current) && current?["Materials"] is JObject oldDyes)
         {
-            if (dyes.ContainsKey(key) || value is not JObject oldDye)
-                continue;
+            foreach (var (key, value) in oldDyes)
+            {
+                if (value is not JObject oldDye)
+                    continue;
 
-            var removal = (JObject)oldDye.DeepClone();
-            removal["Enabled"] = true;
-            removal["Revert"] = true;
-            dyes[key] = removal;
-            hasRemoved = true;
+                var removal = (JObject)oldDye.DeepClone();
+                removal["Enabled"] = true;
+                removal["Revert"] = true;
+                removals[key] = removal;
+            }
         }
 
-        result["Materials"] = dyes;
-        return hasRemoved && GlamourerDesignUtil.TryEncodeDesignJson(result, out var encoded) ? encoded : design;
+        result["Materials"] = removals;
+        return GlamourerDesignUtil.TryEncodeDesignJson(result, out var encoded) ? encoded : design;
     }
-
-    /// <summary> The same design without advanced dyes, or null if it has none. </summary>
-    public static string? TakeOffDyes(string design)
-        => GlamourerDesignUtil.TryDecodeDesignJson(design, out var result) && result?["Materials"] is JObject { HasValues: true }
-           && result.Remove("Materials") && GlamourerDesignUtil.TryEncodeDesignJson(result, out var withoutDyes)
-            ? RemoveOldDyes(withoutDyes, design, out _)
-            : null;
 
     /// <param name="entry"> One of the looks that the snapshot has saved, or null for the newest one. </param>
     internal static async Task<Look> ReadLookAsync(string snapshotPath, GlamourerHistoryEntry? entry = null)

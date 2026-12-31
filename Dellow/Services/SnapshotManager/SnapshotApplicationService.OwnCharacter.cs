@@ -7,34 +7,75 @@ namespace Dellow.Services.SnapshotManager;
 public partial class SnapshotApplicationService
 {
     public Task<bool> ApplyDesignToSelfAsync(string glamourerString, SnapshotLookPart part, string lookName)
-        => RunForSelfAsync("change your Glamourer look", player =>
-        {
-            var current = _ipcManager.GetGlamourerState(player);
-            if (!SnapshotMixer.TryMixIntoCurrentDesign(glamourerString, current, part, out var design))
-                throw new InvalidDataException("Glamourer has no complete look for this version or for your character.");
-
-            design = SnapshotMixer.RemoveOldDyes(design, current, out var hasRemovedDyes);
-            // Without this key, Glamourer does not change a character that wears a look of Dellow.
-            var isWearingLook = _activeSnapshotManager.IsActorLockedByDellow(player);
-            var key = isWearingLook ? Constants.GlamourerLockKey : 0;
-            // Glamourer mixes new advanced dyes with the ones that are still there, so all of them are reset first.
-            var hasReset = part == SnapshotLookPart.Outfit && SnapshotMixer.TakeOffDyes(current) is { } withoutDyes
-                           && _ipcManager.ChangeGlamourerState(withoutDyes, player, key);
-            if (!_ipcManager.ChangeGlamourerState(design, player, key))
+        => part == SnapshotLookPart.Outfit
+            ? ApplyGearToSelfAsync(glamourerString, lookName)
+            : RunForSelfAsync("change your Glamourer look", player =>
             {
-                if (hasReset)
-                    _ipcManager.ChangeGlamourerState(current, player, key);
-                throw new InvalidOperationException("Glamourer did not accept the design. Another plugin may have locked your look.");
+                var design = MixIntoOwnDesign(glamourerString, _ipcManager.GetGlamourerState(player), part);
+                ChangeOwnDesign(player, design);
+                NotifyOwnDesign(player, "customizations", lookName);
+            });
+
+    /// <summary>
+    /// Glamourer can lose or mix up advanced dyes that are applied while the old ones are still there and the gear is still
+    /// loading. So the gear is put on without any first, and gets its dyes when the game shows it.
+    /// </summary>
+    private async Task<bool> ApplyGearToSelfAsync(string glamourerString, string lookName)
+    {
+        const string action = "change your Glamourer look";
+        var (current, design, hasDyes, index, address) = (string.Empty, string.Empty, false, 0, nint.Zero);
+        var isChanged = await RunForSelfAsync(action, player =>
+        {
+            current = _ipcManager.GetGlamourerState(player);
+            design = MixIntoOwnDesign(glamourerString, current, SnapshotLookPart.Outfit);
+            var withoutDyes = SnapshotMixer.TakeOffDyes(design, current, out hasDyes);
+            (index, address) = (player.ObjectIndex, player.Address);
+            ChangeOwnDesign(player, withoutDyes);
+            // Glamourer does not draw gear again that only lost its advanced dyes.
+            _ipcManager.PenumbraRedraw(index);
+            if (!hasDyes)
+                NotifyOwnDesign(player, "gear", lookName);
+        }).ConfigureAwait(false);
+        if (!isChanged || !hasDyes)
+            return isChanged;
+
+        await WaitForRedrawAsync(index, address).ConfigureAwait(false);
+        return await RunForSelfAsync(action, player =>
+        {
+            try
+            {
+                ChangeOwnDesign(player, design);
+            }
+            catch
+            {
+                _ipcManager.ChangeGlamourerState(current, player, GetOwnKey(player));
+                throw;
             }
 
-            // Glamourer does not draw gear again that only lost its advanced dyes.
-            if (hasRemovedDyes)
-                _ipcManager.PenumbraRedraw(player.ObjectIndex);
+            NotifyOwnDesign(player, "gear", lookName);
+        }).ConfigureAwait(false);
+    }
 
-            var name = part == SnapshotLookPart.Outfit ? "gear" : "customizations";
-            Notify.Success($"Your Glamourer look now has the {name} of '{lookName}'."
-                           + (isWearingLook ? "\nIt goes away when you take off the look that you are wearing from Dellow." : string.Empty));
-        });
+    private static string MixIntoOwnDesign(string glamourerString, string current, SnapshotLookPart part)
+        => SnapshotMixer.TryMixIntoCurrentDesign(glamourerString, current, part, out var design)
+            ? design
+            : throw new InvalidDataException("Glamourer has no complete look for this version or for your character.");
+
+    private void ChangeOwnDesign(ICharacter player, string design)
+    {
+        if (!_ipcManager.ChangeGlamourerState(design, player, GetOwnKey(player)))
+            throw new InvalidOperationException("Glamourer did not accept the design. Another plugin may have locked your look.");
+    }
+
+    /// <summary> Without this key, Glamourer does not change a character that wears a look of Dellow. </summary>
+    private uint GetOwnKey(ICharacter player)
+        => _activeSnapshotManager.IsActorLockedByDellow(player) ? Constants.GlamourerLockKey : 0;
+
+    private void NotifyOwnDesign(ICharacter player, string name, string lookName)
+        => Notify.Success($"Your Glamourer look now has the {name} of '{lookName}'."
+                          + (_activeSnapshotManager.IsActorLockedByDellow(player)
+                              ? "\nIt goes away when you take off the look that you are wearing from Dellow."
+                              : string.Empty));
 
     public Task<bool> AddCustomizePlusProfileToSelfAsync(CustomizeHistoryEntry entry, string lookName)
         => RunForSelfAsync("add the Customize+ profile", player =>
