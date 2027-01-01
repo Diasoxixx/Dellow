@@ -23,6 +23,12 @@ public sealed partial class Dellow
             return;
         }
 
+        if (args is "visibility" or "visible")
+        {
+            VisibilityWindow.Toggle();
+            return;
+        }
+
         if (args is "tail" or "ears")
         {
             TailMixWindow.Toggle();

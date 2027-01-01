@@ -140,6 +140,8 @@ public sealed partial class Dellow : IDalamudPlugin
         WindowSystem.AddWindow(WeatherWindow);
         ShortcutWindow = new ShortcutWindow(this);
         WindowSystem.AddWindow(ShortcutWindow);
+        VisibilityWindow = new VisibilityWindow(this);
+        WindowSystem.AddWindow(VisibilityWindow);
         TailMixWindow = new TailMixWindow(this);
         WindowSystem.AddWindow(TailMixWindow);
         BoardHintWindow = new BoardHintWindow(this);
@@ -255,6 +257,7 @@ public sealed partial class Dellow : IDalamudPlugin
     internal UI.TargeterGlow TargeterGlow { get; }
     internal WeatherWindow WeatherWindow { get; }
     internal ShortcutWindow ShortcutWindow { get; }
+    internal VisibilityWindow VisibilityWindow { get; }
     internal TailMixWindow TailMixWindow { get; }
     internal BoardHintWindow BoardHintWindow { get; }
     internal CardHelperWindow CardHelperWindow { get; }

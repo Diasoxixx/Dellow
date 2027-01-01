@@ -16,16 +16,14 @@ public readonly record struct CrowdEntry(int Index, nint Address, CrowdMember Me
 /// <summary> Decides who of the people near is hidden. Knows nothing about the game. </summary>
 public sealed class CrowdRules
 {
-    /// <summary> Someone who only clicks away for a moment would have to be loaded again each time. </summary>
-    public const long StayMs = 5_000;
-
     private readonly Dictionary<uint, long> _lastWanted = [];
     private readonly HashSet<int> _hiddenPlaces = [];
     private readonly HashSet<uint> _hiddenPeople = [];
 
     /// <param name="entries"> Everyone near, without the own character. </param>
+    /// <param name="stayMs"> Someone who only clicks away for a moment would have to be loaded again each time. </param>
     /// <param name="hidden"> Gets those to hide, and is emptied before. </param>
-    public void Choose(IReadOnlyList<CrowdEntry> entries, long now, HashSet<nint> hidden)
+    public void Choose(IReadOnlyList<CrowdEntry> entries, long now, long stayMs, HashSet<nint> hidden)
     {
         hidden.Clear();
         _hiddenPlaces.Clear();
@@ -37,7 +35,7 @@ public sealed class CrowdRules
 
             if (entry.IsWanted)
                 _lastWanted[entry.EntityId] = now;
-            else if (!_lastWanted.TryGetValue(entry.EntityId, out var last) || now - last >= StayMs)
+            else if (!_lastWanted.TryGetValue(entry.EntityId, out var last) || now - last >= stayMs)
             {
                 _lastWanted.Remove(entry.EntityId);
                 hidden.Add(entry.Address);

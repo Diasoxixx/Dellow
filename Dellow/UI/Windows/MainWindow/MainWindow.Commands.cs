@@ -17,7 +17,8 @@ public partial class MainWindow
                                       + "scene <name of a scene>\n"
                                       + "weather <name of a weather>, weather random, weather off\n"
                                       + "time <time of day, such as 18:30>, time off\n"
-                                      + "crowd, crowd on, crowd off (hides everyone who neither targets you nor is synced with you)\n"
+                                      + "visibility (opens the window for hiding and highlighting other players)\n"
+                                      + "crowd, crowd on, crowd off (hides other players)\n"
                                       + "glow, glow on, glow off (an effect around people who target you)\n"
                                       + "auto, auto on, auto off (looks for jobs and places)\n"
                                       + "back (what was worn before)\nkeep (adds what you only tried on to your album)\noff (everyone's own look)\nsave (your look)";
@@ -133,7 +134,7 @@ public partial class MainWindow
         }
 
         _dellow.CrowdHider.SetOn(value);
-        Notify.Info(value ? "You only see people who target you or are synced with you." : "You see everyone again.");
+        Notify.Info(value ? "Other players are hidden, apart from those you chose to keep." : "You see everyone again.");
     }
 
     private void SetGlowByCommand(string text)

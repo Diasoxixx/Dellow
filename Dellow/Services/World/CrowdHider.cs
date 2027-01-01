@@ -4,7 +4,9 @@ using Dalamud.Game.ClientState.Objects.Enums;
 using Dalamud.Plugin.Services;
 using ECommons.GameHelpers;
 using FFXIVClientStructs.FFXIV.Client.Game.Object;
+using FFXIVClientStructs.FFXIV.Client.UI.Info;
 using Penumbra.GameData.Structs;
+using Character = FFXIVClientStructs.FFXIV.Client.Game.Character.Character;
 using GameObject = FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject;
 using BattleNpcSubKind = Dalamud.Game.ClientState.Objects.Enums.BattleNpcSubKind;
 using ObjectKind = Dalamud.Game.ClientState.Objects.Enums.ObjectKind;
@@ -12,7 +14,7 @@ using ObjectKind = Dalamud.Game.ClientState.Objects.Enums.ObjectKind;
 namespace Dellow.Services.World;
 
 /// <summary>
-/// Hides all other players, apart from those who target the own character and those who are synced. Only this computer sees it.
+/// Hides all other players, apart from the kinds of people in the settings. Only this computer sees it.
 /// Hidden players stay in the list of the game, so it is still known whom they target. Everything here runs on the main thread.
 /// </summary>
 internal sealed class CrowdHider : IDisposable
@@ -22,6 +24,8 @@ internal sealed class CrowdHider : IDisposable
     private const long ShortestSyncIntervalMs = 250;
     private const long LongestSyncIntervalMs = 2_000;
     private const int IntervalPerDuration = 100;
+    private const long CompanyIntervalMs = 3_000;
+    private const uint MaximumMembers = 512;
 
     private readonly Dellow _dellow;
     private readonly CrowdRules _rules = new();
@@ -32,6 +36,8 @@ internal sealed class CrowdHider : IDisposable
     private readonly HashSet<nint> _present = [];
     private IReadOnlySet<nint> _synced = new HashSet<nint>();
     private long _nextSyncCheck;
+    private readonly HashSet<ulong> _members = [];
+    private long _nextCompanyCheck;
     private bool _hasFailed;
 
     public CrowdHider(Dellow dellow)
@@ -39,6 +45,9 @@ internal sealed class CrowdHider : IDisposable
         _dellow = dellow;
         Svc.Framework.Update += OnUpdate;
     }
+
+    private CrowdSettings Settings
+        => _dellow.Configuration.Crowd;
 
     /// <summary> Why nobody is hidden although it is turned on, or null. </summary>
     public string? Problem
@@ -87,8 +96,9 @@ internal sealed class CrowdHider : IDisposable
         {
             var now = Environment.TickCount64;
             ReadSynced(now);
+            ReadFreeCompany(now);
             ReadEntries();
-            _rules.Choose(_entries, now, _chosen);
+            _rules.Choose(_entries, now, Settings.StaySeconds * 1000L, _chosen);
             Apply();
         }
         catch (Exception ex)
@@ -102,13 +112,49 @@ internal sealed class CrowdHider : IDisposable
 
     private void ReadSynced(long now)
     {
-        if (now < _nextSyncCheck)
+        if (!Settings.KeepsSynced || now < _nextSyncCheck)
             return;
 
         var start = Stopwatch.GetTimestamp();
         _synced = _dellow.IpcManager.GetMarePairedAddresses();
         var duration = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         _nextSyncCheck = now + Math.Clamp((long)(duration * IntervalPerDuration), ShortestSyncIntervalMs, LongestSyncIntervalMs);
+    }
+
+    /// <summary> The game only has the list after it was opened, and not always all of it. The tags are there without it. </summary>
+    private unsafe void ReadFreeCompany(long now)
+    {
+        if (!Settings.KeepsFreeCompany || now < _nextCompanyCheck)
+            return;
+
+        _nextCompanyCheck = now + CompanyIntervalMs;
+        var list = InfoProxyFreeCompanyMember.Instance();
+        if (list == null || list->CharData == null || list->EntryCount is 0 or > MaximumMembers)
+            return;
+
+        _members.Clear();
+        foreach (ref readonly var member in list->CharDataSpan)
+            if (member.ContentId != 0)
+                _members.Add(member.ContentId);
+    }
+
+    private unsafe bool IsWanted(IGameObject other, IGameObject own)
+    {
+        var character = (Character*)other.Address;
+        return Settings.KeepsTargeters && Targeters.IsTargeting(other, own.GameObjectId)
+               || Settings.KeepsSynced && _synced.Contains(other.Address)
+               || Settings.KeepsFriends && character->IsFriend
+               || Settings.KeepsParty && (character->IsPartyMember || character->IsAllianceMember)
+               || Settings.KeepsFreeCompany && IsInFreeCompany(character, (Character*)own.Address);
+    }
+
+    private unsafe bool IsInFreeCompany(Character* character, Character* own)
+    {
+        // The list stays after someone else logged in, and has the own character as well.
+        if (_members.Contains(own->ContentId) && _members.Contains(character->ContentId))
+            return true;
+
+        return own->FreeCompanyTag[0] != 0 && character->HomeWorld == own->HomeWorld && character->FreeCompanyTag.SequenceEqual(own->FreeCompanyTag);
     }
 
     private void ReadEntries()
@@ -121,8 +167,7 @@ internal sealed class CrowdHider : IDisposable
             if (Svc.Objects[i] is not { } other || other.Address == own.Address || GetMember(other) is not { } member)
                 continue;
 
-            var isWanted = member == CrowdMember.Player
-                           && (Targeters.IsTargeting(other, own.GameObjectId) || _synced.Contains(other.Address));
+            var isWanted = member == CrowdMember.Player && IsWanted(other, own);
             _entries.Add(new CrowdEntry(i, other.Address, member, other.EntityId, other.OwnerId, isWanted));
         }
     }
