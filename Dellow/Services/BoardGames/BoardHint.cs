@@ -99,7 +99,8 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
             string.Join(' ', parts), hint.Depth, move.Promotion)
         {
             Score = GetScore(hint.Score, hint.MateIn),
-            BestScore = GetScore(hint.BestScore, hint.MateIn),
+            // A careless move can lose at once although the best one does not.
+            BestScore = GetScore(hint.BestScore, hint.IsCareless ? null : hint.MateIn),
             NextKey = next.Key,
             Explanation = ChessExplanation.Explain(position, hint, before),
             LastMove = before == null ? null : ChessExplanation.ExplainLast(before, position)
@@ -125,7 +126,7 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
             $"{(isKing ? "King" : "Piece")} {GetSquareName(move.From)} to {GetSquareName(move.To)}", string.Join(' ', parts), hint.Depth)
         {
             Score = GetScore(hint.Score, hint.WinIn),
-            BestScore = GetScore(hint.BestScore, hint.WinIn),
+            BestScore = GetScore(hint.BestScore, hint.IsCareless ? null : hint.WinIn),
             NextKey = position.Move(move).Key
         };
     }

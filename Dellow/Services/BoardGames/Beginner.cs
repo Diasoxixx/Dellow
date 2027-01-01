@@ -82,8 +82,8 @@ internal static class Beginner
     public static int GetValue(int score)
         => WinScore.GetMoves(score) switch
         {
-            > 0 and var moves => 2 * Certain - 100 * moves,
-            <= 0 and var moves => -2 * Certain - 100 * moves,
+            > 0 and var moves => 2 * Certain - 20 * moves,
+            <= 0 and var moves => -2 * Certain - 20 * moves,
             _ => Math.Clamp(score, -Certain, Certain)
         };
 }

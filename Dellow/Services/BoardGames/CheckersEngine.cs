@@ -89,26 +89,34 @@ public sealed class CheckersEngine
         SearchMemory memory, CancellationToken token)
     {
         var best = new CheckersEngine(position, earlier, time * FirstLook, memory, token).Run(position, quietMoves, moves);
-        // Without a limit, because it only takes a moment.
-        var engine = new CheckersEngine(position, earlier, TimeSpan.Zero, memory, token);
+        var engine = new CheckersEngine(position, earlier, time * (1 - FirstLook), memory, token);
         engine._line[0] = position.Key;
+        var (scores, reached) = (new int[moves.Length], 0);
         try
         {
-            var scores = moves.Select(move => -engine.Search(position.Move(move), CountQuiet(position, move, quietMoves), ShortDepth, 1, -WinScore.Infinite, WinScore.Infinite))
-                .ToArray();
-            var chosen = Beginner.Choose(moves.Select((move, index) => new SeenMove(-engine.Evaluate(position.Move(move)), Beginner.GetValue(scores[index]))).ToList(), Random.Shared);
-            var winIn = WinScore.GetMoves(scores[chosen]);
-            var score = Beginner.GetScore(scores[chosen], winIn);
-            return moves[chosen] == best.Move ? best : new CheckersHint(moves[chosen], score, winIn, ShortDepth + 1)
+            // Mostly this only takes a moment, but not with many kings that go far.
+            for (var depth = 1; depth <= ShortDepth; depth++)
             {
-                BestScore = Math.Max(Beginner.GetScore(best.Score, best.WinIn), score),
-                IsCareless = true
-            };
+                scores = moves.Select(move => -engine.Search(position.Move(move), CountQuiet(position, move, quietMoves), depth, 1, -WinScore.Infinite, WinScore.Infinite))
+                    .ToArray();
+                reached = depth;
+                engine._canStop = true;
+            }
         }
         catch (OutOfTimeException)
         {
-            throw new OperationCanceledException(token);
+            // The last round that was finished counts.
         }
+
+        token.ThrowIfCancellationRequested();
+        var chosen = Beginner.Choose(moves.Select((move, index) => new SeenMove(-engine.Evaluate(position.Move(move)), Beginner.GetValue(scores[index]))).ToList(), Random.Shared);
+        var winIn = WinScore.GetMoves(scores[chosen]);
+        var score = Beginner.GetScore(scores[chosen], winIn);
+        return moves[chosen] == best.Move ? best : new CheckersHint(moves[chosen], score, winIn, reached + 1)
+        {
+            BestScore = Math.Max(Beginner.GetScore(best.Score, best.WinIn), score),
+            IsCareless = true
+        };
     }
 
     /// <summary> Looks for a move that is almost as good as the best one, and to which it is hard to find a good answer. </summary>
