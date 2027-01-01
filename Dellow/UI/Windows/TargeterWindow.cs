@@ -13,6 +13,8 @@ public sealed class TargeterWindow : DellowWindow, IDisposable
     private readonly Dellow _dellow;
     private readonly PlayerMenu _menu = new();
     private TargeterEntry[] _shown = [];
+    private (int Version, bool IsHovered) _shownState = (-1, false);
+    private string _longestWorld = string.Empty;
     private bool _wasHovered;
     private TargeterEntry? _awayEntry;
     private bool _opensAwayMenu;
@@ -71,13 +73,17 @@ public sealed class TargeterWindow : DellowWindow, IDisposable
     /// <summary> The names stay where they are while the mouse is on them, so that a click does not reach someone else. </summary>
     private void UpdateShown()
     {
-        var entries = Book.Entries;
-        if (_wasHovered && entries.Count == _shown.Length && _shown.All(entries.Contains))
+        // The order is looked at again once the mouse is gone.
+        var state = (Book.Version, _wasHovered);
+        if (state == _shownState)
             return;
 
+        _shownState = state;
+        var entries = Book.Entries.ToHashSet();
         var sorted = entries.OrderByDescending(entry => entry.IsTargeting).ThenByDescending(entry => entry.IsTargeting ? entry.First : entry.Last);
         // New ones go to the end for now.
         _shown = _wasHovered ? _shown.Where(entries.Contains).Concat(sorted.Except(_shown)).ToArray() : sorted.ToArray();
+        _longestWorld = _shown.Select(entry => entry.Person.World).MaxBy(world => ImGui.CalcTextSize(world).X) ?? string.Empty;
     }
 
     private void DrawTable()
@@ -89,14 +95,18 @@ public sealed class TargeterWindow : DellowWindow, IDisposable
 
         ImGui.TableSetupScrollFreeze(0, 1);
         ImGui.TableSetupColumn("Name", ImGuiTableColumnFlags.WidthStretch);
-        ImGui.TableSetupColumn("World");
-        ImGui.TableSetupColumn("Last");
+        // Only the rows in sight are drawn, and the columns must not get another width with each of them.
+        ImGui.TableSetupColumn("World", ImGuiTableColumnFlags.WidthFixed, MathF.Max(ImGui.CalcTextSize(_longestWorld).X, ImGui.CalcTextSize("World").X));
+        ImGui.TableSetupColumn("Last", ImGuiTableColumnFlags.WidthFixed, ImGui.CalcTextSize("59 min ago").X);
         ImGui.TableSetupColumn("Times");
         ImGui.TableHeadersRow();
-        foreach (var (index, entry) in _shown.Index())
+        using (var clipper = new Im.ListClipper(_shown.Length, ImGui.GetTextLineHeight() + ImGui.GetStyle().CellPadding.Y * 2f))
         {
-            using var id = ImRaii.PushId(index);
-            DrawRow(entry);
+            foreach (var index in clipper)
+            {
+                using var id = ImRaii.PushId(index);
+                DrawRow(_shown[index]);
+            }
         }
 
         _wasHovered |= ImGui.IsWindowHovered(ImGuiHoveredFlags.ChildWindows);

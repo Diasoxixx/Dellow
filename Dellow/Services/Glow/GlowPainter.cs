@@ -103,7 +103,7 @@ public sealed class GlowPainter
             var age = Fraction((walked - i) / count);
             var alpha = MathF.Min(age * count * 2f, 1f) * MathF.Pow(1f - age, 0.8f);
             var distance = 0.82f + (i % 2 == 0 ? 0.085f : -0.085f);
-            PaintPaw(GroundMap(i * MathF.Tau / count, distance, 0.095f, isAlong: true), i % 2 == 0 ? _main : _second, alpha);
+            PaintPaw(GetGround(i * MathF.Tau / count, distance, 0.095f, isAlong: true), i % 2 == 0 ? _main : _second, alpha);
         }
 
         for (var i = 0; i < 9; ++i)
@@ -157,10 +157,14 @@ public sealed class GlowPainter
         var up = Vector3.Cross(front, side);
         PaintSpot(place, size * 1.5f, color, 0.35f * alpha);
         var (sin, cos) = MathF.SinCos(0.35f + 0.75f * flap);
-        foreach (var wing in (Vector2[][])[GlowShapes.LowerWing, GlowShapes.UpperWing])
-            foreach (var sign in (float[])[-1f, 1f])
-                PaintShape(wing, point => place + (front * point.Y + side * (sign * point.X * cos) + up * (point.X * sin)) * size,
-                    Color(Vector3.Lerp(color, Vector3.One, 0.65f), 0.95f * alpha), Color(color, 0.9f * alpha));
+        var (inside, edge) = (Color(Vector3.Lerp(color, Vector3.One, 0.65f), 0.95f * alpha), Color(color, 0.9f * alpha));
+        for (var sign = -1f; sign <= 1f; sign += 2f)
+        {
+            var plane = new GlowPlane(place, (side * (sign * cos) + up * sin) * size, front * size);
+            PaintShape(GlowShapes.LowerWing, plane, inside, edge);
+            PaintShape(GlowShapes.UpperWing, plane, inside, edge);
+        }
+
         Span<(Vector2?, float, Vector4)> body =
         [
             (_view.Project(place - front * size * 0.45f), 1.6f, Color(Vector3.One, 0.9f * alpha)),
@@ -179,8 +183,7 @@ public sealed class GlowPainter
         // Signs between the two circles.
         for (var i = 0; i < 18; ++i)
         {
-            var map = GroundMap(i * MathF.Tau / 18f - _time * 0.28f, 1.01f, 0.07f);
-            PaintSign(i, map);
+            PaintSign(i, GetGround(i * MathF.Tau / 18f - _time * 0.28f, 1.01f, 0.07f));
         }
 
         PaintWall(1.12f, 0.75f + 0.12f * MathF.Sin(_time * 2f));
@@ -202,7 +205,7 @@ public sealed class GlowPainter
     }
 
     /// <summary> Three strokes at most, different for each number. They look like writing, but are none. </summary>
-    private void PaintSign(int number, Func<Vector2, Vector3> map)
+    private void PaintSign(int number, GlowPlane plane)
     {
         ReadOnlySpan<Vector2> corners = [new(-0.5f, 0.9f), new(0.5f, 0.9f), new(0.5f, -0.9f), new(-0.5f, -0.9f), new(0f, 0f)];
         ReadOnlySpan<int> strokes = (number % 6) switch
@@ -215,7 +218,7 @@ public sealed class GlowPainter
             _ => [1, 0, 0, 2, 2, 3]
         };
         for (var i = 0; i < strokes.Length; i += 2)
-            PaintEdge(map(corners[strokes[i]]), map(corners[strokes[i + 1]]), 0.016f, Color(_second, 0.95f));
+            PaintEdge(plane.At(corners[strokes[i]]), plane.At(corners[strokes[i + 1]]), 0.016f, Color(_second, 0.95f));
     }
 
     /// <summary> Lines from each corner to one further on, like a hexagram. </summary>
@@ -264,8 +267,9 @@ public sealed class GlowPainter
         for (var i = 0; i < 4; ++i)
         {
             var (a, b) = (middle[i], middle[(i + 1) % 4]);
-            foreach (var tip in (Vector3[])[bottom, top])
+            for (var end = 0; end < 2; ++end)
             {
+                var tip = end == 0 ? bottom : top;
                 var light = MathF.Abs(Vector3.Normalize(Vector3.Cross(a - tip, b - tip)).X);
                 var color = Color(Vector3.Lerp(_main, Vector3.One, 0.2f + 0.6f * light), 0.55f);
                 _mesh.AddSurface((_view.Project(a), color), (_view.Project(b), color), (_view.Project(tip), color), (_view.Project(tip), color));
@@ -292,8 +296,9 @@ public sealed class GlowPainter
             var color = ribbon % 2 == 0 ? _main : _second;
             var head = Fraction(_time * 0.32f + ribbon / 3f) * 1.6f;
             // Once as light around it, and once as the bright line itself.
-            foreach (var (width, alpha, white) in ((float, float, float)[])[(0.14f, 0.45f, 0f), (0.04f, 1f, 0.55f)])
+            for (var layer = 0; layer < 2; ++layer)
             {
+                var (width, alpha, white) = layer == 0 ? (0.14f, 0.45f, 0f) : (0.04f, 1f, 0.55f);
                 for (var i = 0; i < count; ++i)
                 {
                     var tail = i / (count - 1f);
@@ -468,41 +473,41 @@ public sealed class GlowPainter
     }
 
     /// <param name="isAlong"> Whether the top goes along the circle, and not away from the person. </param>
-    private Func<Vector2, Vector3> GroundMap(float angle, float distance, float size, bool isAlong = false)
+    private GlowPlane GetGround(float angle, float distance, float size, bool isAlong = false)
     {
         var center = _view.Around(angle, distance, 0.03f);
         var (sin, cos) = MathF.SinCos(angle);
         var (outside, along) = (new Vector3(cos, 0f, sin), new Vector3(-sin, 0f, cos));
         var (up, side) = isAlong ? (along, -outside) : (outside, along);
-        return point => center + (side * point.X + up * point.Y) * size;
+        return new GlowPlane(center, side * size, up * size);
     }
 
-    private void PaintGroundShape(Vector2[] outline, float angle, float distance, float size, Vector3 color, float alpha)
+    private void PaintGroundShape(GlowShape shape, float angle, float distance, float size, Vector3 color, float alpha)
     {
-        var map = GroundMap(angle, distance, size);
-        var place = map(Vector2.Zero);
+        var plane = GetGround(angle, distance, size);
+        var place = plane.Center;
         PaintSpot(place, size * 1.9f, color, alpha * 0.45f);
         alpha *= _view.GetVisibility(place);
-        PaintShape(outline, map, Color(Vector3.Lerp(color, Vector3.One, 0.45f), alpha), Color(color, alpha));
+        PaintShape(shape, plane, Color(Vector3.Lerp(color, Vector3.One, 0.45f), alpha), Color(color, alpha));
     }
 
-    private void PaintShape(Vector2[] outline, Func<Vector2, Vector3> map, Vector4 inside, Vector4 edge)
+    private void PaintShape(GlowShape shape, GlowPlane plane, Vector4 inside, Vector4 edge)
     {
-        Span<Vector2?> points = stackalloc Vector2?[outline.Length];
-        for (var i = 0; i < outline.Length; ++i)
-            points[i] = _view.Project(map(outline[i]));
-        _mesh.AddShape(_view.Project(map(GlowShapes.GetCenter(outline))), points, inside, edge);
+        Span<Vector2?> points = stackalloc Vector2?[shape.Outline.Length];
+        for (var i = 0; i < shape.Outline.Length; ++i)
+            points[i] = _view.Project(plane.At(shape.Outline[i]));
+        _mesh.AddShape(_view.Project(plane.At(shape.Center)), points, inside, edge);
     }
 
     /// <summary> Always faces the camera. </summary>
-    private void PaintStanding(Vector2[] outline, Vector3 place, float size, float turn, Vector3 color, float alpha)
+    private void PaintStanding(GlowShape shape, Vector3 place, float size, float turn, Vector3 color, float alpha)
     {
         if (_view.Project(place) is not { } center)
             return;
 
         PaintSpot(place, size * 2.1f, color, alpha * 0.5f);
         alpha *= _view.GetVisibility(place);
-        PaintFlat(outline, center, _view.GetScale(place) * size, turn, color, alpha);
+        PaintFlat(shape, center, _view.GetScale(place) * size, turn, color, alpha);
     }
 
     private void PaintStandingPaw(Vector3 place, float size, float turn, Vector3 color, float alpha)
@@ -518,17 +523,17 @@ public sealed class GlowPainter
             PaintFlat(toe, center, scale, turn, color, alpha);
     }
 
-    private void PaintFlat(Vector2[] outline, Vector2 center, float scale, float turn, Vector3 color, float alpha)
+    private void PaintFlat(GlowShape shape, Vector2 center, float scale, float turn, Vector3 color, float alpha)
     {
         // Too small to have a shape.
         if (scale < 1f)
             return;
 
         var (sin, cos) = MathF.SinCos(turn);
-        Span<Vector2?> points = stackalloc Vector2?[outline.Length];
-        for (var i = 0; i < outline.Length; ++i)
-            points[i] = Place(outline[i]);
-        _mesh.AddShape(Place(GlowShapes.GetCenter(outline)), points, Color(Vector3.Lerp(color, Vector3.One, 0.5f), alpha), Color(color, alpha));
+        Span<Vector2?> points = stackalloc Vector2?[shape.Outline.Length];
+        for (var i = 0; i < shape.Outline.Length; ++i)
+            points[i] = Place(shape.Outline[i]);
+        _mesh.AddShape(Place(shape.Center), points, Color(Vector3.Lerp(color, Vector3.One, 0.5f), alpha), Color(color, alpha));
         return;
 
         // Down is positive on the screen.
@@ -536,15 +541,15 @@ public sealed class GlowPainter
             => center + new Vector2(point.X * cos - point.Y * sin, -(point.X * sin + point.Y * cos)) * scale;
     }
 
-    private void PaintPaw(Func<Vector2, Vector3> map, Vector3 color, float alpha)
+    private void PaintPaw(GlowPlane plane, Vector3 color, float alpha)
     {
-        var place = map(Vector2.Zero);
+        var place = plane.Center;
         PaintSpot(place, 0.17f, color, alpha * 0.4f);
         alpha *= _view.GetVisibility(place);
         var (inside, edge) = (Color(Vector3.Lerp(color, Vector3.One, 0.45f), alpha), Color(color, alpha));
-        PaintShape(GlowShapes.Pad, map, inside, edge);
+        PaintShape(GlowShapes.Pad, plane, inside, edge);
         foreach (var toe in GlowShapes.Toes)
-            PaintShape(toe, map, inside, edge);
+            PaintShape(toe, plane, inside, edge);
     }
 
     private Vector4 Color(Vector3 color, float alpha)
