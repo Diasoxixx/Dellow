@@ -14,6 +14,9 @@ public sealed record ChessHint(ChessMove Move, int Score, int? MateIn, int Depth
 
     /// <summary> The move and what both sides will most likely do after it, as far as it was looked at. </summary>
     public IReadOnlyList<ChessMove> Line { get; init; } = [Move];
+
+    /// <summary> Whether it can be a bad move, which was chosen to play like a beginner. </summary>
+    public bool IsCareless { get; init; }
 }
 
 /// <summary> Looks for the best next move in chess. An instance is for one search only. </summary>
@@ -21,6 +24,8 @@ public sealed class ChessEngine
 {
     private const int MaximumDepth = 40;
     private const int MaximumPly = 96;
+    /// <summary> How far ahead all moves are compared, which only takes a moment. </summary>
+    private const int ShortDepth = 3;
 
     private readonly ChessPosition _position;
     private readonly HashSet<ulong> _earlier;
@@ -53,6 +58,30 @@ public sealed class ChessEngine
     public static ChessHint? FindBestMove(ChessPosition position, IEnumerable<ulong> earlier, TimeSpan time, SearchMemory memory,
         CancellationToken token)
         => position.FindLegalMoves() is { Count: > 0 } moves ? new ChessEngine(position, earlier, time, memory, token).Run(moves) : null;
+
+    /// <summary> Looks at each move for a moment. </summary>
+    internal static List<(ChessMove Move, SeenMove Seen)> LookAtAll(ChessPosition position, IEnumerable<ulong> earlier, SearchMemory memory, CancellationToken token)
+    {
+        var engine = new ChessEngine(position, earlier, TimeSpan.Zero, memory, token);
+        engine._line[0] = position.Key;
+        try
+        {
+            return position.FindLegalMoves().Select(move => (move, engine.LookAt(move))).ToList();
+        }
+        catch (OutOfTimeException)
+        {
+            // It may take as long as it needs, so it was canceled.
+            throw new OperationCanceledException(token);
+        }
+    }
+
+    private SeenMove LookAt(ChessMove move)
+    {
+        _position.TryMove(move, out var undo);
+        var seen = new SeenMove(-Evaluate(), Beginner.GetValue(-Search(ShortDepth - 1, 1, -WinScore.Infinite, WinScore.Infinite, true)));
+        _position.TakeBack(move, undo);
+        return seen;
+    }
 
     private ChessHint Run(List<ChessMove> moves)
     {

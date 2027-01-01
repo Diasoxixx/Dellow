@@ -8,7 +8,9 @@ public enum PlayStyle
     /// <summary> The sharpest of the moves that are about as good as the best one. </summary>
     Aggressive,
     /// <summary> Takes risks, and gives up more for an attack. </summary>
-    AllOut
+    AllOut,
+    /// <summary> Plays badly on purpose. </summary>
+    Beginner
 }
 
 /// <summary> A trap is a move after which an answer that looks good is a mistake. </summary>

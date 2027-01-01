@@ -26,7 +26,8 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     [
         (PlayStyle.Normal, "Normal", "Always the best move."),
         (PlayStyle.Aggressive, "Aggressive", "Attacks and sets traps, with moves that are almost as good as the best one."),
-        (PlayStyle.AllOut, "All-out attack", "Takes risks for an attack. Good against people, but not against another chess program.")
+        (PlayStyle.AllOut, "All-out attack", "Takes risks for an attack. Good against people, but not against another chess program."),
+        (PlayStyle.Beginner, "Beginner", "Plays badly on purpose: it misses threats and gives pieces away, like someone who just learned the game.")
     ];
 
     private static readonly Vector4 LightSquare = new(0.80f, 0.74f, 0.66f, 1f);
@@ -293,7 +294,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         if (position is ChessPosition)
             DrawStockfish(board, position);
         else
-            DrawPlayStyle(board, position);
+            DrawPlayStyle(board, position, true);
         _dellow.GameHelper.DrawOption();
 
         DrawBoard(board, position, hint, isWhole, CoachArrowsToDraw);
@@ -341,7 +342,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
 
         Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled, !_canPlay
             ? "Not in games that are played for gil. There are only hints."
-            : "Dellow makes the best move by itself when it is your turn, until you untick this or close the window.");
+            : "Dellow makes the move by itself when it is your turn, until you untick this or close the window.");
     }
 
     private void DrawThinkingTime(SlappyBoard board, IBoardPosition position)
@@ -380,6 +381,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             if (AlbumUi.Button("Get Stockfish", FontAwesomeIcon.Download,
                     $"Stockfish {StockfishFiles.Version} is one of the strongest chess programs, and it is free.\nThis downloads it from its page on GitHub ({StockfishFiles.DownloadMegabytes} MB). It then runs next to the game while this window is open."))
                 InstallStockfish();
+            DrawPlayStyle(board, position, false);
             return;
         }
 
@@ -397,22 +399,27 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         ImGui.SameLine();
         if (AlbumUi.IconButton(FontAwesomeIcon.Trash, "Delete Stockfish from your disk again. Dellow then finds the moves itself.", AlbumButton.Plain))
             RemoveStockfish();
-        if (uses)
-            DrawPlayStyle(board, position);
+        DrawPlayStyle(board, position, uses);
     }
 
-    private void DrawPlayStyle(SlappyBoard board, IBoardPosition position)
+    /// <param name="canAttack"> Dellow does not know how to attack in chess without Stockfish. </param>
+    private void DrawPlayStyle(SlappyBoard board, IBoardPosition position, bool canAttack)
     {
         var current = _dellow.Configuration.BoardPlayStyle;
+        if (!canAttack && current is PlayStyle.Aggressive or PlayStyle.AllOut)
+            current = PlayStyle.Normal;
         var (_, name, tooltip) = Array.Find(PlayStyles, style => style.Style == current);
         ImGui.SetNextItemWidth(Math.Min(ImGui.GetContentRegionAvail().X, 200f * ImGuiHelpers.GlobalScale));
         using var combo = ImRaii.Combo("##PlayStyle", name);
-        Im.Tooltip.OnHover($"How it plays.\n{tooltip}");
+        Im.Tooltip.OnHover($"How it plays.\n{tooltip}{(canAttack ? string.Empty : "\nWith Stockfish, it can also attack more.")}");
         if (!combo)
             return;
 
         foreach (var (style, text, details) in PlayStyles)
         {
+            if (!canAttack && style is PlayStyle.Aggressive or PlayStyle.AllOut)
+                continue;
+
             var isChosen = ImGui.Selectable(text, style == current);
             Im.Tooltip.OnHover(details);
             if (!isChosen || style == current)
@@ -667,9 +674,19 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     {
         token.ThrowIfCancellationRequested();
         if (settings.AsksStockfish && board.Position is ChessPosition chess
-            && AskStockfish(stockfish => stockfish.FindBestMove(CreateHistory(earlier), settings.Style, settings.Time, token), token) is { } found)
+            && AskStockfish(stockfish => AskForMove(stockfish, chess, earlier, settings, memory, token), token) is { } found)
             return (BoardHint.Describe(chess, found, earlier), true);
         return (BoardHint.Find(board, settings.Style, earlier, settings.Time, memory, token), false);
+    }
+
+    private static ChessHint? AskForMove(UciEngine stockfish, ChessPosition position, IReadOnlyList<IBoardPosition> earlier, SearchSettings settings,
+        SearchMemory memory, CancellationToken token)
+    {
+        var game = CreateHistory(earlier);
+        return settings.Style == PlayStyle.Beginner
+            ? Beginner.FindMove(position, earlier.Select(before => before.Key).ToList(),
+                (move, time) => stockfish.FindBestMove(move is { } first ? game.GoOn(first) : game, PlayStyle.Normal, time, token), settings.Time, memory, Random.Shared, token)
+            : stockfish.FindBestMove(game, settings.Style, settings.Time, token);
     }
 
     private static ChessHistory CreateHistory(IEnumerable<IBoardPosition> positions)
@@ -778,7 +795,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             return;
 
         var level = _otherPlayer.IsStrong ? "They play very well." : mistake < 70 ? "They make some mistakes." : "They make many mistakes.";
-        var isCareful = _otherPlayer.IsStrong && _dellow.Configuration.BoardPlayStyle != PlayStyle.Normal && (_isFromStockfish || _board?.Position is CheckersPosition);
+        var isCareful = _otherPlayer.IsStrong && _dellow.Configuration.BoardPlayStyle is PlayStyle.Aggressive or PlayStyle.AllOut && (_isFromStockfish || _board?.Position is CheckersPosition);
         AlbumUi.DrawMessage(isCareful ? $"{level} So this is the best move, without risks." : level);
     }
 

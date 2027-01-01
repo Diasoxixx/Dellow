@@ -27,10 +27,10 @@ public sealed class OtherPlayer
     public bool IsStrong
         => AverageMistake < StrongMistake;
 
-    /// <summary> Which way to play makes sense now. A game that is won ends the soonest with the best moves. </summary>
+    /// <summary> Which way to play makes sense now. A game that is won ends the soonest with the best moves, unless it should be played badly. </summary>
     /// <param name="wanted"> What the user has chosen. </param>
     public PlayStyle Choose(PlayStyle wanted)
-        => IsStrong || _score > Won ? PlayStyle.Normal : wanted;
+        => wanted != PlayStyle.Beginner && (IsStrong || _score > Won) ? PlayStyle.Normal : wanted;
 
     /// <summary> Has to be told about each hint. </summary>
     /// <param name="moveCount"> How many moves were made before it. </param>
