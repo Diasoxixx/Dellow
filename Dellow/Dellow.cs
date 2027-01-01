@@ -148,6 +148,8 @@ public sealed partial class Dellow : IDalamudPlugin
         TailMixWindow = new TailMixWindow(this);
         WindowSystem.AddWindow(TailMixWindow);
         BoardHintWindow = new BoardHintWindow(this);
+        GameSummaryWindow = new GameSummaryWindow(this);
+        WindowSystem.AddWindow(GameSummaryWindow);
         WindowSystem.AddWindow(BoardHintWindow);
         WindowSystem.AddWindow(new BoardPanelWindow(this, BoardHintWindow));
         CardHelperWindow = new CardHelperWindow(this);
@@ -267,6 +269,7 @@ public sealed partial class Dellow : IDalamudPlugin
     internal TargeterWindow TargeterWindow { get; }
     internal TailMixWindow TailMixWindow { get; }
     internal BoardHintWindow BoardHintWindow { get; }
+    internal GameSummaryWindow GameSummaryWindow { get; }
     internal CardHelperWindow CardHelperWindow { get; }
     internal PoolHelperWindow PoolHelperWindow { get; }
     internal RaceHelperWindow RaceHelperWindow { get; }
@@ -315,6 +318,7 @@ public sealed partial class Dellow : IDalamudPlugin
         Svc.Commands.RemoveHandler(ShortCommandName);
         GameHelper.Dispose();
         BoardHintWindow.Dispose();
+        GameSummaryWindow.Dispose();
         CardHelperWindow.Dispose();
         PoolHelperWindow.Dispose();
         RaceHelperWindow.Dispose();

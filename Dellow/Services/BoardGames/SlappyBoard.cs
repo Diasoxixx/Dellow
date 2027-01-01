@@ -34,6 +34,9 @@ public enum SlappyGame
 public sealed record SlappyBoard(SlappyBoardState State, IBoardPosition? Position = null, int OwnSide = 1, int Round = 0, int MoveCount = 0,
     int QuietMoves = 0, bool HasStake = false, string OwnName = "", string OtherName = "")
 {
+    /// <summary> How the last game stood in the end, if the plugin still shows it. </summary>
+    public BoardEnding? Ending { get; init; }
+
     public bool IsOwnTurn
         => Position?.Side == OwnSide;
 }
@@ -75,7 +78,7 @@ public static class SlappyBoardReader
             return new SlappyBoard(SlappyBoardState.NoBoard);
         var rules = Get<object>(game, "Play");
         if (!Get<bool>(game, "On") || Get<object>(rules, "End").ToString() != "None")
-            return new SlappyBoard(SlappyBoardState.Waiting);
+            return new SlappyBoard(SlappyBoardState.Waiting) { Ending = ReadEnding(rules) };
 
         var (position, quietMoves) = Get<object>(game, "Kind").ToString() switch
         {
@@ -168,6 +171,21 @@ public static class SlappyBoardReader
             return new CheckersMove(Get<int>(move, "From"), Get<int>(move, "To"), steps, path.Length, takes, Get<int>(move, "Becomes") != 0);
         }, moves[..position.FindMoves(moves)]);
         return (position, Get<int>(rules, "Dull"));
+    }
+
+    /// <summary> Only the summary of a game needs it, so nothing else stops if it cannot be read. </summary>
+    private static BoardEnding? ReadEnding(object rules)
+    {
+        try
+        {
+            var squares = ReadSquares(rules);
+            return squares.Length == 64 ? new BoardEnding(Get<object>(rules, "End").ToString() ?? string.Empty, squares) : null;
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Verbose($"Could not read how the game ended: {ex.Message}");
+            return null;
+        }
     }
 
     private static int[] ReadSquares(object rules)

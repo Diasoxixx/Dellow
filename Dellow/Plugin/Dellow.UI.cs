@@ -47,6 +47,12 @@ public sealed partial class Dellow
             return;
         }
 
+        if (args == "summary")
+        {
+            GameSummaryWindow.Toggle();
+            return;
+        }
+
         if (args == "chess test")
         {
             BoardHintWindow.ToggleTest();

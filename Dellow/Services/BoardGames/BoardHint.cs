@@ -108,7 +108,7 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
         };
     }
 
-    private static BoardHint Describe(CheckersPosition position, CheckersHint hint, bool isOwn)
+    public static BoardHint Describe(CheckersPosition position, CheckersHint hint, bool isOwn)
     {
         var move = hint.Move;
         var path = move.GetPath();

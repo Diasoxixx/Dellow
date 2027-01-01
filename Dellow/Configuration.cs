@@ -111,6 +111,8 @@ public class Configuration
     public bool BoardHintsShowOnBoard { get; set; } = true;
     /// <summary> Whether hints for chess are drawn like a coach does it, with arrows for the reasons and for what comes next. </summary>
     public bool BoardHintsCoach { get; set; }
+    /// <summary> Whether the summary opens when a game of chess or checkers is over. </summary>
+    public bool BoardSummaryOpensAlone { get; set; } = true;
     /// <summary> Whether a panel next to the hints for chess explains the move. </summary>
     public bool BoardHintsPanel { get; set; }
     /// <summary> Whether the best move of the other player is shown while it is their turn. </summary>

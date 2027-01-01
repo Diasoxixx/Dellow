@@ -30,11 +30,6 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         (PlayStyle.Beginner, "Beginner", "Plays badly on purpose: it misses threats and gives pieces away, like someone who just learned the game.")
     ];
 
-    private static readonly Vector4 LightSquare = new(0.80f, 0.74f, 0.66f, 1f);
-    private static readonly Vector4 DarkSquare = new(0.47f, 0.38f, 0.34f, 1f);
-    private static readonly Vector4 WhitePiece = new(1f, 1f, 1f, 1f);
-    private static readonly Vector4 BlackPiece = new(0.08f, 0.07f, 0.09f, 1f);
-
     private readonly Dellow _dellow;
     private readonly SlappyPlugin _plugin = new();
     private long _nextRead;
@@ -44,6 +39,8 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     /// <summary> The positions of this game so far, with the number of moves before each. </summary>
     private readonly List<(int MoveCount, IBoardPosition Position)> _earlier = [];
     private int _round = -1;
+    /// <summary> For the summary after the game. </summary>
+    private readonly GameLog _log = new();
     /// <summary> Learns from the hints how well the other side plays. </summary>
     private readonly OtherPlayer _otherPlayer = new();
 
@@ -132,6 +129,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         _earlier.Clear();
         _otherPlayer.Forget();
         _lastHint = null;
+        _log.Forget();
         _round = -1;
         _board = null;
         _nextRead = 0;
@@ -318,6 +316,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
                 SlappyBoardState.Waiting => "Hints start with the game.",
                 _ => $"Sit down to {(IsDeveloper ? "chess, checkers, blackjack, poker, pool or a race" : "chess or checkers")} in {SlappyPlugin.Title}, and the best next move is shown here."
             });
+            _dellow.GameSummaryWindow.DrawButton();
             _dellow.GameHelper.DrawOption();
             return;
         }
@@ -347,7 +346,11 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             DrawPlayStyle(board, position, true);
         _dellow.GameHelper.DrawOption();
 
-        DrawBoard(board, position, hint, isWhole, board.IsOwnTurn ? CoachArrowsToDraw : null);
+        var arrows = board.IsOwnTurn && isWhole ? CoachArrowsToDraw : null;
+        if (hint != null && arrows != null)
+            BoardPicture.Draw(position, board.OwnSide, ImGui.GetContentRegionAvail(), [], (draw, toScreen) => CoachArrows.Draw(draw, hint, arrows, toScreen));
+        else
+            BoardPicture.Draw(position, board.OwnSide, ImGui.GetContentRegionAvail(), hint == null ? [] : [new BoardPicture.Mark(hint, GetHintColor(board), isWhole)]);
     }
 
     private void DrawOtherOption()
@@ -540,6 +543,10 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         });
     }
 
+    /// <summary> Where Stockfish is, or null if it is not used. </summary>
+    internal string? StockfishPath
+        => _isStockfishInstalled && _dellow.Configuration.BoardHintsUseStockfish ? _stockfishFiles.ProgramPath : null;
+
     private void RemoveStockfish()
     {
         StopSearch();
@@ -642,6 +649,8 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             return;
         }
 
+        if (_log.Follow(_board) is { } finished)
+            _dellow.GameSummaryWindow.Take(finished);
         if (_board is not { Position: { } position } board)
         {
             StopSearch();
@@ -906,126 +915,5 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         var level = _otherPlayer.IsStrong ? "They play very well." : mistake < 70 ? "They make some mistakes." : "They make many mistakes.";
         var isCareful = _otherPlayer.IsStrong && _dellow.Configuration.BoardPlayStyle is PlayStyle.Aggressive or PlayStyle.AllOut && (_isFromStockfish || _board?.Position is CheckersPosition);
         AlbumUi.DrawMessage(isCareful ? $"{level} So this is the best move, without risks." : level);
-    }
-
-    private static FontAwesomeIcon GetPieceIcon(int piece)
-        => Math.Abs(piece) switch
-        {
-            ChessPosition.Pawn => FontAwesomeIcon.ChessPawn,
-            ChessPosition.Knight => FontAwesomeIcon.ChessKnight,
-            ChessPosition.Bishop => FontAwesomeIcon.ChessBishop,
-            ChessPosition.Rook => FontAwesomeIcon.ChessRook,
-            ChessPosition.Queen => FontAwesomeIcon.ChessQueen,
-            _ => FontAwesomeIcon.ChessKing
-        };
-
-    /// <summary> The board as the user sees it, with the own pieces at the bottom. </summary>
-    private static void DrawBoard(SlappyBoard board, IBoardPosition position, BoardHint? hint, bool isWhole, List<CoachArrows.Arrow>? arrows)
-    {
-        var area = ImGui.GetContentRegionAvail();
-        var square = MathF.Floor(Math.Min(area.X, area.Y) / 8f);
-        // In a small window, the words are enough.
-        if (square < 12f * ImGuiHelpers.GlobalScale)
-            return;
-
-        var start = ImGui.GetCursorScreenPos();
-        start.X += MathF.Floor((area.X - square * 8f) / 2f);
-        var draw = ImGui.GetWindowDrawList();
-        var white = ImGui.GetColorU32(WhitePiece);
-        var black = ImGui.GetColorU32(BlackPiece);
-        var accent = ImGui.GetColorU32(GetHintColor(board));
-        var thickness = Math.Max(2f, square * 0.08f);
-
-        for (var index = 0; index < 64; index++)
-        {
-            var corner = GetCorner(index);
-            var isLight = ((index & 7) + (index >> 3)) % 2 == 1;
-            draw.AddRectFilled(corner, corner + new Vector2(square), ImGui.GetColorU32(isLight ? LightSquare : DarkSquare));
-        }
-
-        if (position is CheckersPosition)
-            DrawMen(draw, position, GetCorner, square, white, black);
-        else
-            DrawPieces(draw, position, GetCorner, square, white, black);
-
-        if (hint != null && isWhole && arrows != null)
-            CoachArrows.Draw(draw, hint, arrows, point => start + (board.OwnSide > 0 ? point with { Y = 8f - point.Y } : point with { X = 8f - point.X }) * square);
-        else if (hint != null)
-        {
-            var half = new Vector2(square / 2f);
-            var from = GetCorner(hint.From);
-            draw.AddRect(from, from + new Vector2(square), accent, 0f, ImDrawFlags.None, thickness);
-            // A piece in checkers can jump several times.
-            foreach (var step in isWhole ? hint.Path : [])
-            {
-                var to = GetCorner(step);
-                draw.AddRect(to, to + new Vector2(square), accent, 0f, ImDrawFlags.None, thickness);
-                DrawArrow(draw, from + half, to + half, square, thickness, accent);
-                from = to;
-            }
-        }
-
-        ImGui.Dummy(new Vector2(area.X, square * 8f));
-        return;
-
-        Vector2 GetCorner(int index)
-        {
-            var (file, row) = (index & 7, index >> 3);
-            return start + (board.OwnSide > 0 ? new Vector2(file, 7 - row) : new Vector2(7 - file, row)) * square;
-        }
-    }
-
-    private static void DrawPieces(ImDrawListPtr draw, IBoardPosition position, Func<int, Vector2> getCorner, float square, uint white, uint black)
-    {
-        using var _ = ImRaii.PushFont(UiBuilder.IconFont);
-        var font = ImGui.GetFont();
-        var fontSize = square * 0.62f;
-        // A thin edge, so that white pieces can also be seen on light squares.
-        var edge = Math.Max(1f, square * 0.03f);
-        for (var index = 0; index < 64; index++)
-        {
-            var piece = position[index];
-            if (piece == 0)
-                continue;
-
-            var icon = GetPieceIcon(piece).ToIconString();
-            var size = ImGui.CalcTextSize(icon) * (fontSize / ImGui.GetFontSize());
-            var place = getCorner(index) + (new Vector2(square) - size) / 2f;
-            foreach (var offset in (ReadOnlySpan<Vector2>)[new(edge, 0f), new(-edge, 0f), new(0f, edge), new(0f, -edge)])
-                draw.AddText(font, fontSize, place + offset, piece > 0 ? black : white, icon);
-            draw.AddText(font, fontSize, place, piece > 0 ? white : black, icon);
-        }
-    }
-
-    /// <summary> The round pieces of checkers. A king has a crown. </summary>
-    private static void DrawMen(ImDrawListPtr draw, IBoardPosition position, Func<int, Vector2> getCorner, float square, uint white, uint black)
-    {
-        using var _ = ImRaii.PushFont(UiBuilder.IconFont);
-        var font = ImGui.GetFont();
-        var fontSize = square * 0.36f;
-        var crown = FontAwesomeIcon.Crown.ToIconString();
-        var size = ImGui.CalcTextSize(crown) * (fontSize / ImGui.GetFontSize());
-        for (var index = 0; index < 64; index++)
-        {
-            var piece = position[index];
-            if (piece == 0)
-                continue;
-
-            var (color, edge) = piece > 0 ? (white, black) : (black, white);
-            var center = getCorner(index) + new Vector2(square / 2f);
-            draw.AddCircleFilled(center, square * 0.38f, color);
-            draw.AddCircle(center, square * 0.38f, edge, 0, Math.Max(1f, square * 0.03f));
-            if (Math.Abs(piece) == CheckersPosition.King)
-                draw.AddText(font, fontSize, center - size / 2f, edge, crown);
-        }
-    }
-
-    private static void DrawArrow(ImDrawListPtr draw, Vector2 from, Vector2 to, float square, float thickness, uint color)
-    {
-        var way = Vector2.Normalize(to - from);
-        var side = new Vector2(-way.Y, way.X) * square * 0.18f;
-        var neck = to - way * square * 0.3f;
-        draw.AddLine(from, neck, color, thickness);
-        draw.AddTriangleFilled(to, neck + side, neck - side, color);
     }
 }
