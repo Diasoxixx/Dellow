@@ -3,7 +3,7 @@
     "Author": "Diasoxixx, Eqbot, ViviAshe, astrodoobs, BeSlightly",
     "Name": "Dellow",
     "InternalName": "Dellow",
-    "AssemblyVersion": "0.54.40.0",
+    "AssemblyVersion": "0.54.47.0",
     "Description": "Want to export your character and mods exactly as-is in a single collection *without* Mare? This plugin saves and loads your character's current appearance, and allows you to share modded characters without relying on MCDF.",
     "RepoUrl": "https://github.com/Diasoxixx/Dellow",
     "ApplicableVersion": "any",
@@ -22,12 +22,12 @@
     "Punchline": "Plugin to save current appearance and applied mods of a character",
     "AcceptsFeedback": false,
     "IsTestingExclusive": "False",
-    "DownloadLinkInstall": "https://github.com/Diasoxixx/Dellow/releases/download/v0.54.40.0/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/Diasoxixx/Dellow/releases/download/v0.54.40.0/latest.zip",
+    "DownloadLinkInstall": "https://github.com/Diasoxixx/Dellow/releases/download/v0.54.47.0/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/Diasoxixx/Dellow/releases/download/v0.54.47.0/latest.zip",
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
-    "LastUpdate": 1798767529,
+    "LastUpdate": 1798805712,
     "Changelog": "New window Visibility (the eye in the title bar, or /dellow visibility), which is experimental: hide other players, and choose who stays, such as people who target you, people you are synced with, friends, your free company and your party. People who target you can get a 3D effect around them: hearts, cat paws, butterflies, a magic circle or spirals of light. /dellow targets lists who targeted you. Point at a name to see an arrow above that person, and click it with the right mouse button for the menu of the game. Only you see all of this, and it is off in duties.",
-    "DownloadCount": 277
+    "DownloadCount": 279
   }
 ]
