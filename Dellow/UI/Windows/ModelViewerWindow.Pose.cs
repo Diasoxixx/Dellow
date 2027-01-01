@@ -247,6 +247,7 @@ public sealed partial class ModelViewerWindow
         var scale = ImGuiHelpers.GlobalScale;
         ImGui.SetNextItemWidth(280f * scale);
         ImGui.InputTextWithHint("##Filter", "Search...", ref _animationFilter, 64);
+        DrawAnimationFilters();
 
         PoseChoice? choice = null;
         // The search stays in view while the list scrolls.
@@ -263,19 +264,43 @@ public sealed partial class ModelViewerWindow
         ImGui.CloseCurrentPopup();
     }
 
+    private void DrawAnimationFilters()
+    {
+        var configuration = _dellow.Configuration;
+        var isOnlyModded = configuration.ViewerListsOnlyModdedPoses;
+        if (ImGui.Checkbox("Modded only", ref isOnlyModded))
+        {
+            configuration.ViewerListsOnlyModdedPoses = isOnlyModded;
+            configuration.Save();
+        }
+
+        Im.Tooltip.OnHover("Lists only what comes from the mods of this look.");
+        var isOnlyPoses = configuration.ViewerListsOnlyPosesAndEmotes;
+        if (ImGui.Checkbox("Poses and emotes only", ref isOnlyPoses))
+        {
+            configuration.ViewerListsOnlyPosesAndEmotes = isOnlyPoses;
+            configuration.Save();
+        }
+
+        Im.Tooltip.OnHover("Leaves out walking, running, fighting and other movements that mods of this look change.");
+    }
+
     private PoseChoice? DrawAnimations()
     {
         PoseChoice? choice = null;
-
-        if (_animationFilter.Length == 0 && ImGui.Selectable(RestPoseName, _pose is { Animation: null, FilePath: null }))
+        var (isOnlyModded, isOnlyPoses) = (_dellow.Configuration.ViewerListsOnlyModdedPoses, _dellow.Configuration.ViewerListsOnlyPosesAndEmotes);
+        if (!isOnlyModded && _animationFilter.Length == 0 && ImGui.Selectable(RestPoseName, _pose is { Animation: null, FilePath: null }))
             choice = new PoseChoice(null, null);
 
+        var isEmpty = true;
         string? group = null;
         foreach (var (index, animation) in _animations.Index())
         {
-            if (!LookSearch.HasAllWords(animation.Name, _animationFilter))
+            if (isOnlyModded && !animation.IsModded || isOnlyPoses && !animation.IsPoseOrEmote
+                || !LookSearch.HasAllWords(animation.Name, _animationFilter))
                 continue;
 
+            isEmpty = false;
             if (animation.Group != group)
             {
                 group = animation.Group;
@@ -291,6 +316,9 @@ public sealed partial class ModelViewerWindow
                 Im.Tooltip.OnHover($"{animation.PapPath}\n{(animation.IsLoop ? "Repeats" : "Plays once")}");
         }
 
+        if (isEmpty && (isOnlyModded || _animationFilter.Length > 0))
+            ImGui.TextWrapped(_animationFilter.Length > 0 ? "Nothing here has this name."
+                : isOnlyPoses ? "This look has no modded poses or emotes." : "This look has no modded poses or animations.");
         return choice;
     }
 

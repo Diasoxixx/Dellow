@@ -8,7 +8,9 @@ public readonly record struct GlowVertex(Vector2 Position, Vector4 Color);
 /// </summary>
 public sealed class GlowMesh
 {
-    private const int DiscCorners = 14;
+    private const float SmallDiscRadius = 9f;
+    private static readonly Vector2[] Disc = CreateDisc(14);
+    private static readonly Vector2[] SmallDisc = CreateDisc(8);
     private const float EdgePixels = 1.4f;
 
     public List<GlowVertex> Vertices { get; } = [];
@@ -42,26 +44,25 @@ public sealed class GlowMesh
         if (color.W <= 0.004f || radius <= 0.3f)
             return;
 
+        var disc = radius < SmallDiscRadius ? SmallDisc : Disc;
         // A little brighter in the middle than a straight line to the edge, which would look like a cone.
         var middle = Add(center, color);
         var inner = Vertices.Count;
-        for (var i = 0; i < DiscCorners; ++i)
-            Add(center + GetDirection(i) * radius * 0.45f, Fade(color, 0.42f));
-        for (var i = 0; i < DiscCorners; ++i)
-            Add(center + GetDirection(i) * radius, Fade(color, 0f));
-        for (var i = 0; i < DiscCorners; ++i)
+        var (half, none) = (Fade(color, 0.42f), Fade(color, 0f));
+        foreach (var direction in disc)
+            Add(center + direction * radius * 0.45f, half);
+        foreach (var direction in disc)
+            Add(center + direction * radius, none);
+        for (var i = 0; i < disc.Length; ++i)
         {
-            var next = (i + 1) % DiscCorners;
+            var next = (i + 1) % disc.Length;
             AddTriangle(middle, inner + i, inner + next);
-            AddQuad(inner + i, inner + next, inner + DiscCorners + next, inner + DiscCorners + i);
+            AddQuad(inner + i, inner + next, inner + disc.Length + next, inner + disc.Length + i);
         }
     }
 
-    private static Vector2 GetDirection(int corner)
-    {
-        var (sin, cos) = MathF.SinCos(corner * MathF.Tau / DiscCorners);
-        return new Vector2(cos, sin);
-    }
+    private static Vector2[] CreateDisc(int corners)
+        => Enumerable.Range(0, corners).Select(i => MathF.SinCos(i * MathF.Tau / corners)).Select(turn => new Vector2(turn.Cos, turn.Sin)).ToArray();
 
     private void AddQuad(int a, int b, int c, int d)
     {

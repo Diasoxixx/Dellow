@@ -24,6 +24,9 @@ public sealed class TargeterBook
     public IReadOnlyCollection<TargeterEntry> Entries
         => _entries.Values;
 
+    /// <summary> Another number after someone came, left, or started or stopped to target. </summary>
+    public int Version { get; private set; }
+
     /// <param name="seen"> Everyone who targets the own character right now. </param>
     public void Update(IReadOnlyList<SeenTargeter> seen, DateTime now)
     {
@@ -32,24 +35,39 @@ public sealed class TargeterBook
             if (!_entries.TryGetValue((person.Name, person.World), out var entry))
             {
                 _entries[(person.Name, person.World)] = new TargeterEntry(person, now);
+                ++Version;
                 continue;
             }
 
             if (!entry.IsTargeting)
+            {
                 ++entry.Times;
+                ++Version;
+            }
+
             (entry.Person, entry.Last, entry.IsTargeting) = (person, now, true);
         }
 
         foreach (var entry in _entries.Values)
-            if (entry.Last != now)
+            if (entry.IsTargeting && entry.Last != now)
+            {
                 entry.IsTargeting = false;
+                ++Version;
+            }
+
         while (_entries.Count > MaximumEntries)
             Remove(_entries.Values.MinBy(entry => entry.Last)!);
     }
 
     public void Remove(TargeterEntry entry)
-        => _entries.Remove((entry.Person.Name, entry.Person.World));
+    {
+        if (_entries.Remove((entry.Person.Name, entry.Person.World)))
+            ++Version;
+    }
 
     public void Clear()
-        => _entries.Clear();
+    {
+        _entries.Clear();
+        ++Version;
+    }
 }

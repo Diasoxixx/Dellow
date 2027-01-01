@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798811019,
-    "Changelog": "The effect around people who target you now follows them smoothly while they move. New in 0.54.48.0: chess hints in Slappy & Grabby can now be drawn like a coach does it: open /dellow chess and turn on Coach arrows. Green is your move, yellow is why it is good, orange is what they will most likely answer, blue is what you can do after that, and red is what they threaten. Point at a color in the window to read the reason in one sentence. The arrows are on the board of Slappy & Grabby and on the small one in the window.",
+    "Changelog": "The list of poses and animations on the 3D page has two new filters under the search: Modded only shows what comes from the mods of the look, and Poses and emotes only leaves out walking, fighting and other movements. The effect around people who target you, and the window Who targeted me, are faster now.",
     "DownloadCount": 282
   }
 ]

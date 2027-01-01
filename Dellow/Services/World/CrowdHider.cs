@@ -138,10 +138,10 @@ internal sealed class CrowdHider : IDisposable
                 _members.Add(member.ContentId);
     }
 
-    private unsafe bool IsWanted(IGameObject other, IGameObject own)
+    private unsafe bool IsWanted(IGameObject other, IGameObject own, uint? highlighted)
     {
         var character = (Character*)other.Address;
-        return _dellow.TargeterWatch.Highlighted == other.EntityId
+        return highlighted == other.EntityId
                || Settings.KeepsTargeters && Targeters.IsTargeting(other, own.GameObjectId)
                || Settings.KeepsSynced && _synced.Contains(other.Address)
                || Settings.KeepsFriends && character->IsFriend
@@ -162,13 +162,14 @@ internal sealed class CrowdHider : IDisposable
     {
         _entries.Clear();
         var own = Player.Object!;
+        var highlighted = _dellow.TargeterWatch.Highlighted;
         // After these come the copies for cutscenes and the windows of the game.
         for (var i = 0; i < ObjectIndex.CutsceneStart.Index; ++i)
         {
             if (Svc.Objects[i] is not { } other || other.Address == own.Address || GetMember(other) is not { } member)
                 continue;
 
-            var isWanted = member == CrowdMember.Player && IsWanted(other, own);
+            var isWanted = member == CrowdMember.Player && IsWanted(other, own, highlighted);
             _entries.Add(new CrowdEntry(i, other.Address, member, other.EntityId, other.OwnerId, isWanted));
         }
     }

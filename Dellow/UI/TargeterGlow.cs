@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.ClientState.Objects.SubKinds;
 using Dellow.Services.Glow;
@@ -7,6 +8,8 @@ using FFXIVClientStructs.FFXIV.Common.Component.BGCollision;
 using Penumbra.GameData.Structs;
 using CameraManager = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.CameraManager;
 using Character = FFXIVClientStructs.FFXIV.Client.Game.Character.Character;
+using Control = FFXIVClientStructs.FFXIV.Client.Game.Control.Control;
+using Device = FFXIVClientStructs.FFXIV.Client.Graphics.Kernel.Device;
 using GameObject = FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject;
 
 namespace Dellow.UI;
@@ -25,6 +28,11 @@ internal sealed class TargeterGlow(Dellow dellow)
     // How much is left when a wall is in between.
     private const float BehindWall = 0.3f;
     private const float WhileOtherIsShown = 0.25f;
+    // A wall does not come and go in every picture, and looking for it takes long.
+    private const float WallSeconds = 0.1f;
+    // The circle on the ground, and the arrow above the head.
+    private const float SpaceAround = 1.5f;
+    private const float MarginPixels = 100f;
     private const float MaximumModelDistance = 2f;
     private const float DefaultHeight = 1.7f;
 
@@ -32,6 +40,8 @@ internal sealed class TargeterGlow(Dellow dellow)
     {
         public float Strength;
         public float WallStrength = 1f;
+        public bool IsBehindWall;
+        public float NextWallCheck;
         // Lower while someone else is pointed at in the list.
         public float Share = 1f;
         public float Arrow;
@@ -72,8 +82,16 @@ internal sealed class TargeterGlow(Dellow dellow)
             return;
         }
 
-        var camera = GetCamera();
-        var people = FindPeople(camera, highlighted);
+        if (GetCamera() is not { } camera)
+            return;
+
+        var people = FindPeople(camera.Position, highlighted);
+        if (people.Count == 0)
+        {
+            _glows.Clear();
+            return;
+        }
+
         foreach (var id in _glows.Keys.Except(people.Select(person => person.Person.EntityId)).ToArray())
             _glows.Remove(id);
 
@@ -93,11 +111,13 @@ internal sealed class TargeterGlow(Dellow dellow)
             var share = Math.Min(passed * 6f, 1f);
             // Slowly, because the head goes up and down while they run, and with some emotes.
             glow.Height += (GetHeight(person) - glow.Height) * share * 0.5f;
-            glow.WallStrength += ((IsBehindWall(camera, place + Vector3.UnitY * glow.Height * 0.7f) && highlighted != person.EntityId ? BehindWall : 1f) - glow.WallStrength) * share;
+            if (_time >= glow.NextWallCheck || _time < glow.NextWallCheck - WallSeconds)
+                (glow.IsBehindWall, glow.NextWallCheck) = (IsBehindWall(camera.Position, place + Vector3.UnitY * glow.Height * 0.7f), _time + WallSeconds);
+            glow.WallStrength += ((glow.IsBehindWall && highlighted != person.EntityId ? BehindWall : 1f) - glow.WallStrength) * share;
             glow.Share += ((highlighted == null || highlighted == person.EntityId ? 1f : WhileOtherIsShown) - glow.Share) * share;
             glow.Arrow = Math.Clamp(glow.Arrow + (highlighted == person.EntityId ? passed : -passed) / ArrowSeconds, 0f, 1f);
-            if (_mesh.Vertices.Count < MaximumCorners)
-                GlowPainter.Paint(_mesh, new GlowView(ToScreen, camera, place, glow.Height), Settings.Style, Settings.Color, _time,
+            if (_mesh.Vertices.Count < MaximumCorners && camera.CanSee(place + Vector3.UnitY * glow.Height * 0.5f, glow.Height * 0.5f + SpaceAround, MarginPixels))
+                GlowPainter.Paint(_mesh, new GlowView(camera, place, glow.Height), Settings.Style, Settings.Color, _time,
                     glow.Strength * glow.WallStrength * glow.Share, glow.Arrow);
         }
 
@@ -115,8 +135,8 @@ internal sealed class TargeterGlow(Dellow dellow)
     {
         var people = new List<(IGameObject Person, bool IsChosen)>();
         var own = Player.Object!;
-        // After these come the copies for cutscenes and the windows of the game.
-        for (var i = 0; i < ObjectIndex.CutsceneStart.Index; ++i)
+        // After these come the copies for cutscenes and the windows of the game. Between two players is a minion or mount.
+        for (var i = 0; i < ObjectIndex.CutsceneStart.Index; i += 2)
         {
             if (Svc.Objects[i] is not IPlayerCharacter person)
                 continue;
@@ -129,17 +149,20 @@ internal sealed class TargeterGlow(Dellow dellow)
         }
 
         // The one that is pointed at must not be left out.
-        return people.OrderByDescending(item => item.Person.EntityId == highlighted).ThenBy(item => Vector3.DistanceSquared(item.Person.Position, camera)).Take(MaximumPeople).Reverse().ToList();
+        return people.Count <= 1 ? people : people.OrderByDescending(item => item.Person.EntityId == highlighted).ThenBy(item => Vector3.DistanceSquared(item.Person.Position, camera)).Take(MaximumPeople).Reverse().ToList();
     }
 
-    private static Vector2? ToScreen(Vector3 point)
-        => Svc.GameGui.WorldToScreen(point, out var screen, out _) ? screen : null;
-
-    private static unsafe Vector3 GetCamera()
+    /// <summary> The same way as Dalamud does it for a single point, or null while there is no picture. </summary>
+    private static unsafe GlowCamera? GetCamera()
     {
+        var control = Control.Instance();
+        var device = Device.Instance();
         var manager = CameraManager.Instance();
-        return manager == null || manager->CurrentCamera == null ? Player.Object!.Position + new Vector3(0f, 2f, 5f)
-            : manager->CurrentCamera->Position;
+        if (control == null || device == null || manager == null || manager->CurrentCamera == null)
+            return null;
+
+        return new GlowCamera(control->ViewProjectionMatrix, manager->CurrentCamera->Position, ImGuiHelpers.MainViewport.Pos,
+            new Vector2(device->Width, device->Height));
     }
 
     /// <summary> Where the person is drawn. The place in the list of the game can be a little ahead of it or behind it. </summary>
@@ -188,21 +211,35 @@ internal sealed class TargeterGlow(Dellow dellow)
         }
     }
 
-    private void DrawMesh(ImDrawListPtr draw)
+    /// <summary> Writes straight into the list, because a call for each of the thousands of corners takes much longer. </summary>
+    private unsafe void DrawMesh(ImDrawListPtr draw)
     {
-        if (_mesh.Indices.Count == 0)
-            return;
-
-        var (corners, indices) = (_mesh.Vertices, _mesh.Indices);
+        var corners = CollectionsMarshal.AsSpan(_mesh.Vertices);
+        var indices = CollectionsMarshal.AsSpan(_mesh.Indices);
         var start = draw.VtxCurrentIdx;
-        if (start + corners.Count > ushort.MaxValue)
+        if (indices.Length == 0 || start + corners.Length > ushort.MaxValue)
             return;
 
         var white = ImGui.GetFontTexUvWhitePixel();
-        draw.PrimReserve(indices.Count, corners.Count);
+        draw.PrimReserve(indices.Length, corners.Length);
+        var list = draw.Handle;
+        var nextIndex = list->IdxWritePtr;
         foreach (var index in indices)
-            draw.PrimWriteIdx((ushort)(start + index));
-        foreach (var corner in corners)
-            draw.PrimWriteVtx(corner.Position, white, ImGui.ColorConvertFloat4ToU32(corner.Color));
+            *nextIndex++ = (ushort)(start + index);
+
+        var nextCorner = list->VtxWritePtr;
+        foreach (ref readonly var corner in corners)
+            *nextCorner++ = new ImDrawVert { Pos = corner.Position, Uv = white, Col = Pack(corner.Color) };
+
+        list->IdxWritePtr = nextIndex;
+        list->VtxWritePtr = nextCorner;
+        list->VtxCurrentIdx += (uint)corners.Length;
+    }
+
+    /// <summary> Red is in the lowest byte. </summary>
+    private static uint Pack(Vector4 color)
+    {
+        var bytes = Vector4.Clamp(color, Vector4.Zero, Vector4.One) * 255f + new Vector4(0.5f);
+        return (uint)bytes.X | ((uint)bytes.Y << 8) | ((uint)bytes.Z << 16) | ((uint)bytes.W << 24);
     }
 }

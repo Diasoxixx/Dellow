@@ -7,7 +7,8 @@ namespace Dellow.Services.ModelViewer;
 /// <summary> An animation that a character can play. </summary>
 /// <param name="IsModded"> Whether the snapshot has its own file for it. </param>
 /// <param name="Race"> The race that the file is for. Many races share the animations of another one. </param>
-public sealed record AnimationEntry(string Name, string Group, string PapPath, bool IsModded, GenderRace Race, bool IsLoop);
+/// <param name="IsPoseOrEmote"> False for walking, fighting and the like, which only mods add to the list. </param>
+public sealed record AnimationEntry(string Name, string Group, string PapPath, bool IsModded, GenderRace Race, bool IsLoop, bool IsPoseOrEmote = true);
 
 /// <summary> Finds the animations that the character of a look can play. Can be used from any thread. </summary>
 internal static partial class AnimationCatalog
@@ -57,7 +58,9 @@ internal static partial class AnimationCatalog
             if (!stance.Equals("bt_common", StringComparison.OrdinalIgnoreCase))
                 name = $"{name} ({stance})";
             known.Add(path);
-            result.Add(new AnimationEntry(name, SnapshotGroup, path, true, owner, emote?.IsLoop == true || IsLoop(key)));
+            result.Add(new AnimationEntry(name, SnapshotGroup, path, true, owner, emote?.IsLoop == true || IsLoop(key),
+                // Some belong to an emote or a pose without being named by the game, such as how a pose starts.
+                emote != null || key.StartsWith("emote", StringComparison.OrdinalIgnoreCase)));
         }
 
         foreach (var emote in emotes)
