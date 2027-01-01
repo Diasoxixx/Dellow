@@ -149,6 +149,7 @@ public sealed partial class Dellow : IDalamudPlugin
         WindowSystem.AddWindow(TailMixWindow);
         BoardHintWindow = new BoardHintWindow(this);
         WindowSystem.AddWindow(BoardHintWindow);
+        WindowSystem.AddWindow(new BoardPanelWindow(this, BoardHintWindow));
         CardHelperWindow = new CardHelperWindow(this);
         WindowSystem.AddWindow(CardHelperWindow);
         PoolHelperWindow = new PoolHelperWindow(this);

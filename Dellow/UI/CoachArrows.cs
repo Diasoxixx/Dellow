@@ -22,6 +22,9 @@ internal static class CoachArrows
         (MarkKind.Next, new Vector4(0.27f, 0.55f, 0.95f, 0.85f), "Then you")
     ];
 
+    public static Vector4 GetColor(MarkKind kind)
+        => Kinds.First(known => known.Kind == kind).Color with { W = 1f };
+
     /// <summary> An arrow, and the sentence that it stands for. </summary>
     internal readonly record struct Arrow(BoardMark Mark, string Text);
 

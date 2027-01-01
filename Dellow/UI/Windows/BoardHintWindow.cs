@@ -53,6 +53,8 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     /// <summary> Only there while the window is open. </summary>
     private SearchMemory? _memory;
     private BoardHint? _hint;
+    /// <summary> Stays for the panel after the move was made, because reading takes longer than moving. </summary>
+    private BoardHint? _lastHint;
     /// <summary> What a coach would draw for the hint. </summary>
     private List<CoachArrows.Arrow>? _arrows;
     private bool _isFromStockfish;
@@ -129,6 +131,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         _memory = null;
         _earlier.Clear();
         _otherPlayer.Forget();
+        _lastHint = null;
         _round = -1;
         _board = null;
         _nextRead = 0;
@@ -266,8 +269,41 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         }
     }
 
+    /// <summary> Whether the panel belongs on the screen now. </summary>
+    internal bool HasPanel
+        => IsOpen && _dellow.Configuration.BoardHintsPanel && _board?.Position is ChessPosition;
+
+    /// <summary> Where the window was drawn the last time: its upper corners. Null before that. </summary>
+    internal (Vector2 Left, Vector2 Right)? Corners { get; private set; }
+
+    /// <summary> What the panel says about the board as it is now. </summary>
+    internal BoardPanel DescribePanel()
+    {
+        if (_board is not { Position: { } position } board)
+            return new BoardPanel("No game", string.Empty, null, null, []);
+
+        var hint = GetHint(board, position);
+        if (!board.IsOwnTurn)
+        {
+            if (hint != null)
+                return new BoardPanel($"Their best move: {hint.Title}", string.Empty, hint.Explanation, null, []);
+            // What was hidden before the move stays hidden.
+            return _lastHint is { } last && !_dellow.Configuration.BoardHintsOnlyShowPiece
+                ? new BoardPanel($"Your move: {last.Title}", "This was your last hint. It is their turn now.", last.Explanation, null, [])
+                : new BoardPanel("Their turn", "The next explanation comes when they have moved.", null, null, []);
+        }
+
+        if (hint == null)
+            return new BoardPanel("Your turn", _hasFailed ? "There is no hint for this move." : "Thinking...", null, null, []);
+        return ShowsWholeMove(position)
+            ? new BoardPanel($"Your move: {hint.Title}", string.Empty, hint.Explanation, hint.LastMove, CoachArrowsToDraw ?? [])
+            : new BoardPanel("Your turn", "Press \"Show the move\" in the other window to see the move and the reasons for it.", null, hint.LastMove, []);
+    }
+
     public override void Draw()
     {
+        var corner = ImGui.GetWindowPos();
+        Corners = (corner, corner with { X = corner.X + ImGui.GetWindowWidth() });
         if (_problem != null || _board is not { } board)
         {
             AlbumUi.DrawMessage(_problem ?? string.Empty);
@@ -301,6 +337,8 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         DrawBoardOption();
         if (position is ChessPosition)
             DrawCoachOption(isWhole && board.IsOwnTurn ? hint : null);
+        if (position is ChessPosition)
+            DrawPanelOption();
         DrawPlaysAlone();
         DrawThinkingTime(board, position);
         if (position is ChessPosition)
@@ -353,6 +391,18 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         Im.Tooltip.OnHover("Draws the move like a coach: also why it is good, what they may answer, and what you can do then."u8);
         if (hint != null && CoachArrowsToDraw is { } arrows)
             CoachArrows.DrawLegend(hint, arrows);
+    }
+
+    private void DrawPanelOption()
+    {
+        var hasPanel = _dellow.Configuration.BoardHintsPanel;
+        if (ImGui.Checkbox("Explain the move in a panel", ref hasPanel))
+        {
+            _dellow.Configuration.BoardHintsPanel = hasPanel;
+            _dellow.Configuration.Save();
+        }
+
+        Im.Tooltip.OnHover("Opens a second window next to this one. It says why the move is good, what it is trying to do, and what their last move does.\nWith \"Also show their best move\", it explains their move, too."u8);
     }
 
     private void DrawPlaysAlone()
@@ -621,6 +671,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         {
             _earlier.Clear();
             _otherPlayer.Forget();
+            _lastHint = null;
         }
 
         _round = board.Round;
@@ -684,6 +735,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
 
     private void ShowHint(SlappyBoard board, BoardHint hint, bool isFromStockfish)
     {
+        _lastHint = hint;
         (_hint, _arrows, _isFromStockfish) = (hint, hint.Explanation == null ? null : CoachArrows.Choose(hint), isFromStockfish);
         _otherPlayer.Learn(board.MoveCount, hint, _earlier.Find(before => before.MoveCount == board.MoveCount - 1).Position?.Key ?? 0);
     }

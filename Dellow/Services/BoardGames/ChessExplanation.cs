@@ -38,10 +38,11 @@ public sealed record ChessExplanation(string Move, IReadOnlyList<MoveReason> Why
     // The straight ones first, then the diagonal ones.
     private static readonly (int File, int Row)[] Directions = [(0, 1), (1, 0), (0, -1), (-1, 0), (1, 1), (1, -1), (-1, -1), (-1, 1)];
 
-    /// <summary> Explains a move that the user should make. </summary>
+    /// <summary> Explains the move of a hint. </summary>
     /// <param name="before"> The position before the last move of the other side, or null. </param>
-    public static ChessExplanation Explain(ChessPosition position, ChessHint hint, ChessPosition? before)
-        => new Writer(position, hint.Line is { Count: > 0 } line ? line : [hint.Move], true)
+    /// <param name="isOwn"> Whether the user makes the move, and not the other player. </param>
+    public static ChessExplanation Explain(ChessPosition position, ChessHint hint, ChessPosition? before, bool isOwn)
+        => new Writer(position, hint.Line is { Count: > 0 } line ? line : [hint.Move], isOwn)
         {
             MateIn = hint.MateIn,
             GivenUp = hint.BestScore - hint.Score,

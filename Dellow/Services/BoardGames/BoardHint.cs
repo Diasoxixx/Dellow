@@ -103,7 +103,7 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
             // A careless move can lose at once although the best one does not.
             BestScore = GetScore(hint.BestScore, hint.IsCareless ? null : hint.MateIn),
             NextKey = next.Key,
-            Explanation = isOwn ? ChessExplanation.Explain(position, hint, before) : null,
+            Explanation = ChessExplanation.Explain(position, hint, before, isOwn),
             LastMove = before == null || !isOwn ? null : ChessExplanation.ExplainLast(before, position)
         };
     }
