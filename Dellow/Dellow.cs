@@ -94,6 +94,7 @@ public sealed partial class Dellow : IDalamudPlugin
         Notify.Configuration = Configuration;
         WorldWeather = new WorldWeather(Configuration);
         CrowdHider = new CrowdHider(this);
+        TargeterGlow = new UI.TargeterGlow(this);
         DellowTheme.LoadFonts();
         ConfigWindow = new ConfigWindow(this, Configuration, ActiveSnapshotManager, IpcManager);
         MainWindow = new MainWindow(this, ActorService, ActiveSnapshotManager, McdfManager, PcpManager, PmpManager,
@@ -251,6 +252,7 @@ public sealed partial class Dellow : IDalamudPlugin
     internal SceneWindow SceneWindow { get; }
     internal WorldWeather WorldWeather { get; }
     internal CrowdHider CrowdHider { get; }
+    internal UI.TargeterGlow TargeterGlow { get; }
     internal WeatherWindow WeatherWindow { get; }
     internal ShortcutWindow ShortcutWindow { get; }
     internal TailMixWindow TailMixWindow { get; }

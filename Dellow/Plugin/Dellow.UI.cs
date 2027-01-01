@@ -154,6 +154,7 @@ public sealed partial class Dellow
         RunStep("the looks for jobs", MainWindow.UpdateJobLook);
         RunStep("saving your own look", MainWindow.UpdateOwnLook);
         RunStep("saving several people", MainWindow.UpdateSavingPeople);
+        RunStep("the effect around people who target you", TargeterGlow.Draw);
         // Opened right after Dellow was loaded, a window would stop the game until its code is ready.
         if (_codePreparer?.AreWindowsReady != false)
         {

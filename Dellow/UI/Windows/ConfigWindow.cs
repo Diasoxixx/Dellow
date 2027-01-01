@@ -2,6 +2,7 @@ using Dalamud.Interface.Colors;
 using Dalamud.Interface.Windowing;
 using ECommons.GameHelpers;
 using Dellow.Services;
+using Dellow.Services.Glow;
 using Dellow.Services.SnapshotManager;
 
 namespace Dellow.UI.Windows;
@@ -149,6 +150,7 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
         Im.Text("Experimental"u8);
         ImGui.Spacing();
         DrawCrowdSetting();
+        DrawGlowSetting();
 
         ImGui.Spacing();
         ImGui.Separator();
@@ -205,6 +207,67 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
             DrawInlineWarning(problem);
         else
             ImGui.TextDisabled($"Hidden right now: {hider.HiddenPeople}");
+    }
+
+    private static readonly (GlowStyle Style, string Name)[] GlowStyles =
+    [
+        (GlowStyle.Hearts, "Hearts (cute)"),
+        (GlowStyle.Paws, "Cat paws (cute)"),
+        (GlowStyle.Butterflies, "Butterflies (cute)"),
+        (GlowStyle.MagicCircle, "Magic circle (cool)"),
+        (GlowStyle.Spirals, "Spirals of light (cool)")
+    ];
+
+    private void DrawGlowSetting()
+    {
+        var settings = _configuration.TargeterGlow;
+        var isOn = settings.IsOn;
+        if (Im.Checkbox("Show a 3D effect around people who target me", ref isOn))
+        {
+            settings.IsOn = isOn;
+            _configuration.Save();
+        }
+
+        Im.Tooltip.OnHover("Only you see it. It works with and without hiding the others.\n"
+                           + "It is not shown in duties, cutscenes and GPose. Behind a wall, it is weaker.\n"
+                           + "You can also write /dellow glow in the chat.");
+        if (!isOn)
+            return;
+
+        using var indent = Im.Indent();
+        ImGui.SetNextItemWidth(200f * ImGuiHelpers.GlobalScale);
+        using (var combo = ImRaii.Combo("##GlowStyle", Array.Find(GlowStyles, item => item.Style == settings.Style).Name))
+        {
+            if (combo)
+                foreach (var (style, name) in GlowStyles)
+                    if (ImGui.Selectable(name, style == settings.Style))
+                    {
+                        settings.Style = style;
+                        _configuration.Save();
+                        _dellow.TargeterGlow.Preview();
+                    }
+        }
+
+        ImGui.SameLine();
+        if (AlbumUi.Button("Try it on me", FontAwesomeIcon.Magic, "Shows it around your own character for a few seconds."))
+            _dellow.TargeterGlow.Preview();
+
+        var color = settings.Color ?? GlowPainter.GetColors(settings.Style).Main;
+        if (ImGui.ColorEdit3("Color##Glow", ref color, ImGuiColorEditFlags.NoInputs))
+        {
+            settings.Color = color;
+            _configuration.Save();
+        }
+
+        if (settings.Color == null)
+            return;
+
+        ImGui.SameLine();
+        if (AlbumUi.Button("Color of the style", FontAwesomeIcon.Undo, "Go back to the colors that belong to the effect."))
+        {
+            settings.Color = null;
+            _configuration.Save();
+        }
     }
 
     private static readonly (NotificationLevel Level, string Name, string Explanation)[] NotificationChoices =

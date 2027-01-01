@@ -18,6 +18,7 @@ public partial class MainWindow
                                       + "weather <name of a weather>, weather random, weather off\n"
                                       + "time <time of day, such as 18:30>, time off\n"
                                       + "crowd, crowd on, crowd off (hides everyone who neither targets you nor is synced with you)\n"
+                                      + "glow, glow on, glow off (an effect around people who target you)\n"
                                       + "auto, auto on, auto off (looks for jobs and places)\n"
                                       + "back (what was worn before)\nkeep (adds what you only tried on to your album)\noff (everyone's own look)\nsave (your look)";
 
@@ -61,6 +62,9 @@ public partial class MainWindow
                 return true;
             case "crowd":
                 HideCrowdByCommand(name);
+                return true;
+            case "glow":
+                SetGlowByCommand(name);
                 return true;
             case "auto":
                 SetJobLooksByCommand(name);
@@ -130,6 +134,27 @@ public partial class MainWindow
 
         _dellow.CrowdHider.SetOn(value);
         Notify.Info(value ? "You only see people who target you or are synced with you." : "You see everyone again.");
+    }
+
+    private void SetGlowByCommand(string text)
+    {
+        var settings = _dellow.Configuration.TargeterGlow;
+        bool? isOn = text.ToLowerInvariant() switch
+        {
+            "" => !settings.IsOn,
+            "on" => true,
+            "off" => false,
+            _ => null
+        };
+        if (isOn is not { } value)
+        {
+            Notify.Error("Write 'glow on', 'glow off', or only 'glow' to change it.");
+            return;
+        }
+
+        settings.IsOn = value;
+        _dellow.Configuration.Save();
+        Notify.Info(value ? "People who target you get an effect around them." : "People who target you have no effect around them anymore.");
     }
 
     private void SetTimeByCommand(string text)

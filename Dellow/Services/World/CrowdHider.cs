@@ -5,7 +5,6 @@ using Dalamud.Plugin.Services;
 using ECommons.GameHelpers;
 using FFXIVClientStructs.FFXIV.Client.Game.Object;
 using Penumbra.GameData.Structs;
-using Character = FFXIVClientStructs.FFXIV.Client.Game.Character.Character;
 using GameObject = FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject;
 using BattleNpcSubKind = Dalamud.Game.ClientState.Objects.Enums.BattleNpcSubKind;
 using ObjectKind = Dalamud.Game.ClientState.Objects.Enums.ObjectKind;
@@ -60,9 +59,6 @@ internal sealed class CrowdHider : IDisposable
         ShowEveryone();
     }
 
-    private static bool IsInDuty
-        => Svc.Condition[ConditionFlag.BoundByDuty] || Svc.Condition[ConditionFlag.BoundByDuty56] || Svc.Condition[ConditionFlag.BoundByDuty95];
-
     private void OnUpdate(IFramework framework)
     {
         if (!_dellow.Configuration.HidesCrowd || _hasFailed)
@@ -76,7 +72,7 @@ internal sealed class CrowdHider : IDisposable
             return;
 
         // Nobody should miss the other players in a fight together.
-        if (!Player.Available || IsInDuty || Svc.Condition[ConditionFlag.BetweenAreas] || Svc.Condition[ConditionFlag.BetweenAreas51]
+        if (!Player.Available || Targeters.IsInDuty || Svc.Condition[ConditionFlag.BetweenAreas] || Svc.Condition[ConditionFlag.BetweenAreas51]
             || Svc.Condition[ConditionFlag.LoggingOut])
         {
             ShowEveryone();
@@ -126,17 +122,10 @@ internal sealed class CrowdHider : IDisposable
                 continue;
 
             var isWanted = member == CrowdMember.Player
-                           && (IsTargeting(other, own.GameObjectId) || _synced.Contains(other.Address));
+                           && (Targeters.IsTargeting(other, own.GameObjectId) || _synced.Contains(other.Address));
             _entries.Add(new CrowdEntry(i, other.Address, member, other.EntityId, other.OwnerId, isWanted));
         }
     }
-
-    /// <summary>
-    /// Dalamud only tells where the head of another player turns to. Without a model it may not turn anymore, so the target that the
-    /// server sends counts as well.
-    /// </summary>
-    private static unsafe bool IsTargeting(IGameObject other, ulong target)
-        => other.TargetObjectId == target || ((Character*)other.Address)->TargetId == target;
 
     private static CrowdMember? GetMember(IGameObject other)
         => other.ObjectKind switch

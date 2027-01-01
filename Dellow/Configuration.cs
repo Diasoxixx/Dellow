@@ -99,6 +99,8 @@ public class Configuration
     public Services.ModelViewer.PhotoPreferences Photo { get; set; } = new();
     /// <summary> Whether other players are hidden who neither target the own character nor are synced. </summary>
     public bool HidesCrowd { get; set; }
+    /// <summary> The effect around people who target the own character. </summary>
+    public Services.Glow.GlowSettings TargeterGlow { get; set => field = value ?? new Services.Glow.GlowSettings(); } = new();
     public WorldWeatherSettings WorldWeather { get; set => field = value ?? new WorldWeatherSettings(); } = new();
     /// <summary> Whether a hint for a board game only tells the piece at first, and the whole move after a click. </summary>
     public bool BoardHintsOnlyShowPiece { get; set; }
