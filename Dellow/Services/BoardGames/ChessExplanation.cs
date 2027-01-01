@@ -45,6 +45,7 @@ public sealed record ChessExplanation(string Move, IReadOnlyList<MoveReason> Why
         {
             MateIn = hint.MateIn,
             GivenUp = hint.BestScore - hint.Score,
+            IsCareless = hint.IsCareless,
             Last = before == null ? null : FindMove(before, position)
         }.Write();
 
@@ -216,6 +217,8 @@ public sealed record ChessExplanation(string Move, IReadOnlyList<MoveReason> Why
 
         public int? MateIn { get; init; }
         public int GivenUp { get; init; }
+        /// <summary> Whether it is a move that a beginner would make. </summary>
+        public bool IsCareless { get; init; }
         /// <summary> The last move of the other side. </summary>
         public ChessMove? Last { get; init; }
 
@@ -231,7 +234,7 @@ public sealed record ChessExplanation(string Move, IReadOnlyList<MoveReason> Why
             if (position.FindLegalMoves().Count == 1)
                 Why("It is the only possible move.");
             else if (position.IsCheck)
-                Why(isOwn ? "You are in check, and this is the best way out." : "It gets their king out of check.");
+                Why(isOwn ? IsCareless ? "It gets your king out of check." : "You are in check, and this is the best way out." : "It gets their king out of check.");
 
             var risk = GetGain(_after, _move.To);
             var isTaking = position[_move.To] != 0 || IsPassing(position, _move);
@@ -251,13 +254,20 @@ public sealed record ChessExplanation(string Move, IReadOnlyList<MoveReason> Why
 
             var why = _why.Take(MostReasons).ToList();
             if (GivenUp >= SmallestGift)
-                why = [.._why.Take(MostReasons - 1), new MoveReason(string.Create(CultureInfo.InvariantCulture,
-                    $"For more attack, it gives up {GivenUp / 100f:0.0#} pawns against the best move."))];
+                why = [.._why.Take(MostReasons - 1), new MoveReason(DescribeGift())];
 
             ExplainThreat();
             ExplainPressure();
             ExplainLine();
             return new ChessExplanation(name, why, _what);
+        }
+
+        private string DescribeGift()
+        {
+            if (!IsCareless)
+                return string.Create(CultureInfo.InvariantCulture, $"For more attack, it gives up {GivenUp / 100f:0.0#} pawns against the best move.");
+            return MateIn < 0 ? "It is a mistake on purpose: they can force checkmate after it."
+                : string.Create(CultureInfo.InvariantCulture, $"It is worse than the best move on purpose, by {GivenUp / 100f:0.0#} pawns.");
         }
 
         private void Why(string text, params BoardMark[] marks)

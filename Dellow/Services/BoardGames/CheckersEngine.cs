@@ -11,6 +11,9 @@ public sealed record CheckersHint(CheckersMove Move, int Score, int? WinIn, int 
 {
     /// <summary> The score of the best move, if this one was chosen for another reason. </summary>
     public int BestScore { get; init; } = Score;
+
+    /// <summary> Whether it can be a bad move, which was chosen to play like a beginner. </summary>
+    public bool IsCareless { get; init; }
 }
 
 /// <summary> Looks for the best next move in checkers. An instance is for one search only. </summary>
@@ -23,6 +26,8 @@ public sealed class CheckersEngine
     /// <summary> The part of the time in which the best move is looked for. The rest is for traps. </summary>
     private const double FirstLook = 0.5;
     private const int Winning = 150;
+    /// <summary> How far ahead all moves are compared to play like a beginner. </summary>
+    private const int ShortDepth = 5;
 
     private readonly HashSet<ulong> _earlier;
     private TimeSpan _time;
@@ -66,6 +71,8 @@ public sealed class CheckersEngine
         var count = position.FindMoves(moves);
         if (count == 0)
             return null;
+        if (style == PlayStyle.Beginner && count > 1)
+            return FindCareless(position, quietMoves, earlier.ToList(), moves[..count], time, memory, token);
         if (CheckersEndings.Find(position)?.FindBestMove(position, moves[..count], earlier) is { } known)
             return known;
         if (style == PlayStyle.Normal || count == 1)
@@ -76,6 +83,32 @@ public sealed class CheckersEngine
         engine._time = time;
         // A win or a loss that is certain is played out in the shortest or longest way.
         return best.WinIn != null ? best : engine.FindTrap(position, quietMoves, moves[..count], best, style);
+    }
+
+    private static CheckersHint FindCareless(CheckersPosition position, int quietMoves, List<ulong> earlier, CheckersMove[] moves, TimeSpan time,
+        SearchMemory memory, CancellationToken token)
+    {
+        var best = new CheckersEngine(position, earlier, time * FirstLook, memory, token).Run(position, quietMoves, moves);
+        // Without a limit, because it only takes a moment.
+        var engine = new CheckersEngine(position, earlier, TimeSpan.Zero, memory, token);
+        engine._line[0] = position.Key;
+        try
+        {
+            var scores = moves.Select(move => -engine.Search(position.Move(move), CountQuiet(position, move, quietMoves), ShortDepth, 1, -WinScore.Infinite, WinScore.Infinite))
+                .ToArray();
+            var chosen = Beginner.Choose(moves.Select((move, index) => new SeenMove(-engine.Evaluate(position.Move(move)), Beginner.GetValue(scores[index]))).ToList(), Random.Shared);
+            var winIn = WinScore.GetMoves(scores[chosen]);
+            var score = Beginner.GetScore(scores[chosen], winIn);
+            return moves[chosen] == best.Move ? best : new CheckersHint(moves[chosen], score, winIn, ShortDepth + 1)
+            {
+                BestScore = Math.Max(Beginner.GetScore(best.Score, best.WinIn), score),
+                IsCareless = true
+            };
+        }
+        catch (OutOfTimeException)
+        {
+            throw new OperationCanceledException(token);
+        }
     }
 
     /// <summary> Looks for a move that is almost as good as the best one, and to which it is hard to find a good answer. </summary>
