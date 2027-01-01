@@ -6,6 +6,7 @@ using ECommons.GameHelpers;
 using FFXIVClientStructs.FFXIV.Common.Component.BGCollision;
 using Penumbra.GameData.Structs;
 using CameraManager = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.CameraManager;
+using Character = FFXIVClientStructs.FFXIV.Client.Game.Character.Character;
 using GameObject = FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject;
 
 namespace Dellow.UI;
@@ -24,6 +25,7 @@ internal sealed class TargeterGlow(Dellow dellow)
     // How much is left when a wall is in between.
     private const float BehindWall = 0.3f;
     private const float WhileOtherIsShown = 0.25f;
+    private const float MaximumModelDistance = 2f;
     private const float DefaultHeight = 1.7f;
 
     private sealed class Glow
@@ -33,6 +35,7 @@ internal sealed class TargeterGlow(Dellow dellow)
         // Lower while someone else is pointed at in the list.
         public float Share = 1f;
         public float Arrow;
+        public readonly GlowFollower Follower = new();
         public float Height;
     }
 
@@ -86,14 +89,15 @@ internal sealed class TargeterGlow(Dellow dellow)
                 continue;
             }
 
-            // Slowly, because it goes up and down with some emotes and jumps when someone gets on a mount.
+            var place = glow.Follower.Follow(GetPlace(person), passed);
             var share = Math.Min(passed * 6f, 1f);
-            glow.Height += (GetHeight(person) - glow.Height) * share;
-            glow.WallStrength += ((IsBehindWall(camera, person.Position + Vector3.UnitY * glow.Height * 0.7f) && highlighted != person.EntityId ? BehindWall : 1f) - glow.WallStrength) * share;
+            // Slowly, because the head goes up and down while they run, and with some emotes.
+            glow.Height += (GetHeight(person) - glow.Height) * share * 0.5f;
+            glow.WallStrength += ((IsBehindWall(camera, place + Vector3.UnitY * glow.Height * 0.7f) && highlighted != person.EntityId ? BehindWall : 1f) - glow.WallStrength) * share;
             glow.Share += ((highlighted == null || highlighted == person.EntityId ? 1f : WhileOtherIsShown) - glow.Share) * share;
             glow.Arrow = Math.Clamp(glow.Arrow + (highlighted == person.EntityId ? passed : -passed) / ArrowSeconds, 0f, 1f);
             if (_mesh.Vertices.Count < MaximumCorners)
-                GlowPainter.Paint(_mesh, new GlowView(ToScreen, camera, person.Position, glow.Height), Settings.Style, Settings.Color, _time,
+                GlowPainter.Paint(_mesh, new GlowView(ToScreen, camera, place, glow.Height), Settings.Style, Settings.Color, _time,
                     glow.Strength * glow.WallStrength * glow.Share, glow.Arrow);
         }
 
@@ -138,6 +142,20 @@ internal sealed class TargeterGlow(Dellow dellow)
             : manager->CurrentCamera->Position;
     }
 
+    /// <summary> Where the person is drawn. The place in the list of the game can be a little ahead of it or behind it. </summary>
+    private static unsafe Vector3 GetPlace(IGameObject person)
+    {
+        var character = (Character*)person.Address;
+        var model = character->GameObject.DrawObject;
+        // On a mount, the model is on the saddle, and the effect belongs on the ground.
+        if (model == null || character->IsMounted())
+            return person.Position;
+
+        Vector3 drawn = model->Object.Position;
+        // While it is loaded, a model can be somewhere else.
+        return Vector3.Distance(drawn, person.Position) < MaximumModelDistance ? drawn : person.Position;
+    }
+
     /// <summary> Up to the place of the name, which is right above the head, also on a mount. </summary>
     private static unsafe float GetHeight(IGameObject person)
     {
@@ -147,7 +165,7 @@ internal sealed class TargeterGlow(Dellow dellow)
 
         FFXIVClientStructs.FFXIV.Common.Math.Vector3 name = default;
         gameObject->GetNamePlateWorldPosition(&name);
-        var height = name.Y - person.Position.Y - 0.1f;
+        var height = name.Y - GetPlace(person).Y - 0.1f;
         return float.IsFinite(height) && height is > 0.3f and < 12f ? height : DefaultHeight;
     }
 
