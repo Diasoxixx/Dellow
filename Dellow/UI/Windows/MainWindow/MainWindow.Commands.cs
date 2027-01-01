@@ -17,6 +17,7 @@ public partial class MainWindow
                                       + "scene <name of a scene>\n"
                                       + "weather <name of a weather>, weather random, weather off\n"
                                       + "time <time of day, such as 18:30>, time off\n"
+                                      + "crowd, crowd on, crowd off (hides everyone who neither targets you nor is synced with you)\n"
                                       + "auto, auto on, auto off (looks for jobs and places)\n"
                                       + "back (what was worn before)\nkeep (adds what you only tried on to your album)\noff (everyone's own look)\nsave (your look)";
 
@@ -57,6 +58,9 @@ public partial class MainWindow
                 return true;
             case "time":
                 SetTimeByCommand(name);
+                return true;
+            case "crowd":
+                HideCrowdByCommand(name);
                 return true;
             case "auto":
                 SetJobLooksByCommand(name);
@@ -107,6 +111,25 @@ public partial class MainWindow
             world.SetWeather(kind.Id);
         else
             Notify.Error($"No weather is called '{name}'.");
+    }
+
+    private void HideCrowdByCommand(string text)
+    {
+        bool? isOn = text.ToLowerInvariant() switch
+        {
+            "" => !_dellow.Configuration.HidesCrowd,
+            "on" => true,
+            "off" => false,
+            _ => null
+        };
+        if (isOn is not { } value)
+        {
+            Notify.Error("Write 'crowd on', 'crowd off', or only 'crowd' to change it.");
+            return;
+        }
+
+        _dellow.CrowdHider.SetOn(value);
+        Notify.Info(value ? "You only see people who target you or are synced with you." : "You see everyone again.");
     }
 
     private void SetTimeByCommand(string text)

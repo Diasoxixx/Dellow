@@ -93,6 +93,7 @@ public sealed partial class Dellow : IDalamudPlugin
 
         Notify.Configuration = Configuration;
         WorldWeather = new WorldWeather(Configuration);
+        CrowdHider = new CrowdHider(this);
         DellowTheme.LoadFonts();
         ConfigWindow = new ConfigWindow(this, Configuration, ActiveSnapshotManager, IpcManager);
         MainWindow = new MainWindow(this, ActorService, ActiveSnapshotManager, McdfManager, PcpManager, PmpManager,
@@ -249,6 +250,7 @@ public sealed partial class Dellow : IDalamudPlugin
     internal MainWindow MainWindow { get; }
     internal SceneWindow SceneWindow { get; }
     internal WorldWeather WorldWeather { get; }
+    internal CrowdHider CrowdHider { get; }
     internal WeatherWindow WeatherWindow { get; }
     internal ShortcutWindow ShortcutWindow { get; }
     internal TailMixWindow TailMixWindow { get; }
@@ -286,6 +288,7 @@ public sealed partial class Dellow : IDalamudPlugin
             PluginLog.Error($"Failed to revert active snapshots during unload: {ex}");
         }
 
+        CrowdHider.Dispose();
         WorldWeather.Dispose();
         StopSelfTest();
         _codePreparer?.Dispose();

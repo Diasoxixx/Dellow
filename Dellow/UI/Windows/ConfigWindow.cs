@@ -146,6 +146,14 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
         ImGui.Separator();
         ImGui.Spacing();
 
+        Im.Text("Experimental"u8);
+        ImGui.Spacing();
+        DrawCrowdSetting();
+
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
+
         Im.Text("Exports"u8);
         ImGui.Spacing();
         _dellow.ModExport.DrawOption("Put exported mods straight into Penumbra");
@@ -177,6 +185,26 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
         Im.Tooltip.OnHover(
             "Scan the working directory for old-format looks and migrate them.\n"
             + "A backup is created before any changes are made.");
+    }
+
+    private void DrawCrowdSetting()
+    {
+        var hider = _dellow.CrowdHider;
+        var hides = _configuration.HidesCrowd;
+        if (Im.Checkbox("Hide everyone who does not target me and is not synced with me", ref hides))
+            hider.SetOn(hides);
+
+        Im.Tooltip.OnHover("Other players disappear together with their minions, mounts and pets. Only you see this.\n"
+                           + "Someone who targets you appears, and disappears a few seconds after they stop.\n"
+                           + "People you are synced with always stay. In duties, everyone is shown.\n"
+                           + "You can also write /dellow crowd in the chat.");
+        if (!hides)
+            return;
+
+        if (hider.Problem is { } problem)
+            DrawInlineWarning(problem);
+        else
+            ImGui.TextDisabled($"Hidden right now: {hider.HiddenPeople}");
     }
 
     private static readonly (NotificationLevel Level, string Name, string Explanation)[] NotificationChoices =

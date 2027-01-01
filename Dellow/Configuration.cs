@@ -97,6 +97,8 @@ public class Configuration
     public RaceConversionSettings RaceConversion { get; set; } = new();
     public ViewerBackgroundSettings ViewerBackground { get; set; } = new();
     public Services.ModelViewer.PhotoPreferences Photo { get; set; } = new();
+    /// <summary> Whether other players are hidden who neither target the own character nor are synced. </summary>
+    public bool HidesCrowd { get; set; }
     public WorldWeatherSettings WorldWeather { get; set => field = value ?? new WorldWeatherSettings(); } = new();
     /// <summary> Whether a hint for a board game only tells the piece at first, and the whole move after a click. </summary>
     public bool BoardHintsOnlyShowPiece { get; set; }

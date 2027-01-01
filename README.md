@@ -72,6 +72,7 @@ The window is a photo album of your looks. The list on the left shows the people
 25. Exported mods and PCP files have a made-up author, such as "VelvetHeron482", with a new one for every file. MCDF files have no author.
 26. To export something from a look of a friend without adding it to your album, open the look on the **Friends** page and press **Export...** to open it on the Export page, where you can also export its skin or the whole character. **Export parts...** makes a mod of only the parts that you tick, and **Move a piece...** puts one piece onto another item. The files stay in the folder of the sync plugin. Both also work on the **3D** page.
 27. When you hide the interface of the game, for example with Scroll Lock, the windows of Dellow stay. To hide them too, turn off **Keep Dellow open when the game UI is hidden** in Settings > General.
+28. Experimental: to see only the people who target you and the people you are synced with, turn on **Hide everyone who does not target me and is not synced with me** in Settings > General, or write `/dellow crowd`. Everyone else disappears with their minions, mounts and pets, but only for you. Someone who targets you appears, and disappears about five seconds after they stop. In duties, everyone is shown.
 
 While Dellow is busy, a loading circle at the bottom of the main window shows what it is doing and for how long. The circle fills up when the progress is known, for example while saving, exporting or importing, and spins otherwise.
 
