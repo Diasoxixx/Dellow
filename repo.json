@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798819331,
-    "Changelog": "The list of poses and animations on the 3D page has two new filters under the search: Modded only shows what comes from the mods of the look, and Poses and emotes only leaves out walking, fighting and other movements. The effect around people who target you, and the window Who targeted me, are faster now.",
+    "Changelog": "The board hints have a new way to play: Beginner. It plays chess and checkers badly on purpose, like someone who just learned the game: it likes to take pieces, but often misses what the other side can do next. Open /dellow chess during a game and pick it in the list. It works for the hints and for Play for me, and in chess also without Stockfish.",
     "DownloadCount": 286
   }
 ]
