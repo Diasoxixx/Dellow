@@ -141,7 +141,8 @@ internal sealed class CrowdHider : IDisposable
     private unsafe bool IsWanted(IGameObject other, IGameObject own)
     {
         var character = (Character*)other.Address;
-        return Settings.KeepsTargeters && Targeters.IsTargeting(other, own.GameObjectId)
+        return _dellow.TargeterWatch.Highlighted == other.EntityId
+               || Settings.KeepsTargeters && Targeters.IsTargeting(other, own.GameObjectId)
                || Settings.KeepsSynced && _synced.Contains(other.Address)
                || Settings.KeepsFriends && character->IsFriend
                || Settings.KeepsParty && (character->IsPartyMember || character->IsAllianceMember)

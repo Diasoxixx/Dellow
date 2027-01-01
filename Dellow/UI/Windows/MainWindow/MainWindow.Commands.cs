@@ -17,6 +17,7 @@ public partial class MainWindow
                                       + "scene <name of a scene>\n"
                                       + "weather <name of a weather>, weather random, weather off\n"
                                       + "time <time of day, such as 18:30>, time off\n"
+                                      + "targets (opens the list of who targeted you)\n"
                                       + "visibility (opens the window for hiding and highlighting other players)\n"
                                       + "crowd, crowd on, crowd off (hides other players)\n"
                                       + "glow, glow on, glow off (an effect around people who target you)\n"

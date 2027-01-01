@@ -100,6 +100,8 @@ public class Configuration
     /// <summary> Whether other players are hidden, apart from those in <see cref="Crowd"/>. </summary>
     public bool HidesCrowd { get; set; }
     public Services.World.CrowdSettings Crowd { get; set => field = value ?? new Services.World.CrowdSettings(); } = new();
+    /// <summary> Whether there is a list of who targeted the own character. The list itself is not saved. </summary>
+    public bool RemembersTargeters { get; set; } = true;
     /// <summary> The effect around people who target the own character. </summary>
     public Services.Glow.GlowSettings TargeterGlow { get; set => field = value ?? new Services.Glow.GlowSettings(); } = new();
     public WorldWeatherSettings WorldWeather { get; set => field = value ?? new WorldWeatherSettings(); } = new();

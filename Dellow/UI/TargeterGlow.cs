@@ -22,12 +22,15 @@ internal sealed class TargeterGlow(Dellow dellow)
     private const int MaximumCorners = 40_000;
     // How much is left when a wall is in between.
     private const float BehindWall = 0.3f;
+    private const float WhileOtherIsShown = 0.25f;
     private const float DefaultHeight = 1.7f;
 
     private sealed class Glow
     {
         public float Strength;
         public float WallStrength = 1f;
+        // Lower while someone else is pointed at in the list.
+        public float Share = 1f;
         public float Height;
     }
 
@@ -50,7 +53,8 @@ internal sealed class TargeterGlow(Dellow dellow)
 
     public void Draw()
     {
-        var isOn = Settings.IsOn || IsPreviewing;
+        var highlighted = dellow.TargeterWatch.Highlighted;
+        var isOn = Settings.IsOn || IsPreviewing || highlighted != null;
         if (!isOn && _glows.Count == 0)
             return;
 
@@ -64,7 +68,7 @@ internal sealed class TargeterGlow(Dellow dellow)
         }
 
         var camera = GetCamera();
-        var people = FindPeople(camera);
+        var people = FindPeople(camera, highlighted);
         foreach (var id in _glows.Keys.Except(people.Select(person => person.Person.EntityId)).ToArray())
             _glows.Remove(id);
 
@@ -84,9 +88,10 @@ internal sealed class TargeterGlow(Dellow dellow)
             var share = Math.Min(passed * 6f, 1f);
             glow.Height += (GetHeight(person) - glow.Height) * share;
             glow.WallStrength += ((IsBehindWall(camera, person.Position + Vector3.UnitY * glow.Height * 0.7f) ? BehindWall : 1f) - glow.WallStrength) * share;
+            glow.Share += ((highlighted == null || highlighted == person.EntityId ? 1f : WhileOtherIsShown) - glow.Share) * share;
             if (_mesh.Vertices.Count < MaximumCorners)
                 GlowPainter.Paint(_mesh, new GlowView(ToScreen, camera, person.Position, glow.Height), Settings.Style, Settings.Color, _time,
-                    glow.Strength * glow.WallStrength);
+                    glow.Strength * glow.WallStrength * glow.Share);
         }
 
         DrawMesh(ImGui.GetBackgroundDrawList());
@@ -99,7 +104,7 @@ internal sealed class TargeterGlow(Dellow dellow)
            && !Svc.Condition[ConditionFlag.OccupiedInCutSceneEvent];
 
     /// <summary> Those who target the own character, and those who just stopped. The nearest ones come last, in front of the others. </summary>
-    private List<(IGameObject Person, bool IsChosen)> FindPeople(Vector3 camera)
+    private List<(IGameObject Person, bool IsChosen)> FindPeople(Vector3 camera, uint? highlighted)
     {
         var people = new List<(IGameObject Person, bool IsChosen)>();
         var own = Player.Object!;
@@ -110,13 +115,14 @@ internal sealed class TargeterGlow(Dellow dellow)
                 continue;
 
             var isChosen = person.Address == own.Address ? IsPreviewing
-                : Settings.IsOn && Targeters.IsTargeting(person, own.GameObjectId)
+                : person.EntityId == highlighted || Settings.IsOn && Targeters.IsTargeting(person, own.GameObjectId)
                                 && Vector3.Distance(person.Position, own.Position) <= MaximumDistance;
             if (isChosen || _glows.ContainsKey(person.EntityId))
                 people.Add((person, isChosen));
         }
 
-        return people.OrderBy(item => Vector3.DistanceSquared(item.Person.Position, camera)).Take(MaximumPeople).Reverse().ToList();
+        // The one that is pointed at must not be left out.
+        return people.OrderByDescending(item => item.Person.EntityId == highlighted).ThenBy(item => Vector3.DistanceSquared(item.Person.Position, camera)).Take(MaximumPeople).Reverse().ToList();
     }
 
     private static Vector2? ToScreen(Vector3 point)

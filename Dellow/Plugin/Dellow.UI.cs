@@ -23,6 +23,12 @@ public sealed partial class Dellow
             return;
         }
 
+        if (args is "targets" or "targeters")
+        {
+            TargeterWindow.Toggle();
+            return;
+        }
+
         if (args is "visibility" or "visible")
         {
             VisibilityWindow.Toggle();

@@ -34,6 +34,12 @@ public sealed class VisibilityWindow : DellowWindow
         ImGui.Separator();
         ImGui.Spacing();
         DrawGlow();
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
+        if (AlbumUi.Button("Who targeted me...", FontAwesomeIcon.List, "Opens the list of everyone who targeted you. Point at a name to see where they are.\n"
+                                                                      + "You can also write /dellow targets in the chat."))
+            _dellow.TargeterWindow.IsOpen = true;
     }
 
     private void DrawCrowd()
