@@ -172,15 +172,15 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     /// <summary> Shows the hint on the board of the other plugin. </summary>
     private void DrawOverlay()
     {
-        if (!_dellow.Configuration.BoardHintsShowOnBoard || Svc.GameGui.GameUiHidden || _hasOverlayFailed || _hasPlayed || _hint is not { } hint
-            || _board is not { IsOwnTurn: true, Position: { } position } board || _searchedKey != position.Key
+        if (!_dellow.Configuration.BoardHintsShowOnBoard || Svc.GameGui.GameUiHidden || _hasOverlayFailed || _hasPlayed
+            || _board is not { Position: { } position } board || GetHint(board, position) is not { } hint
             || _plugin.Current is not { } plugin || !BoardHintOverlay.IsBoardShown)
             return;
 
         try
         {
             if (SlappyBoardPlace.Find(plugin, board) is { } place)
-                BoardHintOverlay.Draw(place, hint, ShowsWholeMove(position), CoachArrowsToDraw);
+                BoardHintOverlay.Draw(place, hint, !board.IsOwnTurn || ShowsWholeMove(position), board.IsOwnTurn ? CoachArrowsToDraw : null, GetHintColor(board));
         }
         catch (Exception ex)
         {
@@ -188,6 +188,17 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             PluginLog.Warning($"Could not find the board on the screen: {ex}");
         }
     }
+
+    /// <summary> The hint for whoever has the turn. Null while it is looked for, and if the one for the other player is not wanted. </summary>
+    private BoardHint? GetHint(SlappyBoard board, IBoardPosition position)
+    {
+        if (board.IsOwnTurn)
+            return _searchedKey == position.Key ? _hint : null;
+        return _dellow.Configuration.BoardHintsShowOther && _ahead is { } ahead && ahead.Key == position.Key ? ahead.Theirs?.Hint : null;
+    }
+
+    private static Vector4 GetHintColor(SlappyBoard board)
+        => board.IsOwnTurn ? DellowTheme.Accent : CoachArrows.TheirColor;
 
     private List<CoachArrows.Arrow>? CoachArrowsToDraw
         => _dellow.Configuration.BoardHintsCoach ? _arrows : null;
@@ -275,8 +286,8 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             return;
         }
 
-        var hint = board.IsOwnTurn && _searchedKey == position.Key ? _hint : null;
-        var isWhole = ShowsWholeMove(position);
+        var hint = GetHint(board, position);
+        var isWhole = !board.IsOwnTurn || ShowsWholeMove(position);
         DrawHint(board, position, hint, isWhole);
 
         var onlyPiece = _dellow.Configuration.BoardHintsOnlyShowPiece;
@@ -286,9 +297,10 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             _dellow.Configuration.Save();
         }
 
+        DrawOtherOption();
         DrawBoardOption();
         if (position is ChessPosition)
-            DrawCoachOption(isWhole ? hint : null);
+            DrawCoachOption(isWhole && board.IsOwnTurn ? hint : null);
         DrawPlaysAlone();
         DrawThinkingTime(board, position);
         if (position is ChessPosition)
@@ -297,7 +309,19 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             DrawPlayStyle(board, position, true);
         _dellow.GameHelper.DrawOption();
 
-        DrawBoard(board, position, hint, isWhole, CoachArrowsToDraw);
+        DrawBoard(board, position, hint, isWhole, board.IsOwnTurn ? CoachArrowsToDraw : null);
+    }
+
+    private void DrawOtherOption()
+    {
+        var showsOther = _dellow.Configuration.BoardHintsShowOther;
+        if (ImGui.Checkbox("Also show their best move", ref showsOther))
+        {
+            _dellow.Configuration.BoardHintsShowOther = showsOther;
+            _dellow.Configuration.Save();
+        }
+
+        Im.Tooltip.OnHover("Shows the best move of the other player in orange while it is their turn. Only you see it."u8);
     }
 
     private void DrawBoardOption()
@@ -666,7 +690,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
 
     private SearchSettings ReadSettings()
         => new(TimeSpan.FromSeconds(_dellow.Configuration.BoardHintSeconds), _isStockfishInstalled && _dellow.Configuration.BoardHintsUseStockfish,
-            _otherPlayer.Choose(_dellow.Configuration.BoardPlayStyle));
+            _otherPlayer.Choose(_dellow.Configuration.BoardPlayStyle), _dellow.Configuration.BoardHintsShowOther);
 
     /// <param name="earlier"> The positions of the game, the one on the board last. </param>
     private (BoardHint? Hint, bool IsFromStockfish) FindHint(SlappyBoard board, IReadOnlyList<IBoardPosition> earlier, SearchSettings settings, SearchMemory memory,
@@ -675,7 +699,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         token.ThrowIfCancellationRequested();
         if (settings.AsksStockfish && board.Position is ChessPosition chess
             && AskStockfish(stockfish => AskForMove(stockfish, chess, earlier, settings, memory, token), token) is { } found)
-            return (BoardHint.Describe(chess, found, earlier), true);
+            return (BoardHint.Describe(chess, found, earlier, board.IsOwnTurn), true);
         return (BoardHint.Find(board, settings.Style, earlier, settings.Time, memory, token), false);
     }
 
@@ -708,6 +732,13 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             try
             {
                 token.ThrowIfCancellationRequested();
+                if (ahead.Settings.ShowsOther)
+                {
+                    // The user has chosen how to play for themselves. They may move soon, so it is not looked at for long.
+                    var theirs = FindHint(board, earlier, ahead.Settings with { Time = ahead.Settings.Time / 2, Style = PlayStyle.Normal }, memory, token);
+                    ahead.Theirs = new FoundHint(theirs.Hint, theirs.IsFromStockfish);
+                }
+
                 foreach (var answer in FindAnswers(board, earlier, ahead.Settings, memory, token))
                     if (FindHint(answer, [..earlier, answer.Position!], ahead.Settings, memory, token) is ({ } hint, var isFromStockfish))
                         ahead.Hints[answer.Position!.Key] = (hint, isFromStockfish);
@@ -720,6 +751,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             {
                 // The hint is then looked for when it is needed.
                 PluginLog.Warning($"Could not look for hints ahead: {ex}");
+                ahead.Theirs ??= new FoundHint(null, false);
             }
         });
     }
@@ -747,20 +779,41 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         return true;
     }
 
-    private readonly record struct SearchSettings(TimeSpan Time, bool AsksStockfish, PlayStyle Style);
+    private readonly record struct SearchSettings(TimeSpan Time, bool AsksStockfish, PlayStyle Style, bool ShowsOther);
+
+    private sealed record FoundHint(BoardHint? Hint, bool IsFromStockfish);
 
     /// <param name="Key"> The position in which the other player is on. </param>
     private sealed record AheadSearch(ulong Key, int MoveCount, SearchSettings Settings)
     {
+        private volatile FoundHint? _theirs;
+
         public ConcurrentDictionary<ulong, (BoardHint Hint, bool IsFromStockfish)> Hints { get; } = new();
+
+        /// <summary> The best move of the other player. Null while it is looked for, and without a hint if there is none. </summary>
+        public FoundHint? Theirs
+        {
+            get => _theirs;
+            set => _theirs = value;
+        }
     }
 
     private void DrawHint(SlappyBoard board, IBoardPosition position, BoardHint? hint, bool isWhole)
     {
         if (!board.IsOwnTurn)
         {
+            if (hint != null)
+            {
+                DellowTheme.DrawTitle("Their best move");
+                AlbumUi.DrawMessage($"{hint.Title}. {hint.Details}\n{DescribeDepth(hint, _ahead?.Theirs?.IsFromStockfish == true)}");
+                DrawChances(hint, false);
+                return;
+            }
+
             DellowTheme.DrawTitle("Their turn");
-            AlbumUi.DrawMessage("The next hint comes when they have moved. Dellow already thinks about what they may do.");
+            AlbumUi.DrawMessage(_dellow.Configuration.BoardHintsShowOther && _ahead is { Theirs: null }
+                ? "Looking for their best move..."
+                : "The next hint comes when they have moved. Dellow already thinks about what they may do.");
             return;
         }
 
@@ -780,18 +833,22 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         }
 
         DellowTheme.DrawTitle(hint.Title);
-        AlbumUi.DrawMessage($"{hint.Details}\n{(_isFromStockfish ? "Stockfish" : "Dellow")} looked {hint.Depth} moves ahead.");
-        DrawChances(hint);
+        AlbumUi.DrawMessage($"{hint.Details}\n{DescribeDepth(hint, _isFromStockfish)}");
+        DrawChances(hint, true);
     }
 
+    private static string DescribeDepth(BoardHint hint, bool isFromStockfish)
+        => $"{(isFromStockfish ? "Stockfish" : "Dellow")} looked {hint.Depth} moves ahead.";
+
     /// <summary> How the game stands, and how well the other side plays. </summary>
-    private void DrawChances(BoardHint hint)
+    /// <param name="isOwn"> Whether the hint is for the user. </param>
+    private void DrawChances(BoardHint hint, bool isOwn)
     {
-        var chance = hint.WinChance;
+        var chance = isOwn ? hint.WinChance : 1f - hint.WinChance;
         using (ImRaii.PushColor(ImGuiCol.PlotHistogram, DellowTheme.Accent))
             ImGui.ProgressBar(chance, new Vector2(Math.Min(ImGui.GetContentRegionAvail().X, 200f * ImGuiHelpers.GlobalScale), 0f), $"Your chance: {chance:P0}");
         Im.Tooltip.OnHover("How likely you win if both sides make about equally many mistakes from now on."u8);
-        if (_otherPlayer.AverageMistake is not { } mistake)
+        if (!isOwn || _otherPlayer.AverageMistake is not { } mistake)
             return;
 
         var level = _otherPlayer.IsStrong ? "They play very well." : mistake < 70 ? "They make some mistakes." : "They make many mistakes.";
@@ -824,7 +881,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         var draw = ImGui.GetWindowDrawList();
         var white = ImGui.GetColorU32(WhitePiece);
         var black = ImGui.GetColorU32(BlackPiece);
-        var accent = ImGui.GetColorU32(DellowTheme.Accent);
+        var accent = ImGui.GetColorU32(GetHintColor(board));
         var thickness = Math.Max(2f, square * 0.08f);
 
         for (var index = 0; index < 64; index++)

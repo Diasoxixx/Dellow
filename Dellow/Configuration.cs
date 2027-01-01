@@ -111,6 +111,8 @@ public class Configuration
     public bool BoardHintsShowOnBoard { get; set; } = true;
     /// <summary> Whether hints for chess are drawn like a coach does it, with arrows for the reasons and for what comes next. </summary>
     public bool BoardHintsCoach { get; set; }
+    /// <summary> Whether the best move of the other player is shown while it is their turn. </summary>
+    public bool BoardHintsShowOther { get; set; }
     /// <summary> Whether the help for a game opens when the user sits down to it, and closes when they leave. </summary>
     public bool GameHelperOpensAlone { get; set; }
     /// <summary> Whether hints for chess come from Stockfish once it was downloaded. </summary>

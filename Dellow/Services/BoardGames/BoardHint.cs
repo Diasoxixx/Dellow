@@ -39,9 +39,9 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
     public static BoardHint? Find(SlappyBoard board, PlayStyle style, IReadOnlyList<IBoardPosition> earlier, TimeSpan time, SearchMemory memory, CancellationToken token)
         => board.Position switch
         {
-            ChessPosition chess => FindMove(chess, style, earlier.Select(before => before.Key).ToList(), time, memory, token) is { } hint ? Describe(chess, hint, earlier) : null,
+            ChessPosition chess => FindMove(chess, style, earlier.Select(before => before.Key).ToList(), time, memory, token) is { } hint ? Describe(chess, hint, earlier, board.IsOwnTurn) : null,
             CheckersPosition checkers => CheckersEngine.FindBestMove(checkers, style, board.QuietMoves, earlier.Select(before => before.Key), time, memory, token) is { } hint
-                ? Describe(checkers, hint)
+                ? Describe(checkers, hint, board.IsOwnTurn)
                 : null,
             _ => null
         };
@@ -67,7 +67,8 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
         => $"{(char)('a' + (square & 7))}{(square >> 3) + 1}";
 
     /// <param name="earlier"> The positions of the game, the one on the board last. </param>
-    public static BoardHint Describe(ChessPosition position, ChessHint hint, IReadOnlyList<IBoardPosition> earlier)
+    /// <param name="isOwn"> Whether the user makes the move, and not the other player. </param>
+    public static BoardHint Describe(ChessPosition position, ChessHint hint, IReadOnlyList<IBoardPosition> earlier, bool isOwn)
     {
         var move = hint.Move;
         var piece = GetChessName(position[move.From]);
@@ -75,13 +76,13 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
         var isCastling = Math.Abs(position[move.From]) == ChessPosition.King && Math.Abs(move.From - move.To) == 2;
         var parts = new List<string>();
         if (isCastling)
-            parts.Add($"Move the king from {from} to {to}.");
+            parts.Add(isOwn ? $"Move the king from {from} to {to}." : $"The king goes from {from} to {to}.");
         if (position[move.To] != 0)
             parts.Add($"Takes the {GetChessName(position[move.To])}.");
         else if (piece == "pawn" && move.To == position.Passing)
             parts.Add("Takes the pawn next to it in passing.");
         if (move.Promotion != 0)
-            parts.Add($"Turn the pawn into a {GetChessName(move.Promotion)}.");
+            parts.Add(isOwn ? $"Turn the pawn into a {GetChessName(move.Promotion)}." : $"The pawn turns into a {GetChessName(move.Promotion)}.");
 
         var before = earlier is [.., ChessPosition last, _] ? last : null;
         var next = new ChessPosition(position);
@@ -92,7 +93,7 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
         {
             if (next.IsCheck)
                 parts.Add("Gives check.");
-            parts.Add(DescribeScore(hint.Score, hint.MateIn, 120, 500, hint.IsCareless));
+            parts.Add(DescribeScore(hint.Score, hint.MateIn, 120, 500, hint.IsCareless, isOwn));
         }
 
         return new BoardHint(move.From, [move.To], piece, isCastling ? "Castle" : $"{char.ToUpperInvariant(piece[0])}{piece[1..]} {from} to {to}",
@@ -102,12 +103,12 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
             // A careless move can lose at once although the best one does not.
             BestScore = GetScore(hint.BestScore, hint.IsCareless ? null : hint.MateIn),
             NextKey = next.Key,
-            Explanation = ChessExplanation.Explain(position, hint, before),
-            LastMove = before == null ? null : ChessExplanation.ExplainLast(before, position)
+            Explanation = isOwn ? ChessExplanation.Explain(position, hint, before) : null,
+            LastMove = before == null || !isOwn ? null : ChessExplanation.ExplainLast(before, position)
         };
     }
 
-    private static BoardHint Describe(CheckersPosition position, CheckersHint hint)
+    private static BoardHint Describe(CheckersPosition position, CheckersHint hint, bool isOwn)
     {
         var move = hint.Move;
         var path = move.GetPath();
@@ -121,7 +122,7 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
             parts.Add(taken == 1 ? "Takes a piece." : $"Takes {taken} pieces.");
         if (move.Crowns)
             parts.Add("Becomes a king.");
-        parts.Add(hint.WinIn == 1 ? "This wins the game!" : DescribeScore(hint.Score, hint.WinIn, 70, 250, hint.IsCareless));
+        parts.Add(hint.WinIn == 1 ? "This wins the game!" : DescribeScore(hint.Score, hint.WinIn, 70, 250, hint.IsCareless, isOwn));
         return new BoardHint(move.From, path, piece,
             $"{(isKing ? "King" : "Piece")} {GetSquareName(move.From)} to {GetSquareName(move.To)}", string.Join(' ', parts), hint.Depth)
         {
@@ -134,18 +135,21 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
     private static int GetScore(int score, int? winIn)
         => winIn == null ? Math.Clamp(score, -CertainScore, CertainScore) : winIn > 0 ? CertainScore : -CertainScore;
 
-    private static string DescribeScore(int score, int? winIn, int ahead, int winning, bool isCareless)
-        => winIn switch
+    private static string DescribeScore(int score, int? winIn, int ahead, int winning, bool isCareless, bool isOwn)
+    {
+        var (mover, other) = isOwn ? ("You", "They") : ("They", "You");
+        return winIn switch
         {
-            > 0 => $"You can win in {winIn} moves.",
-            < 0 when isCareless => "They can force a win after this.",
-            < 0 => "They can force a win, but this holds out longest.",
-            _ when score > winning => "You are winning.",
-            _ when score > ahead => "You are ahead.",
-            _ when score < -winning => "You are losing.",
-            _ when score < -ahead => "You are behind.",
+            > 0 => $"{mover} can win in {winIn} moves.",
+            < 0 when isCareless => $"{other} can force a win after this.",
+            < 0 => $"{other} can force a win, but this holds out longest.",
+            _ when score > winning => $"{mover} are winning.",
+            _ when score > ahead => $"{mover} are ahead.",
+            _ when score < -winning => $"{mover} are losing.",
+            _ when score < -ahead => $"{mover} are behind.",
             _ => "The game is even."
         };
+    }
 
     internal static string GetChessName(int piece)
         => Math.Abs(piece) switch

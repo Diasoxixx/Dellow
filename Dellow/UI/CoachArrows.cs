@@ -9,6 +9,8 @@ internal static class CoachArrows
     private const float MoveWidth = 0.17f;
     private const float MarkWidth = 0.1f;
 
+    /// <summary> For what the other player can do. </summary>
+    internal static readonly Vector4 TheirColor = new(0.93f, 0.50f, 0.14f, 0.85f);
     private static readonly Vector4 MoveColor = new(0.16f, 0.66f, 0.42f, 0.9f);
 
     /// <summary> The kinds in the order in which they are told. </summary>
@@ -16,7 +18,7 @@ internal static class CoachArrows
     [
         (MarkKind.Reason, new Vector4(0.98f, 0.77f, 0.18f, 0.85f), "Why"),
         (MarkKind.Danger, new Vector4(0.90f, 0.24f, 0.22f, 0.85f), "Watch out"),
-        (MarkKind.Answer, new Vector4(0.93f, 0.50f, 0.14f, 0.85f), "Their answer"),
+        (MarkKind.Answer, TheirColor, "Their answer"),
         (MarkKind.Next, new Vector4(0.27f, 0.55f, 0.95f, 0.85f), "Then you")
     ];
 

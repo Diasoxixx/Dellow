@@ -23,12 +23,13 @@ internal static class BoardHintOverlay
 
     /// <param name="isWhole"> Whether to show where the piece goes, and not only which one it is. </param>
     /// <param name="arrows"> What a coach would draw with it, or null to only mark the move. </param>
-    public static void Draw(SlappyBoardPlace place, BoardHint hint, bool isWhole, IReadOnlyList<CoachArrows.Arrow>? arrows)
+    /// <param name="color"> For the marks without a coach. </param>
+    public static void Draw(SlappyBoardPlace place, BoardHint hint, bool isWhole, IReadOnlyList<CoachArrows.Arrow>? arrows, Vector4 color)
     {
         if (!place.IsFlat)
         {
             // Everything of the plugin is in front of its table, and windows are, too.
-            DrawMove(ImGui.GetBackgroundDrawList(), place, hint, isWhole, arrows, 3f * ImGuiHelpers.GlobalScale);
+            DrawMove(ImGui.GetBackgroundDrawList(), place, hint, isWhole, arrows, color, 3f * ImGuiHelpers.GlobalScale);
             return;
         }
 
@@ -40,12 +41,12 @@ internal static class BoardHintOverlay
         using var padding = ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, Vector2.Zero).Push(ImGuiStyleVar.WindowBorderSize, 0f)
             .Push(ImGuiStyleVar.WindowMinSize, Vector2.One);
         if (ImGui.Begin("##DellowBoardHint", Flags))
-            DrawMove(ImGui.GetWindowDrawList(), place, hint, isWhole, arrows, Math.Max(2f, place.File.Length() * 0.07f));
+            DrawMove(ImGui.GetWindowDrawList(), place, hint, isWhole, arrows, color, Math.Max(2f, place.File.Length() * 0.07f));
         ImGui.End();
     }
 
     private static void DrawMove(ImDrawListPtr draw, SlappyBoardPlace place, BoardHint hint, bool isWhole,
-        IReadOnlyList<CoachArrows.Arrow>? arrows, float thickness)
+        IReadOnlyList<CoachArrows.Arrow>? arrows, Vector4 color, float thickness)
     {
         if (isWhole && arrows != null)
         {
@@ -53,7 +54,7 @@ internal static class BoardHintOverlay
             return;
         }
 
-        DrawSquare(draw, place, hint.From, thickness);
+        DrawSquare(draw, place, hint.From, color, thickness);
         if (!isWhole)
             return;
 
@@ -61,13 +62,13 @@ internal static class BoardHintOverlay
         var from = hint.From;
         foreach (var to in hint.Path)
         {
-            DrawSquare(draw, place, to, thickness);
-            DrawArrow(draw, place, CenterOf(from), CenterOf(to), thickness);
+            DrawSquare(draw, place, to, color, thickness);
+            DrawArrow(draw, place, CenterOf(from), CenterOf(to), color, thickness);
             from = to;
         }
     }
 
-    private static void DrawSquare(ImDrawListPtr draw, SlappyBoardPlace place, int square, float thickness)
+    private static void DrawSquare(ImDrawListPtr draw, SlappyBoardPlace place, int square, Vector4 color, float thickness)
     {
         const float inset = 0.05f;
         var corner = new Vector2(square & 7, square >> 3);
@@ -76,10 +77,10 @@ internal static class BoardHintOverlay
             return;
 
         draw.AddQuad(a, b, c, d, ImGui.GetColorU32(Edge), thickness * 1.7f);
-        draw.AddQuad(a, b, c, d, ImGui.GetColorU32(DellowTheme.Accent), thickness);
+        draw.AddQuad(a, b, c, d, ImGui.GetColorU32(color), thickness);
     }
 
-    private static void DrawArrow(ImDrawListPtr draw, SlappyBoardPlace place, Vector2 from, Vector2 to, float thickness)
+    private static void DrawArrow(ImDrawListPtr draw, SlappyBoardPlace place, Vector2 from, Vector2 to, Vector4 color, float thickness)
     {
         var way = Vector2.Normalize(to - from);
         var side = new Vector2(-way.Y, way.X) * 0.2f;
@@ -88,11 +89,11 @@ internal static class BoardHintOverlay
             || ToScreen(place, neck + side) is not { } left || ToScreen(place, neck - side) is not { } right)
             return;
 
-        var (edge, color) = (ImGui.GetColorU32(Edge), ImGui.GetColorU32(DellowTheme.Accent));
+        var (edge, fill) = (ImGui.GetColorU32(Edge), ImGui.GetColorU32(color));
         draw.AddLine(start, end, edge, thickness * 1.7f);
         draw.AddTriangle(tip, left, right, edge, thickness * 0.7f);
-        draw.AddLine(start, end, color, thickness);
-        draw.AddTriangleFilled(tip, left, right, color);
+        draw.AddLine(start, end, fill, thickness);
+        draw.AddTriangleFilled(tip, left, right, fill);
     }
 
     private static Vector2 CenterOf(int square)
