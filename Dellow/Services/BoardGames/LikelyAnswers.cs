@@ -7,8 +7,8 @@ public static class LikelyAnswers
 {
     /// <summary> Finds the boards after their best moves, the very best one first. </summary>
     /// <param name="board"> Where it is the turn of the other player. </param>
-    /// <param name="earlier"> The keys of the positions that were on the board so far. </param>
-    public static List<SlappyBoard> Find(SlappyBoard board, int count, IReadOnlyCollection<ulong> earlier, TimeSpan time, SearchMemory memory, CancellationToken token)
+    /// <param name="earlier"> The positions that were on the board so far. </param>
+    public static List<SlappyBoard> Find(SlappyBoard board, int count, IReadOnlyList<IBoardPosition> earlier, TimeSpan time, SearchMemory memory, CancellationToken token)
     {
         var all = FindAll(board);
         if (all.Count < 2)

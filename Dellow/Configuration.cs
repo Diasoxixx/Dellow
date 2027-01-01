@@ -102,6 +102,8 @@ public class Configuration
     public bool BoardHintsOnlyShowPiece { get; set; }
     /// <summary> Whether hints for board games are also drawn on the board of the other plugin. </summary>
     public bool BoardHintsShowOnBoard { get; set; } = true;
+    /// <summary> Whether hints for chess are drawn like a coach does it, with arrows for the reasons and for what comes next. </summary>
+    public bool BoardHintsCoach { get; set; }
     /// <summary> Whether the help for a game opens when the user sits down to it, and closes when they leave. </summary>
     public bool GameHelperOpensAlone { get; set; }
     /// <summary> Whether hints for chess come from Stockfish once it was downloaded. </summary>
