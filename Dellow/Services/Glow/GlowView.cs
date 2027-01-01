@@ -17,6 +17,8 @@ public sealed class GlowView(Func<Vector3, Vector2?> project, Vector3 camera, Ve
     public Vector3 Feet { get; } = feet;
     public float Height { get; } = height;
 
+    public Vector3 Camera { get; } = camera;
+
     public Vector2? Project(Vector3 point)
         => project(point);
 
@@ -30,7 +32,7 @@ public sealed class GlowView(Func<Vector3, Vector2?> project, Vector3 camera, Ve
     /// <summary> How many pixels one yalm has at a point. </summary>
     public float GetScale(Vector3 point)
     {
-        var way = point - camera;
+        var way = point - Camera;
         var side = Vector3.Cross(way, Vector3.UnitY);
         if (side.LengthSquared() < 0.0001f)
             side = Vector3.UnitX;
@@ -44,7 +46,7 @@ public sealed class GlowView(Func<Vector3, Vector2?> project, Vector3 camera, Ve
         if (_feetPoint is not { } low || _headPoint is not { } high || project(point) is not { } here)
             return 1f;
 
-        var away = Feet - camera;
+        var away = Feet - Camera;
         away.Y = 0f;
         var depth = Vector3.Dot(point - Feet, away.LengthSquared() < 0.0001f ? Vector3.UnitZ : Vector3.Normalize(away));
         if (depth <= 0.02f)

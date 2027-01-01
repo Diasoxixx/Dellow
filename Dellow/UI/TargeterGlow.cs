@@ -15,6 +15,7 @@ internal sealed class TargeterGlow(Dellow dellow)
 {
     private const float AppearSeconds = 0.35f;
     private const float DisappearSeconds = 0.8f;
+    private const float ArrowSeconds = 0.2f;
     private const float PreviewSeconds = 12f;
     private const float MaximumDistance = 60f;
     private const int MaximumPeople = 8;
@@ -31,6 +32,7 @@ internal sealed class TargeterGlow(Dellow dellow)
         public float WallStrength = 1f;
         // Lower while someone else is pointed at in the list.
         public float Share = 1f;
+        public float Arrow;
         public float Height;
     }
 
@@ -87,11 +89,12 @@ internal sealed class TargeterGlow(Dellow dellow)
             // Slowly, because it goes up and down with some emotes and jumps when someone gets on a mount.
             var share = Math.Min(passed * 6f, 1f);
             glow.Height += (GetHeight(person) - glow.Height) * share;
-            glow.WallStrength += ((IsBehindWall(camera, person.Position + Vector3.UnitY * glow.Height * 0.7f) ? BehindWall : 1f) - glow.WallStrength) * share;
+            glow.WallStrength += ((IsBehindWall(camera, person.Position + Vector3.UnitY * glow.Height * 0.7f) && highlighted != person.EntityId ? BehindWall : 1f) - glow.WallStrength) * share;
             glow.Share += ((highlighted == null || highlighted == person.EntityId ? 1f : WhileOtherIsShown) - glow.Share) * share;
+            glow.Arrow = Math.Clamp(glow.Arrow + (highlighted == person.EntityId ? passed : -passed) / ArrowSeconds, 0f, 1f);
             if (_mesh.Vertices.Count < MaximumCorners)
                 GlowPainter.Paint(_mesh, new GlowView(ToScreen, camera, person.Position, glow.Height), Settings.Style, Settings.Color, _time,
-                    glow.Strength * glow.WallStrength * glow.Share);
+                    glow.Strength * glow.WallStrength * glow.Share, glow.Arrow);
         }
 
         DrawMesh(ImGui.GetBackgroundDrawList());

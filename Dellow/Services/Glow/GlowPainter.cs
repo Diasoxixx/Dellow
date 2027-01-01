@@ -7,16 +7,20 @@ public sealed class GlowPainter
     // Turns things that come one after another as far apart as possible.
     private const float GoldenAngle = 2.39996f;
 
+    private const float ArrowLength = 0.56f;
+    private const float SmallestArrow = 34f;
+
     private readonly GlowMesh _mesh;
     private readonly GlowView _view;
     private readonly float _time;
     private readonly float _strength;
+    private readonly float _arrow;
     private readonly Vector3 _main;
     private readonly Vector3 _second;
 
-    private GlowPainter(GlowMesh mesh, GlowView view, GlowStyle style, Vector3? color, float time, float strength)
+    private GlowPainter(GlowMesh mesh, GlowView view, GlowStyle style, Vector3? color, float time, float strength, float arrow)
     {
-        (_mesh, _view, _time, _strength) = (mesh, view, time, strength);
+        (_mesh, _view, _time, _strength, _arrow) = (mesh, view, time, strength, arrow);
         (_main, _second) = color is { } own ? (own, Vector3.Lerp(own, Vector3.One, 0.55f)) : GetColors(style);
     }
 
@@ -32,12 +36,13 @@ public sealed class GlowPainter
 
     /// <param name="time"> In seconds. </param>
     /// <param name="strength"> From 0 to 1, for appearing and disappearing. </param>
-    public static void Paint(GlowMesh mesh, GlowView view, GlowStyle style, Vector3? color, float time, float strength)
+    /// <param name="arrow"> From 0 to 1, how much of the arrow above the head is there. </param>
+    public static void Paint(GlowMesh mesh, GlowView view, GlowStyle style, Vector3? color, float time, float strength, float arrow = 0f)
     {
         if (strength <= 0f)
             return;
 
-        var painter = new GlowPainter(mesh, view, style, color, time, strength);
+        var painter = new GlowPainter(mesh, view, style, color, time, strength, arrow);
         switch (style)
         {
             case GlowStyle.Paws:
@@ -56,6 +61,9 @@ public sealed class GlowPainter
                 painter.PaintHearts();
                 break;
         }
+
+        if (arrow > 0f)
+            painter.PaintArrow(style);
     }
 
     private void PaintHearts()
@@ -140,14 +148,14 @@ public sealed class GlowPainter
         return _view.Around(index * GoldenAngle + direction * time * (0.75f + 0.06f * index), 0.66f + 0.12f * MathF.Sin(time * 1.1f + index), height);
     }
 
-    private void PaintButterfly(Vector3 place, Vector3 forward, float size, float flap, Vector3 color)
+    private void PaintButterfly(Vector3 place, Vector3 forward, float size, float flap, Vector3 color, float alpha = 1f)
     {
-        var alpha = _view.GetVisibility(place);
+        alpha *= _view.GetVisibility(place);
         var side = Vector3.Normalize(Vector3.Cross(Vector3.UnitY, forward));
         // Leans back a little, so that the wings are seen from the side of the camera as well.
         var front = Vector3.Normalize(forward + Vector3.UnitY * 0.9f);
         var up = Vector3.Cross(front, side);
-        PaintSpot(place, size * 1.5f, color, 0.35f);
+        PaintSpot(place, size * 1.5f, color, 0.35f * alpha);
         var (sin, cos) = MathF.SinCos(0.35f + 0.75f * flap);
         foreach (var wing in (Vector2[][])[GlowShapes.LowerWing, GlowShapes.UpperWing])
             foreach (var sign in (float[])[-1f, 1f])
@@ -318,8 +326,96 @@ public sealed class GlowPainter
         }
     }
 
+    /// <summary> Where the sign of a style is. The arrow comes in between and lifts it up. </summary>
     private Vector3 AboveHead()
-        => _view.Feet + Vector3.UnitY * (_view.Height + 0.42f + 0.04f * MathF.Sin(_time * 2.2f));
+        => _view.Feet + Vector3.UnitY * (_view.Height + 0.42f + 0.04f * MathF.Sin(_time * 2.2f)
+                                         + _arrow * (ArrowLength * GetArrowSize() + 0.12f + GetArrowJump()));
+
+    private float GetArrowJump()
+        => 0.13f * MathF.Abs(MathF.Sin(_time * 3.2f));
+
+    /// <summary> Larger for someone far away, so that the arrow is found there, too. </summary>
+    private float GetArrowSize()
+    {
+        var pixels = _view.GetScale(_view.Feet + Vector3.UnitY * _view.Height) * ArrowLength;
+        return pixels < 0.1f ? 1f : Math.Clamp(SmallestArrow / pixels, 1f, 5f);
+    }
+
+    /// <summary> Points at the person from above, like the one of the game for a target. Turns around itself and jumps. </summary>
+    private void PaintArrow(GlowStyle style)
+    {
+        var size = GetArrowSize() * (0.6f + 0.4f * _arrow);
+        var tip = _view.Feet + Vector3.UnitY * (_view.Height + 0.28f + GetArrowJump());
+        var middle = tip + Vector3.UnitY * ArrowLength * 0.55f * size;
+        PaintSpot(middle, 0.5f * size, _main, 0.55f * _arrow);
+
+        // From the tip to the top: how high and how wide.
+        ReadOnlySpan<Vector2> rings = [new(0f, 0f), new(0.3f, 0.19f), new(0.33f, 0.075f), new(ArrowLength, 0.055f), new(ArrowLength, 0f)];
+        for (var ring = 0; ring + 1 < rings.Length; ++ring)
+            for (var side = 0; side < 4; ++side)
+            {
+                var (a, b) = (Corner(rings[ring], side), Corner(rings[ring], side + 1));
+                var (c, d) = (Corner(rings[ring + 1], side + 1), Corner(rings[ring + 1], side));
+                var center = (a + b + c + d) / 4f;
+                var outside = Vector3.Cross(c - a, d - b);
+                if (outside.LengthSquared() < 1e-12f)
+                    continue;
+
+                outside = Vector3.Normalize(outside);
+                if (Vector3.Dot(outside, center - tip - Vector3.UnitY * rings[ring].X * size) + outside.Y * (ring is 1 or 3 ? 1f : 0f) < 0f)
+                    outside = -outside;
+                // The other sides are behind these.
+                if (Vector3.Dot(outside, _view.Camera - center) <= 0f)
+                    continue;
+
+                var light = 0.5f + 0.5f * Vector3.Dot(outside, Vector3.Normalize(new Vector3(0.5f, 0.6f, -0.6f)));
+                var color = Vector3.Lerp(_main * 0.85f, Vector3.Lerp(_main, _second, 0.75f), light);
+                var (low, high) = (Color(color, 0.95f * _arrow), Color(Vector3.Lerp(color, _second, 0.35f), 0.95f * _arrow));
+                _mesh.AddSurface((_view.Project(a), low), (_view.Project(b), low), (_view.Project(c), high), (_view.Project(d), high));
+                var edge = Color(Vector3.Lerp(_second, Vector3.One, 0.6f), 0.9f * _arrow);
+                PaintEdge(a, d, 0.008f * size, edge, true);
+                PaintEdge(b, c, 0.008f * size, edge, true);
+                PaintEdge(d, c, 0.008f * size, edge, true);
+            }
+
+        var top = tip + Vector3.UnitY * (ArrowLength * size + 0.02f);
+        switch (style)
+        {
+            // These two have no sign above the head.
+            case GlowStyle.Butterflies:
+                var (sin, cos) = MathF.SinCos(_time * 0.8f);
+                PaintButterfly(top + Vector3.UnitY * 0.07f, new Vector3(cos, 0f, sin), 0.2f * size, MathF.Sin(_time * 7f), _second, _arrow);
+                break;
+            case GlowStyle.Spirals:
+                PaintArrowRing(tip + Vector3.UnitY * 0.42f * size, 0.24f * size, 0.5f, _time * 2.6f, _second);
+                PaintArrowRing(tip + Vector3.UnitY * 0.42f * size, 0.3f * size, -0.5f, -_time * 2f, _main);
+                break;
+        }
+
+        return;
+
+        Vector3 Corner(Vector2 ring, int side)
+        {
+            var (s, c) = MathF.SinCos(_time * 1.8f + side * MathF.PI / 2f);
+            return tip + new Vector3(c * ring.Y, ring.X, s * ring.Y) * size;
+        }
+    }
+
+    /// <summary> A ring with a bright head and a tail, which leans to one side. </summary>
+    private void PaintArrowRing(Vector3 center, float radius, float lean, float turn, Vector3 color)
+    {
+        const int count = 30;
+        Span<(Vector2?, float, Vector4)> line = stackalloc (Vector2?, float, Vector4)[count];
+        for (var i = 0; i < count; ++i)
+        {
+            var (sin, cos) = MathF.SinCos(turn - MathF.Sign(lean) * i * 0.18f);
+            var place = center + new Vector3(cos, cos * lean, sin) * radius;
+            var share = 1f - i / (count - 1f);
+            line[i] = (_view.Project(place), _view.GetScale(place) * 0.022f * (0.3f + 0.7f * share), Color(Vector3.Lerp(color, Vector3.One, 0.4f), share * _arrow));
+        }
+
+        _mesh.AddLine(line);
+    }
 
     private void PaintCircle(float radius, float up, float width, Vector4 color)
     {
