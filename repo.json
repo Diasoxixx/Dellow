@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798759462,
-    "Changelog": "Apply gear only now shows the advanced dyes of the look the way they should be: it reverts your advanced dyes in Glamourer first, and then puts the gear on like a pasted design. Leftover dyes of older outfits are skipped, and Dellow tells you which pieces can look different because you have other mods for them.",
+    "Changelog": "Dellow should stop the game less. Right after it is loaded, it gets its code ready in the background instead of while the game waits, so a window that you open in that moment can take up to three seconds to appear. Work that finishes all at once is spread over several frames, and sync plugins that you do not have are searched for less often.",
     "DownloadCount": 275
   }
 ]

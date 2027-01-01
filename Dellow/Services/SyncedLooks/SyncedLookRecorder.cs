@@ -72,7 +72,7 @@ internal sealed class SyncedLookRecorder : IDisposable
             return;
         }
 
-        if (!Player.Available || PluginUtil.IsInGpose() || Svc.Condition[ConditionFlag.BetweenAreas]
+        if (!_dellow.CanAskSyncPlugins || !Player.Available || PluginUtil.IsInGpose() || Svc.Condition[ConditionFlag.BetweenAreas]
             || Svc.Condition[ConditionFlag.BetweenAreas51] || Svc.Condition[ConditionFlag.LoggingOut])
             return;
 

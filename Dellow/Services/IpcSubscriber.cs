@@ -10,6 +10,8 @@ public abstract class IpcSubscriber
     // Asking Dalamud takes a while for plugins that are not installed, and this is asked for every single file and person.
     // A plugin that changes is noticed right away, see ForgetLoadedPlugins.
     private const long LoadedLifetimeMs = 1_000;
+    // Dalamud looks through all plugins for these.
+    private const long MissingLifetimeMs = 5_000;
     private static readonly ConcurrentDictionary<string, (long Time, bool IsLoaded)> LoadedPlugins = new(StringComparer.OrdinalIgnoreCase);
 
     protected readonly string _identifier;
@@ -35,7 +37,7 @@ public abstract class IpcSubscriber
     protected internal static bool IsPluginLoaded(string identifier)
     {
         var now = Environment.TickCount64;
-        if (LoadedPlugins.TryGetValue(identifier, out var known) && now - known.Time < LoadedLifetimeMs)
+        if (LoadedPlugins.TryGetValue(identifier, out var known) && now - known.Time < (known.IsLoaded ? LoadedLifetimeMs : MissingLifetimeMs))
             return known.IsLoaded;
 
         var isLoaded = AskIfPluginIsLoaded(identifier);

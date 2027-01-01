@@ -237,6 +237,9 @@ public class IpcManager : IIpcManager, IDisposable
     public bool TryGetShownLook(ICharacter character, out ShownLook? look)
         => _mare.TryGetShownLook(character, out look);
 
+    public void PrepareMare()
+        => _mare.Prepare();
+
     public IReadOnlySet<nint> GetMarePairedAddresses()
         => _mare.GetCurrentPairedAddresses();
 

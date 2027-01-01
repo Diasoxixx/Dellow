@@ -169,13 +169,13 @@ public sealed partial class Dellow : IDalamudPlugin
             new CommandInfo(OnCommand) { HelpMessage = $"Short for {CommandName}" }
         );
 
+        _codePreparer = new CodePreparer(Svc.ClientState.IsLoggedIn, IpcManager.PrepareMare);
         Svc.PluginInterface.UiBuilder.Draw += DrawUI;
         Svc.PluginInterface.UiBuilder.OpenConfigUi += DrawConfigUI;
         Svc.PluginInterface.UiBuilder.DisableGposeUiHide = true;
         Svc.PluginInterface.UiBuilder.DisableUserUiHide = Configuration.StaysWhenGameUiIsHidden;
         Svc.PluginInterface.UiBuilder.OpenMainUi += ToggleMainUI;
         Svc.ClientState.Logout += OnLogout;
-        _codePreparer = new CodePreparer("Dellow.UI");
     }
 
     /// <summary>
@@ -213,7 +213,11 @@ public sealed partial class Dellow : IDalamudPlugin
     public Configuration Configuration { get; }
     public WindowSystem WindowSystem { get; } = new("Dellow");
     internal FileDialogs FileDialogManager { get; }
-    private readonly CodePreparer _codePreparer;
+    private readonly CodePreparer? _codePreparer;
+
+    /// <summary> Whether the sync plugins can be asked without a stutter. </summary>
+    internal bool CanAskSyncPlugins
+        => _codePreparer?.IsSyncReady == true;
 
     /// <summary> Where exported mods go. </summary>
     internal ModExport ModExport { get; }
@@ -284,7 +288,7 @@ public sealed partial class Dellow : IDalamudPlugin
 
         WorldWeather.Dispose();
         StopSelfTest();
-        _codePreparer.Dispose();
+        _codePreparer?.Dispose();
         FileDialogManager.Dispose();
         SyncedLookRecorder.Dispose();
         SyncedLookPhotographer.Dispose();

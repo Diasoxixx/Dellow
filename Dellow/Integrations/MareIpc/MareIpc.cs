@@ -96,6 +96,13 @@ public sealed partial class MareIpc : IpcSubscriber
         PluginLog.Debug($"UI {(isOpen ? "opened" : "closed")}");
     }
 
+    /// <summary> Finds the sync plugins on another thread, because the first time takes long enough to be seen in the game. </summary>
+    public void Prepare()
+    {
+        RefreshPluginAvailability();
+        InitializeAllPlugins();
+    }
+
     private void InitializeAllPlugins()
     {
         foreach (var kvp in _marePlugins)
