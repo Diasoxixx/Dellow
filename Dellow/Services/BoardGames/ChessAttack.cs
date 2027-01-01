@@ -11,7 +11,7 @@ public sealed record ChessLine(IReadOnlyList<ChessMove> Moves, int Score, int? M
     public int Looks { get; init; }
 
     internal ChessHint ToHint()
-        => new(Moves[0], Score, MateIn, Depth);
+        => new(Moves[0], Score, MateIn, Depth) { Line = Moves };
 
     /// <summary> The score with mates in it, which count the more, the sooner they come. </summary>
     internal int Value

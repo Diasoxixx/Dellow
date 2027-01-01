@@ -22,12 +22,13 @@ internal static class BoardHintOverlay
     }
 
     /// <param name="isWhole"> Whether to show where the piece goes, and not only which one it is. </param>
-    public static void Draw(SlappyBoardPlace place, BoardHint hint, bool isWhole)
+    /// <param name="arrows"> What a coach would draw with it, or null to only mark the move. </param>
+    public static void Draw(SlappyBoardPlace place, BoardHint hint, bool isWhole, IReadOnlyList<CoachArrows.Arrow>? arrows)
     {
         if (!place.IsFlat)
         {
             // Everything of the plugin is in front of its table, and windows are, too.
-            DrawMove(ImGui.GetBackgroundDrawList(), place, hint, isWhole, 3f * ImGuiHelpers.GlobalScale);
+            DrawMove(ImGui.GetBackgroundDrawList(), place, hint, isWhole, arrows, 3f * ImGuiHelpers.GlobalScale);
             return;
         }
 
@@ -39,12 +40,19 @@ internal static class BoardHintOverlay
         using var padding = ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, Vector2.Zero).Push(ImGuiStyleVar.WindowBorderSize, 0f)
             .Push(ImGuiStyleVar.WindowMinSize, Vector2.One);
         if (ImGui.Begin("##DellowBoardHint", Flags))
-            DrawMove(ImGui.GetWindowDrawList(), place, hint, isWhole, Math.Max(2f, place.File.Length() * 0.07f));
+            DrawMove(ImGui.GetWindowDrawList(), place, hint, isWhole, arrows, Math.Max(2f, place.File.Length() * 0.07f));
         ImGui.End();
     }
 
-    private static void DrawMove(ImDrawListPtr draw, SlappyBoardPlace place, BoardHint hint, bool isWhole, float thickness)
+    private static void DrawMove(ImDrawListPtr draw, SlappyBoardPlace place, BoardHint hint, bool isWhole,
+        IReadOnlyList<CoachArrows.Arrow>? arrows, float thickness)
     {
+        if (isWhole && arrows != null)
+        {
+            CoachArrows.Draw(draw, hint, arrows, point => ToScreen(place, point));
+            return;
+        }
+
         DrawSquare(draw, place, hint.From, thickness);
         if (!isWhole)
             return;

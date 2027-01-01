@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798805712,
-    "Changelog": "New window Visibility (the eye in the title bar, or /dellow visibility), which is experimental: hide other players, and choose who stays, such as people who target you, people you are synced with, friends, your free company and your party. People who target you can get a 3D effect around them: hearts, cat paws, butterflies, a magic circle or spirals of light. /dellow targets lists who targeted you. Point at a name to see an arrow above that person, and click it with the right mouse button for the menu of the game. Only you see all of this, and it is off in duties.",
+    "Changelog": "Chess hints in Slappy & Grabby can now be drawn like a coach does it: open /dellow chess and turn on Coach arrows. Green is your move, yellow is why it is good, orange is what they will most likely answer, blue is what you can do after that, and red is what they threaten. Point at a color in the window to read the reason in one sentence. The arrows are on the board of Slappy & Grabby and on the small one in the window.",
     "DownloadCount": 279
   }
 ]
