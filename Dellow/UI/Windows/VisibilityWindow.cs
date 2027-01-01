@@ -98,7 +98,8 @@ public sealed class VisibilityWindow : DellowWindow
         var settings = Configuration.TargeterGlow;
         DrawSwitch("Show a 3D effect around people who target me",
             "Only you see it. It works with and without hiding the others.\n"
-            + "It is not shown in duties, cutscenes and GPose. Behind a wall, it is weaker.\nYou can also write /dellow glow in the chat.",
+            + "It stays when you hide the interface of the game. It is not shown in duties, cutscenes and GPose.\n"
+            + "Behind a wall, it is weaker.\nYou can also write /dellow glow in the chat.",
             settings.IsOn, isOn => settings.IsOn = isOn);
 
         using var indent = ImRaii.PushIndent();

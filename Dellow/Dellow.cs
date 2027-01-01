@@ -180,7 +180,8 @@ public sealed partial class Dellow : IDalamudPlugin
         Svc.PluginInterface.UiBuilder.Draw += DrawUI;
         Svc.PluginInterface.UiBuilder.OpenConfigUi += DrawConfigUI;
         Svc.PluginInterface.UiBuilder.DisableGposeUiHide = true;
-        Svc.PluginInterface.UiBuilder.DisableUserUiHide = Configuration.StaysWhenGameUiIsHidden;
+        // The effect around people stays, and the windows follow their own setting, see HidesWindows.
+        Svc.PluginInterface.UiBuilder.DisableUserUiHide = true;
         Svc.PluginInterface.UiBuilder.OpenMainUi += ToggleMainUI;
         Svc.ClientState.Logout += OnLogout;
     }

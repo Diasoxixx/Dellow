@@ -98,7 +98,7 @@ internal sealed class TargeterGlow(Dellow dellow)
     }
 
     private static bool CanShow()
-        => !Svc.GameGui.GameUiHidden && !PluginUtil.IsInGpose() && !Targeters.IsInDuty
+        => !PluginUtil.IsInGpose() && !Targeters.IsInDuty
            && !Svc.Condition[ConditionFlag.BetweenAreas] && !Svc.Condition[ConditionFlag.BetweenAreas51]
            && !Svc.Condition[ConditionFlag.WatchingCutscene] && !Svc.Condition[ConditionFlag.WatchingCutscene78]
            && !Svc.Condition[ConditionFlag.OccupiedInCutSceneEvent];

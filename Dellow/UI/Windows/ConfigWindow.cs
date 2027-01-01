@@ -94,7 +94,6 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
         if (Im.Checkbox("Keep Dellow open when the game UI is hidden", ref stays))
         {
             _configuration.StaysWhenGameUiIsHidden = stays;
-            Svc.PluginInterface.UiBuilder.DisableUserUiHide = stays;
             _configuration.Save();
         }
 
