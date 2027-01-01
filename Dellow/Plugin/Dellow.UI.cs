@@ -23,6 +23,18 @@ public sealed partial class Dellow
             return;
         }
 
+        if (args is "targets" or "targeters")
+        {
+            TargeterWindow.Toggle();
+            return;
+        }
+
+        if (args is "visibility" or "visible")
+        {
+            VisibilityWindow.Toggle();
+            return;
+        }
+
         if (args is "tail" or "ears")
         {
             TailMixWindow.Toggle();
@@ -124,6 +136,10 @@ public sealed partial class Dellow
         WarnIfSlow(start, () => "Dellow in one frame");
     }
 
+    /// <summary> Whether the windows are gone together with the interface of the game. </summary>
+    private bool HidesWindows
+        => !Configuration.StaysWhenGameUiIsHidden && Svc.GameGui.GameUiHidden;
+
     private void DrawFrame()
     {
         // The plugin can close between two frames. A look for a job would be put on again after everything was taken off.
@@ -154,8 +170,9 @@ public sealed partial class Dellow
         RunStep("the looks for jobs", MainWindow.UpdateJobLook);
         RunStep("saving your own look", MainWindow.UpdateOwnLook);
         RunStep("saving several people", MainWindow.UpdateSavingPeople);
+        RunStep("the effect around people who target you", TargeterGlow.Draw);
         // Opened right after Dellow was loaded, a window would stop the game until its code is ready.
-        if (_codePreparer?.AreWindowsReady != false)
+        if (!HidesWindows && _codePreparer?.AreWindowsReady != false)
         {
             var start = Stopwatch.GetTimestamp();
             WindowSystem.Draw();
@@ -163,14 +180,17 @@ public sealed partial class Dellow
         }
 
         RunStep("the photos", SyncedLookPhotographer.Update);
-        DellowTheme.Push();
-        try
+        if (!HidesWindows)
         {
-            FileDialogManager.Draw();
-        }
-        finally
-        {
-            DellowTheme.Pop();
+            DellowTheme.Push();
+            try
+            {
+                FileDialogManager.Draw();
+            }
+            finally
+            {
+                DellowTheme.Pop();
+            }
         }
 
         RunStep("saving the settings", () => Configuration.SaveIfDue());

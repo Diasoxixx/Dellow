@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798767529,
-    "Changelog": "Dellow should stop the game less. Right after it is loaded, it gets its code ready in the background instead of while the game waits, so a window that you open in that moment can take up to three seconds to appear. Work that finishes all at once is spread over several frames, and sync plugins that you do not have are searched for less often.",
+    "Changelog": "New window Visibility (the eye in the title bar, or /dellow visibility), which is experimental: hide other players, and choose who stays, such as people who target you, people you are synced with, friends, your free company and your party. People who target you can get a 3D effect around them: hearts, cat paws, butterflies, a magic circle or spirals of light. /dellow targets lists who targeted you. Point at a name to see an arrow above that person, and click it with the right mouse button for the menu of the game. Only you see all of this, and it is off in duties.",
     "DownloadCount": 277
   }
 ]

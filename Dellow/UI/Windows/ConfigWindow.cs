@@ -94,7 +94,6 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
         if (Im.Checkbox("Keep Dellow open when the game UI is hidden", ref stays))
         {
             _configuration.StaysWhenGameUiIsHidden = stays;
-            Svc.PluginInterface.UiBuilder.DisableUserUiHide = stays;
             _configuration.Save();
         }
 
@@ -141,6 +140,18 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
 
         ImGui.Spacing();
         DrawInlineWarning("These options are unsupported and may cause issues.");
+
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        Im.Text("Experimental"u8);
+        ImGui.Spacing();
+        if (Im.Button("Hide or highlight other players...", new Vector2(ImGui.GetContentRegionAvail().X, 0)))
+            _dellow.VisibilityWindow.IsOpen = true;
+
+        Im.Tooltip.OnHover("Opens the window for who of the other players you see, and for the effect around people who target you.\n"
+                           + "You can also write /dellow visibility in the chat.");
 
         ImGui.Spacing();
         ImGui.Separator();
