@@ -93,6 +93,9 @@ public interface IIpcManager : IDisposable
     /// <returns> False if <see cref="GetCharacterDataFromMare"/> has to be used to find that out. </returns>
     bool TryGetShownLook(ICharacter character, out ShownLook? look);
 
+    /// <summary> Finds the sync plugins ahead of time. Can be called on any thread. </summary>
+    void PrepareMare();
+
     /// <summary> Everyone who is synced now. Quicker than asking for each person. </summary>
     IReadOnlySet<nint> GetMarePairedAddresses();
 

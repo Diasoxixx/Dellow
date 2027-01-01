@@ -93,6 +93,9 @@ public sealed partial class Dellow
     // Everybody notices this as a stutter.
     private const double SlowMs = 100;
 
+    // A frame has about 16 ms, and the game needs most of them.
+    private const double QueueMs = 4;
+
     /// <summary> Writes down what kept the game waiting, so that the log tells where a freeze comes from. </summary>
     internal static void WarnIfSlow(long start, Func<string> getName)
     {
@@ -129,7 +132,9 @@ public sealed partial class Dellow
 
         // The last frame is on the screen by now.
         ShownPicture.ReleaseOld();
-        while (_mainThreadActions.TryDequeue(out var action))
+        // Many at once would stop the game for a moment. The others wait for the next frame.
+        var firstStart = Stopwatch.GetTimestamp();
+        while (Stopwatch.GetElapsedTime(firstStart).TotalMilliseconds < QueueMs && _mainThreadActions.TryDequeue(out var action))
         {
             var start = Stopwatch.GetTimestamp();
             try
@@ -149,7 +154,14 @@ public sealed partial class Dellow
         RunStep("the looks for jobs", MainWindow.UpdateJobLook);
         RunStep("saving your own look", MainWindow.UpdateOwnLook);
         RunStep("saving several people", MainWindow.UpdateSavingPeople);
-        WindowSystem.Draw();
+        // Opened right after Dellow was loaded, a window would stop the game until its code is ready.
+        if (_codePreparer?.AreWindowsReady != false)
+        {
+            var start = Stopwatch.GetTimestamp();
+            WindowSystem.Draw();
+            WarnIfSlow(start, () => $"the windows {string.Join(", ", WindowSystem.Windows.Where(window => window.IsOpen).Select(window => window.WindowName))}");
+        }
+
         RunStep("the photos", SyncedLookPhotographer.Update);
         DellowTheme.Push();
         try
