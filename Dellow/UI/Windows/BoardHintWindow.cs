@@ -52,6 +52,8 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     /// <summary> Only there while the window is open. </summary>
     private SearchMemory? _memory;
     private BoardHint? _hint;
+    /// <summary> What a coach would draw for the hint. </summary>
+    private List<CoachArrows.Arrow>? _arrows;
     private bool _isFromStockfish;
     /// <summary> Hints for what the other player may do, found while they still think. </summary>
     private AheadSearch? _ahead;
@@ -177,7 +179,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         try
         {
             if (SlappyBoardPlace.Find(plugin, board) is { } place)
-                BoardHintOverlay.Draw(place, hint, ShowsWholeMove(position));
+                BoardHintOverlay.Draw(place, hint, ShowsWholeMove(position), CoachArrowsToDraw);
         }
         catch (Exception ex)
         {
@@ -185,6 +187,9 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             PluginLog.Warning($"Could not find the board on the screen: {ex}");
         }
     }
+
+    private List<CoachArrows.Arrow>? CoachArrowsToDraw
+        => _dellow.Configuration.BoardHintsCoach ? _arrows : null;
 
     private bool ShowsWholeMove(IBoardPosition position)
         => !_dellow.Configuration.BoardHintsOnlyShowPiece || _revealedKey == position.Key;
@@ -281,6 +286,8 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         }
 
         DrawBoardOption();
+        if (position is ChessPosition)
+            DrawCoachOption(isWhole ? hint : null);
         DrawPlaysAlone();
         DrawThinkingTime(board, position);
         if (position is ChessPosition)
@@ -289,7 +296,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             DrawPlayStyle(board, position);
         _dellow.GameHelper.DrawOption();
 
-        DrawBoard(board, position, hint, isWhole);
+        DrawBoard(board, position, hint, isWhole, CoachArrowsToDraw);
     }
 
     private void DrawBoardOption()
@@ -307,6 +314,20 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled, _hasOverlayFailed
             ? $"Dellow can't find the board of this version of {SlappyPlugin.Title}. The hints are still here."
             : "Marks the move on the flat board on your screen, or on the table if you put that one away.\nOnly you see it. This window has to stay open, but you can fold it up.");
+    }
+
+    private void DrawCoachOption(BoardHint? hint)
+    {
+        var isCoach = _dellow.Configuration.BoardHintsCoach;
+        if (ImGui.Checkbox("Coach arrows", ref isCoach))
+        {
+            _dellow.Configuration.BoardHintsCoach = isCoach;
+            _dellow.Configuration.Save();
+        }
+
+        Im.Tooltip.OnHover("Draws the move like a coach: also why it is good, what they may answer, and what you can do then."u8);
+        if (hint != null && CoachArrowsToDraw is { } arrows)
+            CoachArrows.DrawLegend(hint, arrows);
     }
 
     private void DrawPlaysAlone()
@@ -632,7 +653,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
 
     private void ShowHint(SlappyBoard board, BoardHint hint, bool isFromStockfish)
     {
-        (_hint, _isFromStockfish) = (hint, isFromStockfish);
+        (_hint, _arrows, _isFromStockfish) = (hint, hint.Explanation == null ? null : CoachArrows.Choose(hint), isFromStockfish);
         _otherPlayer.Learn(board.MoveCount, hint, _earlier.Find(before => before.MoveCount == board.MoveCount - 1).Position?.Key ?? 0);
     }
 
@@ -647,8 +668,8 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         token.ThrowIfCancellationRequested();
         if (settings.AsksStockfish && board.Position is ChessPosition chess
             && AskStockfish(stockfish => stockfish.FindBestMove(CreateHistory(earlier), settings.Style, settings.Time, token), token) is { } found)
-            return (BoardHint.Describe(chess, found), true);
-        return (BoardHint.Find(board, settings.Style, earlier.Select(before => before.Key), settings.Time, memory, token), false);
+            return (BoardHint.Describe(chess, found, earlier), true);
+        return (BoardHint.Find(board, settings.Style, earlier, settings.Time, memory, token), false);
     }
 
     private static ChessHistory CreateHistory(IEnumerable<IBoardPosition> positions)
@@ -692,7 +713,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         if (settings.AsksStockfish && board.Position is ChessPosition chess
             && AskStockfish(stockfish => stockfish.FindBestMoves(CreateHistory(earlier), AnswerCount, settings.Time / 2, token), token) is { } moves)
             return moves.Select(move => LikelyAnswers.After(board, chess, move)).ToList();
-        return LikelyAnswers.Find(board, AnswerCount, earlier.Select(before => before.Key).ToList(), settings.Time / 2, memory, token);
+        return LikelyAnswers.Find(board, AnswerCount, earlier, settings.Time / 2, memory, token);
     }
 
     /// <returns> False if the hint still has to be looked for. </returns>
@@ -773,7 +794,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         };
 
     /// <summary> The board as the user sees it, with the own pieces at the bottom. </summary>
-    private static void DrawBoard(SlappyBoard board, IBoardPosition position, BoardHint? hint, bool isWhole)
+    private static void DrawBoard(SlappyBoard board, IBoardPosition position, BoardHint? hint, bool isWhole, List<CoachArrows.Arrow>? arrows)
     {
         var area = ImGui.GetContentRegionAvail();
         var square = MathF.Floor(Math.Min(area.X, area.Y) / 8f);
@@ -801,7 +822,9 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         else
             DrawPieces(draw, position, GetCorner, square, white, black);
 
-        if (hint != null)
+        if (hint != null && isWhole && arrows != null)
+            CoachArrows.Draw(draw, hint, arrows, point => start + (board.OwnSide > 0 ? point with { Y = 8f - point.Y } : point with { X = 8f - point.X }) * square);
+        else if (hint != null)
         {
             var half = new Vector2(square / 2f);
             var from = GetCorner(hint.From);

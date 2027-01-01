@@ -24,17 +24,23 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
     public float WinChance
         => Math.Abs(BestScore) == CertainScore ? BestScore > 0 ? 1f : 0f : 1f / (1f + MathF.Pow(10f, -BestScore / 400f));
 
+    /// <summary> Why the move is good, and what comes next. Only for chess. </summary>
+    public ChessExplanation? Explanation { get; init; }
+
+    /// <summary> What the last move of the other side does, if it is known. Only for chess. </summary>
+    public ChessExplanation? LastMove { get; init; }
+
     /// <summary> The key of the position after the move. </summary>
     public ulong NextKey { get; private init; }
 
     /// <summary> Finds the best move. Takes about as long as it may. Null if there is none. </summary>
     /// <param name="style"> Only for checkers. Chess needs Stockfish for it. </param>
-    /// <param name="earlier"> The keys of the positions that were on the board so far. </param>
-    public static BoardHint? Find(SlappyBoard board, PlayStyle style, IEnumerable<ulong> earlier, TimeSpan time, SearchMemory memory, CancellationToken token)
+    /// <param name="earlier"> The positions that were on the board so far, and the one that is on it now. </param>
+    public static BoardHint? Find(SlappyBoard board, PlayStyle style, IReadOnlyList<IBoardPosition> earlier, TimeSpan time, SearchMemory memory, CancellationToken token)
         => board.Position switch
         {
-            ChessPosition chess => ChessEngine.FindBestMove(chess, earlier, time, memory, token) is { } hint ? Describe(chess, hint) : null,
-            CheckersPosition checkers => CheckersEngine.FindBestMove(checkers, style, board.QuietMoves, earlier, time, memory, token) is { } hint
+            ChessPosition chess => ChessEngine.FindBestMove(chess, earlier.Select(before => before.Key), time, memory, token) is { } hint ? Describe(chess, hint, earlier) : null,
+            CheckersPosition checkers => CheckersEngine.FindBestMove(checkers, style, board.QuietMoves, earlier.Select(before => before.Key), time, memory, token) is { } hint
                 ? Describe(checkers, hint)
                 : null,
             _ => null
@@ -43,7 +49,8 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
     public static string GetSquareName(int square)
         => $"{(char)('a' + (square & 7))}{(square >> 3) + 1}";
 
-    public static BoardHint Describe(ChessPosition position, ChessHint hint)
+    /// <param name="earlier"> The positions of the game, the one on the board last. </param>
+    public static BoardHint Describe(ChessPosition position, ChessHint hint, IReadOnlyList<IBoardPosition> earlier)
     {
         var move = hint.Move;
         var piece = GetChessName(position[move.From]);
@@ -59,6 +66,7 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
         if (move.Promotion != 0)
             parts.Add($"Turn the pawn into a {GetChessName(move.Promotion)}.");
 
+        var before = earlier is [.., ChessPosition last, _] ? last : null;
         var next = new ChessPosition(position);
         next.TryMove(move, out _);
         if (hint.MateIn == 1)
@@ -75,7 +83,9 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
         {
             Score = GetScore(hint.Score, hint.MateIn),
             BestScore = GetScore(hint.BestScore, hint.MateIn),
-            NextKey = next.Key
+            NextKey = next.Key,
+            Explanation = ChessExplanation.Explain(position, hint, before),
+            LastMove = before == null ? null : ChessExplanation.ExplainLast(before, position)
         };
     }
 
@@ -118,7 +128,7 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
             _ => "The game is even."
         };
 
-    private static string GetChessName(int piece)
+    internal static string GetChessName(int piece)
         => Math.Abs(piece) switch
         {
             ChessPosition.Pawn => "pawn",

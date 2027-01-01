@@ -11,6 +11,9 @@ public sealed record ChessHint(ChessMove Move, int Score, int? MateIn, int Depth
 {
     /// <summary> The score of the best move, if this one was chosen for another reason. </summary>
     public int BestScore { get; init; } = Score;
+
+    /// <summary> The move and what both sides will most likely do after it, as far as it was looked at. </summary>
+    public IReadOnlyList<ChessMove> Line { get; init; } = [Move];
 }
 
 /// <summary> Looks for the best next move in chess. An instance is for one search only. </summary>
@@ -60,7 +63,7 @@ public sealed class ChessEngine
             for (var depth = 1; depth <= MaximumDepth; depth++)
             {
                 var score = Search(depth, 0, -WinScore.Infinite, WinScore.Infinite, true);
-                hint = new ChessHint(_best, score, WinScore.GetMoves(score), depth);
+                hint = new ChessHint(_best, score, WinScore.GetMoves(score), depth) { Line = ReadLine() };
                 // The first round always ends, so that there is a move in any case.
                 _canStop = true;
                 if (moves.Count == 1 && depth >= 4 || hint.MateIn is { } mate && depth >= Math.Abs(mate) * 2
@@ -75,6 +78,25 @@ public sealed class ChessEngine
 
         _token.ThrowIfCancellationRequested();
         return hint;
+    }
+
+    /// <summary> The best moves of both sides, as they are in the memory after a round. </summary>
+    private List<ChessMove> ReadLine()
+    {
+        var line = new List<ChessMove> { _best };
+        var current = new ChessPosition(_position);
+        current.TryMove(_best, out _);
+        while (line.Count < ChessAttack.LookedAhead && _memory[current.Key] is { Bound: ScoreBound.Exact } entry && entry.Key == current.Key)
+        {
+            var move = ChessMove.FromNumber(entry.Move);
+            if (!current.FindLegalMoves().Contains(move))
+                break;
+
+            line.Add(move);
+            current.TryMove(move, out _);
+        }
+
+        return line;
     }
 
     private void CountNode()
