@@ -57,9 +57,15 @@ internal static class BoardPicture
             }
         }
 
-        drawMore?.Invoke(draw, point => start + (ownSide > 0 ? point with { Y = 8f - point.Y } : point with { X = 8f - point.X }) * square);
+        drawMore?.Invoke(draw, ToScreen);
+        foreach (var (hint, color, isWhole) in marks)
+            if (isWhole)
+                PromotionLabel.Draw(draw, hint, color, ToScreen);
         ImGui.Dummy(new Vector2(area.X, square * 8f));
         return;
+
+        Vector2? ToScreen(Vector2 point)
+            => start + (ownSide > 0 ? point with { Y = 8f - point.Y } : point with { X = 8f - point.X }) * square;
 
         Vector2 GetCorner(int index)
         {

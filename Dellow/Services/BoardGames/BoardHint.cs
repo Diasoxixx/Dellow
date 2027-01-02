@@ -105,7 +105,7 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
         else if (piece == "pawn" && move.To == position.Passing)
             parts.Add("Takes the pawn next to it in passing.");
         if (move.Promotion != 0)
-            parts.Add(isOwn ? $"Turn the pawn into a {GetChessName(move.Promotion)}." : $"The pawn turns into a {GetChessName(move.Promotion)}.");
+            parts.Add(isOwn ? $"Choose the {GetChessName(move.Promotion)} for the pawn{(move.Promotion == ChessPosition.Queen ? string.Empty : ", not the queen")}." : $"The pawn turns into a {GetChessName(move.Promotion)}.");
 
         var before = earlier is [.., ChessPosition last, _] ? last : null;
         var next = new ChessPosition(position);
@@ -122,7 +122,7 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
                           + (trap.IsStalemate ? "it is stalemate, and the game is a draw." : "you can still save the game."));
         }
 
-        return new BoardHint(move.From, [move.To], piece, isCastling ? "Castle" : $"{char.ToUpperInvariant(piece[0])}{piece[1..]} {from} to {to}",
+        return new BoardHint(move.From, [move.To], piece, isCastling ? "Castle" : $"{char.ToUpperInvariant(piece[0])}{piece[1..]} {from} to {to}{(move.Promotion == 0 ? string.Empty : $" ({GetChessName(move.Promotion)})")}",
             string.Join(' ', parts), hint.Depth, move.Promotion)
         {
             Score = GetScore(hint.Score, hint.MateIn),

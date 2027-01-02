@@ -366,7 +366,11 @@ public sealed partial class BoardHintWindow : DellowWindow, IDisposable
 
         var arrows = board.IsOwnTurn && isWhole ? CoachArrowsToDraw : null;
         if (hint != null && arrows != null)
-            BoardPicture.Draw(position, board.OwnSide, ImGui.GetContentRegionAvail(), [], (draw, toScreen) => CoachArrows.Draw(draw, hint, arrows, toScreen));
+            BoardPicture.Draw(position, board.OwnSide, ImGui.GetContentRegionAvail(), [], (draw, toScreen) =>
+            {
+                CoachArrows.Draw(draw, hint, arrows, toScreen);
+                PromotionLabel.Draw(draw, hint, GetHintColor(board), toScreen);
+            });
         else
             BoardPicture.Draw(position, board.OwnSide, ImGui.GetContentRegionAvail(), hint == null ? [] : [new BoardPicture.Mark(hint, GetHintColor(board), isWhole)]);
     }
