@@ -134,6 +134,7 @@ internal sealed class TargeterGlow(Dellow dellow)
     private List<(IGameObject Person, bool IsChosen)> FindPeople(Vector3 camera, uint? highlighted)
     {
         var people = new List<(IGameObject Person, bool IsChosen)>();
+        var targetedBack = Settings.HidesWhenTargetedBack ? Svc.Targets.Target?.EntityId : null;
         var own = Player.Object!;
         // After these come the copies for cutscenes and the windows of the game. Between two players is a minion or mount.
         for (var i = 0; i < ObjectIndex.CutsceneStart.Index; i += 2)
@@ -142,7 +143,7 @@ internal sealed class TargeterGlow(Dellow dellow)
                 continue;
 
             var isChosen = person.Address == own.Address ? IsPreviewing
-                : person.EntityId == highlighted || Settings.IsOn && Targeters.IsTargeting(person, own.GameObjectId)
+                : person.EntityId == highlighted || Settings.IsOn && person.EntityId != targetedBack && Targeters.IsTargeting(person, own.GameObjectId)
                                 && Vector3.Distance(person.Position, own.Position) <= MaximumDistance;
             if (isChosen || _glows.ContainsKey(person.EntityId))
                 people.Add((person, isChosen));
