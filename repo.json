@@ -3,7 +3,7 @@
     "Author": "Diasoxixx, Eqbot, ViviAshe, astrodoobs, BeSlightly",
     "Name": "Dellow",
     "InternalName": "Dellow",
-    "AssemblyVersion": "0.54.51.0",
+    "AssemblyVersion": "0.54.52.0",
     "Description": "Want to export your character and mods exactly as-is in a single collection *without* Mare? This plugin saves and loads your character's current appearance, and allows you to share modded characters without relying on MCDF.",
     "RepoUrl": "https://github.com/Diasoxixx/Dellow",
     "ApplicableVersion": "any",
@@ -22,12 +22,12 @@
     "Punchline": "Plugin to save current appearance and applied mods of a character",
     "AcceptsFeedback": false,
     "IsTestingExclusive": "False",
-    "DownloadLinkInstall": "https://github.com/Diasoxixx/Dellow/releases/download/v0.54.51.0/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/Diasoxixx/Dellow/releases/download/v0.54.51.0/latest.zip",
+    "DownloadLinkInstall": "https://github.com/Diasoxixx/Dellow/releases/download/v0.54.52.0/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/Diasoxixx/Dellow/releases/download/v0.54.52.0/latest.zip",
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
-    "LastUpdate": 1798828337,
+    "LastUpdate": 1798850357,
     "Changelog": "Chess and checkers have more help, and there is a list of the emotes that others use on you. /dellow emotes shows who used which emote on you, and the arrow at the end of a line uses the same one on them. /dellow reply does that for the newest one. In the window of /dellow chess, you can also show the best move of the other player, and open a panel that explains the chess moves in whole sentences. After a game, the new Game summary shows the turning point and the mistakes, and answers questions such as: When did I lose my queen? You can open it with /dellow summary.",
-    "DownloadCount": 289
+    "DownloadCount": 291
   }
 ]
