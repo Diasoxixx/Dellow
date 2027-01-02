@@ -15,12 +15,13 @@ public sealed class GlowPainter
     private readonly float _time;
     private readonly float _strength;
     private readonly float _arrow;
+    private readonly float _density;
     private readonly Vector3 _main;
     private readonly Vector3 _second;
 
-    private GlowPainter(GlowMesh mesh, GlowView view, GlowStyle style, Vector3? color, float time, float strength, float arrow)
+    private GlowPainter(GlowMesh mesh, GlowView view, GlowStyle style, Vector3? color, float time, float strength, float arrow, float density)
     {
-        (_mesh, _view, _time, _strength, _arrow) = (mesh, view, time, strength, arrow);
+        (_mesh, _view, _time, _strength, _arrow, _density) = (mesh, view, time, strength, arrow, density);
         (_main, _second) = color is { } own ? (own, Vector3.Lerp(own, Vector3.One, 0.55f)) : GetColors(style);
     }
 
@@ -37,12 +38,22 @@ public sealed class GlowPainter
     /// <param name="time"> In seconds. </param>
     /// <param name="strength"> From 0 to 1, for appearing and disappearing. </param>
     /// <param name="arrow"> From 0 to 1, how much of the arrow above the head is there. </param>
-    public static void Paint(GlowMesh mesh, GlowView view, GlowStyle style, Vector3? color, float time, float strength, float arrow = 0f)
+    /// <param name="density"> How many small things fly around, compared with the usual number. </param>
+    /// <param name="isArrowOnly"> Whether to leave out everything but the arrow. </param>
+    public static void Paint(GlowMesh mesh, GlowView view, GlowStyle style, Vector3? color, float time, float strength, float arrow = 0f,
+        float density = 1f, bool isArrowOnly = false)
     {
         if (strength <= 0f)
             return;
 
-        var painter = new GlowPainter(mesh, view, style, color, time, strength, arrow);
+        var painter = new GlowPainter(mesh, view, style, color, time, strength, arrow, density);
+        if (isArrowOnly)
+        {
+            if (arrow > 0f)
+                painter.PaintArrow(null);
+            return;
+        }
+
         switch (style)
         {
             case GlowStyle.Paws:
@@ -77,7 +88,7 @@ public sealed class GlowPainter
             PaintGroundShape(GlowShapes.Heart, angle, 0.78f, size, i % 2 == 0 ? _main : _second, 0.95f);
         }
 
-        for (var i = 0; i < 16; ++i)
+        for (var i = 0; i < Count(16); ++i)
         {
             var progress = Fraction(_time * 0.24f + i * 0.7549f);
             var angle = i * GoldenAngle + _time * 0.45f;
@@ -106,7 +117,7 @@ public sealed class GlowPainter
             PaintPaw(GetGround(i * MathF.Tau / count, distance, 0.095f, isAlong: true), i % 2 == 0 ? _main : _second, alpha);
         }
 
-        for (var i = 0; i < 9; ++i)
+        for (var i = 0; i < Count(9); ++i)
         {
             var progress = Fraction(_time * 0.2f + i * 0.7549f);
             var place = _view.Around(i * GoldenAngle - _time * 0.3f, 0.58f, progress * (_view.Height + 0.2f));
@@ -123,7 +134,7 @@ public sealed class GlowPainter
     {
         PaintCircle(0.8f, 0.02f, 0.03f, Color(_second, 0.55f));
         PaintGroundLight(1f, 0.18f);
-        for (var i = 0; i < 7; ++i)
+        for (var i = 0; i < Count(7); ++i)
         {
             var color = i % 2 == 0 ? _main : _second;
             // The trail is where it was a moment ago.
@@ -144,8 +155,10 @@ public sealed class GlowPainter
     private Vector3 GetButterflyPlace(int index, float time)
     {
         var direction = index % 2 == 0 ? 1f : -1f;
-        var height = _view.Height * (0.2f + 0.14f * index) + 0.14f * MathF.Sin(time * 1.7f + index * 2f);
-        return _view.Around(index * GoldenAngle + direction * time * (0.75f + 0.06f * index), 0.66f + 0.12f * MathF.Sin(time * 1.1f + index), height);
+        // More than the usual number share the same heights.
+        var level = index % 7;
+        var height = _view.Height * (0.2f + 0.14f * level) + 0.14f * MathF.Sin(time * 1.7f + index * 2f);
+        return _view.Around(index * GoldenAngle + direction * time * (0.75f + 0.06f * level), 0.66f + 0.12f * MathF.Sin(time * 1.1f + index), height);
     }
 
     private void PaintButterfly(Vector3 place, Vector3 forward, float size, float flap, Vector3 color, float alpha = 1f)
@@ -187,7 +200,7 @@ public sealed class GlowPainter
         }
 
         PaintWall(1.12f, 0.75f + 0.12f * MathF.Sin(_time * 2f));
-        for (var i = 0; i < 22; ++i)
+        for (var i = 0; i < Count(22); ++i)
         {
             var progress = Fraction(_time * (0.3f + 0.05f * (i % 4)) + i * 0.7549f);
             var place = _view.Around(i * GoldenAngle, 0.6f + 0.45f * Fraction(i * 0.37f), progress * (_view.Height + 0.3f));
@@ -319,7 +332,7 @@ public sealed class GlowPainter
     /// <summary> Small stars that light up and go out again. </summary>
     private void PaintSparkles(int count, float distance)
     {
-        for (var i = 0; i < count; ++i)
+        for (var i = 0; i < Count(count); ++i)
         {
             var life = _time * 0.7f + i * 0.7549f;
             var progress = Fraction(life);
@@ -347,7 +360,8 @@ public sealed class GlowPainter
     }
 
     /// <summary> Points at the person from above, like the one of the game for a target. Turns around itself and jumps. </summary>
-    private void PaintArrow(GlowStyle style)
+    /// <param name="style"> Adds what belongs to the style, or null for only the arrow. </param>
+    private void PaintArrow(GlowStyle? style)
     {
         var size = GetArrowSize() * (0.6f + 0.4f * _arrow);
         var tip = _view.Feet + Vector3.UnitY * (_view.Height + 0.28f + GetArrowJump());
@@ -554,6 +568,9 @@ public sealed class GlowPainter
 
     private Vector4 Color(Vector3 color, float alpha)
         => new(color, Math.Clamp(alpha, 0f, 1f) * _strength);
+
+    private int Count(int usual)
+        => (int)MathF.Round(usual * _density);
 
     private static float Fraction(float value)
         => value - MathF.Floor(value);

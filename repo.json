@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798907019,
-    "Changelog": "New option in /dellow chess: \"Hints for chess games near me\". While you do not play yourself, it shows the best move in a chess game that others play near you, for whoever is on, on their table and in the window. With several games, you can choose one. Only you see it. It needs a pair with the owner of the board in Slappy & Grabby.",
+    "Changelog": "New options for the 3D effect around people who target you, in /plook options: \"Opacity\", \"Particles\" for how many small things fly around, and \"Only an arrow above the head\", which leaves out the rest.",
     "DownloadCount": 298
   }
 ]
