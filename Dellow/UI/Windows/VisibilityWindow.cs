@@ -137,5 +137,10 @@ public sealed class VisibilityWindow : DellowWindow
             settings.Color = null;
             Configuration.Save();
         }
+
+        DrawSwitch("Not while I target them, too",
+            "The effect disappears from someone as soon as you target them back, and returns when you target someone else.\n"
+            + "It still shows when you point at them in a list.",
+            settings.HidesWhenTargetedBack, hides => settings.HidesWhenTargetedBack = hides);
     }
 }
