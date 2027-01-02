@@ -97,6 +97,16 @@ public sealed class VisibilityWindow : DellowWindow
         Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled, tooltip);
     }
 
+    private void DrawPercent(string name, string tooltip, int value, int lowest, int highest, Action<int> set)
+    {
+        ImGui.SetNextItemWidth(ControlWidth * ImGuiHelpers.GlobalScale);
+        if (ImGui.SliderInt(name, ref value, lowest, highest, "%d%%", ImGuiSliderFlags.AlwaysClamp))
+            set(value);
+        if (ImGui.IsItemDeactivatedAfterEdit())
+            Configuration.Save();
+        Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled, tooltip);
+    }
+
     private void DrawGlow()
     {
         var settings = Configuration.TargeterGlow;
@@ -138,6 +148,13 @@ public sealed class VisibilityWindow : DellowWindow
             Configuration.Save();
         }
 
+        DrawPercent("Opacity", "How strongly you see the effect and its arrow. Less lets you see more of the person behind it.",
+            settings.Opacity, GlowSettings.MinimumOpacity, 100, value => settings.Opacity = value);
+        using (ImRaii.Disabled(settings.IsArrowOnly))
+            DrawPercent("Particles", "How many small things fly around the person, such as hearts, paws or sparks.\n100% is the usual number, and 0% leaves them out.",
+                settings.Density, 0, GlowSettings.MaximumDensity, value => settings.Density = value);
+        DrawSwitch("Only an arrow above the head", "Leaves out everything around the person. The arrow has the color of the effect.",
+            settings.IsArrowOnly, isOnly => settings.IsArrowOnly = isOnly);
         DrawSwitch("Not while I target them, too",
             "The effect disappears from someone as soon as you target them back, and returns when you target someone else.\n"
             + "It still shows when you point at them in a list.",

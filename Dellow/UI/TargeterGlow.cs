@@ -115,10 +115,10 @@ internal sealed class TargeterGlow(Dellow dellow)
                 (glow.IsBehindWall, glow.NextWallCheck) = (IsBehindWall(camera.Position, place + Vector3.UnitY * glow.Height * 0.7f), _time + WallSeconds);
             glow.WallStrength += ((glow.IsBehindWall && highlighted != person.EntityId ? BehindWall : 1f) - glow.WallStrength) * share;
             glow.Share += ((highlighted == null || highlighted == person.EntityId ? 1f : WhileOtherIsShown) - glow.Share) * share;
-            glow.Arrow = Math.Clamp(glow.Arrow + (highlighted == person.EntityId ? passed : -passed) / ArrowSeconds, 0f, 1f);
+            glow.Arrow = Math.Clamp(glow.Arrow + (highlighted == person.EntityId || Settings.IsArrowOnly ? passed : -passed) / ArrowSeconds, 0f, 1f);
             if (_mesh.Vertices.Count < MaximumCorners && camera.CanSee(place + Vector3.UnitY * glow.Height * 0.5f, glow.Height * 0.5f + SpaceAround, MarginPixels))
                 GlowPainter.Paint(_mesh, new GlowView(camera, place, glow.Height), Settings.Style, Settings.Color, _time,
-                    glow.Strength * glow.WallStrength * glow.Share, glow.Arrow);
+                    glow.Strength * glow.WallStrength * glow.Share * Settings.Opacity / 100f, glow.Arrow, Settings.Density / 100f, Settings.IsArrowOnly);
         }
 
         DrawMesh(ImGui.GetBackgroundDrawList());
