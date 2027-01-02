@@ -73,9 +73,17 @@ public sealed class UciEngine : IDisposable
     }
 
     /// <summary> Finds the best move for a way to play, or null if there is none. </summary>
-    public ChessHint? FindBestMove(ChessHistory game, PlayStyle style, TimeSpan time, CancellationToken token)
+    /// <param name="memory"> If there is one, a lost game is played for a draw. </param>
+    public ChessHint? FindBestMove(ChessHistory game, PlayStyle style, TimeSpan time, CancellationToken token, SearchMemory? memory = null)
     {
         var position = game.Position;
+        if (memory != null)
+        {
+            if (ChessRescue.Find(game, (next, count, searchTime) => Search(next, count, searchTime, token), time, memory, token) is { } rescue)
+                return rescue;
+            time *= 1 - ChessRescue.FirstLook;
+        }
+
         // There is nothing to choose, so a short look is enough to tell how the game stands.
         if (position.FindLegalMoves().Count == 1)
             (style, time) = (PlayStyle.Normal, TimeSpan.FromSeconds(Math.Min(0.3, time.TotalSeconds)));

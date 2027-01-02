@@ -46,6 +46,8 @@ public sealed record ChessExplanation(string Move, IReadOnlyList<MoveReason> Why
             MateIn = hint.MateIn,
             GivenUp = hint.BestScore - hint.Score,
             IsCareless = hint.IsCareless,
+            IsForDraw = hint.IsForDraw,
+            Trap = hint.Trap,
             Last = before == null ? null : FindMove(before, position)
         }.Write();
 
@@ -230,6 +232,9 @@ public sealed record ChessExplanation(string Move, IReadOnlyList<MoveReason> Why
         public int GivenUp { get; init; }
         /// <summary> Whether it is a move that a beginner would make. </summary>
         public bool IsCareless { get; init; }
+        /// <summary> Whether it was chosen because the best move loses, too. </summary>
+        public bool IsForDraw { get; init; }
+        public DrawTrap? Trap { get; init; }
         /// <summary> The last move of the other side. </summary>
         public ChessMove? Last { get; init; }
 
@@ -243,6 +248,10 @@ public sealed record ChessExplanation(string Move, IReadOnlyList<MoveReason> Why
             if (answers == 0)
                 return new ChessExplanation(name, [new MoveReason(_after.IsCheck ? "It is checkmate." : "The game ends in a draw, because there is no move left.")], []);
 
+            if (Trap is { } trap)
+                Why(trap.IsStalemate
+                    ? $"It sets a trap: if {_other.They} answer with {Describe(_after, trap.Answer)}, {_mover.They} have no move left. That is stalemate, and the game is a draw."
+                    : $"It sets a trap: if {_other.They} answer with {Describe(_after, trap.Answer)}, {_mover.They} can still save the game.");
             if (MateIn is > 1)
                 Why($"It forces checkmate in {MateIn} moves.");
             if (position.FindLegalMoves().Count == 1)
@@ -267,7 +276,7 @@ public sealed record ChessExplanation(string Move, IReadOnlyList<MoveReason> Why
                 Why(_isOwn ? "It is a quiet move that gets ready for what comes next." : "It is a quiet move. Nothing is in danger because of it.");
 
             var why = _why.Take(MostReasons).ToList();
-            if (GivenUp >= SmallestGift)
+            if (GivenUp >= SmallestGift || IsForDraw)
                 why = [.._why.Take(MostReasons - 1), new MoveReason(DescribeGift())];
 
             ExplainThreat();
@@ -278,6 +287,8 @@ public sealed record ChessExplanation(string Move, IReadOnlyList<MoveReason> Why
 
         private string DescribeGift()
         {
+            if (IsForDraw)
+                return "The best move loses, too. This one makes it easier for them to go wrong.";
             if (!IsCareless)
                 return string.Create(CultureInfo.InvariantCulture, $"For more attack, it gives up {GivenUp / 100f:0.0#} pawns against the best move.");
             return MateIn < 0 ? "It is a mistake on purpose: they can force checkmate after it."

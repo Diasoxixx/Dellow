@@ -17,6 +17,12 @@ public sealed record ChessHint(ChessMove Move, int Score, int? MateIn, int Depth
 
     /// <summary> Whether it can be a bad move, which was chosen to play like a beginner. </summary>
     public bool IsCareless { get; init; }
+
+    /// <summary> Whether it is another move than the best one, because the game is lost and this one may still save a draw. </summary>
+    public bool IsForDraw { get; init; }
+
+    /// <summary> What the other side must not answer in a lost game, if there is something that looks good. </summary>
+    public DrawTrap? Trap { get; init; }
 }
 
 /// <summary> Looks for the best next move in chess. An instance is for one search only. </summary>
@@ -71,6 +77,26 @@ public sealed class ChessEngine
         catch (OutOfTimeException)
         {
             // It may take as long as it needs, so it was canceled.
+            throw new OperationCanceledException(token);
+        }
+    }
+
+    /// <summary> How good each move seems to somebody who sees what can be taken next, but does not think of a stalemate. </summary>
+    internal static List<(ChessMove Move, int Looks)> LookLikePerson(ChessPosition position, SearchMemory memory, CancellationToken token)
+    {
+        var engine = new ChessEngine(position, [], TimeSpan.Zero, memory, token);
+        try
+        {
+            return position.FindLegalMoves().ConvertAll(move =>
+            {
+                engine._position.TryMove(move, out var undo);
+                var looks = Beginner.GetValue(-engine.SearchLoud(1, -WinScore.Infinite, WinScore.Infinite));
+                engine._position.TakeBack(move, undo);
+                return (move, looks);
+            });
+        }
+        catch (OutOfTimeException)
+        {
             throw new OperationCanceledException(token);
         }
     }

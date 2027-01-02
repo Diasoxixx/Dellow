@@ -47,18 +47,30 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
     /// <summary> Finds the best move. Takes about as long as it may. Null if there is none. </summary>
     /// <param name="style"> Chess needs Stockfish to attack, so that is the same as the best move here. </param>
     /// <param name="earlier"> The positions that were on the board so far, and the one that is on it now. </param>
-    public static BoardHint? Find(SlappyBoard board, PlayStyle style, IReadOnlyList<IBoardPosition> earlier, TimeSpan time, SearchMemory memory, CancellationToken token)
+    /// <param name="goesForDraw"> Whether a lost game of chess is played for a draw. </param>
+    public static BoardHint? Find(SlappyBoard board, PlayStyle style, IReadOnlyList<IBoardPosition> earlier, TimeSpan time, SearchMemory memory, CancellationToken token,
+        bool goesForDraw = false)
         => board.Position switch
         {
-            ChessPosition chess => FindMove(chess, style, earlier.Select(before => before.Key).ToList(), time, memory, token) is { } hint ? Describe(chess, hint, earlier, board.HintFor) : null,
+            ChessPosition chess => FindMove(chess, style, earlier, goesForDraw, time, memory, token) is { } hint ? Describe(chess, hint, earlier, board.HintFor) : null,
             CheckersPosition checkers => CheckersEngine.FindBestMove(checkers, style, board.QuietMoves, earlier.Select(before => before.Key), time, memory, token) is { } hint
                 ? Describe(checkers, hint, board.HintFor)
                 : null,
             _ => null
         };
 
-    private static ChessHint? FindMove(ChessPosition position, PlayStyle style, List<ulong> earlier, TimeSpan time, SearchMemory memory, CancellationToken token)
+    private static ChessHint? FindMove(ChessPosition position, PlayStyle style, IReadOnlyList<IBoardPosition> positions, bool goesForDraw, TimeSpan time, SearchMemory memory,
+        CancellationToken token)
     {
+        if (goesForDraw && style != PlayStyle.Beginner)
+        {
+            var game = ChessHistory.Create(positions.OfType<ChessPosition>().ToList());
+            if (ChessRescue.Find(game, (next, count, searchTime) => ChessRescue.SearchAlone(next, count, searchTime, memory, token), time, memory, token) is { } rescue)
+                return rescue;
+            time *= 1 - ChessRescue.FirstLook;
+        }
+
+        var earlier = positions.Select(before => before.Key).ToList();
         return style == PlayStyle.Beginner
             ? Beginner.FindMove(position, earlier, (move, lookTime) => FindBest(move is { } first ? After(first) : position, lookTime), time, memory, Random.Shared, token)
             : FindBest(position, time);
@@ -104,7 +116,10 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
         {
             if (next.IsCheck)
                 parts.Add("Gives check.");
-            parts.Add(DescribeScore(hint.Score, hint.MateIn, 120, 500, hint.IsCareless, hintFor, position.Side));
+            parts.Add(DescribeScore(hint.Score, hint.MateIn, 120, 500, hint.IsCareless || hint.IsForDraw, hintFor, position.Side));
+            if (hint.Trap is { } trap && isOwn)
+                parts.Add($"If they answer with {GetChessName(next[trap.Answer.From])} {GetSquareName(trap.Answer.From)} to {GetSquareName(trap.Answer.To)}, "
+                          + (trap.IsStalemate ? "it is stalemate, and the game is a draw." : "you can still save the game."));
         }
 
         return new BoardHint(move.From, [move.To], piece, isCastling ? "Castle" : $"{char.ToUpperInvariant(piece[0])}{piece[1..]} {from} to {to}",
@@ -112,7 +127,7 @@ public sealed record BoardHint(int From, IReadOnlyList<int> Path, string Piece, 
         {
             Score = GetScore(hint.Score, hint.MateIn),
             // A careless move can lose at once although the best one does not.
-            BestScore = GetScore(hint.BestScore, hint.IsCareless ? null : hint.MateIn),
+            BestScore = GetScore(hint.BestScore, hint.IsCareless || hint.IsForDraw ? null : hint.MateIn),
             NextKey = next.Key,
             Explanation = ChessExplanation.Explain(position, hint, before, hintFor),
             LastMove = before == null || hintFor == HintFor.Other ? null : ChessExplanation.ExplainLast(before, position, hintFor)

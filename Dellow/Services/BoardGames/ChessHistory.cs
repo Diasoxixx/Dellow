@@ -63,6 +63,20 @@ public sealed class ChessHistory
         return false;
     }
 
+    /// <summary> The keys of all positions, the one on the board last. </summary>
+    public List<ulong> GetKeys()
+    {
+        var current = new ChessPosition(_start);
+        var keys = new List<ulong> { current.Key };
+        foreach (var move in _moves)
+        {
+            current.TryMove(move, out _);
+            keys.Add(current.Key);
+        }
+
+        return keys;
+    }
+
     public ChessHistory GoOn(ChessMove move)
     {
         var next = new ChessPosition(Position);
