@@ -23,18 +23,6 @@ public sealed partial class Dellow
             return;
         }
 
-        if (args is "targets" or "targeters")
-        {
-            TargeterWindow.Toggle();
-            return;
-        }
-
-        if (args is "visibility" or "visible")
-        {
-            VisibilityWindow.Toggle();
-            return;
-        }
-
         if (args is "tail" or "ears")
         {
             TailMixWindow.Toggle();
@@ -176,7 +164,6 @@ public sealed partial class Dellow
         RunStep("the looks for jobs", MainWindow.UpdateJobLook);
         RunStep("saving your own look", MainWindow.UpdateOwnLook);
         RunStep("saving several people", MainWindow.UpdateSavingPeople);
-        RunStep("the effect around people who target you", TargeterGlow.Draw);
         // Opened right after Dellow was loaded, a window would stop the game until its code is ready.
         if (!HidesWindows && _codePreparer?.AreWindowsReady != false)
         {

@@ -177,15 +177,6 @@ public partial class MainWindow : DellowWindow, IDisposable
                 ShowTooltip = () => ImGui.SetTooltip("Shortcuts to other plugins")
             }
         );
-        TitleBarButtons.Add(
-            new TitleBarButton
-            {
-                Icon = FontAwesomeIcon.Eye,
-                IconOffset = new Vector2(2, 1.5f),
-                Click = _ => _dellow.VisibilityWindow.Toggle(),
-                ShowTooltip = () => ImGui.SetTooltip("Hide or highlight other players")
-            }
-        );
 
         _dellow.SnapshotsUpdated += OnSnapshotsChanged;
         _dellow.GPoseService.GPoseExited += ClearActorSelection;
