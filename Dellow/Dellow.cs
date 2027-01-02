@@ -93,6 +93,9 @@ public sealed partial class Dellow : IDalamudPlugin
 
         Notify.Configuration = Configuration;
         WorldWeather = new WorldWeather(Configuration);
+        TargeterWatch = new TargeterWatch(this);
+        CrowdHider = new CrowdHider(this);
+        TargeterGlow = new UI.TargeterGlow(this);
         DellowTheme.LoadFonts();
         ConfigWindow = new ConfigWindow(this, Configuration, ActiveSnapshotManager, IpcManager);
         MainWindow = new MainWindow(this, ActorService, ActiveSnapshotManager, McdfManager, PcpManager, PmpManager,
@@ -138,6 +141,10 @@ public sealed partial class Dellow : IDalamudPlugin
         WindowSystem.AddWindow(WeatherWindow);
         ShortcutWindow = new ShortcutWindow(this);
         WindowSystem.AddWindow(ShortcutWindow);
+        VisibilityWindow = new VisibilityWindow(this);
+        WindowSystem.AddWindow(VisibilityWindow);
+        TargeterWindow = new TargeterWindow(this);
+        WindowSystem.AddWindow(TargeterWindow);
         TailMixWindow = new TailMixWindow(this);
         WindowSystem.AddWindow(TailMixWindow);
         BoardHintWindow = new BoardHintWindow(this);
@@ -253,8 +260,13 @@ public sealed partial class Dellow : IDalamudPlugin
     internal MainWindow MainWindow { get; }
     internal SceneWindow SceneWindow { get; }
     internal WorldWeather WorldWeather { get; }
+    internal CrowdHider CrowdHider { get; }
+    internal UI.TargeterGlow TargeterGlow { get; }
     internal WeatherWindow WeatherWindow { get; }
     internal ShortcutWindow ShortcutWindow { get; }
+    internal VisibilityWindow VisibilityWindow { get; }
+    internal TargeterWatch TargeterWatch { get; }
+    internal TargeterWindow TargeterWindow { get; }
     internal TailMixWindow TailMixWindow { get; }
     internal BoardHintWindow BoardHintWindow { get; }
     internal GameSummaryWindow GameSummaryWindow { get; }
@@ -291,6 +303,9 @@ public sealed partial class Dellow : IDalamudPlugin
             PluginLog.Error($"Failed to revert active snapshots during unload: {ex}");
         }
 
+        CrowdHider.Dispose();
+        TargeterWatch.Dispose();
+        TargeterWindow.Dispose();
         WorldWeather.Dispose();
         StopSelfTest();
         _codePreparer?.Dispose();

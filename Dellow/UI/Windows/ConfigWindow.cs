@@ -145,6 +145,18 @@ public sealed partial class ConfigWindow : DellowWindow, IDisposable
         ImGui.Separator();
         ImGui.Spacing();
 
+        Im.Text("Experimental"u8);
+        ImGui.Spacing();
+        if (Im.Button("Hide or highlight other players...", new Vector2(ImGui.GetContentRegionAvail().X, 0)))
+            _dellow.VisibilityWindow.IsOpen = true;
+
+        Im.Tooltip.OnHover("Opens the window for who of the other players you see, and for the effect around people who target you.\n"
+                           + "You can also write /dellow visibility in the chat.");
+
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
+
         Im.Text("Exports"u8);
         ImGui.Spacing();
         _dellow.ModExport.DrawOption("Put exported mods straight into Penumbra");
