@@ -94,6 +94,7 @@ public sealed partial class Dellow : IDalamudPlugin
         Notify.Configuration = Configuration;
         WorldWeather = new WorldWeather(Configuration);
         TargeterWatch = new TargeterWatch(this);
+        EmoteWatch = new EmoteWatch(this);
         CrowdHider = new CrowdHider(this);
         TargeterGlow = new UI.TargeterGlow(this);
         DellowTheme.LoadFonts();
@@ -266,6 +267,7 @@ public sealed partial class Dellow : IDalamudPlugin
     internal ShortcutWindow ShortcutWindow { get; }
     internal VisibilityWindow VisibilityWindow { get; }
     internal TargeterWatch TargeterWatch { get; }
+    internal EmoteWatch EmoteWatch { get; }
     internal TargeterWindow TargeterWindow { get; }
     internal TailMixWindow TailMixWindow { get; }
     internal BoardHintWindow BoardHintWindow { get; }
@@ -305,6 +307,7 @@ public sealed partial class Dellow : IDalamudPlugin
 
         CrowdHider.Dispose();
         TargeterWatch.Dispose();
+        EmoteWatch.Dispose();
         TargeterWindow.Dispose();
         WorldWeather.Dispose();
         StopSelfTest();

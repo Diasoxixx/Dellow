@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Dellow.Services.ModelViewer;
+using Dellow.Services.World;
 using Dellow.UI.Windows;
 
 namespace Dellow;
@@ -26,6 +27,21 @@ public sealed partial class Dellow
         if (args is "targets" or "targeters")
         {
             TargeterWindow.Toggle();
+            return;
+        }
+
+        if (args == "emotes")
+        {
+            TargeterWindow.ShowEmotes();
+            return;
+        }
+
+        if (args == "reply")
+        {
+            if (EmoteWatch.Book.Entries is [.., var newest])
+                EmoteReply.Use(newest);
+            else
+                Notify.Info("Nobody has used an emote on you yet.");
             return;
         }
 

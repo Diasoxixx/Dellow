@@ -36,13 +36,13 @@ internal sealed class TargeterWatch : IDisposable
     public void Highlight(IPlayerCharacter person)
         => (_highlighted, _highlightEnd) = (person.EntityId, Environment.TickCount64 + HighlightMs);
 
-    /// <summary> The person of an entry, or null if they are not near. </summary>
-    public static IPlayerCharacter? Find(TargeterEntry entry)
+    /// <summary> The person who was seen, or null if they are not near. </summary>
+    public static IPlayerCharacter? Find(SeenTargeter wanted)
     {
         // The list asks for every row in every picture, so only the places that players can have are searched.
         for (var i = 0; i < ObjectIndex.CutsceneStart.Index; i += 2)
-            if (Svc.Objects[i] is IPlayerCharacter person && person.EntityId == entry.Person.EntityId)
-                return person.Name.TextValue == entry.Person.Name ? person : null;
+            if (Svc.Objects[i] is IPlayerCharacter person && person.EntityId == wanted.EntityId)
+                return person.Name.TextValue == wanted.Name ? person : null;
         return null;
     }
 
@@ -72,14 +72,16 @@ internal sealed class TargeterWatch : IDisposable
         }
     }
 
-    private unsafe void ReadSeen()
+    private void ReadSeen()
     {
         var own = Player.Object!;
         // After these come the copies for cutscenes and the windows of the game. Between two players is a minion or mount.
         for (var i = 0; i < ObjectIndex.CutsceneStart.Index; i += 2)
             if (Svc.Objects[i] is IPlayerCharacter person && person.Address != own.Address && Targeters.IsTargeting(person, own.GameObjectId)
                 && person.Name.TextValue is { Length: > 0 } name)
-                _seen.Add(new SeenTargeter(name, person.HomeWorld.ValueNullable?.Name.ExtractText() ?? string.Empty,
-                    ((Character*)person.Address)->ContentId, person.EntityId));
+                _seen.Add(Describe(person, name));
     }
+
+    public static unsafe SeenTargeter Describe(IPlayerCharacter person, string name)
+        => new(name, person.HomeWorld.ValueNullable?.Name.ExtractText() ?? string.Empty, ((Character*)person.Address)->ContentId, person.EntityId);
 }
