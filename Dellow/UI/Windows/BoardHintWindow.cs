@@ -7,7 +7,7 @@ using Dellow.Services.BoardGames;
 namespace Dellow.UI.Windows;
 
 /// <summary> Shows the best next move while the user plays chess or checkers with the plugin Slappy and Grabby. </summary>
-public sealed class BoardHintWindow : DellowWindow, IDisposable
+public sealed partial class BoardHintWindow : DellowWindow, IDisposable
 {
     private const long ReadIntervalMs = 200;
     /// <summary> The move of the other player is still shown on the board for a moment. </summary>
@@ -119,6 +119,8 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     private void Forget()
     {
         StopSearch();
+        StopWatching();
+        (_nearby, _chosenGame) = (NearbyGames.None, null);
         StopStockfish();
         _playsAlone = false;
         _canPlay = false;
@@ -143,6 +145,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         _dellow.GameHelper.Follow();
         UpdateBoard();
         DrawOverlay();
+        DrawWatchedOverlay();
     }
 
     private void UpdateBoard()
@@ -269,7 +272,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
 
     /// <summary> Whether the panel belongs on the screen now. </summary>
     internal bool HasPanel
-        => IsOpen && _dellow.Configuration.BoardHintsPanel && _board?.Position is ChessPosition;
+        => IsOpen && _dellow.Configuration.BoardHintsPanel && (_board?.Position is ChessPosition || _watched != null);
 
     /// <summary> Where the window was drawn the last time: its upper corners. Null before that. </summary>
     internal (Vector2 Left, Vector2 Right)? Corners { get; private set; }
@@ -277,6 +280,8 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     /// <summary> What the panel says about the board as it is now. </summary>
     internal BoardPanel DescribePanel()
     {
+        if (_watched is { } watched)
+            return DescribeWatchedPanel(watched);
         if (_board is not { Position: { } position } board)
             return new BoardPanel("No game", string.Empty, null, null, []);
 
@@ -309,6 +314,12 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             return;
         }
 
+        if (_watched is { } watched)
+        {
+            DrawWatched(watched);
+            return;
+        }
+
         if (board.Position is not { } position)
         {
             AlbumUi.DrawMessage(board.State switch
@@ -316,6 +327,9 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
                 SlappyBoardState.Waiting => "Hints start with the game.",
                 _ => $"Sit down to {(IsDeveloper ? "chess, checkers, blackjack, poker, pool or a race" : "chess or checkers")} in {SlappyPlugin.Title}, and the best next move is shown here."
             });
+            DrawWatchOption();
+            if (_dellow.Configuration.BoardHintsWatchOthers)
+                DrawNoGameNearby();
             _dellow.GameSummaryWindow.DrawButton();
             _dellow.GameHelper.DrawOption();
             return;
@@ -338,12 +352,13 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             DrawCoachOption(isWhole && board.IsOwnTurn ? hint : null);
         if (position is ChessPosition)
             DrawPanelOption();
+        DrawWatchOption();
         DrawPlaysAlone();
-        DrawThinkingTime(board, position);
+        DrawThinkingTime();
         if (position is ChessPosition)
-            DrawStockfish(board, position);
+            DrawStockfish();
         else
-            DrawPlayStyle(board, position, true);
+            DrawPlayStyle(true);
         _dellow.GameHelper.DrawOption();
 
         var arrows = board.IsOwnTurn && isWhole ? CoachArrowsToDraw : null;
@@ -422,7 +437,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             : "Dellow makes the move by itself when it is your turn, until you untick this or close the window.");
     }
 
-    private void DrawThinkingTime(SlappyBoard board, IBoardPosition position)
+    private void DrawThinkingTime()
     {
         var current = _dellow.Configuration.BoardHintSeconds;
         var name = Array.Find(ThinkingTimes, time => time.Seconds == current).Name ?? $"{current:0.#} seconds";
@@ -440,12 +455,18 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             _dellow.Configuration.BoardHintSeconds = seconds;
             _dellow.Configuration.Save();
             // The move that is on now is looked at again.
-            if (board.IsOwnTurn)
-                StartSearch(board, position);
+            LookAgain();
         }
     }
 
-    private void DrawStockfish(SlappyBoard board, IBoardPosition position)
+    /// <summary> Looks at the own move that is on now once more, because something about the search was changed. </summary>
+    private void LookAgain()
+    {
+        if (_board is { IsOwnTurn: true, Position: { } position } board)
+            StartSearch(board, position);
+    }
+
+    private void DrawStockfish()
     {
         if (_stockfishDownload is { } download)
         {
@@ -458,7 +479,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             if (AlbumUi.Button("Get Stockfish", FontAwesomeIcon.Download,
                     $"Stockfish {StockfishFiles.Version} is one of the strongest chess programs, and it is free.\nThis downloads it from its page on GitHub ({StockfishFiles.DownloadMegabytes} MB). It then runs next to the game while this window is open."))
                 InstallStockfish();
-            DrawPlayStyle(board, position, false);
+            DrawPlayStyle(false);
             return;
         }
 
@@ -468,20 +489,24 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             _dellow.Configuration.BoardHintsUseStockfish = uses;
             _dellow.Configuration.Save();
             StopSearch();
+            StopWatching();
             StopStockfish();
-            if (board.IsOwnTurn)
-                StartSearch(board, position);
+            LookAgain();
         }
 
         ImGui.SameLine();
         if (AlbumUi.IconButton(FontAwesomeIcon.Trash, "Delete Stockfish from your disk again. Dellow then finds the moves itself.", AlbumButton.Plain))
             RemoveStockfish();
-        DrawPlayStyle(board, position, uses);
+        DrawPlayStyle(uses);
     }
 
     /// <param name="canAttack"> Dellow does not know how to attack in chess without Stockfish. </param>
-    private void DrawPlayStyle(SlappyBoard board, IBoardPosition position, bool canAttack)
+    private void DrawPlayStyle(bool canAttack)
     {
+        // Others always get the best move.
+        if (_watched != null)
+            return;
+
         var current = _dellow.Configuration.BoardPlayStyle;
         if (!canAttack && current is PlayStyle.Aggressive or PlayStyle.AllOut)
             current = PlayStyle.Normal;
@@ -505,8 +530,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
             _dellow.Configuration.BoardPlayStyle = style;
             _dellow.Configuration.Save();
             // The move that is on now is looked at again.
-            if (board.IsOwnTurn)
-                StartSearch(board, position);
+            LookAgain();
         }
     }
 
@@ -550,6 +574,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     private void RemoveStockfish()
     {
         StopSearch();
+        StopWatching();
         StopStockfish();
         _isStockfishInstalled = false;
         var last = _lastSearch;
@@ -654,9 +679,11 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         if (_board is not { Position: { } position } board)
         {
             StopSearch();
+            Watch();
             return;
         }
 
+        StopWatching();
         Remember(board, position);
         if (board.IsOwnTurn)
         {
@@ -670,6 +697,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
     private void Fail(string problem)
     {
         StopSearch();
+        StopWatching();
         _board = null;
         _problem = problem;
     }
@@ -760,7 +788,7 @@ public sealed class BoardHintWindow : DellowWindow, IDisposable
         token.ThrowIfCancellationRequested();
         if (settings.AsksStockfish && board.Position is ChessPosition chess
             && AskStockfish(stockfish => AskForMove(stockfish, chess, earlier, settings, memory, token), token) is { } found)
-            return (BoardHint.Describe(chess, found, earlier, board.IsOwnTurn), true);
+            return (BoardHint.Describe(chess, found, earlier, board.HintFor), true);
         return (BoardHint.Find(board, settings.Style, earlier, settings.Time, memory, token), false);
     }
 

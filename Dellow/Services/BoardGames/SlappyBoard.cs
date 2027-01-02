@@ -37,8 +37,15 @@ public sealed record SlappyBoard(SlappyBoardState State, IBoardPosition? Positio
     /// <summary> How the last game stood in the end, if the plugin still shows it. </summary>
     public BoardEnding? Ending { get; init; }
 
+    /// <summary> Whether others play here, and the user only watches. </summary>
+    public bool IsWatched { get; init; }
+
     public bool IsOwnTurn
-        => Position?.Side == OwnSide;
+        => !IsWatched && Position?.Side == OwnSide;
+
+    /// <summary> Who a hint for the next move is for. </summary>
+    public HintFor HintFor
+        => IsWatched ? HintFor.Watched : IsOwnTurn ? HintFor.Own : HintFor.Other;
 }
 
 /// <summary>
@@ -77,7 +84,7 @@ public static class SlappyBoardReader
         if (seat < 0)
             return new SlappyBoard(SlappyBoardState.NoBoard);
         var rules = Get<object>(game, "Play");
-        if (!Get<bool>(game, "On") || Get<object>(rules, "End").ToString() != "None")
+        if (!IsPlaying(game))
             return new SlappyBoard(SlappyBoardState.Waiting) { Ending = ReadEnding(rules) };
 
         var (position, quietMoves) = Get<object>(game, "Kind").ToString() switch
@@ -89,6 +96,28 @@ public static class SlappyBoardReader
         return new SlappyBoard(SlappyBoardState.Playing, position, Get<int>(game, "First") == seat ? 1 : -1, Get<int>(game, "Round"),
             Get<ICollection>(game, "Moves").Count, quietMoves, Get<long>(game, "Stake") > 0, ownName, otherName);
     }
+
+    /// <summary> A game of chess that others play. Has to be called while windows are drawn, too. </summary>
+    /// <param name="key"> Which table it is, from <see cref="NearbyGames"/>. </param>
+    /// <returns> Null if nobody plays chess there now. </returns>
+    /// <exception cref="InvalidDataException"> The plugin works differently now. </exception>
+    public static SlappyBoard? ReadWatched(object plugin, string key)
+    {
+        if (FindTable(FindBoards(plugin), key) is not { } table || Find(table, "Game") is not { } game || !IsChess(game) || !IsPlaying(game))
+            return null;
+
+        var (position, quietMoves) = ReadChess(Get<object>(game, "Play"));
+        return new SlappyBoard(SlappyBoardState.Playing, position, 1, Get<int>(game, "Round"), Get<ICollection>(game, "Moves").Count, quietMoves)
+        {
+            IsWatched = true
+        };
+    }
+
+    internal static bool IsChess(object game)
+        => Get<object>(game, "Kind").ToString() == "Chess";
+
+    internal static bool IsPlaying(object game)
+        => Get<bool>(game, "On") && Get<object>(Get<object>(game, "Play"), "End").ToString() == "None";
 
     /// <summary>
     /// Makes a move for the user, as if it had been clicked on the board. Not in a game for gil, where the other player would lose it
@@ -136,11 +165,17 @@ public static class SlappyBoardReader
     /// <summary> What the plugin calls the user. It is empty while there is no character. </summary>
     internal static string ReadOwnName(object plugin)
     {
-        if (!TryFind(plugin, "games", out var games) || games == null)
-            games = FindElsewhere(plugin, "People", HasMember("People"));
-        return games != null && TryFind(games, "People", out var people) && people != null
+        return FindPeople(plugin) is { } people
             ? Get<string>(people, "Me")
             : FindTables(plugin, "Cards", "cardMine").Get<string>("CardMe");
+    }
+
+    /// <summary> The part of the plugin that knows who the players are. Older versions have none. </summary>
+    internal static object? FindPeople(object plugin)
+    {
+        if (!TryFind(plugin, "games", out var games) || games == null)
+            games = FindElsewhere(plugin, "People", HasMember("People"));
+        return games != null && TryFind(games, "People", out var people) ? people : null;
     }
 
     internal static object? FindTable(SlappyPart boards, string key)

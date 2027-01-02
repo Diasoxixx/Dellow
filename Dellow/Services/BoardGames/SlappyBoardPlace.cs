@@ -30,7 +30,7 @@ public readonly record struct SlappyBoardPlace(bool IsFlat, Vector3 Origin, Vect
     {
         var boards = SlappyBoardReader.FindBoards(plugin);
         var settings = boards.Get<object>("config");
-        return Get<bool>(settings, "RpBoardFlat") ? FindFlat(boards, settings, board.OwnSide) : FindOnTable(boards);
+        return Get<bool>(settings, "RpBoardFlat") ? FindFlat(boards, settings, board.OwnSide) : FindOnTable(boards, boards.Get<string>("boardMine"));
     }
 
     private static SlappyBoardPlace FindFlat(SlappyPart boards, object settings, int ownSide)
@@ -52,9 +52,10 @@ public readonly record struct SlappyBoardPlace(bool IsFlat, Vector3 Origin, Vect
             : new SlappyBoardPlace(true, new Vector3(corner.X + 8 * square, corner.Y, 0), new Vector3(-square, 0, 0), new Vector3(0, square, 0));
     }
 
-    private static SlappyBoardPlace? FindOnTable(SlappyPart boards)
+    /// <param name="key"> Which table it is. </param>
+    /// <returns> Null if it is not there anymore. </returns>
+    internal static SlappyBoardPlace? FindOnTable(SlappyPart boards, string key)
     {
-        var key = boards.Get<string>("boardMine");
         if (key.Length == 0 || SlappyBoardReader.FindTable(boards, key) is not { } table || boards.Call("BoardItem", key) is not { } item)
             return null;
 

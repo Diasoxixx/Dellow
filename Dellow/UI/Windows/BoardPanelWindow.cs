@@ -9,7 +9,11 @@ namespace Dellow.UI.Windows;
 /// <param name="Explanation"> Null while there is nothing to explain. </param>
 /// <param name="LastMove"> What the other side has just done, or null. </param>
 /// <param name="Arrows"> What is drawn on the board now, so that the sentences can have the same colors. </param>
-internal sealed record BoardPanel(string Title, string Note, ChessExplanation? Explanation, ChessExplanation? LastMove, IReadOnlyList<CoachArrows.Arrow> Arrows);
+internal sealed record BoardPanel(string Title, string Note, ChessExplanation? Explanation, ChessExplanation? LastMove, IReadOnlyList<CoachArrows.Arrow> Arrows)
+{
+    /// <summary> Who made the last move. </summary>
+    public string Other { get; init; } = "They";
+}
 
 /// <summary> Says in whole sentences why a move in chess is good, and what comes next. Is there together with the board hints. </summary>
 public sealed class BoardPanelWindow : DellowWindow
@@ -80,7 +84,7 @@ public sealed class BoardPanelWindow : DellowWindow
             ImGui.Spacing();
             ImGui.Separator();
             ImGui.Spacing();
-            DellowTheme.DrawTitle($"They played {last.Move}");
+            DellowTheme.DrawTitle($"{panel.Other} played {last.Move}");
             DrawPart("What it does", last.Why, panel.Arrows);
             DrawPart("What it's trying to do", last.What, panel.Arrows);
         }
