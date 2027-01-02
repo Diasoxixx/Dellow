@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798850667,
-    "Changelog": "The 3D effect around people who target you has a new switch: Not while I target them, too. With it, the effect disappears from someone as soon as you target them back, and returns when you target someone else. You find it in the window of /dellow visibility. It is off at first.",
+    "Changelog": "There is a new command for everything about other players: /plook opens the window for hiding and highlighting them. /plook list shows who targeted you, /plook emotes shows the emotes that others used on you, /plook reply answers the newest one, and /plook hide and /plook effect turn these on and off. The old commands still work.",
     "DownloadCount": 291
   }
 ]
