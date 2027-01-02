@@ -40,6 +40,10 @@ public sealed class VisibilityWindow : DellowWindow
         if (AlbumUi.Button("Who targeted me...", FontAwesomeIcon.List, "Opens the list of everyone who targeted you. Point at a name to see an arrow above that person.\n"
                                                                       + "You can also write /dellow targets in the chat."))
             _dellow.TargeterWindow.IsOpen = true;
+        ImGui.SameLine();
+        if (AlbumUi.Button("Emotes on me...", FontAwesomeIcon.Heart, "Opens the list of the emotes that others used on you, and lets you answer with the same one.\n"
+                                                                     + "You can also write /dellow emotes in the chat."))
+            _dellow.TargeterWindow.ShowEmotes();
     }
 
     private void DrawCrowd()

@@ -102,6 +102,8 @@ public class Configuration
     public Services.World.CrowdSettings Crowd { get; set => field = value ?? new Services.World.CrowdSettings(); } = new();
     /// <summary> Whether there is a list of who targeted the own character. The list itself is not saved. </summary>
     public bool RemembersTargeters { get; set; } = true;
+    /// <summary> Whether there is a list of the emotes that others used on the own character. It is not saved, either. </summary>
+    public bool RemembersEmotes { get; set; } = true;
     /// <summary> The effect around people who target the own character. </summary>
     public Services.Glow.GlowSettings TargeterGlow { get; set => field = value ?? new Services.Glow.GlowSettings(); } = new();
     public WorldWeatherSettings WorldWeather { get; set => field = value ?? new WorldWeatherSettings(); } = new();
@@ -111,6 +113,12 @@ public class Configuration
     public bool BoardHintsShowOnBoard { get; set; } = true;
     /// <summary> Whether hints for chess are drawn like a coach does it, with arrows for the reasons and for what comes next. </summary>
     public bool BoardHintsCoach { get; set; }
+    /// <summary> Whether the summary opens when a game of chess or checkers is over. </summary>
+    public bool BoardSummaryOpensAlone { get; set; } = true;
+    /// <summary> Whether a panel next to the hints for chess explains the move. </summary>
+    public bool BoardHintsPanel { get; set; }
+    /// <summary> Whether the best move of the other player is shown while it is their turn. </summary>
+    public bool BoardHintsShowOther { get; set; }
     /// <summary> Whether the help for a game opens when the user sits down to it, and closes when they leave. </summary>
     public bool GameHelperOpensAlone { get; set; }
     /// <summary> Whether hints for chess come from Stockfish once it was downloaded. </summary>

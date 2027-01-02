@@ -94,6 +94,7 @@ public sealed partial class Dellow : IDalamudPlugin
         Notify.Configuration = Configuration;
         WorldWeather = new WorldWeather(Configuration);
         TargeterWatch = new TargeterWatch(this);
+        EmoteWatch = new EmoteWatch(this);
         CrowdHider = new CrowdHider(this);
         TargeterGlow = new UI.TargeterGlow(this);
         DellowTheme.LoadFonts();
@@ -148,7 +149,10 @@ public sealed partial class Dellow : IDalamudPlugin
         TailMixWindow = new TailMixWindow(this);
         WindowSystem.AddWindow(TailMixWindow);
         BoardHintWindow = new BoardHintWindow(this);
+        GameSummaryWindow = new GameSummaryWindow(this);
+        WindowSystem.AddWindow(GameSummaryWindow);
         WindowSystem.AddWindow(BoardHintWindow);
+        WindowSystem.AddWindow(new BoardPanelWindow(this, BoardHintWindow));
         CardHelperWindow = new CardHelperWindow(this);
         WindowSystem.AddWindow(CardHelperWindow);
         PoolHelperWindow = new PoolHelperWindow(this);
@@ -263,9 +267,11 @@ public sealed partial class Dellow : IDalamudPlugin
     internal ShortcutWindow ShortcutWindow { get; }
     internal VisibilityWindow VisibilityWindow { get; }
     internal TargeterWatch TargeterWatch { get; }
+    internal EmoteWatch EmoteWatch { get; }
     internal TargeterWindow TargeterWindow { get; }
     internal TailMixWindow TailMixWindow { get; }
     internal BoardHintWindow BoardHintWindow { get; }
+    internal GameSummaryWindow GameSummaryWindow { get; }
     internal CardHelperWindow CardHelperWindow { get; }
     internal PoolHelperWindow PoolHelperWindow { get; }
     internal RaceHelperWindow RaceHelperWindow { get; }
@@ -301,6 +307,7 @@ public sealed partial class Dellow : IDalamudPlugin
 
         CrowdHider.Dispose();
         TargeterWatch.Dispose();
+        EmoteWatch.Dispose();
         TargeterWindow.Dispose();
         WorldWeather.Dispose();
         StopSelfTest();
@@ -314,6 +321,7 @@ public sealed partial class Dellow : IDalamudPlugin
         Svc.Commands.RemoveHandler(ShortCommandName);
         GameHelper.Dispose();
         BoardHintWindow.Dispose();
+        GameSummaryWindow.Dispose();
         CardHelperWindow.Dispose();
         PoolHelperWindow.Dispose();
         RaceHelperWindow.Dispose();

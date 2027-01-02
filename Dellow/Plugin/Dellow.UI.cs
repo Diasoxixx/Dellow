@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Dellow.Services.ModelViewer;
+using Dellow.Services.World;
 using Dellow.UI.Windows;
 
 namespace Dellow;
@@ -29,6 +30,21 @@ public sealed partial class Dellow
             return;
         }
 
+        if (args == "emotes")
+        {
+            TargeterWindow.ShowEmotes();
+            return;
+        }
+
+        if (args == "reply")
+        {
+            if (EmoteWatch.Book.Entries is [.., var newest])
+                EmoteReply.Use(newest);
+            else
+                Notify.Info("Nobody has used an emote on you yet.");
+            return;
+        }
+
         if (args is "visibility" or "visible")
         {
             VisibilityWindow.Toggle();
@@ -44,6 +60,12 @@ public sealed partial class Dellow
         if (args is "chess" or "checkers")
         {
             BoardHintWindow.Toggle();
+            return;
+        }
+
+        if (args == "summary")
+        {
+            GameSummaryWindow.Toggle();
             return;
         }
 
