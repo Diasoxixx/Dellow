@@ -119,6 +119,8 @@ public class Configuration
     public bool BoardHintsPanel { get; set; }
     /// <summary> Whether the best move of the other player is shown while it is their turn. </summary>
     public bool BoardHintsShowOther { get; set; }
+    /// <summary> Whether there are hints for games of chess that others play nearby, while the user does not play. </summary>
+    public bool BoardHintsWatchOthers { get; set; }
     /// <summary> Whether the help for a game opens when the user sits down to it, and closes when they leave. </summary>
     public bool GameHelperOpensAlone { get; set; }
     /// <summary> Whether hints for chess come from Stockfish once it was downloaded. </summary>

@@ -111,7 +111,7 @@ public sealed record GameReview(IReadOnlyList<ReviewedMove> Moves, GameResult Re
                     continue;
 
                 var isPassing = Math.Abs(chess[move.From]) == ChessPosition.Pawn && chess[move.To] == 0 && (move.From & 7) != (move.To & 7);
-                return (BoardHint.Describe(chess, new ChessHint(move, 0, null, 0), earlier, isOwn),
+                return (BoardHint.Describe(chess, new ChessHint(move, 0, null, 0), earlier, isOwn ? HintFor.Own : HintFor.Other),
                     isPassing ? "pawn" : chess[move.To] == 0 ? string.Empty : BoardHint.GetChessName(chess[move.To]));
             }
 
@@ -126,7 +126,7 @@ public sealed record GameReview(IReadOnlyList<ReviewedMove> Moves, GameResult Re
             if (checkers.Move(move).Key == next.Key)
             {
                 var taken = BitOperations.PopCount(move.Takes);
-                return (BoardHint.Describe(checkers, new CheckersHint(move, 0, null, 0), isOwn), taken switch { 0 => string.Empty, 1 => "piece", _ => $"{taken} pieces" });
+                return (BoardHint.Describe(checkers, new CheckersHint(move, 0, null, 0), isOwn ? HintFor.Own : HintFor.Other), taken switch { 0 => string.Empty, 1 => "piece", _ => $"{taken} pieces" });
             }
 
         return null;

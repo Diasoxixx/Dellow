@@ -138,7 +138,7 @@ public sealed class GameSummaryWindow : DellowWindow, IDisposable
                 TryStockfish(() =>
                 {
                     var found = stockfish.FindBestMove(ChessHistory.Create(earlier.OfType<ChessPosition>().ToList()), PlayStyle.Normal, time, token);
-                    hint = found == null ? null : BoardHint.Describe(chess, found, earlier, board.IsOwnTurn);
+                    hint = found == null ? null : BoardHint.Describe(chess, found, earlier, board.HintFor);
                 });
             return hint ?? BoardHint.Find(board, PlayStyle.Normal, earlier, time, memory, token);
         }

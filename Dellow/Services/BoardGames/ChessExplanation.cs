@@ -40,9 +40,8 @@ public sealed record ChessExplanation(string Move, IReadOnlyList<MoveReason> Why
 
     /// <summary> Explains the move of a hint. </summary>
     /// <param name="before"> The position before the last move of the other side, or null. </param>
-    /// <param name="isOwn"> Whether the user makes the move, and not the other player. </param>
-    public static ChessExplanation Explain(ChessPosition position, ChessHint hint, ChessPosition? before, bool isOwn)
-        => new Writer(position, hint.Line is { Count: > 0 } line ? line : [hint.Move], isOwn)
+    public static ChessExplanation Explain(ChessPosition position, ChessHint hint, ChessPosition? before, HintFor hintFor)
+        => new Writer(position, hint.Line is { Count: > 0 } line ? line : [hint.Move], hintFor)
         {
             MateIn = hint.MateIn,
             GivenUp = hint.BestScore - hint.Score,
@@ -51,8 +50,9 @@ public sealed record ChessExplanation(string Move, IReadOnlyList<MoveReason> Why
         }.Write();
 
     /// <summary> Explains the move that the other side has just made. Null if it is not known. </summary>
-    public static ChessExplanation? ExplainLast(ChessPosition before, ChessPosition position)
-        => FindMove(before, position) is { } move ? new Writer(before, [move], false).Write() : null;
+    /// <param name="nextFor"> Who a hint for the next move is for. </param>
+    public static ChessExplanation? ExplainLast(ChessPosition before, ChessPosition position, HintFor nextFor)
+        => FindMove(before, position) is { } move ? new Writer(before, [move], nextFor == HintFor.Watched ? HintFor.Watched : HintFor.Other).Write() : null;
 
     private static ChessMove? FindMove(ChessPosition before, ChessPosition position)
     {
@@ -201,9 +201,9 @@ public sealed record ChessExplanation(string Move, IReadOnlyList<MoveReason> Why
 
     /// <summary> Writes one explanation. </summary>
     /// <param name="line"> The move, and what comes after it as far as it is known. </param>
-    /// <param name="isOwn"> Whether the user makes the move, and not the other side. </param>
-    private sealed class Writer(ChessPosition position, IReadOnlyList<ChessMove> line, bool isOwn)
+    private sealed class Writer(ChessPosition position, IReadOnlyList<ChessMove> line, HintFor hintFor)
     {
+        private readonly bool _isOwn = hintFor == HintFor.Own;
         private readonly List<MoveReason> _why = [];
         private readonly List<MoveReason> _what = [];
         private readonly HashSet<int> _named = [];
@@ -213,8 +213,18 @@ public sealed record ChessExplanation(string Move, IReadOnlyList<MoveReason> Why
         private readonly int _kind = Math.Abs(position[line[0].From]);
         private readonly string _piece = BoardHint.GetChessName(position[line[0].From]);
         // The side that moves, and the other one.
-        private readonly (string They, string Their) _mover = isOwn ? ("you", "your") : ("they", "their");
-        private readonly (string They, string Their) _other = isOwn ? ("they", "their") : ("you", "your");
+        private readonly (string They, string Their) _mover = hintFor switch
+        {
+            HintFor.Own => ("you", "your"),
+            HintFor.Other => ("they", "their"),
+            _ => NameSide(position.Side)
+        };
+        private readonly (string They, string Their) _other = hintFor switch
+        {
+            HintFor.Own => ("they", "their"),
+            HintFor.Other => ("you", "your"),
+            _ => NameSide(-position.Side)
+        };
 
         public int? MateIn { get; init; }
         public int GivenUp { get; init; }
@@ -222,6 +232,9 @@ public sealed record ChessExplanation(string Move, IReadOnlyList<MoveReason> Why
         public bool IsCareless { get; init; }
         /// <summary> The last move of the other side. </summary>
         public ChessMove? Last { get; init; }
+
+        private static (string They, string Their) NameSide(int side)
+            => side > 0 ? ("white", "white's") : ("black", "black's");
 
         public ChessExplanation Write()
         {
@@ -235,7 +248,7 @@ public sealed record ChessExplanation(string Move, IReadOnlyList<MoveReason> Why
             if (position.FindLegalMoves().Count == 1)
                 Why("It is the only possible move.");
             else if (position.IsCheck)
-                Why(isOwn ? IsCareless ? "It gets your king out of check." : "You are in check, and this is the best way out." : "It gets their king out of check.");
+                Why(_isOwn ? IsCareless ? "It gets your king out of check." : "You are in check, and this is the best way out." : $"It gets {_mover.Their} king out of check.");
 
             var risk = GetGain(_after, _move.To);
             var isTaking = position[_move.To] != 0 || IsPassing(position, _move);
@@ -251,7 +264,7 @@ public sealed record ChessExplanation(string Move, IReadOnlyList<MoveReason> Why
             if (_why.Count < 2 && !isTaking && !_after.IsCheck)
                 ExplainSmallGains();
             if (_why.Count == 0)
-                Why(isOwn ? "It is a quiet move that gets ready for what comes next." : "It is a quiet move. Nothing is in danger because of it.");
+                Why(_isOwn ? "It is a quiet move that gets ready for what comes next." : "It is a quiet move. Nothing is in danger because of it.");
 
             var why = _why.Take(MostReasons).ToList();
             if (GivenUp >= SmallestGift)
@@ -275,7 +288,7 @@ public sealed record ChessExplanation(string Move, IReadOnlyList<MoveReason> Why
             => _why.Add(new MoveReason(text, marks));
 
         private MarkKind Kind
-            => isOwn ? MarkKind.Reason : MarkKind.Danger;
+            => _isOwn ? MarkKind.Reason : MarkKind.Danger;
 
         private void ExplainTaking(int risk)
         {
@@ -323,7 +336,7 @@ public sealed record ChessExplanation(string Move, IReadOnlyList<MoveReason> Why
             else if (checks is [var from] && from != _move.To && !IsCastling(position, _move))
                 Why($"It opens the way for a check by the {BoardHint.GetChessName(_after[from])} on {Name(from)}.", marks);
             else
-                Why($"It gives check, and {_other.They} have {left}.", marks);
+                Why($"It gives check, and {_other.They} {(hintFor == HintFor.Watched ? "has" : "have")} {left}.", marks);
         }
 
         private void ExplainAttack(int risk)
@@ -375,7 +388,7 @@ public sealed record ChessExplanation(string Move, IReadOnlyList<MoveReason> Why
             if (FindMate(theirs) is { } mate)
             {
                 if (FindMate(_after) == null)
-                    Why($"It stops checkmate with {Describe(theirs, mate)}.", isOwn ? [new BoardMark(mate.From, mate.To, MarkKind.Danger)] : []);
+                    Why($"It stops checkmate with {Describe(theirs, mate)}.", _isOwn ? [new BoardMark(mate.From, mate.To, MarkKind.Danger)] : []);
                 return;
             }
 
@@ -387,14 +400,14 @@ public sealed record ChessExplanation(string Move, IReadOnlyList<MoveReason> Why
                 .OrderByDescending(square => GetValue(position[square])).ToList();
             if (saved is [var best, ..])
                 Why($"It protects the {BoardHint.GetChessName(position[best])} on {Name(best)}.",
-                    isOwn && FindTargets(_after, _move.To).Contains(best) ? [new BoardMark(_move.To, best, MarkKind.Reason)] : []);
+                    _isOwn && FindTargets(_after, _move.To).Contains(best) ? [new BoardMark(_move.To, best, MarkKind.Reason)] : []);
         }
 
         private void ExplainPlace(bool isTaking)
         {
             if (IsCastling(position, _move))
             {
-                Why("It brings the king to safety and a rook into the game.", isOwn
+                Why("It brings the king to safety and a rook into the game.", _isOwn
                     ? [new BoardMark(_move.To > _move.From ? _move.From + 3 : _move.From - 4, (_move.From + _move.To) / 2, MarkKind.Reason)]
                     : []);
                 return;
@@ -409,12 +422,12 @@ public sealed record ChessExplanation(string Move, IReadOnlyList<MoveReason> Why
                 Why("It takes space in the middle.");
             if (IsFree(_after, _move.To))
                 Why("No pawn can stop this pawn anymore on its way to become a queen.",
-                    isOwn ? [new BoardMark(_move.To, (_side > 0 ? 56 : 0) + (_move.To & 7), MarkKind.Reason)] : []);
+                    _isOwn ? [new BoardMark(_move.To, (_side > 0 ? 56 : 0) + (_move.To & 7), MarkKind.Reason)] : []);
         }
 
         /// <summary> An arrow to the square in the middle that the piece reaches, if there is one. </summary>
         private BoardMark[] ShowMiddle()
-            => isOwn && FindTargets(_after, _move.To).Where(Centre.Contains).OrderByDescending(square => (square >> 3) * _side).ToArray() is [var square, ..]
+            => _isOwn && FindTargets(_after, _move.To).Where(Centre.Contains).OrderByDescending(square => (square >> 3) * _side).ToArray() is [var square, ..]
                 ? [new BoardMark(_move.To, square, MarkKind.Reason)]
                 : [];
 
@@ -459,7 +472,7 @@ public sealed record ChessExplanation(string Move, IReadOnlyList<MoveReason> Why
             var file = _move.To & 7;
             if (_kind == ChessPosition.Rook && file != (_move.From & 7) && !Enumerable.Range(0, 8).Any(row => Math.Abs(position[row * 8 + file]) == ChessPosition.Pawn))
                 Why($"It puts the rook on the {(char)('a' + file)} file, where no pawn is in its way.",
-                    isOwn ? [new BoardMark(_move.To, FindTargets(_after, _move.To).Where(square => (square & 7) == file).MaxBy(square => GetDistance(square, _move.To)), MarkKind.Reason)] : []);
+                    _isOwn ? [new BoardMark(_move.To, FindTargets(_after, _move.To).Where(square => (square & 7) == file).MaxBy(square => GetDistance(square, _move.To)), MarkKind.Reason)] : []);
             else if (_kind == ChessPosition.King)
             {
                 if (CountPieces() <= EndgamePieces && Centre.Min(square => GetDistance(square, _move.To)) < Centre.Min(square => GetDistance(square, _move.From)))
@@ -472,7 +485,7 @@ public sealed record ChessExplanation(string Move, IReadOnlyList<MoveReason> Why
                     .Select(square => (Square: square, More: FindTargets(_after, square).Count - FindTargets(position, square).Count))
                     .Where(item => item.More >= 2).OrderByDescending(item => item.More).ToList();
                 if (opened is [var best, ..])
-                    Why($"It opens the way for the {BoardHint.GetChessName(_after[best.Square])} on {Name(best.Square)}.", isOwn
+                    Why($"It opens the way for the {BoardHint.GetChessName(_after[best.Square])} on {Name(best.Square)}.", _isOwn
                         ? [new BoardMark(best.Square, FindTargets(_after, best.Square).Except(FindTargets(position, best.Square)).MaxBy(square => GetDistance(square, best.Square)), MarkKind.Reason)]
                         : []);
             }
@@ -529,7 +542,7 @@ public sealed record ChessExplanation(string Move, IReadOnlyList<MoveReason> Why
                     break;
 
                 var text = isAnswer
-                    ? $"{(_other.They == "they" ? "They" : "You")} will most likely answer with {Describe(current, move)}."
+                    ? $"{char.ToUpperInvariant(_other.They[0])}{_other.They[1..]} will most likely answer with {Describe(current, move)}."
                     : $"Then {_mover.They} can {DescribeAim(current, move)}.";
                 _what.Add(new MoveReason(text, new BoardMark(move.From, move.To, isAnswer ? MarkKind.Answer : MarkKind.Next)));
                 current.TryMove(move, out _);
