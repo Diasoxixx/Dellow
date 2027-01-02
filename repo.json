@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798918085,
-    "Changelog": "New options for the 3D effect around people who target you, in /plook options: \"Opacity\", \"Particles\" for how many small things fly around, and \"Only an arrow above the head\", which leaves out the rest.",
+    "Changelog": "Chess hints: when a pawn reaches the other side, the hint says which piece to choose, in the title and on the board. New option \"Go for a draw when losing\" (on by default): in a lost game, the hints force a draw if there is a way, or set a trap such as a stalemate if there is a good one.",
     "DownloadCount": 301
   }
 ]

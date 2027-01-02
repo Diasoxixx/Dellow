@@ -51,6 +51,7 @@ internal static class BoardHintOverlay
         if (isWhole && arrows != null)
         {
             CoachArrows.Draw(draw, hint, arrows, point => ToScreen(place, point));
+            PromotionLabel.Draw(draw, hint, color, point => ToScreen(place, point));
             return;
         }
 
@@ -66,6 +67,8 @@ internal static class BoardHintOverlay
             DrawArrow(draw, place, CenterOf(from), CenterOf(to), color, thickness);
             from = to;
         }
+
+        PromotionLabel.Draw(draw, hint, color, point => ToScreen(place, point));
     }
 
     private static void DrawSquare(ImDrawListPtr draw, SlappyBoardPlace place, int square, Vector4 color, float thickness)

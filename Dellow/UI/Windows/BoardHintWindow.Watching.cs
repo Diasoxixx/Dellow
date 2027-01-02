@@ -83,7 +83,7 @@ public sealed partial class BoardHintWindow
 
     private void Watch(NearbyGame game, SlappyBoard board, ChessPosition position)
     {
-        var settings = ReadSettings() with { Style = PlayStyle.Normal, ShowsOther = false };
+        var settings = ReadSettings() with { Style = PlayStyle.Normal, ShowsOther = false, GoesForDraw = false };
         var last = _watched is { } watched && watched.Game.Key == game.Key && watched.Board.Round == board.Round ? watched : null;
         if (last != null && last.Position.Key == position.Key && last.Board.MoveCount == board.MoveCount && last.Settings == settings)
         {

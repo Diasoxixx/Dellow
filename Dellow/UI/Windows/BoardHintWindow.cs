@@ -356,14 +356,21 @@ public sealed partial class BoardHintWindow : DellowWindow, IDisposable
         DrawPlaysAlone();
         DrawThinkingTime();
         if (position is ChessPosition)
+        {
             DrawStockfish();
+            DrawDrawOption();
+        }
         else
             DrawPlayStyle(true);
         _dellow.GameHelper.DrawOption();
 
         var arrows = board.IsOwnTurn && isWhole ? CoachArrowsToDraw : null;
         if (hint != null && arrows != null)
-            BoardPicture.Draw(position, board.OwnSide, ImGui.GetContentRegionAvail(), [], (draw, toScreen) => CoachArrows.Draw(draw, hint, arrows, toScreen));
+            BoardPicture.Draw(position, board.OwnSide, ImGui.GetContentRegionAvail(), [], (draw, toScreen) =>
+            {
+                CoachArrows.Draw(draw, hint, arrows, toScreen);
+                PromotionLabel.Draw(draw, hint, GetHintColor(board), toScreen);
+            });
         else
             BoardPicture.Draw(position, board.OwnSide, ImGui.GetContentRegionAvail(), hint == null ? [] : [new BoardPicture.Mark(hint, GetHintColor(board), isWhole)]);
     }
@@ -532,6 +539,25 @@ public sealed partial class BoardHintWindow : DellowWindow, IDisposable
             // The move that is on now is looked at again.
             LookAgain();
         }
+    }
+
+    private void DrawDrawOption()
+    {
+        var isBeginner = _dellow.Configuration.BoardPlayStyle == PlayStyle.Beginner;
+        using (ImRaii.Disabled(isBeginner))
+        {
+            var goesForDraw = _dellow.Configuration.BoardHintsGoForDraw && !isBeginner;
+            if (ImGui.Checkbox("Go for a draw when losing", ref goesForDraw))
+            {
+                _dellow.Configuration.BoardHintsGoForDraw = goesForDraw;
+                _dellow.Configuration.Save();
+                LookAgain();
+            }
+        }
+
+        Im.Tooltip.OnHover(HoveredFlags.AllowWhenDisabled, isBeginner
+            ? "Not with \"Beginner\", which plays badly until the end."
+            : "In a lost game, it forces a draw if there is a way.\nOtherwise it plays for a stalemate and other traps, where a move that looks good gives the win away.");
     }
 
     private void InstallStockfish()
@@ -779,7 +805,7 @@ public sealed partial class BoardHintWindow : DellowWindow, IDisposable
 
     private SearchSettings ReadSettings()
         => new(TimeSpan.FromSeconds(_dellow.Configuration.BoardHintSeconds), _isStockfishInstalled && _dellow.Configuration.BoardHintsUseStockfish,
-            _otherPlayer.Choose(_dellow.Configuration.BoardPlayStyle), _dellow.Configuration.BoardHintsShowOther);
+            _otherPlayer.Choose(_dellow.Configuration.BoardPlayStyle), _dellow.Configuration.BoardHintsShowOther, _dellow.Configuration.BoardHintsGoForDraw);
 
     /// <param name="earlier"> The positions of the game, the one on the board last. </param>
     private (BoardHint? Hint, bool IsFromStockfish) FindHint(SlappyBoard board, IReadOnlyList<IBoardPosition> earlier, SearchSettings settings, SearchMemory memory,
@@ -789,7 +815,7 @@ public sealed partial class BoardHintWindow : DellowWindow, IDisposable
         if (settings.AsksStockfish && board.Position is ChessPosition chess
             && AskStockfish(stockfish => AskForMove(stockfish, chess, earlier, settings, memory, token), token) is { } found)
             return (BoardHint.Describe(chess, found, earlier, board.HintFor), true);
-        return (BoardHint.Find(board, settings.Style, earlier, settings.Time, memory, token), false);
+        return (BoardHint.Find(board, settings.Style, earlier, settings.Time, memory, token, settings.GoesForDraw), false);
     }
 
     private static ChessHint? AskForMove(UciEngine stockfish, ChessPosition position, IReadOnlyList<IBoardPosition> earlier, SearchSettings settings,
@@ -799,7 +825,7 @@ public sealed partial class BoardHintWindow : DellowWindow, IDisposable
         return settings.Style == PlayStyle.Beginner
             ? Beginner.FindMove(position, earlier.Select(before => before.Key).ToList(),
                 (move, time) => stockfish.FindBestMove(move is { } first ? game.GoOn(first) : game, PlayStyle.Normal, time, token), settings.Time, memory, Random.Shared, token)
-            : stockfish.FindBestMove(game, settings.Style, settings.Time, token);
+            : stockfish.FindBestMove(game, settings.Style, settings.Time, token, settings.GoesForDraw ? memory : null);
     }
 
     private static ChessHistory CreateHistory(IEnumerable<IBoardPosition> positions)
@@ -824,7 +850,7 @@ public sealed partial class BoardHintWindow : DellowWindow, IDisposable
                 if (ahead.Settings.ShowsOther)
                 {
                     // The user has chosen how to play for themselves. They may move soon, so it is not looked at for long.
-                    var theirs = FindHint(board, earlier, ahead.Settings with { Time = ahead.Settings.Time / 2, Style = PlayStyle.Normal }, memory, token);
+                    var theirs = FindHint(board, earlier, ahead.Settings with { Time = ahead.Settings.Time / 2, Style = PlayStyle.Normal, GoesForDraw = false }, memory, token);
                     ahead.Theirs = new FoundHint(theirs.Hint, theirs.IsFromStockfish);
                 }
 
@@ -868,7 +894,7 @@ public sealed partial class BoardHintWindow : DellowWindow, IDisposable
         return true;
     }
 
-    private readonly record struct SearchSettings(TimeSpan Time, bool AsksStockfish, PlayStyle Style, bool ShowsOther);
+    private readonly record struct SearchSettings(TimeSpan Time, bool AsksStockfish, PlayStyle Style, bool ShowsOther, bool GoesForDraw);
 
     private sealed record FoundHint(BoardHint? Hint, bool IsFromStockfish);
 
