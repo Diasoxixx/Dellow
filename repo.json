@@ -27,7 +27,7 @@
     "DownloadLinkTesting": "https://github.com/Diasoxixx/Dellow/releases/download/v0.8.0.0/latest.zip",
     "IconUrl": "https://raw.githubusercontent.com/Diasoxixx/Dellow/refs/heads/master/icon.png",
     "LastUpdate": 1798853116,
-    "Changelog": "There is a new command for everything about other players: /plook opens the window for hiding and highlighting them. /plook list shows who targeted you, /plook emotes shows the emotes that others used on you, /plook reply answers the newest one, and /plook hide and /plook effect turn these on and off. The old commands still work.",
+    "Changelog": "/plook now opens the list of who targeted you. The window for hiding and highlighting other players is /plook options, or the Options button in the list. The other commands are the same: /plook emotes, /plook reply, /plook hide and /plook effect.",
     "DownloadCount": 294
   }
 ]
