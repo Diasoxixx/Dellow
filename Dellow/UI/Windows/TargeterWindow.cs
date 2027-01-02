@@ -25,7 +25,9 @@ internal sealed class TargeterWindow : DellowWindow, IDisposable
     private int _emoteVersion = -1;
     private string _favorites = string.Empty;
     private string _longestEmote = string.Empty;
-    private bool _opensEmotes;
+    private bool _showsEmotes;
+    // Which of the two lists comes to the front with the next picture, or null to leave it.
+    private bool? _opensEmotes;
 
     public TargeterWindow(Dellow dellow)
         : base("Who targeted me###DellowTargeters")
@@ -46,6 +48,13 @@ internal sealed class TargeterWindow : DellowWindow, IDisposable
     private EmoteBook Emotes
         => _dellow.EmoteWatch.Book;
 
+    /// <summary> Opens the window with the list of who targeted the own character in front, or closes it if that is already there. </summary>
+    public void ToggleTargeters()
+    {
+        IsOpen = !IsOpen || _showsEmotes;
+        _opensEmotes = false;
+    }
+
     /// <summary> Opens the window with the list of emotes in front. </summary>
     public void ShowEmotes()
     {
@@ -63,13 +72,21 @@ internal sealed class TargeterWindow : DellowWindow, IDisposable
         {
             if (tabs)
             {
-                using (var tab = ImRaii.TabItem("Targeted me"))
+                using (var tab = ImRaii.TabItem("Targeted me", _opensEmotes == false ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None))
                     if (tab)
+                    {
+                        _showsEmotes = false;
                         DrawTargeters();
-                using (var tab = ImRaii.TabItem("Emotes on me", _opensEmotes ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None))
+                    }
+
+                using (var tab = ImRaii.TabItem("Emotes on me", _opensEmotes == true ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None))
                     if (tab)
+                    {
+                        _showsEmotes = true;
                         DrawEmotes();
-                _opensEmotes = false;
+                    }
+
+                _opensEmotes = null;
             }
         }
 

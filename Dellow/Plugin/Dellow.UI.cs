@@ -7,8 +7,8 @@ namespace Dellow;
 
 public sealed partial class Dellow
 {
-    private const string VisibilityCommandHelp = $"Opens the window for hiding and highlighting other players.\n"
-                                                 + $"{VisibilityCommandName} list → Opens the list of who targeted you.\n"
+    private const string VisibilityCommandHelp = $"Opens the list of who targeted you.\n"
+                                                 + $"{VisibilityCommandName} options → Opens the window for hiding and highlighting other players.\n"
                                                  + $"{VisibilityCommandName} emotes → Opens the list of the emotes that others used on you.\n"
                                                  + $"{VisibilityCommandName} reply → Uses the newest of these emotes on the one who used it on you.\n"
                                                  + $"{VisibilityCommandName} hide, hide on, hide off → Hides other players.\n"
@@ -20,8 +20,8 @@ public sealed partial class Dellow
         var words = args.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
         string? known = words switch
         {
-            [] => "visibility",
-            ["list"] => "targets",
+            [] or ["list"] => "targets",
+            ["options"] => "visibility",
             ["emotes"] => "emotes",
             ["reply"] => "reply",
             ["hide"] => "crowd",
@@ -33,7 +33,7 @@ public sealed partial class Dellow
         if (known != null)
             OnCommand(command, known);
         else
-            Notify.Error($"There is no command \"{args.Trim()}\". There are: list, emotes, reply, hide, hide on, hide off, effect, effect on, effect off.");
+            Notify.Error($"There is no command \"{args.Trim()}\". There are: options, emotes, reply, hide, hide on, hide off, effect, effect on, effect off.");
     }
 
     private void OnCommand(string command, string args)
@@ -55,7 +55,7 @@ public sealed partial class Dellow
 
         if (args is "targets" or "targeters")
         {
-            TargeterWindow.Toggle();
+            TargeterWindow.ToggleTargeters();
             return;
         }
 
