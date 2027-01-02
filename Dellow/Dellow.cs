@@ -30,6 +30,7 @@ public sealed partial class Dellow : IDalamudPlugin
 {
     private const string CommandName = "/dellow";
     private const string ShortCommandName = "/dell";
+    private const string VisibilityCommandName = "/plook";
     private readonly ConcurrentQueue<Action> _mainThreadActions = new();
     private readonly SemaphoreSlim _snapshotRefreshGate = new(1, 1);
     private readonly Luna.ImSharpDalamudContext _imSharpContext;
@@ -179,6 +180,11 @@ public sealed partial class Dellow : IDalamudPlugin
             ShortCommandName,
             new CommandInfo(OnCommand) { HelpMessage = $"Short for {CommandName}" }
         );
+        // Another plugin can have it already, and then its command stays.
+        Svc.Commands.AddHandler(
+            VisibilityCommandName,
+            new CommandInfo(OnVisibilityCommand) { HelpMessage = VisibilityCommandHelp }
+        );
 
         _codePreparer = new CodePreparer(Svc.ClientState.IsLoggedIn, IpcManager.PrepareMare);
         Svc.PluginInterface.UiBuilder.Draw += DrawUI;
@@ -319,6 +325,7 @@ public sealed partial class Dellow : IDalamudPlugin
         WindowSystem.RemoveAllWindows();
         Svc.Commands.RemoveHandler(CommandName);
         Svc.Commands.RemoveHandler(ShortCommandName);
+        Svc.Commands.RemoveHandler(VisibilityCommandName);
         GameHelper.Dispose();
         BoardHintWindow.Dispose();
         GameSummaryWindow.Dispose();

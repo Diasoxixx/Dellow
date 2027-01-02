@@ -7,6 +7,35 @@ namespace Dellow;
 
 public sealed partial class Dellow
 {
+    private const string VisibilityCommandHelp = $"Opens the window for hiding and highlighting other players.\n"
+                                                 + $"{VisibilityCommandName} list → Opens the list of who targeted you.\n"
+                                                 + $"{VisibilityCommandName} emotes → Opens the list of the emotes that others used on you.\n"
+                                                 + $"{VisibilityCommandName} reply → Uses the newest of these emotes on the one who used it on you.\n"
+                                                 + $"{VisibilityCommandName} hide, hide on, hide off → Hides other players.\n"
+                                                 + $"{VisibilityCommandName} effect, effect on, effect off → An effect around people who target you.";
+
+    /// <summary> A command of its own for everything about other players. </summary>
+    private void OnVisibilityCommand(string command, string args)
+    {
+        var words = args.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        string? known = words switch
+        {
+            [] => "visibility",
+            ["list"] => "targets",
+            ["emotes"] => "emotes",
+            ["reply"] => "reply",
+            ["hide"] => "crowd",
+            ["hide", "on" or "off"] => $"crowd {words[1]}",
+            ["effect"] => "glow",
+            ["effect", "on" or "off"] => $"glow {words[1]}",
+            _ => null
+        };
+        if (known != null)
+            OnCommand(command, known);
+        else
+            Notify.Error($"There is no command \"{args.Trim()}\". There are: list, emotes, reply, hide, hide on, hide off, effect, effect on, effect off.");
+    }
+
     private void OnCommand(string command, string args)
     {
         var text = args.Trim();
